@@ -29,6 +29,8 @@ git apply -v "$HERE/client.patch"
 # On top of it: the new-bot sheet's real picker (the avatar's own shapes and colours, not the retired
 # Lumen emblem library) and the small fixes found with it.
 git apply -v "$HERE/client-newbot.patch"
+# Official #6942: after a 429 the ordered outbox waits out Retry-After, then resumes by itself.
+git apply -v "$HERE/client-6942.patch"
 git diff --stat
 
 # Avatars are drawn in the client (OpenMinis shapes and colours). There is no picture pack to

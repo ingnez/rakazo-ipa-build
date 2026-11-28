@@ -1,0 +1,134 @@
+diff --git a/apps/mobile/lib/thread-feedback.test.tsx b/apps/mobile/lib/thread-feedback.test.tsx
+index b553a1a..496b08e 100644
+--- a/apps/mobile/lib/thread-feedback.test.tsx
++++ b/apps/mobile/lib/thread-feedback.test.tsx
+@@ -1183,6 +1183,52 @@ describe("scoped mobile outbox", () => {
+     expect(request).toHaveBeenCalledOnce();
+     expect(notDelivered).not.toHaveBeenCalled();
+   });
++  it("resumes the ordered outbox after Retry-After without another user action", async () => {
++    vi.useFakeTimers();
++    try {
++      request.mockRejectedValueOnce(
++        new AiConsentBlocked(
++          "Consent check",
++          Object.assign(new Error("Slow down"), { status: 429, retryAfterMs: 2_000 }),
++        ),
++      );
++      const attempt = feedback.sendAttempt({ ...payload("First"), attachments: [] });
++      await act(async () => {
++        await feedback.send(attempt);
++        await feedback.send(feedback.sendAttempt({ ...payload("Second"), attachments: [] }), true);
++        await vi.advanceTimersByTimeAsync(1_999);
++      });
++      expect(request).toHaveBeenCalledOnce();
++      await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
++      expect(request.mock.calls.map(([, body]) => body)).toMatchObject([
++        { text: "First" },
++        { text: "First" },
++        { text: "Second" },
++      ]);
++    } finally {
++      vi.useRealTimers();
++    }
++  });
++
++  it("preserves a forced retry during the rate-limit wait", async () => {
++    vi.useFakeTimers();
++    try {
++      request.mockRejectedValueOnce(
++        Object.assign(new Error("Slow down"), { status: 429, retryAfterMs: 2_000 }),
++      );
++      const attempt = feedback.sendAttempt({ ...payload("First"), attachments: [] });
++      await act(async () => void (await feedback.send(attempt)));
++      reachable = false;
++      await sendWaitingMessages(true);
++      expect(request).toHaveBeenCalledOnce();
++
++      await act(async () => void (await vi.advanceTimersByTimeAsync(2_000)));
++      expect(attempt.acceptedSeq).toBe(42);
++    } finally {
++      vi.useRealTimers();
++    }
++  });
++
+   describe("a send in flight while a password change replaces the session", () => {
+     let current: typeof scope | null;
+     let refuse: (() => void) | undefined;
+diff --git a/apps/mobile/lib/thread-feedback.ts b/apps/mobile/lib/thread-feedback.ts
+index 93be10d..f93bbfb 100644
+--- a/apps/mobile/lib/thread-feedback.ts
++++ b/apps/mobile/lib/thread-feedback.ts
+@@ -2,9 +2,12 @@ import { t } from "@lingui/core/macro";
+ import type { AgentSkillCatalogEntry, RpcPath } from "@rakazo/contracts";
+ import type { ComposerMention, resolveComposerSendPlan } from "@rakazo/core";
+ import {
++  abortableDelay,
++  errorStatus,
+   isImageInputConfirmation,
+   isModelRequiredSendError,
+   isServerUnreachable,
++  retryDelayMs,
+ } from "@rakazo/core";
+ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+ import type { RpcOptions, rpc } from "./api";
+@@ -162,6 +165,22 @@ function isListed(attempt: SendAttempt) {
+   return !memoryOnly.has(attempt) || writtenFiles.has(attempt);
+ }
+ let running: Promise<void> | undefined;
++let rateLimitWait: { controller: AbortController; force: boolean } | undefined;
++
++/** After a 429 the ordered outbox waits out Retry-After, then resumes without another tap. */
++function pauseForRateLimit(error: unknown) {
++  const wait = { controller: new AbortController(), force: pendingForce === true };
++  rateLimitWait = wait;
++  pendingForce = null;
++  void abortableDelay(retryDelayMs(error, 1_000), wait.controller.signal)
++    .then(() => {
++      if (rateLimitWait !== wait) return;
++      rateLimitWait = undefined;
++      return sendWaitingMessages(wait.force);
++    })
++    .catch(() => undefined);
++}
++
+ /** A retry that arrived while a drain was in progress, run once that drain stops. */
+ let pendingForce: boolean | null = null;
+ const watchers = new Set<() => void>();
+@@ -339,6 +358,8 @@ export function clearUnsentSends() {
+   removed.clear();
+   echoes.clear();
+   pendingForce = null;
++  rateLimitWait?.controller.abort();
++  rateLimitWait = undefined;
+   diskReadable = true;
+   clearPending = !tryDisk(() => {
+     config?.disk.clear();
+@@ -377,6 +398,10 @@ export function subscribeDelivered(listener: (attempt: SendAttempt) => void) {
+   };
+ }
+ export function sendWaitingMessages(force = false): Promise<void> {
++  if (rateLimitWait) {
++    rateLimitWait.force ||= force;
++    return Promise.resolve();
++  }
+   if (running) {
+     pendingForce = pendingForce === true || force;
+     return running;
+@@ -421,9 +446,13 @@ export function sendWaitingMessages(force = false): Promise<void> {
+             requeue(attempt);
+             continue;
+           }
+-          const detail = error as { status?: number; cause?: { status?: number } } | null;
+-          const status = detail?.status;
+-          const sendStatus = status ?? detail?.cause?.status;
++          const status = errorStatus(error);
++          const responseError =
++            status === undefined && error && typeof error === "object" && "cause" in error
++              ? error.cause
++              : error;
++          const sendStatus = errorStatus(responseError);
++          if (sendStatus === 429) pauseForRateLimit(responseError);
+           // A password change revokes the token before its replacement arrives; the send waits
+           // for the new session. Any other 401 is refused as usual.
+           const offline =

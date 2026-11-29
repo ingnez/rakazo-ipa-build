@@ -329,3 +329,149 @@
 +    "Invalid email or password",
 +  );
 +});
+--- a/apps/mobile/lib/ledger-tasks.ts
++++ b/apps/mobile/lib/ledger-tasks.ts
+@@ -138,6 +138,45 @@
+   return `${hours} 小时 ${minutes % 60} 分`;
+ }
+ 
++/**
++ * Where a ledger row stands, as its mark and second line say it (UX 2026-11-29). A stopped row
++ * used to read 「已完成」 with a tick, and work waiting for a free desk read 「正在开始」 as if it
++ * had started.
++ */
++export type LedgerRowState = {
++  readonly settled: boolean;
++  readonly mark: "working" | "queued" | "done" | "failed" | "stopped";
++  readonly line: string;
++};
++
++export function ledgerRowState(task: Pick<LedgerTask, "status" | "step">): LedgerRowState {
++  switch (task.status) {
++    case "completed":
++      return { settled: true, mark: "done", line: "已完成" };
++    case "failed":
++      return { settled: true, mark: "failed", line: "没能做完" };
++    case "cancelled":
++      return { settled: true, mark: "stopped", line: "已停下" };
++    case "queued":
++      return { settled: false, mark: "queued", line: "排队中" };
++    default:
++      return { settled: false, mark: "working", line: task.step ?? "正在开始" };
++  }
++}
++
++/**
++ * How long the row's work took: still counting while it is in hand, and fixed at its finish once
++ * it settled, so a row that finished in 40 s does not read 「12 分」 a while later.
++ */
++export function ledgerRowElapsed(
++  task: Pick<LedgerTask, "status" | "startedAt" | "finishedAt">,
++  now: number,
++): string | undefined {
++  const finished = task.finishedAt ? new Date(task.finishedAt).getTime() : Number.NaN;
++  const settled = ledgerRowState({ status: task.status }).settled;
++  return ledgerElapsed(task.startedAt, settled && Number.isFinite(finished) ? finished : now);
++}
++
+ /** What the pill's own line says about the ledger, so the count never reads as a number alone. */
+ export function ledgerSummary(count: number): string | undefined {
+   return count > 0 ? `${count} 路在做` : undefined;
+--- a/apps/mobile/lib/ledger-tasks.test.ts
++++ b/apps/mobile/lib/ledger-tasks.test.ts
+@@ -6,6 +6,8 @@
+   frontDeskStep,
+   ledgerElapsed,
+   ledgerModelLabel,
++  ledgerRowElapsed,
++  ledgerRowState,
+   ledgerSummary,
+   ledgerTasks,
+   snapshotPollActive,
+@@ -229,3 +231,29 @@
+     expect(snapshotPollActive({ ...on, ledgerOpen: true, focused: false })).toBe(false);
+   });
+ });
++
++describe("where a ledger row stands (UX 2026-11-29)", () => {
++  it("says a stopped row was stopped, not finished", () => {
++    expect(ledgerRowState({ status: "cancelled" })).toEqual({ settled: true, mark: "stopped", line: "已停下" });
++    expect(ledgerRowState({ status: "completed" })).toEqual({ settled: true, mark: "done", line: "已完成" });
++    expect(ledgerRowState({ status: "failed" })).toEqual({ settled: true, mark: "failed", line: "没能做完" });
++  });
++
++  it("says work waiting for a free desk is queued, not starting", () => {
++    expect(ledgerRowState({ status: "queued" })).toEqual({ settled: false, mark: "queued", line: "排队中" });
++    expect(ledgerRowState({ status: "running", step: "读取排班表" }).line).toBe("读取排班表");
++    expect(ledgerRowState({ status: "running" }).line).toBe("正在开始");
++    // The older card route has no status: it is only ever running work.
++    expect(ledgerRowState({ step: "把仓库读完" })).toEqual({ settled: false, mark: "working", line: "把仓库读完" });
++  });
++
++  it("stops the clock when the work settles", () => {
++    const now = Date.parse("2026-11-16T12:30:00.000Z");
++    const startedAt = "2026-11-16T12:00:00.000Z";
++    expect(ledgerRowElapsed({ status: "completed", startedAt, finishedAt: "2026-11-16T12:00:40.000Z" }, now)).toBe("40 秒");
++    expect(ledgerRowElapsed({ status: "cancelled", startedAt, finishedAt: "2026-11-16T12:05:00.000Z" }, now)).toBe("5 分 0 秒");
++    expect(ledgerRowElapsed({ status: "running", startedAt }, now)).toBe("30 分 0 秒");
++    // A settled row with no usable finish keeps the old reading rather than none.
++    expect(ledgerRowElapsed({ status: "failed", startedAt }, now)).toBe("30 分 0 秒");
++  });
++});
+--- a/apps/mobile/components/thread/ledger-panel.tsx
++++ b/apps/mobile/components/thread/ledger-panel.tsx
+@@ -11,7 +11,7 @@
+ import { mobileTokens } from "../../lib/appearance";
+ import { hapticImpact } from "../../lib/haptics";
+ import type { LedgerTask } from "../../lib/ledger-tasks";
+-import { ledgerElapsed, ledgerOpenCount } from "../../lib/ledger-tasks";
++import { ledgerOpenCount, ledgerRowElapsed, ledgerRowState } from "../../lib/ledger-tasks";
+ import { NativeSymbol } from "../native-symbol";
+ 
+ const OPEN_MS = 220;
+@@ -120,17 +120,30 @@
+   onOpen?: () => void;
+ }) {
+   const tokens = mobileTokens();
+-  const elapsed = ledgerElapsed(task.startedAt, now);
+-  const settled =
+-    task.status !== undefined && task.status !== "queued" && task.status !== "running";
++  const elapsed = ledgerRowElapsed(task, now);
++  const state = ledgerRowState(task);
++  const settled = state.settled;
++  const markColor = state.mark === "failed" ? tokens.destructive : tokens.mutedForeground;
+   const body = (
+     <>
+       {settled ? (
+         <NativeSymbol
+-          ios={task.status === "failed" ? "exclamationmark.circle" : "checkmark.circle"}
+-          android={task.status === "failed" ? "alert-circle" : "checkmark-circle"}
++          ios={
++            state.mark === "failed"
++              ? "exclamationmark.circle"
++              : state.mark === "stopped"
++                ? "stop.circle"
++                : "checkmark.circle"
++          }
++          android={
++            state.mark === "failed"
++              ? "alert-circle"
++              : state.mark === "stopped"
++                ? "stop-circle"
++                : "checkmark-circle"
++          }
+           size={13}
+-          color={task.status === "failed" ? tokens.destructive : tokens.mutedForeground}
++          color={markColor}
+         />
+       ) : (
+         <BreathingDot />
+@@ -140,7 +153,7 @@
+           {task.title}
+         </Text>
+         <Text numberOfLines={1} style={[styles.step, { color: tokens.mutedForeground }]}>
+-          {settled ? (task.status === "failed" ? "没能做完" : "已完成") : (task.step ?? "正在开始")}
++          {state.line}
+         </Text>
+       </View>
+       <View style={styles.trailing}>

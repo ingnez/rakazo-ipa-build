@@ -398,7 +398,7 @@ find "${FIND_SHOTS[@]}" -name '*.png' -print0 2>/dev/null | while IFS= read -r -
 done
 ls -la "$OUT/screens" | tee "$OUT/screens-list.txt" || true
 
-need=(P2-after-kill-1 P3-after-kill-2 01-thread 07-integrations 04-message-actions 04b-image-stack 05-new-bot-en 11-new-bot-zh 12-new-bot-picked-zh 14-after-create-zh 15-usage-zh)
+need=(P2-after-kill-1 P3-after-kill-2 01-thread 07-integrations 04-message-actions 04b-image-stack 04c-image-viewer-paged 05-new-bot-en 11-new-bot-zh 12-new-bot-picked-zh 14-after-create-zh 15-usage-zh)
 MISSING=0
 for n in "${need[@]}"; do
   if ! find "${FIND_SHOTS[@]}" -name "*${n}*" 2>/dev/null | grep -q .; then

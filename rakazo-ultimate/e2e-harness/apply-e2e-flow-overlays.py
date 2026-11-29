@@ -47,6 +47,7 @@ MARKERS = {
         'visible: ".*The fixture workspace is ready.*"',
         "takeScreenshot: 01-thread",
         "takeScreenshot: 04b-image-stack",
+        "takeScreenshot: 04c-image-viewer-paged",
     ),
     "flows/compose.yaml": (
         "Give your Bot a name",

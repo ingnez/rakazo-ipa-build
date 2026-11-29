@@ -38,6 +38,14 @@ grep -q "function streamError" apps/mobile/lib/api-live.ts || { echo "::error::c
 grep -q "function inUiLanguage" apps/mobile/lib/user-error.ts || { echo "::error::client-ux.patch lost the UI-language error guard"; exit 1; }
 grep -q "function ledgerRowState" apps/mobile/lib/ledger-tasks.ts || { echo "::error::client-ux.patch lost the ledger row state (stopped / queued rows)"; exit 1; }
 grep -q "lean: true" apps/mobile/lib/use-home-inbox.ts || { echo "::error::client-ux.patch lost the lean inbox poll"; exit 1; }
+# Smooth round (2026-11-29): the full-screen image viewer pages on the UI thread under the finger
+# (neighbours mounted and decoded), the call waveform and the dictation drag run on the UI thread,
+# and the sign-in / server / survey / password screens follow the keyboard frame by frame.
+git apply -v "$HERE/client-smooth.patch"
+grep -q "function pagerSettleIndex" apps/mobile/lib/image-pager.ts || { echo "::error::client-smooth.patch lost the image pager"; exit 1; }
+grep -q "pagerDragOffset(dragStart.value" apps/mobile/components/image-artifact-viewer.tsx || { echo "::error::client-smooth.patch lost the finger-following swipe"; exit 1; }
+grep -q "useFrameCallback" apps/mobile/components/CallCard.tsx || { echo "::error::client-smooth.patch lost the UI-thread call waveform"; exit 1; }
+if grep -q "PanResponder" apps/mobile/components/composer-dictation-bar.tsx; then echo "::error::dictation drag is back on a JS PanResponder"; exit 1; fi
 git diff --stat
 
 # Avatars are drawn in the client (OpenMinis shapes and colours). There is no picture pack to

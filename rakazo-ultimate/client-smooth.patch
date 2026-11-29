@@ -1,0 +1,1407 @@
+diff --git a/apps/mobile/app/(settings)/change-password.tsx b/apps/mobile/app/(settings)/change-password.tsx
+index 4faf980..b394f4d 100644
+--- a/apps/mobile/app/(settings)/change-password.tsx
++++ b/apps/mobile/app/(settings)/change-password.tsx
+@@ -3,13 +3,14 @@ import { MAX_PASSWORD_LENGTH, PASSWORD_RULES } from "@rakazo/core";
+ import { useRouter } from "expo-router";
+ import { useContext, useEffect, useRef, useState } from "react";
+ import {
+-  KeyboardAvoidingView,
+   Platform,
+   ScrollView,
+   StyleSheet,
+   Text,
+   TextInput,
+ } from "react-native";
++// Follows the keyboard frame by frame on the UI thread (RN's own one jumps once per keyboard event).
++import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+ import { SafeAreaView } from "react-native-safe-area-context";
+ import { NativeActionButton } from "../../components/native-action-button";
+ import { changePassword } from "../../lib/api-auth";
+diff --git a/apps/mobile/app/(settings)/signup-survey.tsx b/apps/mobile/app/(settings)/signup-survey.tsx
+index f74db54..502b39e 100644
+--- a/apps/mobile/app/(settings)/signup-survey.tsx
++++ b/apps/mobile/app/(settings)/signup-survey.tsx
+@@ -3,13 +3,14 @@ import type { SignupSurvey as SignupSurveyAnswers } from "@rakazo/contracts";
+ import { signupSurveyAsksTeamSize } from "@rakazo/contracts";
+ import { useContext, useRef, useState } from "react";
+ import {
+-  KeyboardAvoidingView,
+   Platform,
+   ScrollView,
+   StyleSheet,
+   TextInput,
+   View,
+ } from "react-native";
++// Follows the keyboard frame by frame on the UI thread (RN's own one jumps once per keyboard event).
++import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+ import { MenuPickerMenu } from "../../components/menu-picker";
+ import { NativeActionButton } from "../../components/native-action-button";
+ import { NativeSymbol } from "../../components/native-symbol";
+diff --git a/apps/mobile/app/server.tsx b/apps/mobile/app/server.tsx
+index 58e1755..3655bfa 100644
+--- a/apps/mobile/app/server.tsx
++++ b/apps/mobile/app/server.tsx
+@@ -3,7 +3,9 @@ import type { ModelHeaderRow } from "@rakazo/contracts";
+ import { serverHeadersFromRows } from "@rakazo/contracts";
+ import { Stack, useRouter } from "expo-router";
+ import { useContext, useEffect, useRef, useState } from "react";
+-import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput } from "react-native";
++import { Platform, ScrollView, Text, TextInput } from "react-native";
++// Follows the keyboard frame by frame on the UI thread (RN's own one jumps once per keyboard event).
++import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+ import { SafeAreaView } from "react-native-safe-area-context";
+ import { HeaderRowsEditor } from "../components/header-rows-editor";
+ import { NativeActionButton } from "../components/native-action-button";
+diff --git a/apps/mobile/app/sign-in.tsx b/apps/mobile/app/sign-in.tsx
+index 21ec1c0..5cce998 100644
+--- a/apps/mobile/app/sign-in.tsx
++++ b/apps/mobile/app/sign-in.tsx
+@@ -13,7 +13,6 @@ import {
+   AccessibilityInfo,
+   ActivityIndicator,
+   Keyboard,
+-  KeyboardAvoidingView,
+   Platform,
+   Pressable,
+   ScrollView,
+@@ -22,6 +21,8 @@ import {
+   TouchableWithoutFeedback,
+   View,
+ } from "react-native";
++// Follows the keyboard frame by frame on the UI thread (RN's own one jumps once per keyboard event).
++import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+ import { SafeAreaView } from "react-native-safe-area-context";
+ import Svg, { Path } from "react-native-svg";
+ import { NativeActionButton } from "../components/native-action-button";
+diff --git a/apps/mobile/components/CallCard.tsx b/apps/mobile/components/CallCard.tsx
+index 1617811..0222787 100644
+--- a/apps/mobile/components/CallCard.tsx
++++ b/apps/mobile/components/CallCard.tsx
+@@ -6,10 +6,17 @@ import { useKeepAwake } from "expo-keep-awake";
+ import { useRouter } from "expo-router";
+ import type { ComponentProps } from "react";
+ import { useEffect, useRef, useState } from "react";
+-import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+-import { useReducedMotion } from "react-native-reanimated";
++import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
++import type { SharedValue } from "react-native-reanimated";
++import Animated, {
++  useAnimatedStyle,
++  useFrameCallback,
++  useReducedMotion,
++  useSharedValue,
++} from "react-native-reanimated";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { startCallBackground, stopCallBackground } from "../lib/call-background";
++import { WAVE_HEIGHT, WAVE_REST_LEVEL, callWaveBarHeight } from "../lib/call-waveform";
+ import type { CallPhase } from "../lib/call-session";
+ import { hangUp, toggleMute, toggleTranscript, useCallSession } from "../lib/call-session";
+ import { useMobileTokens } from "../lib/native";
+@@ -19,16 +26,6 @@ import { GlassSurface } from "./glass-surface";
+ import type { NativeSymbol } from "./native-symbol";
+ 
+ const BARS = 14;
+-/** The reference app's call waveform: 28 pt at the loudest, 3 pt at rest. */
+-const WAVE_HEIGHT = 28;
+-const WAVE_MIN_HEIGHT = 3;
+-/** How much quieter each bar is than the one to its left. */
+-const WAVE_RIGHT_FALLOFF = 0.7;
+-/** How far a bar swings around its height, and where it sits with nothing to say. */
+-const WAVE_SWING = 0.72;
+-const WAVE_REST_LEVEL = 0.18;
+-const WAVE_FAST_NOISE = 0.15;
+-const WAVE_BAR_OFFSET = 0.1;
+ const TRANSCRIPT_LINES = 4;
+ const START_RETRY_MS = 3000;
+ const START_ATTEMPTS = 20;
+@@ -257,61 +254,49 @@ function RoundButton({
+ function Waveform({ phase }: { phase: CallPhase }) {
+   const tokens = useMobileTokens();
+   const reduceMotion = useReducedMotion();
+-  // Each bar is an animated value: 14 bars moving at 30 fps must not re-render the card.
+-  const values = useRef(
+-    Array.from({ length: BARS }, () => new Animated.Value(WAVE_MIN_HEIGHT)),
+-  ).current;
+   const still = phase === "thinking" || reduceMotion;
+-
++  // One clock on the UI thread drives all 14 bars every display frame; JS does nothing per frame.
++  const clock = useSharedValue(0);
++  const frames = useFrameCallback((frame) => {
++    clock.value = frame.timeSinceFirstFrame / 1000;
++  }, false);
+   useEffect(() => {
+-    if (still) {
+-      for (const value of values) value.setValue(WAVE_REST_LEVEL * WAVE_HEIGHT);
+-      return;
+-    }
+-    let frame = 0;
+-    const start = Date.now();
+-    const tick = () => {
+-      const t = (Date.now() - start) / 1000;
+-      for (let index = 0; index < BARS; index += 1) {
+-        // The official model: a slow rise and fall, a fast ripple and a drift, each bar a third
+-        // of the way quieter than the one before it, all sitting at least 3 pt tall.
+-        const position = BARS > 1 ? index / (BARS - 1) : 0;
+-        const phaseSeed = Math.sin(index * 100) * 10000;
+-        const spread = phaseSeed - Math.floor(phaseSeed);
+-        const base = Math.sin(0.5 * Math.PI * t) * 0.5 + 0.5;
+-        const fast = Math.sin(3 * Math.PI * t + 2 * Math.PI * spread) * WAVE_FAST_NOISE;
+-        const offset = Math.sin(1.5 * Math.PI * t + 4 * Math.PI * spread) * WAVE_BAR_OFFSET;
+-        const boost = 1 - position * WAVE_RIGHT_FALLOFF;
+-        const combined = Math.min(1, Math.max(0, base + fast + offset)) * boost;
+-        const height = Math.max(
+-          WAVE_MIN_HEIGHT,
+-          (WAVE_REST_LEVEL + combined * WAVE_SWING) * WAVE_HEIGHT,
+-        );
+-        values[index]?.setValue(height);
+-      }
+-      frame = requestAnimationFrame(tick);
+-    };
+-    frame = requestAnimationFrame(tick);
+-    return () => cancelAnimationFrame(frame);
+-  }, [still, values]);
++    frames.setActive(!still);
++    return () => frames.setActive(false);
++    // `frames` is stable for the component's life.
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [still]);
+ 
++  const color = still ? tokens.mutedForeground : tokens.foreground;
+   return (
+     <View accessible={false} style={[styles.waveform, { height: WAVE_HEIGHT }]}>
+-      {values.map((height, index) => (
+-        <Animated.View
+-          key={`bar-${index + 1}`}
+-          style={{
+-            width: 3,
+-            height,
+-            borderRadius: 1.5,
+-            backgroundColor: still ? tokens.mutedForeground : tokens.foreground,
+-          }}
+-        />
++      {Array.from({ length: BARS }, (_, index) => (
++        <WaveBar key={`bar-${index + 1}`} index={index} clock={clock} still={still} color={color} />
+       ))}
+     </View>
+   );
+ }
+ 
++function WaveBar({
++  index,
++  clock,
++  still,
++  color,
++}: {
++  index: number;
++  clock: SharedValue<number>;
++  still: boolean;
++  color: string;
++}) {
++  const style = useAnimatedStyle(
++    () => ({
++      height: still ? WAVE_REST_LEVEL * WAVE_HEIGHT : callWaveBarHeight(index, BARS, clock.value),
++    }),
++    [still, index],
++  );
++  return <Animated.View style={[{ width: 3, borderRadius: 1.5, backgroundColor: color }, style]} />;
++}
++
+ const styles = StyleSheet.create({
+   dock: {
+     position: "absolute",
+diff --git a/apps/mobile/components/composer-dictation-bar.tsx b/apps/mobile/components/composer-dictation-bar.tsx
+index ef1530f..7dfff8e 100644
+--- a/apps/mobile/components/composer-dictation-bar.tsx
++++ b/apps/mobile/components/composer-dictation-bar.tsx
+@@ -1,7 +1,14 @@
+ import { useLingui } from "@lingui/react/macro";
+-import { useEffect, useRef, useState } from "react";
+-import { Animated, PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
+-import { useReducedMotion } from "react-native-reanimated";
++import { useCallback, useEffect, useMemo, useRef, useState } from "react";
++import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
++import { Gesture, GestureDetector } from "react-native-gesture-handler";
++import Reanimated, {
++  useAnimatedStyle,
++  useReducedMotion,
++  useSharedValue,
++  withSpring,
++} from "react-native-reanimated";
++import { scheduleOnRN } from "react-native-worklets";
+ import {
+   dictationLevelStep,
+   nextAdaptiveFloor,
+@@ -115,9 +122,19 @@ export function ComposerDictationBar({
+   const heights = useRef<Animated.Value[]>([]);
+   const history = useRef<number[]>([]);
+   const carry = useRef(0);
+-  const slide = useRef(new Animated.ValueXY()).current;
+-  const cancelFill = useRef(new Animated.Value(0)).current;
+-  const sendDim = useRef(new Animated.Value(1)).current;
++  /** The last height pushed to each bar: the queue steps 14 times a second, not every frame. */
++  const shownHeights = useRef<number[]>([]);
++  // The slide-to-cancel / slide-to-send drag runs on the UI thread (it was a JS PanResponder).
++  const slideX = useSharedValue(0);
++  const slideY = useSharedValue(0);
++  const cancelFill = useSharedValue(0);
++  const sendDim = useSharedValue(1);
++  const onCancelRef = useRef(onCancel);
++  onCancelRef.current = onCancel;
++  const onSendRef = useRef(onSend);
++  onSendRef.current = onSend;
++  const fireCancel = useCallback(() => onCancelRef.current(), []);
++  const fireSend = useCallback(() => onSendRef.current(), []);
+   /** Windows of words the controls make way for: the hint fades once a transcript is showing. */
+   const words = transcript?.trim() ?? "";
+   const speaking = words.length > 0;
+@@ -126,6 +143,7 @@ export function ComposerDictationBar({
+     history.current = Array(count).fill(SILENCE_LEVEL);
+     carry.current = 0;
+     heights.current = Array.from({ length: count }, () => new Animated.Value(BAR_MIN_HEIGHT));
++    shownHeights.current = Array(count).fill(BAR_MIN_HEIGHT);
+     setBarTick((tick) => tick + 1);
+   }, [count]);
+ 
+@@ -157,8 +175,12 @@ export function ComposerDictationBar({
+       carry.current = next.carry;
+       for (let index = 0; index < count; index += 1) {
+         const bar = heights.current[index];
+-        const value = next.history[index] ?? SILENCE_LEVEL;
+-        if (bar) bar.setValue(barHeight(value));
++        const value = barHeight(next.history[index] ?? SILENCE_LEVEL);
++        // Push only a change: an unchanged bar costs nothing on the JS thread or the bridge.
++        if (bar && shownHeights.current[index] !== value) {
++          shownHeights.current[index] = value;
++          bar.setValue(value);
++        }
+       }
+       frame = requestAnimationFrame(tick);
+     };
+@@ -166,43 +188,39 @@ export function ComposerDictationBar({
+     return () => cancelAnimationFrame(frame);
+   }, [count, reduceMotion]);
+ 
+-  const pan = useRef(
+-    PanResponder.create({
+-      onMoveShouldSetPanResponder: (_, gesture) =>
+-        Math.abs(gesture.dx) > 6 || Math.abs(gesture.dy) > 6,
+-      onPanResponderMove: (_, gesture) => {
+-        slide.setValue({ x: Math.min(0, gesture.dx), y: Math.min(0, gesture.dy) });
+-        cancelFill.setValue(Math.min(1, Math.max(0, -gesture.dx / SWIPE_ARM_DISTANCE)));
+-        sendDim.setValue(1 - 0.3 * Math.min(1, Math.max(0, -gesture.dy / SWIPE_ARM_DISTANCE)));
+-      },
+-      onPanResponderRelease: (_, gesture) => {
+-        Animated.spring(slide, {
+-          toValue: { x: 0, y: 0 },
+-          useNativeDriver: true,
+-          bounciness: 0,
+-        }).start();
+-        cancelFill.setValue(0);
+-        sendDim.setValue(1);
++  const pan = useMemo(() => {
++    const arm = (distance: number) => {
++      "worklet";
++      return Math.min(1, Math.max(0, distance / SWIPE_ARM_DISTANCE));
++    };
++    return Gesture.Pan()
++      .minDistance(6)
++      .onUpdate((event) => {
++        slideX.value = Math.min(0, event.translationX);
++        slideY.value = Math.min(0, event.translationY);
++        cancelFill.value = arm(-event.translationX);
++        sendDim.value = 1 - 0.3 * arm(-event.translationY);
++      })
++      .onEnd((event) => {
++        const dx = event.translationX;
++        const dy = event.translationY;
+         // Up wins only when it is the larger of the two, as the official gesture reads it.
+-        if (gesture.dx <= -SWIPE_ARM_DISTANCE && Math.abs(gesture.dx) >= Math.abs(gesture.dy)) {
+-          onCancel();
+-          return;
+-        }
+-        if (gesture.dy <= -SWIPE_ARM_DISTANCE && Math.abs(gesture.dy) > Math.abs(gesture.dx)) {
+-          onSend();
+-        }
+-      },
+-      onPanResponderTerminate: () => {
+-        Animated.spring(slide, {
+-          toValue: { x: 0, y: 0 },
+-          useNativeDriver: true,
+-          bounciness: 0,
+-        }).start();
+-        cancelFill.setValue(0);
+-        sendDim.setValue(1);
+-      },
+-    }),
+-  ).current;
++        if (dx <= -SWIPE_ARM_DISTANCE && Math.abs(dx) >= Math.abs(dy)) scheduleOnRN(fireCancel);
++        else if (dy <= -SWIPE_ARM_DISTANCE && Math.abs(dy) > Math.abs(dx)) scheduleOnRN(fireSend);
++      })
++      .onFinalize(() => {
++        const spring = { damping: 26, stiffness: 320, mass: 1, overshootClamping: true };
++        slideX.value = withSpring(0, spring);
++        slideY.value = withSpring(0, spring);
++        cancelFill.value = 0;
++        sendDim.value = 1;
++      });
++  }, [slideX, slideY, cancelFill, sendDim, fireCancel, fireSend]);
++  const fillStyle = useAnimatedStyle(() => ({ opacity: cancelFill.value * CANCEL_FILL_ALPHA }));
++  const controlsStyle = useAnimatedStyle(() => ({
++    transform: [{ translateX: slideX.value }, { translateY: slideY.value }],
++  }));
++  const sendStyle = useAnimatedStyle(() => ({ opacity: sendDim.value }));
+ 
+   // The reference's two circles are white with black glyphs on its dark glass; on a light page
+   // they invert, so they keep the same contrast either way.
+@@ -218,19 +236,9 @@ export function ComposerDictationBar({
+         speaking ? { paddingTop: TRANSCRIPT_PADDING_TOP } : null,
+       ]}
+     >
+-      <Animated.View
++      <Reanimated.View
+         pointerEvents="none"
+-        style={[
+-          StyleSheet.absoluteFill,
+-          {
+-            backgroundColor: CANCEL_RED,
+-            opacity: cancelFill.interpolate({
+-              inputRange: [0, 1],
+-              outputRange: [0, CANCEL_FILL_ALPHA],
+-            }),
+-            borderRadius: 25,
+-          },
+-        ]}
++        style={[StyleSheet.absoluteFill, { backgroundColor: CANCEL_RED, borderRadius: 25 }, fillStyle]}
+       />
+       {speaking ? (
+         <Text
+@@ -244,10 +252,8 @@ export function ComposerDictationBar({
+           {words}
+         </Text>
+       ) : null}
+-      <Animated.View
+-        {...pan.panHandlers}
+-        style={[styles.controls, { transform: [{ translateX: slide.x }, { translateY: slide.y }] }]}
+-      >
++      <GestureDetector gesture={pan}>
++      <Reanimated.View style={[styles.controls, controlsStyle]}>
+         <Pressable
+           accessibilityRole="button"
+           accessibilityLabel={t`Stop dictating`}
+@@ -288,7 +294,7 @@ export function ComposerDictationBar({
+             ))}
+           </View>
+         </View>
+-        <Animated.View style={{ opacity: sendDim }}>
++        <Reanimated.View style={sendStyle}>
+           <Pressable
+             accessibilityRole="button"
+             accessibilityLabel={t`Send`}
+@@ -298,8 +304,9 @@ export function ComposerDictationBar({
+           >
+             <NativeSymbol ios="arrow.up" android="arrow-up" size={20} color={circleGlyph} />
+           </Pressable>
+-        </Animated.View>
+-      </Animated.View>
++        </Reanimated.View>
++      </Reanimated.View>
++      </GestureDetector>
+     </View>
+   );
+ }
+diff --git a/apps/mobile/components/image-artifact-viewer.tsx b/apps/mobile/components/image-artifact-viewer.tsx
+index 3c016c6..1569ab7 100644
+--- a/apps/mobile/components/image-artifact-viewer.tsx
++++ b/apps/mobile/components/image-artifact-viewer.tsx
+@@ -1,9 +1,10 @@
+ import { ph } from "@lingui/core/macro";
+ import { useLingui } from "@lingui/react/macro";
+-import { useEffect, useRef, useState } from "react";
++import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+ import {
+   ActivityIndicator,
+   Alert,
++  Image,
+   Pressable,
+   StyleSheet,
+   Text,
+@@ -13,8 +14,11 @@ import {
+ import { Gesture, GestureDetector } from "react-native-gesture-handler";
+ import type { SharedValue } from "react-native-reanimated";
+ import Animated, {
++  cancelAnimation,
++  Easing,
+   interpolateColor,
+   useAnimatedStyle,
++  useDerivedValue,
+   useSharedValue,
+   withSpring,
+   withTiming,
+@@ -33,6 +37,13 @@ import {
+   saveImageToPhotos,
+ } from "../lib/image-actions";
+ import { ImageViewerIndex, galleryNeighbourOrder } from "../lib/image-stack-layout";
++import {
++  PAGER_GAP,
++  pagerDragOffset,
++  pagerOffset,
++  pagerSettleIndex,
++  pagerWindow,
++} from "../lib/image-pager";
+ import { imageDismissBackdropOpacity, shouldDismissImage } from "../lib/image-dismiss";
+ import type { ImageSize } from "../lib/inline-image";
+ import { fitImageSize } from "../lib/inline-image";
+@@ -64,6 +75,7 @@ function ZoomableImage({
+   uri,
+   displayed,
+   box,
++  active,
+   onClose,
+   onError,
+   dismissY,
+@@ -71,6 +83,8 @@ function ZoomableImage({
+   uri: string;
+   displayed: ImageSize;
+   box: ImageSize;
++  /** The picture on screen; its neighbours wait beside it, at rest, for the swipe. */
++  active: boolean;
+   onClose: () => void;
+   onError: () => void;
+   dismissY: SharedValue<number>;
+@@ -122,105 +136,125 @@ function ZoomableImage({
+     resetToRest();
+   }, [box.width, box.height]);
+ 
+-  const pinch = Gesture.Pinch()
+-    .onStart(() => {
+-      dismissible.value = false;
+-      dismissY.value = 0;
+-    })
+-    .onUpdate((event) => {
+-      const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, savedScale.value * event.scale));
+-      scale.value = next;
+-      // Keep the current pan inside the bounds of the new scale, so shrinking never strands
+-      // the image off-screen.
+-      clampPan(translateX.value, translateY.value);
+-    })
+-    .onEnd(() => {
+-      if (scale.value <= 1.02) {
+-        resetToRest();
+-        return;
+-      }
+-      savedScale.value = scale.value;
+-      savedX.value = translateX.value;
+-      savedY.value = translateY.value;
+-    });
+-  const pan = Gesture.Pan()
+-    .maxPointers(2)
+-    .manualActivation(true)
+-    .onTouchesDown((event, manager) => {
+-      if (event.numberOfTouches === 1) {
++  // A picture swiped (or tapped) away goes back to 1x, so coming back to it starts fresh.
++  useEffect(() => {
++    if (active) return;
++    scale.value = 1;
++    savedScale.value = 1;
++    translateX.value = 0;
++    translateY.value = 0;
++    savedX.value = 0;
++    savedY.value = 0;
++  }, [active]);
++
++  // Built once per size: a new gesture object on every render re-attaches every handler, and the
++  // viewer re-renders each time a neighbour's preview lands.
++  const gesture = useMemo(() => {
++    const pinch = Gesture.Pinch()
++      .onStart(() => {
++        dismissible.value = false;
++        dismissY.value = 0;
++      })
++      .onUpdate((event) => {
++        const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, savedScale.value * event.scale));
++        scale.value = next;
++        // Keep the current pan inside the bounds of the new scale, so shrinking never strands
++        // the image off-screen.
++        clampPan(translateX.value, translateY.value);
++      })
++      .onEnd(() => {
++        if (scale.value <= 1.02) {
++          resetToRest();
++          return;
++        }
++        savedScale.value = scale.value;
++        savedX.value = translateX.value;
++        savedY.value = translateY.value;
++      });
++    const pan = Gesture.Pan()
++      .maxPointers(2)
++      .manualActivation(true)
++      .onTouchesDown((event, manager) => {
++        if (event.numberOfTouches === 1) {
++          const touch = event.allTouches[0];
++          if (!touch) return;
++          startX.value = touch.absoluteX;
++          startY.value = touch.absoluteY;
++          dismissible.value = savedScale.value === 1 && scale.value <= 1;
++          // Leave the native back gesture's edge free, even for diagonal drags.
++          if (touch.absoluteX < 24) manager.fail();
++        } else {
++          dismissible.value = false;
++          dismissY.value = 0;
++        }
++      })
++      .onTouchesMove((event, manager) => {
+         const touch = event.allTouches[0];
+         if (!touch) return;
+-        startX.value = touch.absoluteX;
+-        startY.value = touch.absoluteY;
+-        dismissible.value = savedScale.value === 1 && scale.value <= 1;
+-        // Leave the native back gesture's edge free, even for diagonal drags.
+-        if (touch.absoluteX < 24) manager.fail();
+-      } else {
++        const dx = Math.abs(touch.absoluteX - startX.value);
++        const dy = Math.abs(touch.absoluteY - startY.value);
++        if (savedScale.value > 1) {
++          if (Math.max(dx, dy) > 10) manager.activate();
++        } else if (dismissible.value) {
++          if (dx > 16 && dx > dy) manager.fail();
++          else if (dy > 10 && dy > dx) manager.activate();
++        }
++      })
++      .onUpdate((event) => {
++        if (dismissible.value && savedScale.value === 1 && scale.value <= 1) {
++          dismissY.value = event.translationY;
++        } else if (savedScale.value > 1) {
++          clampPan(savedX.value + event.translationX, savedY.value + event.translationY);
++        }
++      })
++      .onEnd((event, success) => {
++        if (
++          success &&
++          dismissible.value &&
++          savedScale.value === 1 &&
++          scale.value <= 1 &&
++          shouldDismissImage(event.translationY, event.velocityY)
++        ) {
++          close();
++        }
++        savedX.value = translateX.value;
++        savedY.value = translateY.value;
++      })
++      .onFinalize(() => {
+         dismissible.value = false;
+-        dismissY.value = 0;
+-      }
+-    })
+-    .onTouchesMove((event, manager) => {
+-      const touch = event.allTouches[0];
+-      if (!touch) return;
+-      const dx = Math.abs(touch.absoluteX - startX.value);
+-      const dy = Math.abs(touch.absoluteY - startY.value);
+-      if (savedScale.value > 1) {
+-        if (Math.max(dx, dy) > 10) manager.activate();
+-      } else if (dismissible.value) {
+-        if (dx > 16 && dx > dy) manager.fail();
+-        else if (dy > 10 && dy > dx) manager.activate();
+-      }
+-    })
+-    .onUpdate((event) => {
+-      if (dismissible.value && savedScale.value === 1 && scale.value <= 1) {
+-        dismissY.value = event.translationY;
+-      } else if (savedScale.value > 1) {
+-        clampPan(savedX.value + event.translationX, savedY.value + event.translationY);
+-      }
+-    })
+-    .onEnd((event, success) => {
+-      if (
+-        success &&
+-        dismissible.value &&
+-        savedScale.value === 1 &&
+-        scale.value <= 1 &&
+-        shouldDismissImage(event.translationY, event.velocityY)
+-      ) {
+-        close();
+-      }
+-      savedX.value = translateX.value;
+-      savedY.value = translateY.value;
+-    })
+-    .onFinalize(() => {
+-      dismissible.value = false;
+-      if (!closing.value) restoreBackdrop();
+-    });
+-  const doubleTap = Gesture.Tap()
+-    .numberOfTaps(2)
+-    .onEnd((_event, success) => {
+-      if (!success) return;
+-      const next = savedScale.value > 1 ? 1 : DOUBLE_TAP_SCALE;
+-      resetToRest();
+-      scale.value = withTiming(next);
+-      savedScale.value = next;
+-    });
+-  const singleTap = Gesture.Tap()
+-    .numberOfTaps(1)
+-    .onEnd((_event, success) => {
+-      if (success && savedScale.value <= 1) close();
+-    });
+-  const gesture = Gesture.Race(
+-    Gesture.Exclusive(doubleTap, singleTap),
+-    Gesture.Simultaneous(pinch, pan),
++        if (!closing.value) restoreBackdrop();
++      });
++    const doubleTap = Gesture.Tap()
++      .numberOfTaps(2)
++      .onEnd((_event, success) => {
++        if (!success) return;
++        const next = savedScale.value > 1 ? 1 : DOUBLE_TAP_SCALE;
++        resetToRest();
++        scale.value = withTiming(next);
++        savedScale.value = next;
++      });
++    const singleTap = Gesture.Tap()
++      .numberOfTaps(1)
++      .onEnd((_event, success) => {
++        if (success && savedScale.value <= 1) close();
++      });
++    return Gesture.Race(
++      Gesture.Exclusive(doubleTap, singleTap),
++      Gesture.Simultaneous(pinch, pan),
++    );
++    // Shared values are stable; the clamps read only the two sizes, the tap only onClose.
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [displayed.width, displayed.height, box.width, box.height, onClose]);
++  const animatedStyle = useAnimatedStyle(
++    () => ({
++      transform: [
++        { translateX: translateX.value },
++        { translateY: translateY.value + (active ? dismissY.value : 0) },
++        { scale: scale.value },
++      ],
++    }),
++    [active],
+   );
+-  const animatedStyle = useAnimatedStyle(() => ({
+-    transform: [
+-      { translateX: translateX.value },
+-      { translateY: translateY.value + dismissY.value },
+-      { scale: scale.value },
+-    ],
+-  }));
+ 
+   return (
+     <GestureDetector gesture={gesture}>
+@@ -235,6 +269,74 @@ function ZoomableImage({
+   );
+ }
+ 
++/**
++ * One picture on the pager's row, at x = `left`. Memoised: a neighbour's preview landing, the
++ * counter or the caption changing must not re-render (or re-decode) the pictures beside it.
++ */
++const ViewerPage = memo(function ViewerPage({
++  artifactId,
++  left,
++  box,
++  loaded,
++  error,
++  active,
++  onClose,
++  onFail,
++  dismissY,
++  messageColor,
++  loadingLabel,
++}: {
++  artifactId: string;
++  left: number;
++  box: ImageSize;
++  loaded: { uri: string; natural: ImageSize } | undefined;
++  error: string | undefined;
++  active: boolean;
++  onClose: () => void;
++  onFail: (artifactId: string, err: unknown) => void;
++  dismissY: SharedValue<number>;
++  messageColor: string;
++  loadingLabel: string;
++}) {
++  const naturalWidth = loaded?.natural.width ?? 0;
++  const naturalHeight = loaded?.natural.height ?? 0;
++  const displayed = useMemo(
++    () => fitImageSize({ width: naturalWidth, height: naturalHeight }, box.width, box.height),
++    [naturalWidth, naturalHeight, box.width, box.height],
++  );
++  // No message of its own: the viewer shows its translated "could not load" fallback.
++  const onError = useCallback(() => onFail(artifactId, undefined), [onFail, artifactId]);
++  return (
++    <View
++      style={{
++        position: "absolute",
++        top: 0,
++        left,
++        width: box.width,
++        height: box.height,
++        alignItems: "center",
++        justifyContent: "center",
++      }}
++    >
++      {loaded ? (
++        <ZoomableImage
++          uri={loaded.uri}
++          displayed={displayed}
++          box={box}
++          active={active}
++          onClose={onClose}
++          dismissY={dismissY}
++          onError={onError}
++        />
++      ) : error ? (
++        <Text style={[styles.message, { color: messageColor }]}>{error}</Text>
++      ) : (
++        <ActivityIndicator color={messageColor} accessibilityLabel={loadingLabel} />
++      )}
++    </View>
++  );
++});
++
+ /**
+  * Full-screen image viewer: zoom, share or export through the system sheet, close. Rendered as
+  * a transparent stack screen (see app/image.tsx) so dragging reveals the thread underneath.
+@@ -272,23 +374,37 @@ export function ImageArtifactViewer({
+     ),
+   }));
+   const closed = useRef(false);
+-  const close = () => {
++  const onCloseRef = useRef(onClose);
++  onCloseRef.current = onClose;
++  // Stable, so the pages' gestures (memoised on it) are built once.
++  const close = useCallback(() => {
+     if (closed.current) return;
+     closed.current = true;
+-    onClose();
+-  };
++    onCloseRef.current();
++  }, []);
+   const [box, setBox] = useState<ImageSize | null>(null);
+   const [loaded, setLoaded] = useState<Record<string, { uri: string; natural: ImageSize }>>({});
+   const loadedRef = useRef(loaded);
+   loadedRef.current = loaded;
+-  const [error, setError] = useState<string | null>(null);
++  // Per picture, so a neighbour that failed shows its own message when swiped to.
++  const [errors, setErrors] = useState<Record<string, string>>({});
+   const [menuOpen, setMenuOpen] = useState(false);
+   const [toast, setToast] = useState<string | null>(null);
+   const targetBotId = "botId" in threadTarget ? threadTarget.botId : undefined;
+   const targetGroupId = "groupId" in threadTarget ? threadTarget.groupId : undefined;
+   const requestTarget = (): MobileArtifactTarget =>
+     targetBotId !== undefined ? { botId: targetBotId } : { groupId: targetGroupId! };
+-  const fail = (err: unknown) => setError(errorText(err, t`Could not load image`));
++  const failFor = useCallback(
++    (artifactId: string, err: unknown) =>
++      setErrors((current) => ({ ...current, [artifactId]: errorText(err, t`Could not load image`) })),
++    [t],
++  );
++  const clearError = (artifactId: string) =>
++    setErrors((current) => {
++      if (!(artifactId in current)) return current;
++      const { [artifactId]: _gone, ...rest } = current;
++      return rest;
++    });
+   const flash = (message: string) => {
+     setToast(message);
+     setTimeout(() => setToast((currentToast) => (currentToast === message ? null : currentToast)), 1500);
+@@ -298,18 +414,22 @@ export function ImageArtifactViewer({
+     let cancelled = false;
+     const item = currentTarget;
+     if (loaded[item.artifactId]) {
+-      setError(null);
++      clearError(item.artifactId);
+       return;
+     }
+     void imageArtifactPreview(requestTarget(), item.artifactId, item.mimeType)
+       .then(({ uri, size }) => {
+         if (!cancelled) {
+-          setLoaded((currentLoaded) => ({ ...currentLoaded, [item.artifactId]: { uri, natural: size } }));
+-          setError(null);
++          setLoaded((currentLoaded) =>
++            currentLoaded[item.artifactId]
++              ? currentLoaded
++              : { ...currentLoaded, [item.artifactId]: { uri, natural: size } },
++          );
++          clearError(item.artifactId);
+         }
+       })
+       .catch((err) => {
+-        if (!cancelled) fail(err);
++        if (!cancelled) failFor(item.artifactId, err);
+       });
+     return () => {
+       cancelled = true;
+@@ -395,22 +515,81 @@ export function ImageArtifactViewer({
+     }
+   };
+ 
+-  const go = (index: number) => setCurrent(ImageViewerIndex.clamp(index, gallery.length));
++  const count = gallery.length;
++  const go = useCallback(
++    (index: number) => setCurrent(ImageViewerIndex.clamp(index, count)),
++    [count],
++  );
+ 
+-  // A sideways swipe on the picture flips to the next or previous one; the picture's own pan
+-  // refuses horizontal drags, so the two never fight.
+-  //
+-  // This callback runs on the JS thread on purpose: it reads the gallery's index through
+-  // `ImageViewerIndex.clamp`, an ordinary function, and a worklet calling it killed the app on
+-  // the first swipe (v34's real-device recording, 3.0 s). Nothing here needs a frame deadline.
+-  const swipe = Gesture.Pan()
+-    .activeOffsetX([-24, 24])
+-    .runOnJS(true)
+-    .onEnd((event) => {
+-      if (gallery.length < 2) return;
+-      if (event.translationX <= -60) go(current + 1);
+-      else if (event.translationX >= 60) go(current - 1);
+-    });
++  // The pictures sit side by side on one row that the finger drags on the UI thread, so a swipe
++  // follows the thumb frame by frame (120 Hz on ProMotion) and a release springs on with the
++  // flick's own speed. The row moves first; React learns the new index only when the finger lifts,
++  // and by then the neighbour has been mounted and decoded beside the current picture.
++  // Before: a JS-thread pan acted only on release (>= 60 pt) and then swapped the picture in place.
++  const pageWidth = (box?.width ?? windowWidth) + PAGER_GAP;
++  const track = useSharedValue(pagerOffset(current, pageWidth));
++  const trackIndex = useSharedValue(current);
++  const dragStart = useSharedValue(0);
++  const paging = useSharedValue(false);
++
++  // A turn from the strip, the edge taps or a rotation: one page glides, a jump lands at once
++  // (pictures in between are not mounted). A swipe already set trackIndex, so it is left alone.
++  useEffect(() => {
++    const target = pagerOffset(current, pageWidth);
++    if (trackIndex.value === current) {
++      if (!paging.value && track.value !== target && Math.abs(track.value - target) > pageWidth) {
++        track.value = target;
++      }
++      return;
++    }
++    const far = Math.abs(trackIndex.value - current) > 1;
++    trackIndex.value = current;
++    cancelAnimation(track);
++    track.value = far ? target : withTiming(target, { duration: 260, easing: Easing.out(Easing.cubic) });
++  }, [current, pageWidth, track, trackIndex, paging]);
++
++  // A rotation or first layout changes the page width: put the row back under the current picture.
++  useEffect(() => {
++    cancelAnimation(track);
++    track.value = pagerOffset(trackIndex.value, pageWidth);
++  }, [pageWidth, track, trackIndex]);
++
++  // The picture's own pan refuses horizontal drags at 1x (and owns every drag while zoomed), so the
++  // two never fight; a mostly vertical drag is the drag-to-close, not a page turn.
++  const swipe = useMemo(
++    () =>
++      Gesture.Pan()
++        .enabled(count > 1)
++        .activeOffsetX([-12, 12])
++        .failOffsetY([-24, 24])
++        .onStart(() => {
++          cancelAnimation(track);
++          paging.value = true;
++          dragStart.value = track.value;
++        })
++        .onUpdate((event) => {
++          track.value = pagerDragOffset(dragStart.value, event.translationX, pageWidth, count);
++        })
++        .onFinalize((event) => {
++          if (!paging.value) return;
++          paging.value = false;
++          const from = trackIndex.value;
++          const target = pagerSettleIndex(from, track.value, pageWidth, event.velocityX, count);
++          trackIndex.value = target;
++          track.value = withSpring(pagerOffset(target, pageWidth), {
++            velocity: event.velocityX,
++            damping: 32,
++            stiffness: 320,
++            mass: 1,
++            overshootClamping: true,
++          });
++          if (target !== from) scheduleOnRN(go, target);
++        }),
++    [count, pageWidth, go, track, trackIndex, dragStart, paging],
++  );
++  const trackStyle = useAnimatedStyle(() => ({ transform: [{ translateX: track.value }] }));
++  const progress = useDerivedValue(() => (pageWidth > 0 ? -track.value / pageWidth : 0), [pageWidth]);
++  const pages = pagerWindow(current, count);
+ 
+   return (
+     <Animated.View
+@@ -492,17 +671,30 @@ export function ImageArtifactViewer({
+           );
+         }}
+       >
+-        {currentLoaded && box ? (
+-          <ZoomableImage
+-            uri={currentLoaded.uri}
+-            displayed={fitImageSize(currentLoaded.natural, box.width, box.height)}
+-            box={box}
+-            onClose={close}
+-            dismissY={dismissY}
+-            onError={() => fail(new Error(t`Could not load image`))}
+-          />
+-        ) : error ? (
+-          <Text style={[styles.message, { color: tokens.mutedForeground }]}>{error}</Text>
++        {box ? (
++          <Animated.View
++            style={[{ position: "absolute", top: 0, left: 0, width: box.width, height: box.height }, trackStyle]}
++          >
++            {pages.map((at) => {
++              const item = gallery[at]!;
++              return (
++                <ViewerPage
++                  key={item.artifactId}
++                  artifactId={item.artifactId}
++                  left={at * pageWidth}
++                  box={box}
++                  loaded={loaded[item.artifactId]}
++                  error={errors[item.artifactId]}
++                  active={at === current}
++                  onClose={close}
++                  onFail={failFor}
++                  dismissY={dismissY}
++                  messageColor={tokens.mutedForeground}
++                  loadingLabel={t`Loading image…`}
++                />
++              );
++            })}
++          </Animated.View>
+         ) : (
+           <ActivityIndicator color={tokens.mutedForeground} accessibilityLabel={t`Loading image…`} />
+         )}
+@@ -537,6 +729,7 @@ export function ImageArtifactViewer({
+             gallery={gallery}
+             loaded={loaded}
+             current={current}
++            progress={progress}
+             onSelect={go}
+             background={tokens.secondary}
+           />
+@@ -553,64 +746,74 @@ export function ImageArtifactViewer({
+ /**
+  * The thread's pictures as one filmstrip: the picture on screen sits in the middle under a white
+  * frame, a tap on any thumbnail opens it, and holding the strip and dragging flips through the
+- * gallery as fast as the thumb moves, with a light tick per picture.
++ * gallery as fast as the thumb moves, with a light tick per picture. While the big picture is
++ * swiped the strip slides with it, frame by frame, from the pager's own position (`progress`).
+  */
+-function ImageThumbnailStrip({
++const ImageThumbnailStrip = memo(function ImageThumbnailStrip({
+   gallery,
+   loaded,
+   current,
++  progress,
+   onSelect,
+   background,
+ }: {
+   gallery: readonly ImageArtifactPreviewTarget[];
+   loaded: Record<string, { uri: string; natural: ImageSize }>;
+   current: number;
++  /** The pager's position in pictures (1.5 = halfway from the second to the third). */
++  progress: SharedValue<number>;
+   onSelect: (index: number) => void;
+   background: string;
+ }) {
+   const { width } = useWindowDimensions();
++  const count = gallery.length;
+   const x = useSharedValue(0);
+   const startX = useSharedValue(0);
+   const dragging = useSharedValue(false);
+   const index = useSharedValue(current);
+-  const centre = (at: number) => {
+-    "worklet";
+-    return width / 2 - THUMB / 2 - at * THUMB_STEP;
+-  };
+ 
+   useEffect(() => {
+     index.value = current;
+-    if (!dragging.value) x.value = withTiming(centre(current), { duration: 240 });
+-    // `centre` reads only the width, which is a dependency too.
+-    // eslint-disable-next-line react-hooks/exhaustive-deps
+-  }, [current, width, index, x, dragging]);
++  }, [current, index]);
+ 
+-  const scrub = Gesture.Pan()
+-    .activeOffsetX([-6, 6])
+-    .onBegin(() => {
+-      dragging.value = true;
+-      startX.value = x.value;
+-    })
+-    .onUpdate((event) => {
+-      const first = centre(0);
+-      const last = centre(gallery.length - 1);
+-      x.value = Math.max(last - THUMB_STEP * 2, Math.min(first + THUMB_STEP * 2, startX.value + event.translationX));
+-      const next = Math.max(
+-        0,
+-        Math.min(gallery.length - 1, Math.round((width / 2 - THUMB / 2 - x.value) / THUMB_STEP)),
+-      );
+-      if (next !== index.value) {
+-        index.value = next;
+-        scheduleOnRN(onSelect, next);
+-        scheduleOnRN(hapticSelection);
+-      }
+-    })
+-    .onFinalize(() => {
+-      dragging.value = false;
+-      x.value = withTiming(centre(index.value), { duration: 200 });
+-    });
++  const scrub = useMemo(() => {
++    const centre = (at: number) => {
++      "worklet";
++      return width / 2 - THUMB / 2 - at * THUMB_STEP;
++    };
++    return Gesture.Pan()
++      .activeOffsetX([-6, 6])
++      .onStart(() => {
++        dragging.value = true;
++        startX.value = centre(Math.max(0, Math.min(count - 1, progress.value)));
++        x.value = startX.value;
++      })
++      .onUpdate((event) => {
++        const first = centre(0);
++        const last = centre(count - 1);
++        x.value = Math.max(last - THUMB_STEP * 2, Math.min(first + THUMB_STEP * 2, startX.value + event.translationX));
++        const next = Math.max(0, Math.min(count - 1, Math.round((width / 2 - THUMB / 2 - x.value) / THUMB_STEP)));
++        if (next !== index.value) {
++          index.value = next;
++          scheduleOnRN(onSelect, next);
++          scheduleOnRN(hapticSelection);
++        }
++      })
++      .onFinalize(() => {
++        if (!dragging.value) return;
++        // Glide onto the chosen tile, then hand the strip back to the pager's position.
++        x.value = withTiming(centre(index.value), { duration: 200 }, () => {
++          dragging.value = false;
++        });
++      });
++  }, [width, count, onSelect, x, startX, dragging, index, progress]);
+ 
+-  const style = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
++  const style = useAnimatedStyle(() => {
++    const at = Math.max(0, Math.min(count - 1, progress.value));
++    return {
++      transform: [{ translateX: dragging.value ? x.value : width / 2 - THUMB / 2 - at * THUMB_STEP }],
++    };
++  }, [width, count]);
+ 
+   return (
+     <GestureDetector gesture={scrub}>
+@@ -621,40 +824,61 @@ function ImageThumbnailStrip({
+             style,
+           ]}
+         >
+-          {gallery.map((item, at) => {
+-            const selected = at === current;
+-            return (
+-              <Pressable
+-                key={item.artifactId}
+-                accessibilityRole="button"
+-                accessibilityLabel={`第 ${at + 1} 张 · ${item.name}`}
+-                accessibilityState={{ selected }}
+-                onPress={() => onSelect(at)}
+-                style={{
+-                  width: THUMB,
+-                  height: THUMB,
+-                  borderRadius: 9,
+-                  overflow: "hidden",
+-                  backgroundColor: background,
+-                  borderWidth: 2,
+-                  borderColor: selected ? "#FFFFFF" : "transparent",
+-                  opacity: selected ? 1 : 0.62,
+-                }}
+-              >
+-                {loaded[item.artifactId] ? (
+-                  <Animated.Image
+-                    source={{ uri: loaded[item.artifactId]!.uri }}
+-                    style={{ width: "100%", height: "100%" }}
+-                  />
+-                ) : null}
+-              </Pressable>
+-            );
+-          })}
++          {gallery.map((item, at) => (
++            <ThumbnailTile
++              key={item.artifactId}
++              index={at}
++              name={item.name}
++              uri={loaded[item.artifactId]?.uri}
++              selected={at === current}
++              onSelect={onSelect}
++              background={background}
++            />
++          ))}
+         </Animated.View>
+       </View>
+     </GestureDetector>
+   );
+-}
++});
++
++/** One tile; memoised so a page turn re-renders only the two tiles whose frame moves. */
++const ThumbnailTile = memo(function ThumbnailTile({
++  index,
++  name,
++  uri,
++  selected,
++  onSelect,
++  background,
++}: {
++  index: number;
++  name: string;
++  uri: string | undefined;
++  selected: boolean;
++  onSelect: (index: number) => void;
++  background: string;
++}) {
++  return (
++    <Pressable
++      accessibilityRole="button"
++      accessibilityLabel={`第 ${index + 1} 张 · ${name}`}
++      accessibilityState={{ selected }}
++      onPress={() => onSelect(index)}
++      style={{
++        width: THUMB,
++        height: THUMB,
++        borderRadius: 9,
++        overflow: "hidden",
++        backgroundColor: background,
++        borderWidth: 2,
++        borderColor: selected ? "#FFFFFF" : "transparent",
++        opacity: selected ? 1 : 0.62,
++      }}
++    >
++      {/* A plain Image sized to the tile: iOS decodes the file at 54 pt, not at full size. */}
++      {uri ? <Image source={{ uri }} style={{ width: "100%", height: "100%" }} /> : null}
++    </Pressable>
++  );
++});
+ 
+ const styles = StyleSheet.create({
+   screen: { flex: 1 },
+diff --git a/apps/mobile/lib/call-card-keep-awake.test.tsx b/apps/mobile/lib/call-card-keep-awake.test.tsx
+index 37e3f38..676f06b 100644
+--- a/apps/mobile/lib/call-card-keep-awake.test.tsx
++++ b/apps/mobile/lib/call-card-keep-awake.test.tsx
+@@ -48,7 +48,17 @@ vi.mock("expo-secure-store", () => ({
+   deleteItemAsync: vi.fn(async () => undefined),
+ }));
+ vi.mock("expo-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+-vi.mock("react-native-reanimated", () => ({ useReducedMotion: () => true }));
++vi.mock("react-native-reanimated", () => {
++  // The waveform draws on the UI thread; here it only needs to mount.
++  const View = ({ children }: { children?: ReactNode }) => createElement("div", null, children);
++  return {
++    default: { View },
++    useReducedMotion: () => true,
++    useSharedValue: (value: number) => ({ value }),
++    useAnimatedStyle: () => ({}),
++    useFrameCallback: () => ({ setActive: () => undefined, isActive: false, callbackId: 0 }),
++  };
++});
+ vi.mock("react-native-safe-area-context", () => ({
+   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+ }));
+diff --git a/apps/mobile/lib/call-waveform.test.ts b/apps/mobile/lib/call-waveform.test.ts
+new file mode 100644
+index 0000000..af7d507
+--- /dev/null
++++ b/apps/mobile/lib/call-waveform.test.ts
+@@ -0,0 +1,25 @@
++import { describe, expect, it } from "vitest";
++import { WAVE_HEIGHT, WAVE_MIN_HEIGHT, callWaveBarHeight } from "./call-waveform";
++
++describe("call waveform", () => {
++  it("stays between 3 pt and the row height", () => {
++    for (let t = 0; t < 8; t += 0.013) {
++      for (let index = 0; index < 14; index += 1) {
++        const h = callWaveBarHeight(index, 14, t);
++        expect(h).toBeGreaterThanOrEqual(WAVE_MIN_HEIGHT);
++        expect(h).toBeLessThanOrEqual(WAVE_HEIGHT);
++      }
++    }
++  });
++
++  it("moves over time and is quieter to the right", () => {
++    expect(callWaveBarHeight(0, 14, 0.2)).not.toBe(callWaveBarHeight(0, 14, 0.9));
++    let left = 0;
++    let right = 0;
++    for (let t = 0; t < 4; t += 0.05) {
++      left += callWaveBarHeight(0, 14, t);
++      right += callWaveBarHeight(13, 14, t);
++    }
++    expect(right).toBeLessThan(left);
++  });
++});
+diff --git a/apps/mobile/lib/call-waveform.ts b/apps/mobile/lib/call-waveform.ts
+new file mode 100644
+index 0000000..7e17f18
+--- /dev/null
++++ b/apps/mobile/lib/call-waveform.ts
+@@ -0,0 +1,29 @@
++/** The reference app's call waveform: 28 pt at the loudest, 3 pt at rest. */
++export const WAVE_HEIGHT = 28;
++export const WAVE_MIN_HEIGHT = 3;
++/** How much quieter each bar is than the one to its left. */
++export const WAVE_RIGHT_FALLOFF = 0.7;
++/** How far a bar swings around its height, and where it sits with nothing to say. */
++export const WAVE_SWING = 0.72;
++export const WAVE_REST_LEVEL = 0.18;
++export const WAVE_FAST_NOISE = 0.15;
++export const WAVE_BAR_OFFSET = 0.1;
++
++/**
++ * Bar `index` of `bars` at `t` seconds. A worklet: the call card draws its bars on the UI thread
++ * every display frame (120 Hz on ProMotion) instead of a JS loop pushing 14 heights per frame.
++ * The official model: a slow rise and fall, a fast ripple and a drift, each bar a third of the way
++ * quieter than the one before it, all sitting at least 3 pt tall.
++ */
++export function callWaveBarHeight(index: number, bars: number, t: number): number {
++  "worklet";
++  const position = bars > 1 ? index / (bars - 1) : 0;
++  const phaseSeed = Math.sin(index * 100) * 10000;
++  const spread = phaseSeed - Math.floor(phaseSeed);
++  const base = Math.sin(0.5 * Math.PI * t) * 0.5 + 0.5;
++  const fast = Math.sin(3 * Math.PI * t + 2 * Math.PI * spread) * WAVE_FAST_NOISE;
++  const offset = Math.sin(1.5 * Math.PI * t + 4 * Math.PI * spread) * WAVE_BAR_OFFSET;
++  const boost = 1 - position * WAVE_RIGHT_FALLOFF;
++  const combined = Math.min(1, Math.max(0, base + fast + offset)) * boost;
++  return Math.max(WAVE_MIN_HEIGHT, (WAVE_REST_LEVEL + combined * WAVE_SWING) * WAVE_HEIGHT);
++}
+diff --git a/apps/mobile/lib/image-pager.test.ts b/apps/mobile/lib/image-pager.test.ts
+new file mode 100644
+index 0000000..97fa27b
+--- /dev/null
++++ b/apps/mobile/lib/image-pager.test.ts
+@@ -0,0 +1,54 @@
++import { describe, expect, it } from "vitest";
++import {
++  PAGER_EDGE_RESISTANCE,
++  pagerDragOffset,
++  pagerOffset,
++  pagerSettleIndex,
++  pagerWindow,
++} from "./image-pager";
++
++const W = 450;
++
++describe("image pager", () => {
++  it("places picture i at -i * pageWidth", () => {
++    expect(pagerOffset(0, W)).toBe(-0);
++    expect(pagerOffset(3, W)).toBe(-3 * W);
++  });
++
++  it("follows the finger 1:1 between the ends and resists past them", () => {
++    expect(pagerDragOffset(-W, -100, W, 3)).toBe(-W - 100);
++    expect(pagerDragOffset(-W, 100, W, 3)).toBe(-W + 100);
++    expect(pagerDragOffset(0, 100, W, 3)).toBeCloseTo(100 * PAGER_EDGE_RESISTANCE);
++    expect(pagerDragOffset(-2 * W, -100, W, 3)).toBeCloseTo(-2 * W - 100 * PAGER_EDGE_RESISTANCE);
++    // One picture: both ends are the same place.
++    expect(pagerDragOffset(0, -100, W, 1)).toBeCloseTo(-100 * PAGER_EDGE_RESISTANCE);
++  });
++
++  it("turns one page on a long drag or a flick, else snaps back", () => {
++    expect(pagerSettleIndex(1, -W - 0.4 * W, W, 0, 3)).toBe(2);
++    expect(pagerSettleIndex(1, -W + 0.4 * W, W, 0, 3)).toBe(0);
++    expect(pagerSettleIndex(1, -W - 0.1 * W, W, 0, 3)).toBe(1);
++    expect(pagerSettleIndex(1, -W - 0.1 * W, W, -900, 3)).toBe(2);
++    expect(pagerSettleIndex(1, -W + 0.1 * W, W, 900, 3)).toBe(0);
++  });
++
++  it("a flick against a long drag does not skip back past the start", () => {
++    // Dragged 0.6 page forward, then flicked back: returns to the start, not the previous page.
++    expect(pagerSettleIndex(1, -W - 0.6 * W, W, 900, 3)).toBe(1);
++    expect(pagerSettleIndex(1, -W + 0.2 * W, W, -900, 3)).toBe(1);
++  });
++
++  it("never leaves the gallery", () => {
++    expect(pagerSettleIndex(0, 0.3 * W, W, 2000, 3)).toBe(0);
++    expect(pagerSettleIndex(2, -2 * W - 0.3 * W, W, -2000, 3)).toBe(2);
++    expect(pagerSettleIndex(0, -100, W, -2000, 1)).toBe(0);
++    expect(pagerSettleIndex(0, 0, 0, -2000, 3)).toBe(0);
++  });
++
++  it("keeps the current picture and its neighbours mounted", () => {
++    expect(pagerWindow(0, 1)).toEqual([0]);
++    expect(pagerWindow(0, 5)).toEqual([0, 1]);
++    expect(pagerWindow(2, 5)).toEqual([1, 2, 3]);
++    expect(pagerWindow(4, 5)).toEqual([3, 4]);
++  });
++});
+diff --git a/apps/mobile/lib/image-pager.ts b/apps/mobile/lib/image-pager.ts
+new file mode 100644
+index 0000000..e1d1910
+--- /dev/null
++++ b/apps/mobile/lib/image-pager.ts
+@@ -0,0 +1,66 @@
++/**
++ * The full-screen image pager's arithmetic. Every function here is a worklet so the pan that
++ * moves the pictures can call it on the UI thread, every frame, without a hop to JS (calling a
++ * plain function from a worklet killed the app on the first swipe in v34).
++ */
++
++/** The space between two pictures while they slide, like Photos. */
++export const PAGER_GAP = 20;
++/** How far past the first or last picture the row follows the finger (a fraction of the drag). */
++export const PAGER_EDGE_RESISTANCE = 0.32;
++/** A release past this share of a page turns it even when the finger stops. */
++export const PAGER_TURN_SHARE = 0.32;
++/** A flick at least this fast (pt/s) turns the page however short it was. */
++export const PAGER_FLICK_VELOCITY = 420;
++/** How many pictures on each side of the current one stay mounted (decoded and ready). */
++export const PAGER_NEIGHBOURS = 1;
++
++/** The row's offset for picture `index`: picture `index` sits at x = index * pageWidth. */
++export function pagerOffset(index: number, pageWidth: number): number {
++  "worklet";
++  return -index * pageWidth;
++}
++
++/** The row under the finger: free between the first and last picture, resisting past either end. */
++export function pagerDragOffset(start: number, translationX: number, pageWidth: number, count: number): number {
++  "worklet";
++  const next = start + translationX;
++  const max = 0;
++  const min = -Math.max(0, count - 1) * pageWidth;
++  if (next > max) return max + (next - max) * PAGER_EDGE_RESISTANCE;
++  if (next < min) return min + (next - min) * PAGER_EDGE_RESISTANCE;
++  return next;
++}
++
++/**
++ * The picture a release settles on: one page forward or back when the drag went far enough or
++ * was flicked that way, otherwise the one it started from. Never more than one page per swipe,
++ * never past either end.
++ */
++export function pagerSettleIndex(
++  from: number,
++  offset: number,
++  pageWidth: number,
++  velocityX: number,
++  count: number,
++): number {
++  "worklet";
++  if (count < 2 || pageWidth <= 0) return Math.max(0, Math.min(from, Math.max(count - 1, 0)));
++  const moved = -offset / pageWidth - from; // pages travelled; + is towards the next picture
++  let target = from;
++  // A flick decides by its direction; one against the drag so far lands back where it began.
++  if (velocityX <= -PAGER_FLICK_VELOCITY) target = moved >= 0 ? from + 1 : from;
++  else if (velocityX >= PAGER_FLICK_VELOCITY) target = moved <= 0 ? from - 1 : from;
++  else if (moved >= PAGER_TURN_SHARE) target = from + 1;
++  else if (moved <= -PAGER_TURN_SHARE) target = from - 1;
++  return Math.max(0, Math.min(count - 1, target));
++}
++
++/** The indices kept mounted around `current`: it and its neighbours, inside the gallery. */
++export function pagerWindow(current: number, count: number, neighbours = PAGER_NEIGHBOURS): number[] {
++  const out: number[] = [];
++  for (let at = current - neighbours; at <= current + neighbours; at += 1) {
++    if (at >= 0 && at < count) out.push(at);
++  }
++  return out;
++}

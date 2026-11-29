@@ -286,31 +286,77 @@ fi
 xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
 
 # Whole-runner telemetry: run 45966108508 had 6-17s API stalls and minute-long app launches
-# with no record of CPU/memory. Sample every 10s into the artifact folder.
-( while true; do
+# with no record of CPU/memory. Sampled every 20s (a slow poller of its own). The sampler runs
+# without errexit/pipefail: `vm_stat | head` ends in SIGPIPE, and under the parent's `set -eo
+# pipefail` that killed the loop after its first sample (46216351447 kept one sample only).
+( set +e +o pipefail
+  while true; do
     { date -u +%H:%M:%S; sysctl -n vm.loadavg; vm_stat | head -6;
       ps -Ao pid,pcpu,rss,comm -r 2>/dev/null | head -10; echo; } >> "$OUT/sys-sample.log" 2>&1
-    sleep 10
+    sleep 20
   done ) &
 SAMPLER_PID=$!
 # Runs 46025550372 / 46039935285 showed load average 100-330 on this runner (API event loop stalled
-# 5-9 s, so `me` outran the app's 8 s timeout). Stop Spotlight indexing the build/pnpm trees, and
-# let the machine settle (1-min load under 25, at most 6 min) before Maestro starts.
+# 5-9 s, so `me` outran the app's 8 s timeout). Stop Spotlight indexing the build/pnpm trees.
 sudo -n mdutil -a -i off >/dev/null 2>&1 || true
-for i in $(seq 1 72); do
-  L="$(sysctl -n vm.loadavg | awk '{print int($2)}')"
-  [ "$L" -lt 25 ] && break
-  echo "waiting for load to settle: $L"; sleep 5
-done
-echo "load before Maestro: $(sysctl -n vm.loadavg)" | tee -a "$OUT/sys-sample.log"
-echo "== ios screenshots (persist + settings + thread + compose) =="
+# Work on this runner that has nothing to do with the test (46216351447's one sample, load 496:
+# the host's Siri AI app, the simulator's Health and Sleep widget extensions, other booted
+# simulators). Quit them before each section; they come back on their own when wanted.
+quit_unrelated() {
+  xcrun simctl list devices booted -j 2>/dev/null | python3 -c '
+import json,sys
+for ds in json.load(sys.stdin).get("devices",{}).values():
+    for d in ds:
+        if d.get("state")=="Booted": print(d["udid"])' 2>/dev/null | while read -r other; do
+    [ "$other" = "$UDID" ] || xcrun simctl shutdown "$other" 2>/dev/null || true
+  done
+  pkill -x "Siri AI" 2>/dev/null || true
+  pkill -f 'WidgetExtension\.appex/' 2>/dev/null || true
+  pkill -f 'RuntimeRoot/Applications/Health\.app/Health$' 2>/dev/null || true
+}
+# Let the machine settle (1-min load under 25, at most 6 min) before Maestro starts.
+settle_load() {
+  for i in $(seq 1 72); do
+    L="$(sysctl -n vm.loadavg | awk '{print int($2)}')"
+    [ "$L" -lt 25 ] && break
+    echo "waiting for load to settle: $L"; sleep 5
+  done
+  echo "load before Maestro ($1): $(sysctl -n vm.loadavg)" | tee -a "$OUT/sys-sample.log"
+}
+echo "== ios screenshots (persist, settings, thread, compose: one process each) =="
 cd "$SRC"
 export IOS_SCREENSHOT_OUT="$OUT/shots"
 export EXPO_PUBLIC_API_URL="$API_URL"
 set +e
-# persist runs first (catalog order): sign in, kill twice, still on the inbox (主人 2026-11-28).
-pnpm ios:screenshots -- --section persist --section settings --section thread --section compose > "$OUT/screenshots.log" 2>&1
-RC=$?
+# One process per section: each gets its own fresh database, API, Metro and first launch, so a
+# section that stalls under runner load cannot leave the next one a half-dead backend. persist
+# runs first (catalog order): sign in, kill twice, still on the inbox (主人 2026-11-28). A section
+# that fails gets ONE fresh process; a section that fails twice fails the run. Retries are listed
+# in RETRIES.txt so a flaky section is never hidden.
+RC=0
+: > "$OUT/screenshots.log"
+: > "$OUT/RETRIES.txt"
+for SECTION in persist settings thread compose; do
+  quit_unrelated
+  settle_load "$SECTION"
+  pnpm ios:screenshots -- --section "$SECTION" > "$OUT/screenshots-$SECTION.log" 2>&1
+  R=$?
+  cp "$OUT/shots/manifest.json" "$OUT/manifest-$SECTION.json" 2>/dev/null || true
+  if [ "$R" -ne 0 ]; then
+    echo "::warning::section $SECTION failed (rc=$R); one fresh retry"
+    echo "$SECTION rc=$R first try; see screenshots-$SECTION.log" >> "$OUT/RETRIES.txt"
+    quit_unrelated
+    settle_load "$SECTION retry"
+    pnpm ios:screenshots -- --section "$SECTION" > "$OUT/screenshots-$SECTION-retry.log" 2>&1
+    R=$?
+    cp "$OUT/shots/manifest.json" "$OUT/manifest-$SECTION-retry.json" 2>/dev/null || true
+    echo "$SECTION rc=$R retry" >> "$OUT/RETRIES.txt"
+    cat "$OUT/screenshots-$SECTION.log" "$OUT/screenshots-$SECTION-retry.log" >> "$OUT/screenshots.log"
+  else
+    cat "$OUT/screenshots-$SECTION.log" >> "$OUT/screenshots.log"
+  fi
+  [ "$R" -ne 0 ] && RC=1
+done
 set -e
 tail -120 "$OUT/screenshots.log"
 # What the harness store did across launches (key names and value lengths only, never values).

@@ -25,6 +25,10 @@ new = (
 )
 if "call stream ended before it opened" in t:
     print("incoming-calls backoff already patched")
+elif "if (opened) retry = 250;" in t:
+    # client-ux.patch fixed this in the product (SSE error events throw with their status, and the
+    # backoff only resets after a snapshot); nothing left for the harness to do.
+    print("incoming-calls backoff already fixed by client-ux.patch")
 elif old in t:
     path.write_text(t.replace(old, new, 1))
     print("incoming-calls backoff patched")

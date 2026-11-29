@@ -87,6 +87,9 @@ S="$APPS/components/image-card-stack.tsx"
 gone "Promise.all" "$S" "the cards still wait for every picture"
 want "setUris((current)" "$S" "the cards are not filled in one at a time"
 want "ActivityIndicator" "$S" "a picture that is still loading shows no spinner"
+# CI 46270652430: the long-press scrub's onFinalize also runs for a plain tap (BEGAN -> FAILED) and
+# opened the viewer a second time; closing one left the other behind. Only a started scrub opens.
+wantF "imageStackScrubReleaseOpens(started" "$S" "a tap on the picture stack opens the viewer twice (scrub release + tap)"
 
 # --- 6. The folder lead: the field, the sheet, the settings page, and the badge --------------
 want "leadSectionId" packages/contracts/src/domain.ts "the bot has no folder-lead field"

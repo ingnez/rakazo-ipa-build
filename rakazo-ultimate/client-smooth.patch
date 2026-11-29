@@ -1236,6 +1236,51 @@ index 3c016c6..d4e8f07 100644
  
  const styles = StyleSheet.create({
    screen: { flex: 1 },
+diff --git a/apps/mobile/components/image-card-stack.tsx b/apps/mobile/components/image-card-stack.tsx
+index fdf26f2..973e5e5 100644
+--- a/apps/mobile/components/image-card-stack.tsx
++++ b/apps/mobile/components/image-card-stack.tsx
+@@ -24,7 +24,7 @@ import {
+   imageStackCards,
+   imageStackFocusedIndex,
+   imageStackHitIndex,
+-  imageStackShouldOpenOnRelease,
++  imageStackScrubReleaseOpens,
+   imageStackSize,
+   LONG_PRESS_MS,
+   MAX_FANNED,
+@@ -186,6 +186,7 @@ export function ImageCardStack({
+   const startY = useSharedValue(0);
+   const startedFanned = useSharedValue(0);
+   const opened = useSharedValue(0);
++  const scrubbing = useSharedValue(false);
+ 
+   const openAt = (index: number) => {
+     opened.value = 0;
+@@ -209,6 +210,7 @@ export function ImageCardStack({
+     .activateAfterLongPress(LONG_PRESS_MS)
+     .maxPointers(1)
+     .onStart((event) => {
++      scrubbing.value = true;
+       startedFanned.value = fanned.value;
+       startX.value = event.x;
+       startY.value = event.y;
+@@ -228,10 +230,14 @@ export function ImageCardStack({
+       }
+     })
+     .onFinalize((event) => {
++      // A plain tap also ends here (the pan began, then failed); the tap gesture opens it.
++      const started = scrubbing.value;
++      scrubbing.value = false;
++      if (!started) return;
+       const dx = event.x - startX.value;
+       const dy = event.y - startY.value;
+       const translation = Math.hypot(dx, dy);
+-      if (imageStackShouldOpenOnRelease(translation)) {
++      if (imageStackScrubReleaseOpens(started, translation)) {
+         const index = Math.round(focused.value);
+         opened.value = 1;
+         runOnJS(openAt)(index);
 diff --git a/apps/mobile/lib/call-card-keep-awake.test.tsx b/apps/mobile/lib/call-card-keep-awake.test.tsx
 index 37e3f38..676f06b 100644
 --- a/apps/mobile/lib/call-card-keep-awake.test.tsx
@@ -1583,3 +1628,60 @@ index 0000000..3727c26
 +  cells.trackIndex.value = target;
 +  return target;
 +}
+diff --git a/apps/mobile/lib/image-stack-layout.test.ts b/apps/mobile/lib/image-stack-layout.test.ts
+index 09c2908..7defcc2 100644
+--- a/apps/mobile/lib/image-stack-layout.test.ts
++++ b/apps/mobile/lib/image-stack-layout.test.ts
+@@ -14,6 +14,7 @@ import {
+   imageStackHitIndex,
+   imageStackScale,
+   imageStackShouldOpenOnRelease,
++  imageStackScrubReleaseOpens,
+   imageStackSize,
+ } from "./image-stack-layout.js";
+ 
+@@ -153,6 +154,21 @@ describe("ImageStackLayout's own source", () => {
+   });
+ });
+ 
++describe("image stack: one tap opens one viewer", () => {
++  it("a plain tap's scrub release (pan began, never activated) does not open", () => {
++    // The CI tap: the scrub never started, so its start point stayed (0,0) and the release
++    // "translation" was the tap's distance from the corner, well past the threshold.
++    const translation = Math.hypot(104, 96);
++    expect(imageStackShouldOpenOnRelease(translation)).toBe(true);
++    expect(imageStackScrubReleaseOpens(false, translation)).toBe(false);
++  });
++
++  it("a long-press scrub that moved opens on release; one that did not move only settles", () => {
++    expect(imageStackScrubReleaseOpens(true, 40)).toBe(true);
++    expect(imageStackScrubReleaseOpens(true, 0)).toBe(false);
++  });
++});
++
+ describe("ComposerAttachLayout", () => {
+   it("keeps a large thumbnail strip above a text area that is never squeezed", () => {
+     expect(ComposerAttachLayout.thumbSize.width).toBeGreaterThanOrEqual(120);
+diff --git a/apps/mobile/lib/image-stack-layout.ts b/apps/mobile/lib/image-stack-layout.ts
+index 5e91bbf..c16a372 100644
+--- a/apps/mobile/lib/image-stack-layout.ts
++++ b/apps/mobile/lib/image-stack-layout.ts
+@@ -167,6 +167,18 @@ export function imageStackShouldOpenOnRelease(translation: number): boolean {
+   return Math.abs(translation) >= SCRUB_THRESHOLD;
+ }
+ 
++/**
++ * Whether the long-press scrub's release opens the focused image. Gesture Handler calls a pan's
++ * onFinalize even when it never activated (a plain tap: BEGAN -> FAILED), and then the start
++ * point was never recorded, so the "translation" was the distance from the stack's corner and a
++ * tap opened the viewer twice (scrub release + tap): closing one left a second viewer behind
++ * (CI 46270652430, "Close image" seemed to do nothing). Only a scrub that started may open.
++ */
++export function imageStackScrubReleaseOpens(started: boolean, translation: number): boolean {
++  "worklet";
++  return started && imageStackShouldOpenOnRelease(translation);
++}
++
+ export const ImageStackLayout = {
+   singleSize: SINGLE_SIZE,
+   cardSize: CARD_SIZE,

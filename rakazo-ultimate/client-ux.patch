@@ -1,0 +1,331 @@
+--- a/apps/mobile/lib/api-live.ts
++++ b/apps/mobile/lib/api-live.ts
+@@ -166,12 +166,15 @@
+       used = required;
+     };
+     const emitFrame = (bytes: Uint8Array) => {
+-      const data = decoder
+-        .decode(bytes)
+-        .split("\n")
++      const lines = decoder.decode(bytes).split("\n");
++      const data = lines
+         .filter((line) => line.startsWith("data:"))
+         .map((line) => line.slice(5).trim())
+         .join("");
++      // The server refused or ended the stream with an error (HTTP 200 already sent). Throw it with
++      // its status so callers stop on a 4xx answer instead of reopening it in a tight loop.
++      if (lines.some((line) => line.trim() === "event: error" || line.trim() === "event:error"))
++        throw streamError(procedure, data);
+       if (!data || data === "[DONE]") return;
+       try {
+         const parsed = JSON.parse(data) as { json?: ThreadEvent; error?: { message?: string } };
+@@ -248,3 +251,20 @@
+     reader.releaseLock();
+   }
+ }
++
++/** An SSE `error` event as the error a failed request would have been, with the oRPC status. */
++function streamError(procedure: string, data: string): Error {
++  let status: number | undefined;
++  let code: string | undefined;
++  try {
++    const parsed = JSON.parse(data) as { json?: { status?: unknown; code?: unknown } };
++    if (typeof parsed.json?.status === "number") status = parsed.json.status;
++    if (typeof parsed.json?.code === "string") code = parsed.json.code;
++  } catch {
++    // An unreadable error event is still an error; without a status it stays retryable.
++  }
++  return Object.defineProperties(
++    new Error(`rpc ${procedure} failed${status ? ` (${status})` : ""}`),
++    { status: { value: status }, code: { value: code } },
++  );
++}
+--- a/apps/mobile/lib/incoming-calls.ts
++++ b/apps/mobile/lib/incoming-calls.ts
+@@ -162,7 +162,8 @@
+         }
+         for (const call of incoming) update(call, call.incomingCall);
+       }, controller.signal);
+-      retry = 250;
++      // A stream that closed before its first snapshot keeps backing off; only a working one resets.
++      if (opened) retry = 250;
+       failure = undefined;
+     } catch (error) {
+       if (controller.signal.aborted || !isRetryableError(error)) return;
+--- a/apps/mobile/lib/api.ts
++++ b/apps/mobile/lib/api.ts
+@@ -113,6 +113,13 @@
+ function requestError(error: unknown, signal: AbortSignal): unknown {
+   return signal.aborted ? (signal.reason ?? error) : new Error(errorText(error), { cause: error });
+ }
++/**
++ * The client gave up waiting. Named TimeoutError so every caller's copy reads it as "could not
++ * reach the server" in the person's language instead of showing the English wording.
++ */
++function requestTimeoutError(): Error {
++  return Object.defineProperty(new Error("Request timed out"), "name", { value: "TimeoutError" });
++}
+ let serverReachable = true;
+ const serverReachableListeners = new Set<() => void>();
+ /** False from a request that could not reach the server until the server answers again. */
+@@ -210,7 +217,7 @@
+   invalidJsonFallback?: T,
+ ): Promise<{ response: Response; body: T; invalidJson?: boolean }> {
+   const controller = new AbortController();
+-  const timer = setTimeout(() => controller.abort(new Error("Request timed out")), RPC_TIMEOUT_MS);
++  const timer = setTimeout(() => controller.abort(requestTimeoutError()), RPC_TIMEOUT_MS);
+   try {
+     const response = await withAbort(
+       fetchServer(
+--- a/apps/mobile/lib/api/api.ts
++++ b/apps/mobile/lib/api/api.ts
+@@ -113,6 +113,13 @@
+ function requestError(error: unknown, signal: AbortSignal): unknown {
+   return signal.aborted ? (signal.reason ?? error) : new Error(errorText(error), { cause: error });
+ }
++/**
++ * The client gave up waiting. Named TimeoutError so every caller's copy reads it as "could not
++ * reach the server" in the person's language instead of showing the English wording.
++ */
++function requestTimeoutError(): Error {
++  return Object.defineProperty(new Error("Request timed out"), "name", { value: "TimeoutError" });
++}
+ let serverReachable = true;
+ const serverReachableListeners = new Set<() => void>();
+ /** False from a request that could not reach the server until the server answers again. */
+@@ -283,7 +290,7 @@
+   read: (response: Response, signal: AbortSignal) => Promise<T>,
+ ): Promise<T> {
+   const controller = new AbortController();
+-  const timer = setTimeout(() => controller.abort(new Error("Request timed out")), RPC_TIMEOUT_MS);
++  const timer = setTimeout(() => controller.abort(requestTimeoutError()), RPC_TIMEOUT_MS);
+   try {
+     const response = await withAbort(
+       fetchServer(input, { ...init, signal: controller.signal }, apiBase),
+--- a/apps/mobile/lib/user-error.ts
++++ b/apps/mobile/lib/user-error.ts
+@@ -1,3 +1,4 @@
++import { i18n } from "@lingui/core";
+ import { ph, t } from "@lingui/core/macro";
+ import {
+   CONNECTOR_AUTH_UNAVAILABLE,
+@@ -33,12 +34,36 @@
+   if (errorCode(error) === CONNECTOR_AUTH_UNAVAILABLE)
+     return t`This app needs its own sign-in setup to connect.`;
+   if (errorCode(error) === MCP_OAUTH_CLIENT_REQUIRED) return t`Needs an OAuth client ID`;
+-  return (
++  // The client gave up waiting: say so in the person's language, never the English wording.
++  if (isClientTimeout(error)) return t`Request timed out`;
++  return inUiLanguage(
+     voiceAccountErrorText(error) ??
+-    userErrorMessage(error, { fallback, offline: t`Could not reach the server` })
++      userErrorMessage(error, { fallback, offline: t`Could not reach the server` }),
++    fallback,
+   );
+ }
+ 
++function isClientTimeout(error: unknown): boolean {
++  let current = error;
++  for (let depth = 0; current instanceof Error && depth < 4; depth += 1) {
++    if (current.name === "TimeoutError") return true;
++    current = current.cause;
++  }
++  return false;
++}
++
++/**
++ * Server messages are written in English. In any other UI language an all-English sentence would
++ * be the only foreign line on the screen, so the caller's own (translated) copy is shown instead.
++ */
++function inUiLanguage(message: string, fallback: string): string {
++  const locale = i18n.locale;
++  if (!locale || locale === "en" || locale.startsWith("en-")) return message;
++  return /^[\x00-\x7F]+$/.test(message) && /[A-Za-z]{2,}/.test(message) && fallback
++    ? fallback
++    : message;
++}
++
+ /** Text for an error or `/api/voice` body whose code says the voice account needs attention. */
+ export function voiceAccountErrorText(error: unknown): string | undefined {
+   const code = errorCode(error);
+@@ -72,13 +97,18 @@
+   if (code === "PASSWORD_TOO_LONG")
+     return t`Password must be ${ph({ max: MAX_PASSWORD_LENGTH })} characters or fewer`;
+   if (code === "EMAIL_DELETION_UNAVAILABLE") return t`Could not continue`;
++  if (code === "INVALID_EMAIL_OR_PASSWORD" || code === "INVALID_PASSWORD")
++    return t`Invalid email or password`;
+   if (code === "INVALID_OTP") return t`Invalid code`;
+   if (code === "OTP_EXPIRED" || code === "TOO_MANY_ATTEMPTS") return t`Request a new code`;
+-  return authErrorMessage(body, {
++  return inUiLanguage(
++    authErrorMessage(body, {
++      fallback,
++      email: credentialIssueText("email"),
++      password: credentialIssueText("password"),
++    }),
+     fallback,
+-    email: credentialIssueText("email"),
+-    password: credentialIssueText("password"),
+-  });
++  );
+ }
+ 
+ /** Status copy is a fallback: keep human server messages and known auth codes. */
+--- a/apps/mobile/lib/api/user-error.ts
++++ b/apps/mobile/lib/api/user-error.ts
+@@ -1,3 +1,4 @@
++import { i18n } from "@lingui/core";
+ import { ph, t } from "@lingui/core/macro";
+ import {
+   COMPUTER_RUNNING_ERROR,
+@@ -35,12 +36,36 @@
+     return t`This app needs its own sign-in setup to connect.`;
+   if (errorCode(error) === MCP_OAUTH_CLIENT_REQUIRED) return t`Needs an OAuth client ID`;
+   if (errorCode(error) === COMPUTER_RUNNING_ERROR) return t`Stop the computer first.`;
+-  return (
++  // The client gave up waiting: say so in the person's language, never the English wording.
++  if (isClientTimeout(error)) return t`Request timed out`;
++  return inUiLanguage(
+     voiceAccountErrorText(error) ??
+-    userErrorMessage(error, { fallback, offline: t`Could not reach the server` })
++      userErrorMessage(error, { fallback, offline: t`Could not reach the server` }),
++    fallback,
+   );
+ }
+ 
++function isClientTimeout(error: unknown): boolean {
++  let current = error;
++  for (let depth = 0; current instanceof Error && depth < 4; depth += 1) {
++    if (current.name === "TimeoutError") return true;
++    current = current.cause;
++  }
++  return false;
++}
++
++/**
++ * Server messages are written in English. In any other UI language an all-English sentence would
++ * be the only foreign line on the screen, so the caller's own (translated) copy is shown instead.
++ */
++function inUiLanguage(message: string, fallback: string): string {
++  const locale = i18n.locale;
++  if (!locale || locale === "en" || locale.startsWith("en-")) return message;
++  return /^[\x00-\x7F]+$/.test(message) && /[A-Za-z]{2,}/.test(message) && fallback
++    ? fallback
++    : message;
++}
++
+ /** Text for an error or `/api/voice` body whose code says the voice account needs attention. */
+ export function voiceAccountErrorText(error: unknown): string | undefined {
+   const code = errorCode(error);
+@@ -74,13 +99,18 @@
+   if (code === "PASSWORD_TOO_LONG")
+     return t`Password must be ${ph({ max: MAX_PASSWORD_LENGTH })} characters or fewer`;
+   if (code === "EMAIL_DELETION_UNAVAILABLE") return t`Could not continue`;
++  if (code === "INVALID_EMAIL_OR_PASSWORD" || code === "INVALID_PASSWORD")
++    return t`Invalid email or password`;
+   if (code === "INVALID_OTP") return t`Invalid code`;
+   if (code === "OTP_EXPIRED" || code === "TOO_MANY_ATTEMPTS") return t`Request a new code`;
+-  return authErrorMessage(body, {
++  return inUiLanguage(
++    authErrorMessage(body, {
++      fallback,
++      email: credentialIssueText("email"),
++      password: credentialIssueText("password"),
++    }),
+     fallback,
+-    email: credentialIssueText("email"),
+-    password: credentialIssueText("password"),
+-  });
++  );
+ }
+ 
+ /** Status copy is a fallback: keep human server messages and known auth codes. */
+--- a/apps/mobile/components/thread-header-right.tsx
++++ b/apps/mobile/components/thread-header-right.tsx
+@@ -151,7 +151,7 @@
+       if (router.canGoBack()) router.back();
+       else router.replace("/");
+     }).catch((error) =>
+-      Alert.alert(t`Could not delete bot`, error instanceof Error ? error.message : t`Try again.`),
++      Alert.alert(t`Could not delete bot`, errorText(error, t`Try again.`)),
+     );
+   }
+ }
+--- a/apps/mobile/lib/api-live.test.ts
++++ b/apps/mobile/lib/api-live.test.ts
+@@ -54,6 +54,23 @@
+     expect(fetch).toHaveBeenCalledOnce();
+   });
+ 
++  it("throws a stream's error event with its status, so a refused stream is not reopened", async () => {
++    const body =
++      ': \n\nevent: error\ndata: {"json":{"defined":false,"code":"NOT_FOUND","status":404,"message":"Not Found"}}\n\n';
++    vi.stubGlobal(
++      "fetch",
++      vi.fn<typeof globalThis.fetch>(async () => new Response(body, { status: 200 })),
++    );
++    const onCalls = vi.fn();
++    const failure = await subscribeIncomingCallEvents(onCalls, new AbortController().signal).then(
++      () => null,
++      (error: unknown) => error as { status?: number; code?: string },
++    );
++    expect(failure?.status).toBe(404);
++    expect(failure?.code).toBe("NOT_FOUND");
++    expect(onCalls).not.toHaveBeenCalled();
++  });
++
+   it("parses fragmented SSE frames and ignores malformed data and completion markers", async () => {
+     const encoder = new TextEncoder();
+     const stream = new ReadableStream<Uint8Array>({
+--- a/apps/mobile/lib/user-error.test.ts
++++ b/apps/mobile/lib/user-error.test.ts
+@@ -1,7 +1,8 @@
+ import { CONNECTOR_AUTH_UNAVAILABLE, MCP_OAUTH_CLIENT_REQUIRED } from "@rakazo/contracts";
+ import { MODEL_IMAGE_INPUT_ERROR } from "@rakazo/core";
+-import { describe, expect, it } from "vitest";
+-import { errorText, loadFailureKind } from "./user-error";
++import { i18n } from "@lingui/core";
++import { afterEach, describe, expect, it } from "vitest";
++import { authErrorText, errorText, loadFailureKind } from "./user-error";
+ 
+ const withStatus = (status: number) =>
+   Object.defineProperty(new Error("Something went wrong. Try again."), "status", { value: status });
+@@ -40,3 +41,38 @@
+   });
+   expect(errorText(error, "Could not sign in")).toBe("Needs an OAuth client ID");
+ });
++
++describe("in a Chinese UI", () => {
++  afterEach(() => {
++    i18n.activate("en");
++  });
++
++  it("never shows an English server sentence; the caller's translated copy stands in", () => {
++    i18n.load("zh-CN", {});
++    i18n.activate("zh-CN");
++    expect(errorText(new Error("usage/details is not available on this server"), "读取失败")).toBe(
++      "读取失败",
++    );
++    expect(errorText(new Error("没能读取这个链接的预览。"), "读取失败")).toBe(
++      "没能读取这个链接的预览。",
++    );
++    expect(authErrorText({ message: "Something odd" }, "无法继续")).toBe("无法继续");
++  });
++
++  it("says a client timeout in the UI language", () => {
++    i18n.load("zh-CN", {});
++    i18n.activate("zh-CN");
++    const timeout = Object.defineProperty(new Error("Request timed out"), "name", {
++      value: "TimeoutError",
++    });
++    // Catalog-free test: the message id comes back, never the raw "Request timed out" error.
++    expect(errorText(new Error("wrapped", { cause: timeout }), "fallback")).not.toBe("wrapped");
++    expect(errorText(timeout, "fallback")).toBe("Request timed out");
++  });
++});
++
++it("names a wrong password with catalogued copy", () => {
++  expect(authErrorText({ code: "INVALID_EMAIL_OR_PASSWORD", message: "x" }, "f")).toBe(
++    "Invalid email or password",
++  );
++});

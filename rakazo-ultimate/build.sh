@@ -31,6 +31,11 @@ git apply -v "$HERE/client.patch"
 git apply -v "$HERE/client-newbot.patch"
 # Official #6942: after a 429 the ordered outbox waits out Retry-After, then resumes by itself.
 git apply -v "$HERE/client-6942.patch"
+# UX round (2026-11-29): a stream the server refuses (SSE error event) stops instead of reopening
+# hundreds of times an hour; client timeouts and English server sentences never reach a Chinese UI.
+git apply -v "$HERE/client-ux.patch"
+grep -q "function streamError" apps/mobile/lib/api-live.ts || { echo "::error::client-ux.patch lost the SSE error-event handling"; exit 1; }
+grep -q "function inUiLanguage" apps/mobile/lib/user-error.ts || { echo "::error::client-ux.patch lost the UI-language error guard"; exit 1; }
 git diff --stat
 
 # Avatars are drawn in the client (OpenMinis shapes and colours). There is no picture pack to

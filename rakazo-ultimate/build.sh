@@ -46,6 +46,16 @@ grep -q "function pagerSettleIndex" apps/mobile/lib/image-pager.ts || { echo "::
 grep -q "pagerDragOffset(dragStart.value" apps/mobile/components/image-artifact-viewer.tsx || { echo "::error::client-smooth.patch lost the finger-following swipe"; exit 1; }
 grep -q "useFrameCallback" apps/mobile/components/CallCard.tsx || { echo "::error::client-smooth.patch lost the UI-thread call waveform"; exit 1; }
 if grep -q "PanResponder.create" apps/mobile/components/composer-dictation-bar.tsx; then echo "::error::dictation drag is back on a JS PanResponder"; exit 1; fi
+# UI-thread blocks call only worklets (a plain JS call there aborts the app; see gates-v35.sh).
+python3 "$HERE/check-worklet-calls.py" apps/mobile/components/composer-dictation-bar.tsx "const pan = useMemo(() => {" "const fillStyle" \
+  --api useMemo,withSpring,scheduleOnRN --worklet "arm=apps/mobile/components/composer-dictation-bar.tsx" \
+  || { echo "::error::the dictation drag calls a JS function on the UI thread"; exit 1; }
+python3 "$HERE/check-worklet-calls.py" apps/mobile/components/CallCard.tsx "const frames = useFrameCallback(" "}, false);" \
+  --api useFrameCallback \
+  || { echo "::error::the call waveform's frame callback calls a JS function on the UI thread"; exit 1; }
+python3 "$HERE/check-worklet-calls.py" apps/mobile/components/CallCard.tsx "const style = useAnimatedStyle(" "return <Animated.View" \
+  --api useAnimatedStyle --worklet "callWaveBarHeight=apps/mobile/lib/call-waveform.ts" \
+  || { echo "::error::the call waveform's bars call a JS function on the UI thread"; exit 1; }
 git diff --stat
 
 # Avatars are drawn in the client (OpenMinis shapes and colours). There is no picture pack to

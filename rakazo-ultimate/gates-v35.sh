@@ -44,9 +44,37 @@ want "suppressMainStar" "$APPS/components/bot-avatar.tsx" "the chief could get a
 gone "useAnimatedProps" "$APPS/components/openminis-bot-avatar.tsx" "the avatar body animates SVG props on the UI thread"
 gone "createAnimatedComponent" "$APPS/components/openminis-bot-avatar.tsx" "the avatar body wraps SVG in an animated component"
 
-# --- 4. The viewer's swipe runs on the JS thread, and the strip fills around the current one --
+# --- 4. The viewer's swipe never calls a JS function on the UI thread; the strip fills around
+# the current one. v34's real-device recording: the swipe worklet called ImageViewerIndex.clamp
+# (a plain function) and the app died on the first swipe. v35 answered by running the swipe on the
+# JS thread (runOnJS(true)), which also made it act only on release. The smooth round (2026-11-29)
+# pages on the UI thread under the finger at 120 Hz, so the gate now holds the invariant itself:
+# every UI-thread block calls only Reanimated/RNGH APIs and helpers that carry "worklet", and the
+# page index reaches React only through scheduleOnRN.
 V="$APPS/components/image-artifact-viewer.tsx"
-want "runOnJS(true)" "$V" "the viewer's swipe still runs a JS function on the UI thread"
+P="$APPS/lib/image-pager.ts"
+CHECK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-worklet-calls.py"
+test -f "$P" || fail "the pager's worklet arithmetic is missing"
+if grep -q "runOnJS(true)" "$V"; then
+  # The JS-thread swipe is safe from the crash but cannot follow the finger; accept it only alone.
+  goneF "pagerDragOffset(" "$V" "the viewer mixes a JS-thread swipe with the UI-thread pager"
+else
+  wantF "scheduleOnRN(go, target)" "$V" "the swipe's page turn does not reach React through scheduleOnRN"
+  goneF "ImageViewerIndex.clamp(target" "$V" "the swipe worklet calls ImageViewerIndex.clamp (the v34 crash)"
+  python3 "$CHECK" "$V" "const swipe = useMemo(" "const trackStyle" \
+    --api useMemo,cancelAnimation,withSpring,withTiming,scheduleOnRN \
+    --worklet "pagerDragOffset=$P" --worklet "pagerSettleIndex=$P" --worklet "pagerOffset=$P" \
+    || fail "the viewer's swipe calls a JS function on the UI thread"
+  python3 "$CHECK" "$V" "const gesture = useMemo(() => {" "const animatedStyle = useAnimatedStyle(" \
+    --api useMemo,withSpring,withTiming,scheduleOnRN \
+    --worklet "clampPan=$V" --worklet "resetToRest=$V" --worklet "restoreBackdrop=$V" --worklet "close=$V" \
+    --worklet "shouldDismissImage=$APPS/lib/image-dismiss.ts" \
+    || fail "the picture's zoom/pan/close gestures call a JS function on the UI thread"
+  python3 "$CHECK" "$V" "const scrub = useMemo(() => {" "const style = useAnimatedStyle(" \
+    --api useMemo,withTiming,scheduleOnRN \
+    --worklet "centre=$V" \
+    || fail "the filmstrip's scrub calls a JS function on the UI thread"
+fi
 want "galleryNeighbourOrder" "$V" "the strip does not fetch the neighbours first"
 want "ImageViewerIndex.clamp(startIndex" "$V" "the viewer lost its index guard"
 want "export function galleryNeighbourOrder" "$APPS/lib/image-stack-layout.ts" "the neighbour order is missing"

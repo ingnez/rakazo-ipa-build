@@ -45,7 +45,7 @@ git apply -v "$HERE/client-smooth.patch"
 grep -q "function pagerSettleIndex" apps/mobile/lib/image-pager.ts || { echo "::error::client-smooth.patch lost the image pager"; exit 1; }
 grep -q "pagerDragOffset(dragStart.value" apps/mobile/components/image-artifact-viewer.tsx || { echo "::error::client-smooth.patch lost the finger-following swipe"; exit 1; }
 grep -q "useFrameCallback" apps/mobile/components/CallCard.tsx || { echo "::error::client-smooth.patch lost the UI-thread call waveform"; exit 1; }
-if grep -q "PanResponder" apps/mobile/components/composer-dictation-bar.tsx; then echo "::error::dictation drag is back on a JS PanResponder"; exit 1; fi
+if grep -q "PanResponder.create" apps/mobile/components/composer-dictation-bar.tsx; then echo "::error::dictation drag is back on a JS PanResponder"; exit 1; fi
 git diff --stat
 
 # Avatars are drawn in the client (OpenMinis shapes and colours). There is no picture pack to

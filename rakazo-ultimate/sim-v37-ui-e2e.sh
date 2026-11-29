@@ -284,6 +284,15 @@ if grep -qiE 'Could not connect to development server|Metro|RCTFatal|Unhandled J
   tail -40 "$OUT/preflight-app.log"
 fi
 xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+# The simulator's diagnosticd was the runner's top CPU user in both runs of 2026-11-29 (cumulative
+# 12k / 20k %CPU-samples vs 3-4k for the app itself; load avg p50 117 / 170, max 508), and the
+# settings section then saw every API call take 11-16 s and the Models page time out twice.
+# Nothing after preflight reads the simulator's unified log, so turn its levels off.
+if xcrun simctl spawn "$UDID" log config --mode "level:off" > "$OUT/sim-log-config.txt" 2>&1; then
+  echo "sim unified log: level off" | tee -a "$OUT/sim-log-config.txt"
+else
+  echo "sim unified log: could not turn off (see sim-log-config.txt)" | tee -a "$OUT/sim-log-config.txt"
+fi
 
 # Whole-runner telemetry: run 45966108508 had 6-17s API stalls and minute-long app launches
 # with no record of CPU/memory. Sampled every 20s (a slow poller of its own). The sampler runs

@@ -57,13 +57,16 @@ CHECK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-worklet-calls.py"
 test -f "$P" || fail "the pager's worklet arithmetic is missing"
 if grep -q "runOnJS(true)" "$V"; then
   # The JS-thread swipe is safe from the crash but cannot follow the finger; accept it only alone.
-  goneF "pagerDragOffset(" "$V" "the viewer mixes a JS-thread swipe with the UI-thread pager"
+  goneF "pagerMove(" "$V" "the viewer mixes a JS-thread swipe with the UI-thread pager"
 else
   wantF "scheduleOnRN(go, target)" "$V" "the swipe's page turn does not reach React through scheduleOnRN"
   goneF "ImageViewerIndex.clamp(target" "$V" "the swipe worklet calls ImageViewerIndex.clamp (the v34 crash)"
+  # CI 46263976145: the picture's own pan (manual activation) reaches UIKit's Began at ~10 pt and,
+  # not being simultaneous with the pager's pan, made it fail, so a swipe never turned the page.
+  wantF "simultaneousWithExternalGesture(pager.gesture)" "$V" "the picture's pan and the pager's pan exclude each other (swipe never pages on iOS)"
   python3 "$CHECK" "$V" "const swipe = useMemo(" "const trackStyle" \
     --api useMemo,cancelAnimation,withSpring,withTiming,scheduleOnRN \
-    --worklet "pagerDragOffset=$P" --worklet "pagerSettleIndex=$P" --worklet "pagerOffset=$P" \
+    --worklet "pagerBegin=$P" --worklet "pagerMove=$P" --worklet "pagerRelease=$P" --worklet "pagerOffset=$P" \
     || fail "the viewer's swipe calls a JS function on the UI thread"
   python3 "$CHECK" "$V" "const gesture = useMemo(() => {" "const animatedStyle = useAnimatedStyle(" \
     --api useMemo,withSpring,withTiming,scheduleOnRN \

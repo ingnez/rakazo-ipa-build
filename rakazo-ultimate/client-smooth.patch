@@ -411,10 +411,10 @@ index ef1530f..7dfff8e 100644
    );
  }
 diff --git a/apps/mobile/components/image-artifact-viewer.tsx b/apps/mobile/components/image-artifact-viewer.tsx
-index 3c016c6..1569ab7 100644
+index 3c016c6..d4e8f07 100644
 --- a/apps/mobile/components/image-artifact-viewer.tsx
 +++ b/apps/mobile/components/image-artifact-viewer.tsx
-@@ -1,9 +1,10 @@
+@@ -1,20 +1,25 @@
  import { ph } from "@lingui/core/macro";
  import { useLingui } from "@lingui/react/macro";
 -import { useEffect, useRef, useState } from "react";
@@ -426,7 +426,10 @@ index 3c016c6..1569ab7 100644
    Pressable,
    StyleSheet,
    Text,
-@@ -13,8 +14,11 @@ import {
+   useWindowDimensions,
+   View,
+ } from "react-native";
++import type { GestureType } from "react-native-gesture-handler";
  import { Gesture, GestureDetector } from "react-native-gesture-handler";
  import type { SharedValue } from "react-native-reanimated";
  import Animated, {
@@ -438,21 +441,39 @@ index 3c016c6..1569ab7 100644
    useSharedValue,
    withSpring,
    withTiming,
-@@ -33,6 +37,13 @@ import {
+@@ -33,6 +38,17 @@ import {
    saveImageToPhotos,
  } from "../lib/image-actions";
  import { ImageViewerIndex, galleryNeighbourOrder } from "../lib/image-stack-layout";
 +import {
 +  PAGER_GAP,
-+  pagerDragOffset,
++  PAGER_OWNER_NONE,
++  PAGER_OWNER_PAGER,
++  PAGER_OWNER_PICTURE,
++  pagerBegin,
++  pagerMove,
 +  pagerOffset,
-+  pagerSettleIndex,
++  pagerRelease,
 +  pagerWindow,
 +} from "../lib/image-pager";
  import { imageDismissBackdropOpacity, shouldDismissImage } from "../lib/image-dismiss";
  import type { ImageSize } from "../lib/inline-image";
  import { fitImageSize } from "../lib/inline-image";
-@@ -64,6 +75,7 @@ function ZoomableImage({
+@@ -46,6 +62,13 @@ export type ImageArtifactPreviewTarget = {
+   mimeType: string;
+ };
+ 
++/** What a picture shares with the pager around it: the pager's pan, who owns the drag, zoom. */
++type PagerLink = {
++  gesture: GestureType;
++  owner: SharedValue<number>;
++  zoomed: SharedValue<boolean>;
++};
++
+ const HEADER_HEIGHT = 54;
+ /** The thumbnail strip: a filmstrip that slides under the thumb. */
+ const THUMB = 54;
+@@ -64,16 +87,21 @@ function ZoomableImage({
    uri,
    displayed,
    box,
@@ -460,7 +481,8 @@ index 3c016c6..1569ab7 100644
    onClose,
    onError,
    dismissY,
-@@ -71,6 +83,8 @@ function ZoomableImage({
++  pager,
+ }: {
    uri: string;
    displayed: ImageSize;
    box: ImageSize;
@@ -469,7 +491,19 @@ index 3c016c6..1569ab7 100644
    onClose: () => void;
    onError: () => void;
    dismissY: SharedValue<number>;
-@@ -122,105 +136,125 @@ function ZoomableImage({
++  pager: PagerLink;
+ }) {
+   const scale = useSharedValue(1);
+   const savedScale = useSharedValue(1);
+@@ -95,6 +123,7 @@ function ZoomableImage({
+     "worklet";
+     scale.value = withTiming(1);
+     savedScale.value = 1;
++    pager.zoomed.value = false;
+     translateX.value = withTiming(0);
+     translateY.value = withTiming(0);
+     savedX.value = 0;
+@@ -122,105 +151,139 @@ function ZoomableImage({
      resetToRest();
    }, [box.width, box.height]);
  
@@ -531,12 +565,16 @@ index 3c016c6..1569ab7 100644
 +          return;
 +        }
 +        savedScale.value = scale.value;
++        pager.zoomed.value = true;
 +        savedX.value = translateX.value;
 +        savedY.value = translateY.value;
 +      });
++    // Recognises together with the pager's pan (see PAGER_OWNER_* in lib/image-pager.ts): on iOS
++    // two pans that exclude each other let this one win at ~10 pt and the page never turned.
 +    const pan = Gesture.Pan()
 +      .maxPointers(2)
 +      .manualActivation(true)
++      .simultaneousWithExternalGesture(pager.gesture)
 +      .onTouchesDown((event, manager) => {
 +        if (event.numberOfTouches === 1) {
 +          const touch = event.allTouches[0];
@@ -552,6 +590,11 @@ index 3c016c6..1569ab7 100644
 +        }
 +      })
 +      .onTouchesMove((event, manager) => {
++        // The pager took this drag: it is a page turn, not a drag-to-close.
++        if (pager.owner.value === PAGER_OWNER_PAGER && savedScale.value <= 1) {
++          manager.fail();
++          return;
++        }
          const touch = event.allTouches[0];
          if (!touch) return;
 -        startX.value = touch.absoluteX;
@@ -568,6 +611,9 @@ index 3c016c6..1569ab7 100644
 +          if (dx > 16 && dx > dy) manager.fail();
 +          else if (dy > 10 && dy > dx) manager.activate();
 +        }
++      })
++      .onStart(() => {
++        pager.owner.value = PAGER_OWNER_PICTURE;
 +      })
 +      .onUpdate((event) => {
 +        if (dismissible.value && savedScale.value === 1 && scale.value <= 1) {
@@ -647,6 +693,7 @@ index 3c016c6..1569ab7 100644
 -  const gesture = Gesture.Race(
 -    Gesture.Exclusive(doubleTap, singleTap),
 -    Gesture.Simultaneous(pinch, pan),
++        if (pager.owner.value === PAGER_OWNER_PICTURE) pager.owner.value = PAGER_OWNER_NONE;
 +        if (!closing.value) restoreBackdrop();
 +      });
 +    const doubleTap = Gesture.Tap()
@@ -655,6 +702,7 @@ index 3c016c6..1569ab7 100644
 +        if (!success) return;
 +        const next = savedScale.value > 1 ? 1 : DOUBLE_TAP_SCALE;
 +        resetToRest();
++        pager.zoomed.value = next > 1;
 +        scale.value = withTiming(next);
 +        savedScale.value = next;
 +      });
@@ -669,7 +717,7 @@ index 3c016c6..1569ab7 100644
 +    );
 +    // Shared values are stable; the clamps read only the two sizes, the tap only onClose.
 +    // eslint-disable-next-line react-hooks/exhaustive-deps
-+  }, [displayed.width, displayed.height, box.width, box.height, onClose]);
++  }, [displayed.width, displayed.height, box.width, box.height, onClose, pager]);
 +  const animatedStyle = useAnimatedStyle(
 +    () => ({
 +      transform: [
@@ -690,7 +738,7 @@ index 3c016c6..1569ab7 100644
  
    return (
      <GestureDetector gesture={gesture}>
-@@ -235,6 +269,74 @@ function ZoomableImage({
+@@ -235,6 +298,77 @@ function ZoomableImage({
    );
  }
  
@@ -710,7 +758,9 @@ index 3c016c6..1569ab7 100644
 +  dismissY,
 +  messageColor,
 +  loadingLabel,
++  pager,
 +}: {
++  pager: PagerLink;
 +  artifactId: string;
 +  left: number;
 +  box: ImageSize;
@@ -752,6 +802,7 @@ index 3c016c6..1569ab7 100644
 +          onClose={onClose}
 +          dismissY={dismissY}
 +          onError={onError}
++          pager={pager}
 +        />
 +      ) : error ? (
 +        <Text style={[styles.message, { color: messageColor }]}>{error}</Text>
@@ -765,7 +816,7 @@ index 3c016c6..1569ab7 100644
  /**
   * Full-screen image viewer: zoom, share or export through the system sheet, close. Rendered as
   * a transparent stack screen (see app/image.tsx) so dragging reveals the thread underneath.
-@@ -272,23 +374,37 @@ export function ImageArtifactViewer({
+@@ -272,23 +406,37 @@ export function ImageArtifactViewer({
      ),
    }));
    const closed = useRef(false);
@@ -808,7 +859,7 @@ index 3c016c6..1569ab7 100644
    const flash = (message: string) => {
      setToast(message);
      setTimeout(() => setToast((currentToast) => (currentToast === message ? null : currentToast)), 1500);
-@@ -298,18 +414,22 @@ export function ImageArtifactViewer({
+@@ -298,18 +446,22 @@ export function ImageArtifactViewer({
      let cancelled = false;
      const item = currentTarget;
      if (loaded[item.artifactId]) {
@@ -835,7 +886,7 @@ index 3c016c6..1569ab7 100644
        });
      return () => {
        cancelled = true;
-@@ -395,22 +515,81 @@ export function ImageArtifactViewer({
+@@ -395,22 +547,81 @@ export function ImageArtifactViewer({
      }
    };
  
@@ -845,6 +896,19 @@ index 3c016c6..1569ab7 100644
 +    (index: number) => setCurrent(ImageViewerIndex.clamp(index, count)),
 +    [count],
 +  );
++
++  // The pictures sit side by side on one row that the finger drags on the UI thread, so a swipe
++  // follows the thumb frame by frame (120 Hz on ProMotion) and a release springs on with the
++  // flick's own speed. The row moves first; React learns the new index only when the finger lifts,
++  // and by then the neighbour has been mounted and decoded beside the current picture.
++  // Before: a JS-thread pan acted only on release (>= 60 pt) and then swapped the picture in place.
++  const pageWidth = (box?.width ?? windowWidth) + PAGER_GAP;
++  const track = useSharedValue(pagerOffset(current, pageWidth));
++  const trackIndex = useSharedValue(current);
++  const dragStart = useSharedValue(0);
++  const paging = useSharedValue(false);
++  const owner = useSharedValue(PAGER_OWNER_NONE);
++  const zoomed = useSharedValue(false);
  
 -  // A sideways swipe on the picture flips to the next or previous one; the picture's own pan
 -  // refuses horizontal drags, so the two never fight.
@@ -860,17 +924,6 @@ index 3c016c6..1569ab7 100644
 -      if (event.translationX <= -60) go(current + 1);
 -      else if (event.translationX >= 60) go(current - 1);
 -    });
-+  // The pictures sit side by side on one row that the finger drags on the UI thread, so a swipe
-+  // follows the thumb frame by frame (120 Hz on ProMotion) and a release springs on with the
-+  // flick's own speed. The row moves first; React learns the new index only when the finger lifts,
-+  // and by then the neighbour has been mounted and decoded beside the current picture.
-+  // Before: a JS-thread pan acted only on release (>= 60 pt) and then swapped the picture in place.
-+  const pageWidth = (box?.width ?? windowWidth) + PAGER_GAP;
-+  const track = useSharedValue(pagerOffset(current, pageWidth));
-+  const trackIndex = useSharedValue(current);
-+  const dragStart = useSharedValue(0);
-+  const paging = useSharedValue(false);
-+
 +  // A turn from the strip, the edge taps or a rotation: one page glides, a jump lands at once
 +  // (pictures in between are not mounted). A swipe already set trackIndex, so it is left alone.
 +  useEffect(() => {
@@ -893,46 +946,44 @@ index 3c016c6..1569ab7 100644
 +    track.value = pagerOffset(trackIndex.value, pageWidth);
 +  }, [pageWidth, track, trackIndex]);
 +
-+  // The picture's own pan refuses horizontal drags at 1x (and owns every drag while zoomed), so the
-+  // two never fight; a mostly vertical drag is the drag-to-close, not a page turn.
-+  const swipe = useMemo(
-+    () =>
-+      Gesture.Pan()
-+        .enabled(count > 1)
-+        .activeOffsetX([-12, 12])
-+        .failOffsetY([-24, 24])
-+        .onStart(() => {
-+          cancelAnimation(track);
-+          paging.value = true;
-+          dragStart.value = track.value;
-+        })
-+        .onUpdate((event) => {
-+          track.value = pagerDragOffset(dragStart.value, event.translationX, pageWidth, count);
-+        })
-+        .onFinalize((event) => {
-+          if (!paging.value) return;
-+          paging.value = false;
-+          const from = trackIndex.value;
-+          const target = pagerSettleIndex(from, track.value, pageWidth, event.velocityX, count);
-+          trackIndex.value = target;
-+          track.value = withSpring(pagerOffset(target, pageWidth), {
-+            velocity: event.velocityX,
-+            damping: 32,
-+            stiffness: 320,
-+            mass: 1,
-+            overshootClamping: true,
-+          });
-+          if (target !== from) scheduleOnRN(go, target);
-+        }),
-+    [count, pageWidth, go, track, trackIndex, dragStart, paging],
-+  );
++  // The pager's pan and the picture's own pan see every touch together; `owner` decides: a
++  // sideways drag at 1x turns the page, a zoomed picture pans, a vertical drag closes. The turn
++  // reaches React only through scheduleOnRN (a plain JS call here aborted the app in v34).
++  const swipe = useMemo(() => {
++    const cells = { track, trackIndex, dragStart, paging, owner, zoomed };
++    return Gesture.Pan()
++      .enabled(count > 1)
++      .maxPointers(1)
++      .activeOffsetX([-12, 12])
++      .failOffsetY([-24, 24])
++      .onStart(() => {
++        if (pagerBegin(cells)) cancelAnimation(track);
++      })
++      .onUpdate((event) => {
++        pagerMove(cells, event.translationX, pageWidth, count);
++      })
++      .onFinalize((event) => {
++        const from = trackIndex.value;
++        const target = pagerRelease(cells, event.velocityX, pageWidth, count);
++        if (target < 0) return;
++        track.value = withSpring(pagerOffset(target, pageWidth), {
++          velocity: event.velocityX,
++          damping: 32,
++          stiffness: 320,
++          mass: 1,
++          overshootClamping: true,
++        });
++        if (target !== from) scheduleOnRN(go, target);
++      });
++  }, [count, pageWidth, go, track, trackIndex, dragStart, paging, owner, zoomed]);
++  const pager = useMemo<PagerLink>(() => ({ gesture: swipe, owner, zoomed }), [swipe, owner, zoomed]);
 +  const trackStyle = useAnimatedStyle(() => ({ transform: [{ translateX: track.value }] }));
 +  const progress = useDerivedValue(() => (pageWidth > 0 ? -track.value / pageWidth : 0), [pageWidth]);
 +  const pages = pagerWindow(current, count);
  
    return (
      <Animated.View
-@@ -492,17 +671,30 @@ export function ImageArtifactViewer({
+@@ -492,17 +703,31 @@ export function ImageArtifactViewer({
            );
          }}
        >
@@ -967,6 +1018,7 @@ index 3c016c6..1569ab7 100644
 +                  dismissY={dismissY}
 +                  messageColor={tokens.mutedForeground}
 +                  loadingLabel={t`Loading image…`}
++                  pager={pager}
 +                />
 +              );
 +            })}
@@ -974,7 +1026,7 @@ index 3c016c6..1569ab7 100644
          ) : (
            <ActivityIndicator color={tokens.mutedForeground} accessibilityLabel={t`Loading image…`} />
          )}
-@@ -537,6 +729,7 @@ export function ImageArtifactViewer({
+@@ -537,6 +762,7 @@ export function ImageArtifactViewer({
              gallery={gallery}
              loaded={loaded}
              current={current}
@@ -982,7 +1034,7 @@ index 3c016c6..1569ab7 100644
              onSelect={go}
              background={tokens.secondary}
            />
-@@ -553,64 +746,74 @@ export function ImageArtifactViewer({
+@@ -553,64 +779,74 @@ export function ImageArtifactViewer({
  /**
   * The thread's pictures as one filmstrip: the picture on screen sits in the middle under a white
   * frame, a tap on any thumbnail opens it, and holding the strip and dragging flips through the
@@ -1092,7 +1144,7 @@ index 3c016c6..1569ab7 100644
  
    return (
      <GestureDetector gesture={scrub}>
-@@ -621,40 +824,61 @@ function ImageThumbnailStrip({
+@@ -621,40 +857,61 @@ function ImageThumbnailStrip({
              style,
            ]}
          >
@@ -1275,10 +1327,10 @@ index 0000000..7e17f18
 +}
 diff --git a/apps/mobile/lib/image-pager.test.ts b/apps/mobile/lib/image-pager.test.ts
 new file mode 100644
-index 0000000..97fa27b
+index 0000000..0090a88
 --- /dev/null
 +++ b/apps/mobile/lib/image-pager.test.ts
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,123 @@
 +import { describe, expect, it } from "vitest";
 +import {
 +  PAGER_EDGE_RESISTANCE,
@@ -1333,12 +1385,81 @@ index 0000000..97fa27b
 +    expect(pagerWindow(4, 5)).toEqual([3, 4]);
 +  });
 +});
++
++import {
++  PAGER_OWNER_NONE,
++  PAGER_OWNER_PAGER,
++  PAGER_OWNER_PICTURE,
++  pagerBegin,
++  pagerMove,
++  pagerRelease,
++} from "./image-pager";
++
++function cells(index = 0, pageWidth = 460) {
++  return {
++    track: { value: -index * pageWidth },
++    trackIndex: { value: index },
++    dragStart: { value: 0 },
++    paging: { value: false },
++    owner: { value: PAGER_OWNER_NONE },
++    zoomed: { value: false },
++  };
++}
++
++describe("image pager gesture (simulated pan events)", () => {
++  // The CI swipe: 70% -> 15% of a 440 pt screen in 450 ms (about -242 pt, -540 pt/s).
++  const PAGE = 440 + 20;
++
++  it("a left swipe on the first picture follows the finger and settles on the second", () => {
++    const c = cells(0, PAGE);
++    expect(pagerBegin(c)).toBe(true);
++    expect(c.owner.value).toBe(PAGER_OWNER_PAGER);
++    for (const x of [-14, -60, -120, -180, -242]) {
++      pagerMove(c, x, PAGE, 2);
++      expect(c.track.value).toBe(x); // 1:1 under the finger
++    }
++    expect(pagerRelease(c, -540, PAGE, 2)).toBe(1);
++    expect(c.trackIndex.value).toBe(1);
++    expect(c.owner.value).toBe(PAGER_OWNER_NONE);
++    expect(c.paging.value).toBe(false);
++  });
++
++  it("and a right swipe on the second goes back to the first", () => {
++    const c = cells(1, PAGE);
++    pagerBegin(c);
++    pagerMove(c, 242, PAGE, 2);
++    expect(c.track.value).toBe(-PAGE + 242);
++    expect(pagerRelease(c, 540, PAGE, 2)).toBe(0);
++  });
++
++  it("a slow short drag snaps back to the same picture", () => {
++    const c = cells(0, PAGE);
++    pagerBegin(c);
++    pagerMove(c, -60, PAGE, 2);
++    expect(pagerRelease(c, -80, PAGE, 2)).toBe(0);
++  });
++
++  it("leaves the drag to the picture when it is zoomed or already dragging to close", () => {
++    const zoomed = cells(0, PAGE);
++    zoomed.zoomed.value = true;
++    expect(pagerBegin(zoomed)).toBe(false);
++    pagerMove(zoomed, -242, PAGE, 2);
++    expect(zoomed.track.value).toBe(-0);
++    expect(pagerRelease(zoomed, -540, PAGE, 2)).toBe(-1);
++
++    const closing = cells(0, PAGE);
++    closing.owner.value = PAGER_OWNER_PICTURE;
++    expect(pagerBegin(closing)).toBe(false);
++    expect(pagerRelease(closing, -540, PAGE, 2)).toBe(-1);
++    expect(closing.owner.value).toBe(PAGER_OWNER_PICTURE);
++  });
++});
 diff --git a/apps/mobile/lib/image-pager.ts b/apps/mobile/lib/image-pager.ts
 new file mode 100644
-index 0000000..e1d1910
+index 0000000..3727c26
 --- /dev/null
 +++ b/apps/mobile/lib/image-pager.ts
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,123 @@
 +/**
 + * The full-screen image pager's arithmetic. Every function here is a worklet so the pan that
 + * moves the pictures can call it on the UI thread, every frame, without a hop to JS (calling a
@@ -1404,4 +1525,61 @@ index 0000000..e1d1910
 +    if (at >= 0 && at < count) out.push(at);
 +  }
 +  return out;
++}
++
++/**
++ * Who owns the drag under the finger. The pager's pan and the picture's own pan (drag-to-close at
++ * 1x, panning while zoomed) recognise together: on iOS two Gesture Handler pans that are not
++ * declared simultaneous exclude each other at the UIKit level, and the picture's manual-activation
++ * pan reaches UIKit's Began after ~10 pt, before the pager's 12 pt offset, so the pager failed and a
++ * swipe never turned the page (CI 46263976145, and why v35's release-only swipe so often did
++ * nothing). Both now see every touch and this value decides which one acts.
++ */
++export const PAGER_OWNER_NONE = 0;
++export const PAGER_OWNER_PAGER = 1;
++export const PAGER_OWNER_PICTURE = 2;
++
++type Cell<T> = { value: T };
++export type PagerCells = {
++  track: Cell<number>;
++  trackIndex: Cell<number>;
++  dragStart: Cell<number>;
++  paging: Cell<boolean>;
++  owner: Cell<number>;
++  /** The picture on screen is zoomed in: its own pan pans it, the pager stays put. */
++  zoomed: Cell<boolean>;
++};
++
++/** The pager's pan activated: take the drag unless the picture already has it or is zoomed. */
++export function pagerBegin(cells: PagerCells): boolean {
++  "worklet";
++  if (cells.owner.value === PAGER_OWNER_PICTURE || cells.zoomed.value) {
++    cells.paging.value = false;
++    return false;
++  }
++  cells.owner.value = PAGER_OWNER_PAGER;
++  cells.paging.value = true;
++  cells.dragStart.value = cells.track.value;
++  return true;
++}
++
++/** The finger moved: the row follows it 1:1 (resisting past the ends) while the pager owns it. */
++export function pagerMove(cells: PagerCells, translationX: number, pageWidth: number, count: number): void {
++  "worklet";
++  if (!cells.paging.value) return;
++  cells.track.value = pagerDragOffset(cells.dragStart.value, translationX, pageWidth, count);
++}
++
++/**
++ * The finger lifted (or the pan was cancelled): the page the row settles on, or -1 when the pager
++ * did not own this drag. The caller springs the row there and tells React when it changed.
++ */
++export function pagerRelease(cells: PagerCells, velocityX: number, pageWidth: number, count: number): number {
++  "worklet";
++  if (!cells.paging.value) return -1;
++  cells.paging.value = false;
++  if (cells.owner.value === PAGER_OWNER_PAGER) cells.owner.value = PAGER_OWNER_NONE;
++  const target = pagerSettleIndex(cells.trackIndex.value, cells.track.value, pageWidth, velocityX, count);
++  cells.trackIndex.value = target;
++  return target;
 +}

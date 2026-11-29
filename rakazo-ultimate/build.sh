@@ -43,7 +43,7 @@ grep -q "lean: true" apps/mobile/lib/use-home-inbox.ts || { echo "::error::clien
 # and the sign-in / server / survey / password screens follow the keyboard frame by frame.
 git apply -v "$HERE/client-smooth.patch"
 grep -q "function pagerSettleIndex" apps/mobile/lib/image-pager.ts || { echo "::error::client-smooth.patch lost the image pager"; exit 1; }
-grep -q "pagerDragOffset(dragStart.value" apps/mobile/components/image-artifact-viewer.tsx || { echo "::error::client-smooth.patch lost the finger-following swipe"; exit 1; }
+grep -q "pagerMove(cells, event.translationX" apps/mobile/components/image-artifact-viewer.tsx || { echo "::error::client-smooth.patch lost the finger-following swipe"; exit 1; }
 grep -q "useFrameCallback" apps/mobile/components/CallCard.tsx || { echo "::error::client-smooth.patch lost the UI-thread call waveform"; exit 1; }
 if grep -q "PanResponder.create" apps/mobile/components/composer-dictation-bar.tsx; then echo "::error::dictation drag is back on a JS PanResponder"; exit 1; fi
 # UI-thread blocks call only worklets (a plain JS call there aborts the app; see gates-v35.sh).
@@ -56,6 +56,11 @@ python3 "$HERE/check-worklet-calls.py" apps/mobile/components/CallCard.tsx "cons
 python3 "$HERE/check-worklet-calls.py" apps/mobile/components/CallCard.tsx "const style = useAnimatedStyle(" "return <Animated.View" \
   --api useAnimatedStyle --worklet "callWaveBarHeight=apps/mobile/lib/call-waveform.ts" \
   || { echo "::error::the call waveform's bars call a JS function on the UI thread"; exit 1; }
+# Avatar round (2026-11-29): home list avatars 50 -> 60 pt (row 80 -> 86 pt), pinned tiles up to
+# 100 pt (was 84); the 96 pt hero stays as gated in gates-v36.sh.
+git apply -v "$HERE/client-avatar.patch"
+grep -q "avatarSize: 60" apps/mobile/components/home-styles.ts || { echo "::error::client-avatar.patch lost the larger home list avatar"; exit 1; }
+grep -q "PINNED_TILE_AVATAR_MAX" apps/mobile/components/inbox-rows.tsx || { echo "::error::client-avatar.patch lost the larger pinned tiles"; exit 1; }
 git diff --stat
 
 # Avatars are drawn in the client (OpenMinis shapes and colours). There is no picture pack to

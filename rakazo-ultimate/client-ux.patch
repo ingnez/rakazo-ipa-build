@@ -475,3 +475,93 @@
          </Text>
        </View>
        <View style={styles.trailing}>
+--- a/packages/contracts/src/rpc.ts
++++ b/packages/contracts/src/rpc.ts
+@@ -443,7 +443,10 @@
+     adoptTimezone: oc.input(z.object({ timezone: TimeZoneSchema })).output(MeSchema),
+   },
+   spaces: {
+-    list: oc.output(SpaceNavigationSchema),
++    // `lean`: the inbox's own poll; bots come without instructions and soul (read through bots/get).
++    list: oc
++      .input(z.object({ lean: z.boolean().optional() }).optional())
++      .output(SpaceNavigationSchema),
+     create: oc.input(z.object({ name: spaceName })).output(SpaceSchema),
+     rename: oc
+       .input(z.object({ spaceId: Id, name: spaceName }))
+--- a/apps/mobile/lib/use-home-inbox.ts
++++ b/apps/mobile/lib/use-home-inbox.ts
+@@ -66,7 +66,7 @@
+     setError(null);
+     setInboxLoading(true);
+     try {
+-      const [navigation, nextMe] = await Promise.all([rpc("spaces/list"), rpc("me")]);
++      const [navigation, nextMe] = await Promise.all([rpc("spaces/list", { lean: true }), rpc("me")]);
+       if (
+         requestId !== inboxRequestId.current ||
+         generation !== currentSessionGeneration() ||
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -45,7 +45,7 @@
+ import { saveActivityMode } from "../lib/activity-mode";
+ import { readableGutters } from "../lib/adaptive-layout";
+ import { useAfterFirstPaint } from "../lib/after-first-paint";
+-import { currentApiBase } from "../lib/api";
++import { currentApiBase, rpc } from "../lib/api";
+ import { signOut } from "../lib/api-auth";
+ import { selectSpace } from "../lib/api-server";
+ import { forgetAppBadge, syncInboxAppBadge, unreadChatCount } from "../lib/app-badge";
+@@ -806,7 +806,9 @@
+   /** Hands a bot to someone else as a template through the system share sheet. */
+   const shareTemplate = useCallback(
+     (bot: MobileBot | SpaceBot) => {
+-      void shareBotTemplate(bot).catch((err: unknown) =>
++      // The inbox's list comes without instructions or soul (spaces/list lean): read the whole Bot.
++      const whole = "instructions" in bot ? rpc("bots/get", { botId: bot.id }) : Promise.resolve(bot);
++      void whole.then(shareBotTemplate).catch((err: unknown) =>
+         Alert.alert(t`Could not share this Bot`, errorText(err, t`Try again.`)),
+       );
+     },
+--- a/apps/mobile/lib/use-home-inbox.test.tsx
++++ b/apps/mobile/lib/use-home-inbox.test.tsx
+@@ -115,3 +115,18 @@
+ 
+   expect(container.textContent).toBe("|-");
+ });
++
++it("polls the lean list: bots without their instructions and soul", async () => {
++  let load: (() => Promise<unknown>) | undefined;
++  function Loader() {
++    const inbox = useHomeInbox(spaceActionRef, null);
++    load = inbox.loadBots;
++    return null;
++  }
++  act(() => root.render(createElement(Loader)));
++  await act(async () => {
++    await load?.();
++  });
++
++  expect(state.rpc).toHaveBeenCalledWith("spaces/list", { lean: true });
++});
+--- a/apps/mobile/components/thread/special-message-card.tsx
++++ b/apps/mobile/components/thread/special-message-card.tsx
+@@ -273,6 +273,8 @@
+         accessibilityRole="button"
+         accessibilityLabel={label}
+         accessibilityState={{ expanded: open }}
++        // 28 pt line, 44 pt touch (Apple's minimum) without moving the layout.
++        hitSlop={{ top: 8, bottom: 8 }}
+         style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 28 }}
+       >
+         {running ? (
+--- a/apps/mobile/components/social-sign-in-buttons.tsx
++++ b/apps/mobile/components/social-sign-in-buttons.tsx
+@@ -197,6 +197,8 @@
+       accessibilityRole="button"
+       disabled={disabled}
+       onPress={onPress}
++      // 32 pt row, 44 pt touch.
++      hitSlop={{ top: 6, bottom: 6 }}
+       style={{
+         alignSelf: "center",
+         flexDirection: "row",

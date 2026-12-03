@@ -53,4 +53,16 @@ want "<BotAvatar" "$APPS/components/chat-title-avatar.tsx" "the title avatar is 
 want "<CallAvatar" "$CALL" "the call does not show the live avatar"
 want "subscribeCallLevel" "$CALL" "the call avatar ignores the microphone level"
 want "onLevel: publishCallLevel" "$APPS/lib/call-session.ts" "the call does not publish the microphone level"
+want "<StageBacking" "$STAGE" "the open stage has no opaque backing: chat text reads through the avatar"
+want "AVATAR_STAGE_SOLID" "$STAGE" "the stage backing is not solid under the avatar"
+want "L\${w / 2} 0 L" "$AV" "the error face is no longer the squeezed chevron eyes"
+
+# The E2E harness: its screenshot collection must not abort a green run (47077515649), and the
+# avatar run must be able to see the speaking state (scripted replies stream live: 47058759358).
+bash "$HERE/e2e-harness/test-collect-shots.sh" || fail "the E2E screenshot collection test failed"
+want "E2E_STREAM_SCRIPTED" "$HERE/e2e-harness/patch-scripted-slow-reply.py" "the avatar E2E cannot make the test model stream a reply"
+want "E2E_STREAM_SCRIPTED=1" "$HERE/sim-avatar-e2e.sh" "the avatar E2E does not turn live streaming on"
+for id in idle listening thinking speaking done error closed; do
+  want "avatar-stage-$id" "$HERE/e2e-harness/overlays/ios-screenshots/flows/avatar.yaml" "the avatar E2E never checks the $id state"
+done
 echo "animated avatar gates passed"

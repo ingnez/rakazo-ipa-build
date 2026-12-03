@@ -420,37 +420,10 @@ wait "$HP" 2>/dev/null || true
 mkdir -p "$OUT/screens"
 # Always grab a live frame + maestro debug shots for diagnosis
 xcrun simctl io "$UDID" screenshot "$OUT/screens/post-run.png" 2>/dev/null || true
-# Skip a missing shots-compose: with pipefail, find exits 1 if a path does not exist and
-# aborts the script after a green Maestro run (46131920777: all 3 sections passed, no RESULTS.txt).
-FIND_SHOTS=("$OUT/shots")
-[ -d "$OUT/shots-compose" ] && FIND_SHOTS+=("$OUT/shots-compose")
-for d in "$OUT"/shots-*-*; do [ -d "$d" ] && FIND_SHOTS+=("$d"); done
-find "${FIND_SHOTS[@]}" -name '*.png' -print0 2>/dev/null | while IFS= read -r -d '' f; do
-  base="$(basename "$f")"
-  if [[ "$f" == "$OUT"/shots-*-*/* ]]; then
-    # shots-avatar-dark/avatar/A1-idle.png -> avatar-dark-A1-idle.png (light and dark apart).
-    rel="${f#"$OUT"/shots-}"
-    cp "$f" "$OUT/screens/${rel%%/*}-$base" || true
-  elif [[ "$base" =~ ^[0-9]{2} ]]; then
-    cp "$f" "$OUT/screens/$base"
-  else
-    cp "$f" "$OUT/screens/$(basename "$(dirname "$f")")-$base" 2>/dev/null || cp "$f" "$OUT/screens/" || true
-  fi
-done
-ls -la "$OUT/screens" | tee "$OUT/screens-list.txt" || true
-
-need=(P2-after-kill-1 P3-after-kill-2 01-thread 07-integrations 04-message-actions 04b-image-stack 04c-image-viewer-paged 05-new-bot-en 11-new-bot-zh 12-new-bot-picked-zh 14-after-create-zh 15-usage-zh)
-[ -n "${E2E_NEED:-}" ] && read -r -a need <<< "$E2E_NEED"
-MISSING=0
-for n in "${need[@]}"; do
-  # -path, so an entry may name the run too (shots-avatar-dark/*A1-idle); plain names match as before.
-  if ! find "${FIND_SHOTS[@]}" -path "*${n}*" 2>/dev/null | grep -q .; then
-    echo "::error::missing screenshot $n"
-    MISSING=1
-  else
-    echo "found screenshot $n: $(find "${FIND_SHOTS[@]}" -path "*${n}*" 2>/dev/null | head -1)"
-  fi
-done
+# Gathers the sections' shots and checks the needed ones (e2e-harness/collect-shots.sh, tested by
+# e2e-harness/test-collect-shots.sh: the old inline version aborted a green avatar run, 47077515649).
+source "$HERE/e2e-harness/collect-shots.sh"
+collect_shots
 if [ "$RC" -ne 0 ] || [ "$MISSING" -ne 0 ]; then
   echo "V37_UI_E2E=FAIL" | tee "$OUT/RESULTS.txt"
   exit 1

@@ -13,6 +13,7 @@ SRC="$HERE/src"
 OUT="${SCREEN_DIR:-$HERE/sim-v37-ui}"
 rm -rf "$OUT" && mkdir -p "$OUT"
 export PATH="$HOME/.maestro/bin:/opt/homebrew/opt/postgresql@16/bin:/usr/local/opt/postgresql@16/bin:$PATH"
+export WAIT_API_READY="$HERE/e2e-harness/wait-api-ready.sh"
 export CI=1
 export EXPO_NO_TELEMETRY=1
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
@@ -153,6 +154,8 @@ if ! python3 -c "import yaml" 2>/dev/null; then
 fi
 "$FLOWCHECK_PY" "$HERE/e2e-harness/verify-flow-assertions.py" "$SRC" > "$OUT/flow-assertions-static.txt" 2>&1 || true
 tail -n 1 "$OUT/flow-assertions-static.txt" || true
+# Sign-in may only pass on a positive signed-in screen (run 47120938436).
+python3 "$HERE/e2e-harness/verify-sign-in-retry.py"   "$SRC/apps/mobile/e2e/ios-screenshots/subflows/sign-in.yaml"   | tee "$OUT/sign-in-retry-check.txt"
 python3 "$HERE/e2e-harness/patch-memory-store.py" "$SRC/apps/mobile/index.ts"
 python3 "$HERE/e2e-harness/patch-seed-run-as-system.py" \
   "$SRC/packages/testkit/src/cli/ios-screenshot-seed.ts"

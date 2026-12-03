@@ -40,15 +40,15 @@ appId: com.rakazo.app
 - inputText: ${RAKAZO_SCREENSHOT_PASSWORD}
 - hideKeyboard
 - tapOn: "Sign in"
-# The sign-in POST can outlast the app's 8s request timeout while the shared runner is busy
-# (the screen then says "Request timed out" and clears the password). A person taps Sign in
-# again; keep doing that until the inbox or Account appears, or the Keychain save error does
-# (that last case still counts as signed in when Account is visible).
-# Success is Account, the signup survey, the inbox (Personal / Screenshot User — run 46117312164
-# landed on the inbox, which does not show the word Account), or a timeout we will retry.
+# Run 47120938436: light sign-in showed "Request timed out" and the retry loop treated
+# "timeout is not visible" as success, then the signed-in assert failed. A timeout is only
+# a reason to wait and try again. The loop (and this subflow) may only pass on a positive
+# signed-in screen: Account, the signup survey, or the inbox (Personal / Screenshot User).
+# This subflow is shared by light and dark avatar runs and by every other flow that signs in.
 - retry:
-    maxRetries: 4
+    maxRetries: 6
     commands:
+      # Observe the outcome of the current submit, including a timeout we will retry.
       - extendedWaitUntil:
           visible: "Account|.*How did you hear about us.*|Could not save your sign-in|.*Request timed out.*|Personal|Screenshot User"
           timeout: 90000
@@ -56,20 +56,37 @@ appId: com.rakazo.app
           when:
             visible: ".*Request timed out.*"
           commands:
+            # Bounded backoff, then sign in again as a person would.
+            - waitForAnimationToEnd:
+                timeout: 8000
             - tapOn: "Password"
             - eraseText: 60
             - inputText: ${RAKAZO_SCREENSHOT_PASSWORD}
             - hideKeyboard
             - tapOn: "Sign in"
-      # Fail this attempt (and retry) if we are still on the timeout screen after submitting again.
+            # Still on a timeout (or not yet signed in) fails this attempt so retry continues.
+            # Do not pass just because the timeout text flickered off.
+            - extendedWaitUntil:
+                visible: "Account|.*How did you hear about us.*|Personal|Screenshot User"
+                timeout: 20000
+      - runFlow:
+          when:
+            visible: ".*Could not save your sign-in.*"
+          commands:
+            - assertVisible: "Account|Personal|Screenshot User"
+      - tapOn:
+          text: "Not Now"
+          optional: true
+      - tapOn:
+          text: "Don’t allow"
+          optional: true
+      - tapOn:
+          text: "Don't allow"
+          optional: true
+      # The only way this retry block passes: a positive signed-in assertion.
       - extendedWaitUntil:
-          notVisible: ".*Request timed out.*"
-          timeout: 90000
-- runFlow:
-    when:
-      visible: ".*Could not save your sign-in.*"
-    commands:
-      - assertVisible: "Account|Personal|Screenshot User"
+          visible: "Account|.*How did you hear about us.*|Personal|Screenshot User"
+          timeout: 5000
 - tapOn:
     text: "Not Now"
     optional: true
@@ -79,7 +96,8 @@ appId: com.rakazo.app
 - tapOn:
     text: "Don't allow"
     optional: true
-# A new account answers the signup survey before the inbox.
+# A new account answers the signup survey before the inbox. Kept after the retry so a
+# late transition still has to show a signed-in screen; this must not include a timeout.
 - extendedWaitUntil:
     visible: "Account|.*How did you hear about us.*|Personal|Screenshot User"
     timeout: 90000

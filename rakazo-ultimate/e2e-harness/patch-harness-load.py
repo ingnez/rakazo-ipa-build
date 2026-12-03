@@ -7,6 +7,9 @@
    duration in the log. Let the harness ask for info (request durations).
 3. Warm the API (auth + RPC module graph) before the first Maestro flow, so the first real
    sign-in does not pay the lazy-import / cold-path cost on a busy 3-core runner.
+4. waitUntilApiReady: poll /health and a sign-in-like POST with backoff until a probe
+   returns within budget (or exec WAIT_API_READY). A 200 on /health alone is not enough
+   (run 47120938436 still outran the app 8s timeout).
 """
 import pathlib
 import sys
@@ -86,3 +89,75 @@ elif needle in t:
     print("warm-up added")
 else:
     raise SystemExit("cli backend destructure needle missing")
+
+# 4) wait until the API is actually ready (health + a timely sign-in probe)
+t = cli.read_text()
+ready_call = "  await waitUntilApiReady(apiUrl);\n"
+if "waitUntilApiReady" in t:
+    print("waitUntilApiReady already present")
+else:
+    inserted = False
+    for needle in (
+        "  await warmBackend(apiUrl);\n",
+        "  const { apiUrl, databaseUrl } = backend;\n",
+    ):
+        if needle in t:
+            t = t.replace(needle, needle + ready_call, 1)
+            inserted = True
+            break
+    if not inserted:
+        raise SystemExit("cli has no insertion point for waitUntilApiReady")
+    fn = """
+/**
+ * /health can be up while the process is still too slow for the app's 8s sign-in
+ * timeout (run 47120938436). Wait until a sign-in-like POST returns in time, with
+ * bounded backoff. If WAIT_API_READY points at wait-api-ready.sh, that script is
+ * the source of truth and this is just the caller.
+ */
+async function waitUntilApiReady(apiUrl: string) {
+  const script = process.env.WAIT_API_READY;
+  if (script) {
+    const { spawnSync } = await import("node:child_process");
+    const result = spawnSync("bash", [script, apiUrl], { encoding: "utf8", stdio: "inherit" });
+    if (result.status !== 0)
+      throw new Error(`API was not ready at ${apiUrl} (wait-api-ready exited ${result.status})`);
+    return;
+  }
+  const deadline = Date.now() + Number(process.env.WAIT_API_READY_TIMEOUT ?? 90) * 1000;
+  const budget = Number(process.env.WAIT_API_READY_BUDGET_MS ?? 3000);
+  let delay = Number(process.env.WAIT_API_READY_INITIAL ?? 1) * 1000;
+  const maxDelay = Number(process.env.WAIT_API_READY_MAX_DELAY ?? 8) * 1000;
+  while (Date.now() < deadline) {
+    const healthy = await fetch(`${apiUrl}/health`).then((r) => r.ok, () => false);
+    if (healthy) {
+      const started = Date.now();
+      const status = await fetch(`${apiUrl}/api/auth/sign-in/email`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "rakazo://" },
+        body: JSON.stringify({
+          email: "ios-screenshots-warmup@example.test",
+          password: "warmup-password-0000",
+        }),
+      }).then((r) => r.status, () => 0);
+      const took = Date.now() - started;
+      if (status !== 0 && took <= budget) {
+        console.log(`API ready at ${apiUrl} (sign-in probe HTTP ${status} in ${took}ms)`);
+        return;
+      }
+      console.log(`API not ready yet: health ok, sign-in probe HTTP ${status} in ${took}ms (budget ${budget}ms)`);
+    } else {
+      console.log(`API health not ok at ${apiUrl}/health`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    delay = Math.min(maxDelay, delay * 2);
+  }
+  throw new Error(`API was not ready at ${apiUrl} within the timeout`);
+}
+"""
+    marker = "\nasync function captureSections("
+    if "async function waitUntilApiReady" not in t:
+        if marker not in t:
+            raise SystemExit("captureSections marker missing for waitUntilApiReady")
+        t = t.replace(marker, fn + marker, 1)
+    cli.write_text(t)
+    print("waitUntilApiReady added")

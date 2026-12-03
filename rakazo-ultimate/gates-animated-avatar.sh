@@ -77,6 +77,9 @@ want "avatarFittedFace(spec)" "$AV" "the avatar draws the unfitted face"
 gone "avatarFaceLayout(" "$AV" "the avatar bypasses the face fit"
 want "clip-path=" "$AV" "the face's strokes are not clipped to the body"
 want "avatarArcPath(" "$AV" "the avatar draws its own arcs, not the checked ones"
+want "avatarArcRotate(" "$AV" "error chevrons still follow the face tilt (run 47120938436: '>' read as '¬')"
+want "export function avatarArcRotate" "$FIT" "avatarArcRotate is missing"
+want "error-state chevron eyes are upright" packages/core/src/avatar-face-fit.test.ts "the face fit test does not require error eyes to be upright"
 want "the teardrop" packages/core/src/avatar-face-fit.test.ts "the face fit test lost its control (an unfitted face must fail)"
 want "HARD_MARGIN" packages/core/src/avatar-face-fit.test.ts "the face fit test has no margin"
 for key in '"3"' '"7"' '"9"' 'chief'; do want "$key: { scale" "$FIT" "the face fit table lost the body $key"; done
@@ -85,6 +88,10 @@ for shape in 0 1 2 3 4 5 6 7 8 9 10 11 12; do want "\"$shape\": {" "$FIT" "the f
 # The E2E harness: its screenshot collection must not abort a green run (47077515649), and the
 # avatar run must be able to see the speaking state (scripted replies stream live: 47058759358).
 bash "$HERE/e2e-harness/test-collect-shots.sh" || fail "the E2E screenshot collection test failed"
+bash "$HERE/e2e-harness/test-wait-api-ready.sh" || fail "the API readiness wait test failed"
+python3 "$HERE/e2e-harness/verify-sign-in-retry.py" --self-test || fail "the sign-in retry check failed"
+want "WAIT_API_READY" "$HERE/sim-v37-ui-e2e.sh" "the E2E wrapper does not point at wait-api-ready.sh"
+want "waitUntilApiReady" "$HERE/e2e-harness/patch-harness-load.py" "the screenshot CLI is not told to wait until the API is ready"
 want "E2E_STREAM_SCRIPTED" "$HERE/e2e-harness/patch-scripted-slow-reply.py" "the avatar E2E cannot make the test model stream a reply"
 want "E2E_STREAM_SCRIPTED=1" "$HERE/sim-avatar-e2e.sh" "the avatar E2E does not turn live streaming on"
 for id in idle listening thinking speaking done error closed; do

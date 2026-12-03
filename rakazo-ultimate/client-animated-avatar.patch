@@ -94,14 +94,15 @@ index 022278766..574b92db1 100644
    ios,
 diff --git a/apps/mobile/components/animated-bot-avatar.tsx b/apps/mobile/components/animated-bot-avatar.tsx
 new file mode 100644
-index 000000000..7e51e87f5
+index 000000000..03183db52
 --- /dev/null
 +++ b/apps/mobile/components/animated-bot-avatar.tsx
-@@ -0,0 +1,361 @@
+@@ -0,0 +1,365 @@
 +import type { AvatarStagePose, AvatarStageState } from "@rakazo/core";
 +import {
 +  AVATAR_ARC_STROKE,
 +  avatarArcPath,
++  avatarArcRotate,
 +  avatarFittedFace,
 +  avatarPose,
 +  avatarStageFps,
@@ -251,12 +252,15 @@ index 000000000..7e51e87f5
 +  }
 +
 +  // Happy eyes are arches (^ ^). An error squeezes them shut as chevrons (> <): a cup (v v) read
-+  // as content in run 47077515649's screenshots. The strokes are clipped to the body as a last
-+  // resort; the fitted layout keeps them well inside it already.
++  // as content in run 47077515649's screenshots. The error chevrons stay upright: a tilted `>`
++  // reads as `¬` (run 47120938436). The strokes are clipped to the body as a last resort; the
++  // fitted layout keeps them well inside it already.
 +  const arcs = (frown: boolean) => {
 +    const parts = face.eyes.map((eye, index) => {
-+      const d = avatarArcPath(frown ? "frown" : "happy", index, face.scale);
-+      return `<path d="${d}" transform="translate(${eye.x} ${eye.y}) rotate(${eye.rotate})" fill="none" stroke="${ink}" stroke-width="${AVATAR_ARC_STROKE * face.scale}" stroke-linecap="round" stroke-linejoin="round"/>`;
++      const kind = frown ? "frown" : "happy";
++      const d = avatarArcPath(kind, index, face.scale);
++      const rotate = avatarArcRotate(kind, eye.rotate);
++      return `<path d="${d}" transform="translate(${eye.x} ${eye.y}) rotate(${rotate})" fill="none" stroke="${ink}" stroke-width="${AVATAR_ARC_STROKE * face.scale}" stroke-linecap="round" stroke-linejoin="round"/>`;
 +    });
 +    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEW_MIN} ${VIEW_MIN} ${VIEW_SPAN} ${VIEW_SPAN}" width="${size}" height="${size}"><defs><clipPath id="avatar-body-${spec.shape}"><path d="${bodyPath}"/></clipPath></defs><g clip-path="url(#avatar-body-${spec.shape})">${parts.join("")}</g></svg>`;
 +  };
@@ -1006,10 +1010,10 @@ index 096d2d1e8..38c48c8a9 100644
  
 diff --git a/packages/core/src/avatar-face-fit.test.ts b/packages/core/src/avatar-face-fit.test.ts
 new file mode 100644
-index 000000000..18b9ce3d4
+index 000000000..54e59a9e2
 --- /dev/null
 +++ b/packages/core/src/avatar-face-fit.test.ts
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,142 @@
 +import { writeFileSync } from "node:fs";
 +import { describe, expect, it } from "vitest";
 +import {
@@ -1017,6 +1021,7 @@ index 000000000..18b9ce3d4
 +  AVATAR_FACE_MARGIN,
 +  avatarApplyFit,
 +  avatarArcPath,
++  avatarArcRotate,
 +  avatarFaceAnchor,
 +  avatarFittedFace,
 +} from "./avatar-face-fit.js";
@@ -1095,6 +1100,20 @@ index 000000000..18b9ce3d4
 +    });
 +  }
 +
++  it("error-state chevron eyes are upright on every body, so '>' does not read as '¬'", () => {
++    for (const body of BODIES) {
++      const face = avatarFittedFace(body);
++      for (const eye of face.eyes) {
++        expect(avatarArcRotate("frown", eye.rotate)).toBe(0);
++      }
++    }
++    // The chief's still face sits at about −33°. Happy arches may follow that tilt;
++    // the error chevrons must not, or '>' looks like '¬'.
++    expect(avatarArcRotate("frown", -33.4)).toBe(0);
++    expect(avatarArcRotate("frown", 14)).toBe(0);
++    expect(avatarArcRotate("happy", -33.4)).toBeCloseTo(-33.4);
++  });
++
 +  it("only the face's own sample points are checked: an unfitted face on the teardrop would fail", () => {
 +    // A control, so the checks above cannot pass by testing nothing: the unfitted face is outside.
 +    const teardrop = bodyPolygon(7);
@@ -1139,10 +1158,10 @@ index 000000000..18b9ce3d4
 +});
 diff --git a/packages/core/src/avatar-face-fit.ts b/packages/core/src/avatar-face-fit.ts
 new file mode 100644
-index 000000000..202ffbb33
+index 000000000..18884149c
 --- /dev/null
 +++ b/packages/core/src/avatar-face-fit.ts
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,121 @@
 +/**
 + * Keeps the animated face on its body. The face is drawn in the body's own frame, so it tilts and
 + * squashes with the body and its place on the body never changes with the tilt; what does change is
@@ -1190,13 +1209,13 @@ index 000000000..202ffbb33
 +  "4": { scale: 1, x: 0, y: 0 },
 +  "5": { scale: 1, x: 0, y: 0 },
 +  "6": { scale: 1, x: 0, y: 0 },
-+  "7": { scale: 1, x: -0.027, y: 0.034 },
++  "7": { scale: 1, x: -0.033, y: 0.041 },
 +  "8": { scale: 1, x: -0.003, y: 0.004 },
 +  "9": { scale: 0.96, x: -0.181, y: 0.076 },
 +  "10": { scale: 1, x: 0, y: 0 },
 +  "11": { scale: 1, x: 0, y: 0 },
 +  "12": { scale: 1, x: 0, y: 0 },
-+  chief: { scale: 1, x: -0.024, y: 0.032 },
++  chief: { scale: 1, x: -0.041, y: 0.054 },
 +};
 +
 +function faceKey(spec: { shape: number; role?: string | null }): string {
@@ -1255,9 +1274,18 @@ index 000000000..202ffbb33
 +  }
 +  return `M${-w / 2} ${h / 2}Q0 ${-h / 2 - h * 0.6} ${w / 2} ${h / 2}`;
 +}
++
++/**
++ * How the happy or frowning stroke is turned on the face. Happy arches follow the face's
++ * tilt (the chief sits at about −33°). Error chevrons (`> <`) stay upright: a tilted `>`
++ * reads as `¬` (run 47120938436). The eyes still sit where the layout placed them.
++ */
++export function avatarArcRotate(kind: "happy" | "frown", eyeRotate: number): number {
++  return kind === "frown" ? 0 : eyeRotate;
++}
 diff --git a/packages/core/src/avatar-face-geometry.ts b/packages/core/src/avatar-face-geometry.ts
 new file mode 100644
-index 000000000..722bd777b
+index 000000000..ac684a38a
 --- /dev/null
 +++ b/packages/core/src/avatar-face-geometry.ts
 @@ -0,0 +1,352 @@
@@ -1267,7 +1295,7 @@ index 000000000..722bd777b
 + */
 +
 +import type { FittedFace } from "./avatar-face-fit.js";
-+import { AVATAR_ARC_STROKE, avatarArcPath } from "./avatar-face-fit.js";
++import { AVATAR_ARC_STROKE, avatarArcPath, avatarArcRotate } from "./avatar-face-fit.js";
 +import type { AvatarStagePose, AvatarStageState } from "./avatar-pose.js";
 +import { AVATAR_STAGE_STATES, avatarPose, avatarRestPose, avatarStillPose } from "./avatar-pose.js";
 +import { openminisBodyPath } from "./openminis-avatar.js";
@@ -1493,7 +1521,7 @@ index 000000000..722bd777b
 +            avatarArcPath(kind, index, face.scale),
 +            eye.x,
 +            eye.y,
-+            eye.rotate,
++            avatarArcRotate(kind, eye.rotate),
 +            (AVATAR_ARC_STROKE * face.scale) / 2,
 +          ),
 +        );

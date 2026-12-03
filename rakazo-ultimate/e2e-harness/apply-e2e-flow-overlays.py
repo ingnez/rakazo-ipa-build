@@ -83,7 +83,8 @@ MARKERS = {
     "subflows/sign-in.yaml": (
         "Could not save your sign-in",
         ".*Request timed out.*",
-        'visible: "Account|.*How did you hear about us.*|Could not save your sign-in|.*Request timed out.*|Personal|Screenshot User"',
+        'visible: "Account|.*How did you hear about us.*|Personal|Screenshot User"',
+        "waitForAnimationToEnd:",
     ),
     "subflows/open-thread.yaml": (
         'visible: "Message Researcher"',

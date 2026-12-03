@@ -16,6 +16,8 @@ STAGE="$APPS/components/avatar-stage.tsx"
 THREAD="$APPS/components/thread/thread-screen.tsx"
 CALL="$APPS/components/CallCard.tsx"
 CHECK="$HERE/check-worklet-calls.py"
+LAYOUT=packages/core/src/avatar-stage-layout.ts
+FIT=packages/core/src/avatar-face-fit.ts
 
 test -f "$CORE" || fail "the avatar pose module is missing from @rakazo/core"
 test -f packages/core/src/avatar-pose.test.ts || fail "the avatar pose has no tests"
@@ -42,8 +44,8 @@ for block in "const bodyStyle = useAnimatedStyle(" "const eyeStyle = useAnimated
 done
 
 test -f "$STAGE" || fail "the chat's avatar stage is missing"
-want "AVATAR_STAGE_HEIGHT = 120" "$STAGE" "the stage is not ~96-120 pt"
-want "AVATAR_STAGE_AVATAR = 96" "$STAGE" "the stage avatar is not 96 pt"
+want "AVATAR_STAGE_AVATAR = 96" "$LAYOUT" "the stage avatar is not 96 pt"
+want "avatarStageGeometry(true).height" "$STAGE" "the stage's height does not come from the layout"
 want "<AvatarStage" "$THREAD" "the chat does not show the avatar stage"
 want "useChatAvatarState" "$THREAD" "the chat does not drive the avatar from its state"
 want "streaming: hasLiveProgress || botComposing" "$THREAD" "a streaming reply does not make the avatar speak"
@@ -53,9 +55,32 @@ want "<BotAvatar" "$APPS/components/chat-title-avatar.tsx" "the title avatar is 
 want "<CallAvatar" "$CALL" "the call does not show the live avatar"
 want "subscribeCallLevel" "$CALL" "the call avatar ignores the microphone level"
 want "onLevel: publishCallLevel" "$APPS/lib/call-session.ts" "the call does not publish the microphone level"
-want "<StageBacking" "$STAGE" "the open stage has no opaque backing: chat text reads through the avatar"
-want "AVATAR_STAGE_SOLID" "$STAGE" "the stage backing is not solid under the avatar"
-want "L\${w / 2} 0 L" "$AV" "the error face is no longer the squeezed chevron eyes"
+want "<StageBacking" "$STAGE" "the stage has no opaque backing: chat text reads through the avatar"
+gone "open ? <StageBacking" "$STAGE" "the backing is only drawn for the open stage: the collapse handle sits over chat text"
+gone "AVATAR_STAGE_SOLID" "$STAGE" "the backing's solid height is hard-coded again: the chevron can fall in its fade (run 47101701984)"
+want "const { solid, fade } = avatarStageGeometry(open)" "$STAGE" "the backing is not sized from the layout"
+want "solid: height," "$LAYOUT" "the open backing is not solid through the chevron row"
+want "L\${w / 2} 0 L" "$FIT" "the error face is no longer the squeezed chevron eyes"
+
+# The face stays on its body (run 47101701984: the error face's right "<" reached past the teardrop's
+# edge, white on a light page): the avatar draws the fitted layout, clips its strokes to the body as a
+# last resort, and the fit table is checked against every body outline and every pose by a test.
+test -f "$FIT" || fail "the face fit is missing"
+test -f packages/core/src/avatar-face-fit.test.ts || fail "the face fit has no tests"
+test -f packages/core/src/avatar-face-geometry.ts || fail "the face fit tests have no geometry"
+test -f "$LAYOUT" || fail "the stage layout is missing"
+test -f packages/core/src/avatar-stage-layout.test.ts || fail "the stage layout has no tests"
+want 'export * from "./avatar-face-fit.js";' packages/core/src/index.ts "core does not export the face fit"
+want 'export * from "./avatar-stage-layout.js";' packages/core/src/index.ts "core does not export the stage layout"
+gone 'avatar-face-geometry' packages/core/src/index.ts "test-only face geometry is exported to the app"
+want "avatarFittedFace(spec)" "$AV" "the avatar draws the unfitted face"
+gone "avatarFaceLayout(" "$AV" "the avatar bypasses the face fit"
+want "clip-path=" "$AV" "the face's strokes are not clipped to the body"
+want "avatarArcPath(" "$AV" "the avatar draws its own arcs, not the checked ones"
+want "the teardrop" packages/core/src/avatar-face-fit.test.ts "the face fit test lost its control (an unfitted face must fail)"
+want "HARD_MARGIN" packages/core/src/avatar-face-fit.test.ts "the face fit test has no margin"
+for key in '"3"' '"7"' '"9"' 'chief'; do want "$key: { scale" "$FIT" "the face fit table lost the body $key"; done
+for shape in 0 1 2 3 4 5 6 7 8 9 10 11 12; do want "\"$shape\": {" "$FIT" "the face fit table has no row for shape $shape"; done
 
 # The E2E harness: its screenshot collection must not abort a green run (47077515649), and the
 # avatar run must be able to see the speaking state (scripted replies stream live: 47058759358).

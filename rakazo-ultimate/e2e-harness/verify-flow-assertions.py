@@ -20,6 +20,7 @@ FILES = [
     "flows/settings.yaml", "flows/thread.yaml", "flows/persist.yaml", "subflows/persist-sign-out.yaml",
     "subflows/first-launch.yaml", "subflows/launch-app.yaml",
     "subflows/sign-in.yaml", "subflows/open-thread.yaml",
+    "flows/avatar.yaml",
 ]
 # Fixture-only text: seeded data or system UI that no app source contains.
 SYSTEM = {"Open", "Cancel", "Not Now", "Don’t allow", "Don't allow", "Allow", "OK", "Copy"}
@@ -51,14 +52,32 @@ if po.exists():
     for m in re.finditer(r'^msg(?:id|str) "(.*)"$', po.read_text(), re.M):
         corpus.add(re.sub(r"\{[^}]*\}", "§", m.group(1)))
 test_ids = set()
+
+def testid_expressions(text: str):
+    """Every `testID={...}` expression body, braces balanced (templates carry their own `${}`)."""
+    for m in re.finditer(r"testID=\{", text):
+        depth, i = 1, m.end()
+        while i < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[i], 0)
+            i += 1
+        yield text[m.end():i - 1]
+
+def collect_test_ids(text: str) -> None:
+    for m in re.finditer(r'testID="([^"]+)"', text):
+        test_ids.add(m.group(1))
+    # Expressions: a conditional or a template may hold several ids (`open ? `a-${s}` : "b"`).
+    for expr in testid_expressions(text):
+        for m in lit.finditer(expr):
+            s_ = next(g for g in m.groups() if g is not None)
+            if s_ and re.fullmatch(r"[A-Za-z0-9_${}.\-]+", s_) and "-" in s_ or "${" in s_:
+                test_ids.add(s_)
+
 for f in seen_files:
-    for m in re.finditer(r'testID=(?:"([^"]+)"|\{`([^`]+)`\}|\{"([^"]+)"\})', f.read_text(errors="ignore")):
-        test_ids.add(next(g for g in m.groups() if g))
+    collect_test_ids(f.read_text(errors="ignore"))
 for f in (src / "apps/mobile").rglob("*.tsx"):
     if "node_modules" in f.parts:
         continue
-    for m in re.finditer(r'testID=(?:"([^"]+)"|\{`([^`]+)`\}|\{"([^"]+)"\})', f.read_text(errors="ignore")):
-        test_ids.add(next(g for g in m.groups() if g))
+    collect_test_ids(f.read_text(errors="ignore"))
 # Settings rows get `settings-row-<href without the leading slash, slashes as dashes>` from
 # account.tsx's settingsLink(); derive the ids from the hrefs listed there.
 _acc = src / "apps/mobile/app/(settings)/account.tsx"
@@ -117,6 +136,10 @@ def selectors(node, where):
 
 for rel in FILES:
     p = flows_dir / rel
+    if not p.exists():
+        # flows/avatar.yaml is an overlay only the avatar E2E installs.
+        print(f"-- skipped (not in this tree): {rel}")
+        continue
     docs = list(yaml.safe_load_all(p.read_text()))
     for d in docs:
         selectors(d, rel)

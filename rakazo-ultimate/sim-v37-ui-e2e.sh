@@ -138,8 +138,21 @@ python3 "$HERE/e2e-harness/apply-e2e-flow-overlays.py" "$SRC"
 # Chat avatar run (sim-avatar-e2e.sh): the scripted model can also stream a reply slowly.
 [ -n "${AVATAR_E2E:-}" ] && python3 "$HERE/e2e-harness/patch-scripted-slow-reply.py" "$SRC"
 # Static selector check against the FINAL flows (after overlays); needs PyYAML (run 45994571354 lacked it).
-python3 -c "import yaml" 2>/dev/null || python3 -m pip install --user --quiet pyyaml >/dev/null 2>&1 || true
-python3 "$HERE/e2e-harness/verify-flow-assertions.py" "$SRC" > "$OUT/flow-assertions-static.txt" 2>&1 || true
+# The runner's system Python is "externally managed" (PEP 668), so a plain `pip install --user`
+# is refused (run 47101701984 skipped this check): fall back to --break-system-packages, then a venv.
+FLOWCHECK_PY=python3
+if ! python3 -c "import yaml" 2>/dev/null; then
+  { python3 -m pip install --user --quiet pyyaml ||
+    python3 -m pip install --user --quiet --break-system-packages pyyaml; } >"$OUT/pyyaml-install.log" 2>&1 || true
+  if ! python3 -c "import yaml" 2>/dev/null; then
+    if python3 -m venv "$OUT/pyyaml-venv" >>"$OUT/pyyaml-install.log" 2>&1 &&
+      "$OUT/pyyaml-venv/bin/python" -m pip install --quiet pyyaml >>"$OUT/pyyaml-install.log" 2>&1; then
+      FLOWCHECK_PY="$OUT/pyyaml-venv/bin/python"
+    fi
+  fi
+fi
+"$FLOWCHECK_PY" "$HERE/e2e-harness/verify-flow-assertions.py" "$SRC" > "$OUT/flow-assertions-static.txt" 2>&1 || true
+tail -n 1 "$OUT/flow-assertions-static.txt" || true
 python3 "$HERE/e2e-harness/patch-memory-store.py" "$SRC/apps/mobile/index.ts"
 python3 "$HERE/e2e-harness/patch-seed-run-as-system.py" \
   "$SRC/packages/testkit/src/cli/ios-screenshot-seed.ts"

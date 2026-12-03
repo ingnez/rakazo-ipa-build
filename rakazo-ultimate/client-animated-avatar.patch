@@ -94,15 +94,18 @@ index 022278766..574b92db1 100644
    ios,
 diff --git a/apps/mobile/components/animated-bot-avatar.tsx b/apps/mobile/components/animated-bot-avatar.tsx
 new file mode 100644
-index 000000000..3b2d2125c
+index 000000000..7e51e87f5
 --- /dev/null
 +++ b/apps/mobile/components/animated-bot-avatar.tsx
 @@ -0,0 +1,361 @@
 +import type { AvatarStagePose, AvatarStageState } from "@rakazo/core";
 +import {
-+  avatarFaceLayout,
++  AVATAR_ARC_STROKE,
++  avatarArcPath,
++  avatarFittedFace,
 +  avatarPose,
 +  avatarStageFps,
++  openminisBodyPath,
 +  openminisEyeHex,
 +  openminisSpecFor,
 +  openminisSvg,
@@ -171,8 +174,10 @@ index 000000000..3b2d2125c
 +    () => openminisSvg(spec, { size, dark, showsFace: false }),
 +    [spec.shape, spec.color, spec.role, size, dark],
 +  );
-+  const face = useMemo(() => avatarFaceLayout(spec), [spec.role]);
++  // The face is fitted to this body, so no stroke or eye ever reaches past its edge.
++  const face = useMemo(() => avatarFittedFace(spec), [spec.shape, spec.role]);
 +  const ink = openminisEyeHex(spec, dark);
++  const bodyPath = useMemo(() => openminisBodyPath(spec.shape), [spec.shape]);
 +  const unit = size / VIEW_SPAN;
 +  const px = (value: number) => (value - VIEW_MIN) * unit;
 +
@@ -246,19 +251,14 @@ index 000000000..3b2d2125c
 +  }
 +
 +  // Happy eyes are arches (^ ^). An error squeezes them shut as chevrons (> <): a cup (v v) read
-+  // as content in run 47077515649's screenshots.
++  // as content in run 47077515649's screenshots. The strokes are clipped to the body as a last
++  // resort; the fitted layout keeps them well inside it already.
 +  const arcs = (frown: boolean) => {
 +    const parts = face.eyes.map((eye, index) => {
-+      const w = 0.14;
-+      const h = 0.09;
-+      const d = frown
-+        ? index === 0
-+          ? `M${-w / 2} ${-h} L${w / 2} 0 L${-w / 2} ${h}`
-+          : `M${w / 2} ${-h} L${-w / 2} 0 L${w / 2} ${h}`
-+        : `M${-w / 2} ${h / 2}Q0 ${-h / 2 - h * 0.6} ${w / 2} ${h / 2}`;
-+      return `<path d="${d}" transform="translate(${eye.x} ${eye.y}) rotate(${eye.rotate})" fill="none" stroke="${ink}" stroke-width="0.07" stroke-linecap="round" stroke-linejoin="round"/>`;
++      const d = avatarArcPath(frown ? "frown" : "happy", index, face.scale);
++      return `<path d="${d}" transform="translate(${eye.x} ${eye.y}) rotate(${eye.rotate})" fill="none" stroke="${ink}" stroke-width="${AVATAR_ARC_STROKE * face.scale}" stroke-linecap="round" stroke-linejoin="round"/>`;
 +    });
-+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEW_MIN} ${VIEW_MIN} ${VIEW_SPAN} ${VIEW_SPAN}" width="${size}" height="${size}">${parts.join("")}</svg>`;
++    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEW_MIN} ${VIEW_MIN} ${VIEW_SPAN} ${VIEW_SPAN}" width="${size}" height="${size}"><defs><clipPath id="avatar-body-${spec.shape}"><path d="${bodyPath}"/></clipPath></defs><g clip-path="url(#avatar-body-${spec.shape})">${parts.join("")}</g></svg>`;
 +  };
 +
 +  return (
@@ -461,13 +461,21 @@ index 000000000..3b2d2125c
 +}
 diff --git a/apps/mobile/components/avatar-stage.tsx b/apps/mobile/components/avatar-stage.tsx
 new file mode 100644
-index 000000000..c07a8416c
+index 000000000..1ffe976c8
 --- /dev/null
 +++ b/apps/mobile/components/avatar-stage.tsx
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,154 @@
 +import { ph } from "@lingui/core/macro";
 +import { useLingui } from "@lingui/react/macro";
 +import type { AvatarStageState } from "@rakazo/core";
++import {
++  AVATAR_STAGE_AVATAR,
++  AVATAR_STAGE_CHEVRON_GAP,
++  AVATAR_STAGE_CHEVRON_ROW,
++  AVATAR_STAGE_HANDLE,
++  AVATAR_STAGE_PAD_TOP,
++  avatarStageGeometry,
++} from "@rakazo/core";
 +import { Pressable, View } from "react-native";
 +import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 +import { hapticSelection } from "../lib/haptics";
@@ -475,19 +483,13 @@ index 000000000..c07a8416c
 +import { AnimatedBotAvatar } from "./animated-bot-avatar";
 +import { NativeSymbol } from "./native-symbol";
 +
-+/** The open stage's height and its avatar's size, in points. */
-+export const AVATAR_STAGE_HEIGHT = 120;
-+export const AVATAR_STAGE_AVATAR = 96;
-+/** The open stage's backing: solid behind the avatar, then a short fade into the chat below it. */
-+const AVATAR_STAGE_SOLID = 104;
-+const AVATAR_STAGE_FADE = 20;
-+
-+/** The closed stage leaves a small handle to open it again. */
-+export const AVATAR_STAGE_HANDLE = 22;
++/** The open stage's height and its avatar's size, in points (the numbers live in core's layout). */
++export const AVATAR_STAGE_HEIGHT = avatarStageGeometry(true).height;
++export { AVATAR_STAGE_AVATAR, AVATAR_STAGE_HANDLE };
 +
 +/** How far the chat's first message has to sit below the header for the stage. */
 +export function avatarStageClearance(open: boolean): number {
-+  return open ? AVATAR_STAGE_HEIGHT : AVATAR_STAGE_HANDLE;
++  return avatarStageGeometry(open).height;
 +}
 +
 +/**
@@ -532,7 +534,7 @@ index 000000000..c07a8416c
 +        zIndex: 2,
 +      }}
 +    >
-+      {open ? <StageBacking color={tokens.background} /> : null}
++      <StageBacking color={tokens.background} open={open} />
 +      {open ? (
 +        <Pressable
 +          testID="avatar-stage"
@@ -540,7 +542,7 @@ index 000000000..c07a8416c
 +          accessibilityLabel={t`Hide ${ph({ name: bot.name })}'s avatar`}
 +          accessibilityValue={{ text: state }}
 +          onPress={toggle}
-+          style={{ alignItems: "center", paddingTop: 4 }}
++          style={{ alignItems: "center", paddingTop: AVATAR_STAGE_PAD_TOP }}
 +        >
 +          <AnimatedBotAvatar
 +            color={bot.color}
@@ -549,7 +551,13 @@ index 000000000..c07a8416c
 +            size={AVATAR_STAGE_AVATAR}
 +            state={state}
 +          />
-+          <View style={{ height: 14, justifyContent: "center", marginTop: 2 }}>
++          <View
++            style={{
++              height: AVATAR_STAGE_CHEVRON_ROW,
++              justifyContent: "center",
++              marginTop: AVATAR_STAGE_CHEVRON_GAP,
++            }}
++          >
 +            <NativeSymbol
 +              ios="chevron.compact.up"
 +              android="chevron-up"
@@ -585,24 +593,21 @@ index 000000000..c07a8416c
 +}
 +
 +/**
-+ * Paper behind the open stage. The header's own paper fades out over the stage's height, which
-+ * let a message scrolled up read through the avatar (run 47077515649): this is opaque under the
-+ * avatar and dissolves only below it.
++ * Paper behind the stage, open or closed. The header's own paper fades out over the stage's height,
++ * which let a message scrolled up read through the avatar (run 47077515649) and through the collapse
++ * chevron (run 47101701984): this is opaque through the avatar and the chevron row, and dissolves
++ * only below them.
 + */
-+function StageBacking({ color }: { color: string }) {
++function StageBacking({ color, open }: { color: string; open: boolean }) {
++  const { solid, fade } = avatarStageGeometry(open);
 +  return (
 +    <View
++      testID="avatar-stage-backing"
 +      pointerEvents="none"
-+      style={{
-+        position: "absolute",
-+        left: 0,
-+        right: 0,
-+        top: 0,
-+        height: AVATAR_STAGE_SOLID + AVATAR_STAGE_FADE,
-+      }}
++      style={{ position: "absolute", left: 0, right: 0, top: 0, height: solid + fade }}
 +    >
-+      <View style={{ height: AVATAR_STAGE_SOLID, backgroundColor: color }} />
-+      <Svg width="100%" height={AVATAR_STAGE_FADE}>
++      <View style={{ height: solid, backgroundColor: color }} />
++      <Svg width="100%" height={fade}>
 +        <Defs>
 +          <LinearGradient id="avatar-stage-fade" x1="0" y1="0" x2="0" y2="1">
 +            <Stop offset="0" stopColor={color} stopOpacity={1} />
@@ -999,12 +1004,621 @@ index 096d2d1e8..38c48c8a9 100644
    return true;
  }
  
+diff --git a/packages/core/src/avatar-face-fit.test.ts b/packages/core/src/avatar-face-fit.test.ts
+new file mode 100644
+index 000000000..18b9ce3d4
+--- /dev/null
++++ b/packages/core/src/avatar-face-fit.test.ts
+@@ -0,0 +1,127 @@
++import { writeFileSync } from "node:fs";
++import { describe, expect, it } from "vitest";
++import {
++  AVATAR_FACE_FITS,
++  AVATAR_FACE_MARGIN,
++  avatarApplyFit,
++  avatarArcPath,
++  avatarFaceAnchor,
++  avatarFittedFace,
++} from "./avatar-face-fit.js";
++import {
++  bodyPolygon,
++  boundingPoses,
++  facePoints,
++  flattenPath,
++  insetOf,
++  playedPoses,
++  polygonCentroid,
++  worstInset,
++} from "./avatar-face-geometry.js";
++import { AVATAR_STAGE_STATES, avatarFaceLayout } from "./avatar-pose.js";
++import { OPENMINIS_SHAPE_COUNT, openminisBodyPath } from "./openminis-avatar.js";
++
++/** Every body the avatar can wear: the thirteen shapes, and the chief's own face. */
++const BODIES = [
++  ...Array.from({ length: OPENMINIS_SHAPE_COUNT }, (_, shape) => ({
++    key: String(shape),
++    shape,
++    role: null,
++  })),
++  { key: "chief", shape: 0, role: "chief" as const },
++];
++
++/** A stroke this close to the edge is as good as outside: a tilt of a degree or the screen's rounding would clip it. */
++const HARD_MARGIN = AVATAR_FACE_MARGIN * 0.5;
++
++describe("the face stays on its body", () => {
++  const bounding = boundingPoses();
++
++  it("flattens every body outline into a polygon of real area", () => {
++    for (let shape = 0; shape < OPENMINIS_SHAPE_COUNT; shape += 1) {
++      const poly = bodyPolygon(shape);
++      expect(poly.length).toBeGreaterThan(8);
++      const xs = poly.map((p) => p.x);
++      expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(0.5);
++      // The path parser and the SVG agree: the outline string itself is non-empty.
++      expect(openminisBodyPath(shape).length).toBeGreaterThan(10);
++    }
++  });
++
++  it("the arc paths the avatar draws are the ones that get checked", () => {
++    expect(avatarArcPath("frown", 0, 1)).toBe("M-0.07 -0.09 L0.07 0 L-0.07 0.09");
++    expect(avatarArcPath("frown", 1, 1)).toBe("M0.07 -0.09 L-0.07 0 L0.07 0.09");
++    expect(flattenPath(avatarArcPath("happy", 0, 1), 8).length).toBe(9);
++  });
++
++  for (const body of BODIES) {
++    describe(`body ${body.key}`, () => {
++      const polygon = bodyPolygon(body.shape);
++      const face = avatarFittedFace(body);
++
++      it("keeps every stroke, eye and mouth inside the body in every pose the avatar plays", () => {
++        for (const state of AVATAR_STAGE_STATES) {
++          for (const pose of playedPoses(state)) {
++            for (const p of facePoints(face, pose)) {
++              expect(
++                insetOf(p, polygon),
++                `${state} ${JSON.stringify(pose)}`,
++              ).toBeGreaterThanOrEqual(HARD_MARGIN);
++            }
++          }
++        }
++      });
++
++      it("keeps the margin at the corners where the extremes of a state's poses meet", () => {
++        expect(worstInset(face, polygon, bounding)).toBeGreaterThanOrEqual(HARD_MARGIN);
++      });
++
++      it("is not shrunk past half, so the face still reads", () => {
++        expect(face.scale).toBeGreaterThanOrEqual(0.5);
++        expect(face.eyes[0]!.width).toBeGreaterThan(0.04);
++      });
++    });
++  }
++
++  it("only the face's own sample points are checked: an unfitted face on the teardrop would fail", () => {
++    // A control, so the checks above cannot pass by testing nothing: the unfitted face is outside.
++    const teardrop = bodyPolygon(7);
++    const raw = avatarApplyFit(avatarFaceLayout({ role: null }), { scale: 1, x: 0, y: 0 });
++    expect(worstInset(raw, teardrop, bounding)).toBeLessThan(0);
++  });
++});
++
++/**
++ * Regenerates the table in avatar-face-fit.ts: AVATAR_FIT_GENERATE=1 vitest run
++ * packages/core/src/avatar-face-fit. Writes the entries to $AVATAR_FIT_OUT (default /tmp).
++ */
++describe.skipIf(!process.env.AVATAR_FIT_GENERATE)("generate the fit table", () => {
++  it("searches the largest scale, then the smallest nudge toward the middle", () => {
++    const poses = boundingPoses();
++    const rows: string[] = [];
++    for (const body of BODIES) {
++      const base = avatarFaceLayout(body);
++      const polygon = bodyPolygon(body.shape);
++      const anchor = avatarFaceAnchor(base);
++      const centre = polygonCentroid(polygon);
++      const to = { x: centre.x - anchor.x, y: centre.y - anchor.y };
++      let line = `  // ${body.key}: no fit found`;
++      search: for (let scale = 1; scale >= 0.5 - 1e-9; scale -= 0.04) {
++        for (let n = 0; n <= 1 + 1e-9; n += 0.05) {
++          const fit = {
++            scale: Math.round(scale * 100) / 100,
++            x: Math.round(to.x * n * 1000) / 1000,
++            y: Math.round(to.y * n * 1000) / 1000,
++          };
++          if (worstInset(avatarApplyFit(base, fit), polygon, poses) >= AVATAR_FACE_MARGIN) {
++            line = `  ${body.key === "chief" ? "chief" : `"${body.key}"`}: { scale: ${fit.scale}, x: ${fit.x}, y: ${fit.y} },`;
++            break search;
++          }
++        }
++      }
++      rows.push(line);
++    }
++    writeFileSync(process.env.AVATAR_FIT_OUT ?? "/tmp/avatar-fit.txt", rows.join("\n"));
++    expect(AVATAR_FACE_FITS).toBeDefined();
++  }, 600_000);
++});
+diff --git a/packages/core/src/avatar-face-fit.ts b/packages/core/src/avatar-face-fit.ts
+new file mode 100644
+index 000000000..202ffbb33
+--- /dev/null
++++ b/packages/core/src/avatar-face-fit.ts
+@@ -0,0 +1,112 @@
++/**
++ * Keeps the animated face on its body. The face is drawn in the body's own frame, so it tilts and
++ * squashes with the body and its place on the body never changes with the tilt; what does change is
++ * how far it reaches: eyes look around, widen and squeeze into chevrons, the mouth opens. On a
++ * narrow body (the teardrop's tip, a star's arm) a stroke can reach past the edge and, in white on a
++ * light page, vanish. Each body therefore has a fit, a scale and a nudge toward its middle, found
++ * offline by sweeping every pose {@link avatarPose} plays; `avatar-face-fit.test.ts` re-checks the
++ * whole table against the real body outlines and fails when a pose, a face or a shape changes
++ * without the table following.
++ *
++ * Plain numbers: nothing here runs on the UI thread or searches at run time.
++ */
++
++import type { AvatarFaceEye, AvatarFaceLayout } from "./avatar-pose.js";
++import { avatarFaceLayout } from "./avatar-pose.js";
++import { openminisIsChief } from "./openminis-avatar.js";
++
++/** The stroke of a happy or frowning eye, in the unit square the body is drawn in. */
++export const AVATAR_ARC_STROKE = 0.07;
++/** The size of a happy or frowning eye before the fit scales it. */
++export const AVATAR_ARC_WIDTH = 0.14;
++export const AVATAR_ARC_HEIGHT = 0.09;
++/** The space the fit keeps between any stroke and the body's edge. */
++export const AVATAR_FACE_MARGIN = 0.012;
++
++/** A face layout with the fit applied: every size and offset has been multiplied by `scale`. */
++export type FittedFace = AvatarFaceLayout & {
++  /** 1 when the face needed no shrinking. */
++  scale: number;
++};
++
++/** How a body's face is fitted: shrink about the face's middle, then move by (x, y). */
++export type AvatarFaceFit = { scale: number; x: number; y: number };
++
++/**
++ * The fit for each body, by shape number, and for the chief's own face. Generated by
++ * `AVATAR_FIT_GENERATE=1 pnpm vitest run packages/core/src/avatar-face-fit`; a shape that is not
++ * listed needs no fit.
++ */
++export const AVATAR_FACE_FITS: Readonly<Record<string, AvatarFaceFit>> = {
++  "0": { scale: 1, x: 0, y: 0 },
++  "1": { scale: 1, x: 0, y: 0 },
++  "2": { scale: 1, x: 0, y: 0 },
++  "3": { scale: 0.96, x: -0.06, y: 0.078 },
++  "4": { scale: 1, x: 0, y: 0 },
++  "5": { scale: 1, x: 0, y: 0 },
++  "6": { scale: 1, x: 0, y: 0 },
++  "7": { scale: 1, x: -0.027, y: 0.034 },
++  "8": { scale: 1, x: -0.003, y: 0.004 },
++  "9": { scale: 0.96, x: -0.181, y: 0.076 },
++  "10": { scale: 1, x: 0, y: 0 },
++  "11": { scale: 1, x: 0, y: 0 },
++  "12": { scale: 1, x: 0, y: 0 },
++  chief: { scale: 1, x: -0.024, y: 0.032 },
++};
++
++function faceKey(spec: { shape: number; role?: string | null }): string {
++  return openminisIsChief(spec) ? "chief" : String(spec.shape);
++}
++
++export function avatarFaceAnchor(face: AvatarFaceLayout): { x: number; y: number } {
++  const a = face.eyes[0]!;
++  const b = face.eyes[1] ?? a;
++  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
++}
++
++/** The face of `layout` shrunk about its middle by `fit.scale` and moved by `fit`. */
++export function avatarApplyFit(layout: AvatarFaceLayout, fit: AvatarFaceFit): FittedFace {
++  const anchor = avatarFaceAnchor(layout);
++  const { scale } = fit;
++  const at = (x: number, y: number) => ({
++    x: anchor.x + (x - anchor.x) * scale + fit.x,
++    y: anchor.y + (y - anchor.y) * scale + fit.y,
++  });
++  const eyes: AvatarFaceEye[] = layout.eyes.map((eye) => ({
++    ...eye,
++    ...at(eye.x, eye.y),
++    width: eye.width * scale,
++    height: eye.height * scale,
++  }));
++  const m = layout.mouth;
++  return {
++    eyes,
++    mouth: { ...m, ...at(m.x, m.y), width: m.width * scale, height: m.height * scale },
++    dots: layout.dots,
++    gaze: { x: layout.gaze.x * scale, y: layout.gaze.y * scale },
++    scale,
++  };
++}
++
++/** The face to draw on this body: the layout, fitted. */
++export function avatarFittedFace(spec: { shape: number; role?: string | null }): FittedFace {
++  return avatarApplyFit(
++    avatarFaceLayout(spec),
++    AVATAR_FACE_FITS[faceKey(spec)] ?? { scale: 1, x: 0, y: 0 },
++  );
++}
++
++/**
++ * The path of one happy (^) or frowning (> <) eye around its own centre, as the avatar draws it.
++ * `index` 0 is the left eye. A frown points the chevrons at each other.
++ */
++export function avatarArcPath(kind: "happy" | "frown", index: number, scale: number): string {
++  const w = AVATAR_ARC_WIDTH * scale;
++  const h = AVATAR_ARC_HEIGHT * scale;
++  if (kind === "frown") {
++    return index === 0
++      ? `M${-w / 2} ${-h} L${w / 2} 0 L${-w / 2} ${h}`
++      : `M${w / 2} ${-h} L${-w / 2} 0 L${w / 2} ${h}`;
++  }
++  return `M${-w / 2} ${h / 2}Q0 ${-h / 2 - h * 0.6} ${w / 2} ${h / 2}`;
++}
+diff --git a/packages/core/src/avatar-face-geometry.ts b/packages/core/src/avatar-face-geometry.ts
+new file mode 100644
+index 000000000..722bd777b
+--- /dev/null
++++ b/packages/core/src/avatar-face-geometry.ts
+@@ -0,0 +1,352 @@
++/**
++ * Geometry for checking and fitting the animated face on its body. Test and generator code only:
++ * the app draws with `avatar-face-fit.ts` and never imports this.
++ */
++
++import type { FittedFace } from "./avatar-face-fit.js";
++import { AVATAR_ARC_STROKE, avatarArcPath } from "./avatar-face-fit.js";
++import type { AvatarStagePose, AvatarStageState } from "./avatar-pose.js";
++import { AVATAR_STAGE_STATES, avatarPose, avatarRestPose, avatarStillPose } from "./avatar-pose.js";
++import { openminisBodyPath } from "./openminis-avatar.js";
++
++export type FacePoint = { x: number; y: number };
++
++/** A path made of M, L, Q, C and A commands, as a polygon (curves and arcs sampled). */
++export function flattenPath(d: string, steps = 24): FacePoint[] {
++  const tokens = d.match(/[MLCQAZ]|-?\d*\.?\d+(?:e[-+]?\d+)?/gi) ?? [];
++  const out: FacePoint[] = [];
++  let i = 0;
++  let cur: FacePoint = { x: 0, y: 0 };
++  const num = () => Number(tokens[i++]);
++  while (i < tokens.length) {
++    const c = tokens[i++]!.toUpperCase();
++    if (c === "M" || c === "L") {
++      cur = { x: num(), y: num() };
++      out.push(cur);
++    } else if (c === "Q") {
++      const a = { x: num(), y: num() };
++      const b = { x: num(), y: num() };
++      for (let k = 1; k <= steps; k += 1) {
++        const t = k / steps;
++        const u = 1 - t;
++        out.push({
++          x: u * u * cur.x + 2 * u * t * a.x + t * t * b.x,
++          y: u * u * cur.y + 2 * u * t * a.y + t * t * b.y,
++        });
++      }
++      cur = b;
++    } else if (c === "C") {
++      const a = { x: num(), y: num() };
++      const b = { x: num(), y: num() };
++      const e = { x: num(), y: num() };
++      for (let k = 1; k <= steps; k += 1) {
++        const t = k / steps;
++        const u = 1 - t;
++        out.push({
++          x: u * u * u * cur.x + 3 * u * u * t * a.x + 3 * u * t * t * b.x + t * t * t * e.x,
++          y: u * u * u * cur.y + 3 * u * u * t * a.y + 3 * u * t * t * b.y + t * t * t * e.y,
++        });
++      }
++      cur = e;
++    } else if (c === "A") {
++      const rx = num();
++      const ry = num();
++      const rot = (num() * Math.PI) / 180;
++      const large = num();
++      const sweep = num();
++      const end = { x: num(), y: num() };
++      out.push(...arcPoints(cur, rx, ry, rot, large, sweep, end, steps));
++      cur = end;
++    }
++  }
++  return out;
++}
++
++/** An SVG elliptical arc as points (endpoint to centre parameterisation, SVG spec F.6.5). */
++function arcPoints(
++  from: FacePoint,
++  rxIn: number,
++  ryIn: number,
++  phi: number,
++  large: number,
++  sweep: number,
++  to: FacePoint,
++  steps: number,
++): FacePoint[] {
++  let rx = Math.abs(rxIn);
++  let ry = Math.abs(ryIn);
++  if (rx === 0 || ry === 0) return [to];
++  const cp = Math.cos(phi);
++  const sp = Math.sin(phi);
++  const dx = (from.x - to.x) / 2;
++  const dy = (from.y - to.y) / 2;
++  const x1 = cp * dx + sp * dy;
++  const y1 = -sp * dx + cp * dy;
++  const lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
++  if (lambda > 1) {
++    rx *= Math.sqrt(lambda);
++    ry *= Math.sqrt(lambda);
++  }
++  const top = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
++  const bottom = rx * rx * y1 * y1 + ry * ry * x1 * x1;
++  const co = (large === sweep ? -1 : 1) * Math.sqrt(Math.max(0, top / bottom));
++  const cxp = (co * rx * y1) / ry;
++  const cyp = (-co * ry * x1) / rx;
++  const cx = cp * cxp - sp * cyp + (from.x + to.x) / 2;
++  const cy = sp * cxp + cp * cyp + (from.y + to.y) / 2;
++  const angle = (ux: number, uy: number, vx: number, vy: number) =>
++    Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
++  const theta1 = angle(1, 0, (x1 - cxp) / rx, (y1 - cyp) / ry);
++  let delta = angle((x1 - cxp) / rx, (y1 - cyp) / ry, (-x1 - cxp) / rx, (-y1 - cyp) / ry);
++  if (!sweep && delta > 0) delta -= 2 * Math.PI;
++  if (sweep && delta < 0) delta += 2 * Math.PI;
++  const pts: FacePoint[] = [];
++  for (let k = 1; k <= steps; k += 1) {
++    const th = theta1 + (delta * k) / steps;
++    const ex = rx * Math.cos(th);
++    const ey = ry * Math.sin(th);
++    pts.push({ x: cp * ex - sp * ey + cx, y: sp * ex + cp * ey + cy });
++  }
++  return pts;
++}
++
++const bodies = new Map<number, FacePoint[]>();
++/** A body's outline as a polygon in the unit square. */
++export function bodyPolygon(shape: number): FacePoint[] {
++  let body = bodies.get(shape);
++  if (!body) {
++    body = flattenPath(openminisBodyPath(shape), 24);
++    bodies.set(shape, body);
++  }
++  return body;
++}
++
++function pointInPolygon(p: FacePoint, polygon: readonly FacePoint[]): boolean {
++  let inside = false;
++  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
++    const a = polygon[i]!;
++    const b = polygon[j]!;
++    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x)
++      inside = !inside;
++  }
++  return inside;
++}
++
++function distanceToSegment(p: FacePoint, a: FacePoint, b: FacePoint): number {
++  const vx = b.x - a.x;
++  const vy = b.y - a.y;
++  const len = vx * vx + vy * vy;
++  const t = len === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / len));
++  return Math.hypot(p.x - (a.x + t * vx), p.y - (a.y + t * vy));
++}
++
++/** How far inside the body a point is: negative outside, else the distance to the nearest edge. */
++export function insetOf(p: FacePoint, polygon: readonly FacePoint[]): number {
++  let nearest = Number.POSITIVE_INFINITY;
++  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
++    nearest = Math.min(nearest, distanceToSegment(p, polygon[i]!, polygon[j]!));
++  }
++  return pointInPolygon(p, polygon) ? nearest : -nearest;
++}
++
++function rotated(p: FacePoint, degrees: number): FacePoint {
++  const r = (degrees * Math.PI) / 180;
++  return { x: p.x * Math.cos(r) - p.y * Math.sin(r), y: p.x * Math.sin(r) + p.y * Math.cos(r) };
++}
++
++/** The four corners and four edge midpoints of a rotated box. */
++function boxPoints(cx: number, cy: number, w: number, h: number, degrees: number): FacePoint[] {
++  const pts: FacePoint[] = [];
++  for (const [ux, uy] of [
++    [-1, -1],
++    [0, -1],
++    [1, -1],
++    [1, 0],
++    [1, 1],
++    [0, 1],
++    [-1, 1],
++    [-1, 0],
++  ] as const) {
++    const r = rotated({ x: (ux * w) / 2, y: (uy * h) / 2 }, degrees);
++    pts.push({ x: cx + r.x, y: cy + r.y });
++  }
++  return pts;
++}
++
++/** A stroke's footprint: its centre line, densified, with the round cap's radius around each point. */
++function strokePoints(
++  d: string,
++  cx: number,
++  cy: number,
++  degrees: number,
++  radius: number,
++): FacePoint[] {
++  const line = flattenPath(d, 8);
++  const dense: FacePoint[] = [];
++  line.forEach((p, k) => {
++    const prev = line[k - 1];
++    if (prev)
++      for (const f of [0.25, 0.5, 0.75])
++        dense.push({ x: prev.x + (p.x - prev.x) * f, y: prev.y + (p.y - prev.y) * f });
++    dense.push(p);
++  });
++  const pts: FacePoint[] = [];
++  for (const q of dense) {
++    const r = rotated(q, degrees);
++    for (let k = 0; k < 8; k += 1) {
++      const a = (k / 8) * Math.PI * 2;
++      pts.push({ x: cx + r.x + radius * Math.cos(a), y: cy + r.y + radius * Math.sin(a) });
++    }
++  }
++  return pts;
++}
++
++/**
++ * Everything the face draws on its body for one pose, as points in the body's unit square: capsule
++ * eyes, the happy and frowning strokes and the mouth, each only when the pose shows it. The
++ * thinking dots float above the avatar and are not part of the face.
++ */
++export function facePoints(face: FittedFace, pose: AvatarStagePose): FacePoint[] {
++  const pts: FacePoint[] = [];
++  const capsules = 1 - Math.max(pose.happy, pose.frown);
++  face.eyes.forEach((eye, index) => {
++    if (capsules > 0.02) {
++      const w = eye.width * pose.eyeWidth;
++      const h = Math.max(eye.height * Math.max(pose.eyeOpen, 0.12), 0.01);
++      pts.push(
++        ...boxPoints(
++          eye.x + face.gaze.x * pose.gazeX,
++          eye.y + face.gaze.y * pose.gazeY,
++          w,
++          h,
++          eye.rotate,
++        ),
++      );
++    }
++    for (const kind of ["happy", "frown"] as const) {
++      if (pose[kind] > 0.02) {
++        pts.push(
++          ...strokePoints(
++            avatarArcPath(kind, index, face.scale),
++            eye.x,
++            eye.y,
++            eye.rotate,
++            (AVATAR_ARC_STROKE * face.scale) / 2,
++          ),
++        );
++      }
++    }
++  });
++  if (pose.mouth > 0.02) {
++    const m = face.mouth;
++    const h = Math.max(m.height * (0.2 + 0.8 * pose.mouth), 0.01);
++    const w = m.width * (1 - 0.15 * pose.mouth);
++    pts.push(
++      ...boxPoints(
++        m.x + face.gaze.x * pose.gazeX * 0.6,
++        m.y + face.gaze.y * pose.gazeY * 0.6,
++        w,
++        h,
++        m.rotate,
++      ),
++    );
++  }
++  return pts;
++}
++
++/** The least inset any point of the face reaches over `poses`; negative means a stroke is outside. */
++export function worstInset(
++  face: FittedFace,
++  body: readonly FacePoint[],
++  poses: readonly AvatarStagePose[],
++): number {
++  let worst = Number.POSITIVE_INFINITY;
++  for (const pose of poses)
++    for (const p of facePoints(face, pose)) worst = Math.min(worst, insetOf(p, body));
++  return worst;
++}
++
++export function polygonCentroid(polygon: readonly FacePoint[]): FacePoint {
++  let x = 0;
++  let y = 0;
++  for (const p of polygon) {
++    x += p.x;
++    y += p.y;
++  }
++  return { x: x / polygon.length, y: y / polygon.length };
++}
++
++/**
++ * Every distinct pose the avatar plays in a state, by sweeping its pure function over the clock, the
++ * time since entering and the audio level (poses that differ by under 0.02 in every face parameter
++ * are one).
++ */
++export function playedPoses(state: AvatarStageState): AvatarStagePose[] {
++  const seen = new Map<string, AvatarStagePose>();
++  const add = (pose: AvatarStagePose) => {
++    const q = (v: number) => Math.round(v / 0.02);
++    const key = [
++      pose.gazeX,
++      pose.gazeY,
++      pose.eyeOpen,
++      pose.eyeWidth,
++      pose.mouth,
++      pose.happy,
++      pose.frown,
++    ]
++      .map(q)
++      .join(",");
++    if (!seen.has(key)) seen.set(key, pose);
++  };
++  add(avatarRestPose());
++  add(avatarStillPose(state));
++  for (const level of [-1, 0, 0.5, 1]) {
++    for (let t = 0; t < 14; t += 0.1) {
++      for (const since of [0.05, 0.15, 0.3, 0.5, 0.9, 1.5, 3, 6.5]) {
++        add(avatarPose({ state, t, since: since + (t % 0.7), level }));
++      }
++    }
++  }
++  return [...seen.values()];
++}
++
++/**
++ * The poses that bound everything a state plays: every combination of the lowest, middle and
++ * highest value each face parameter reaches (checking only the real poses could miss the corner
++ * where the extremes meet; this is a superset of them).
++ */
++export function boundingPoses(): AvatarStagePose[] {
++  const out: AvatarStagePose[] = [];
++  for (const state of AVATAR_STAGE_STATES) {
++    const played = playedPoses(state);
++    const range = (pick: (p: AvatarStagePose) => number) => {
++      const values = played.map(pick);
++      const lo = Math.min(...values);
++      const hi = Math.max(...values);
++      return [lo, (lo + hi) / 2, hi];
++    };
++    for (const gazeX of range((p) => p.gazeX)) {
++      for (const gazeY of range((p) => p.gazeY)) {
++        for (const eyeOpen of range((p) => p.eyeOpen)) {
++          for (const eyeWidth of range((p) => p.eyeWidth)) {
++            for (const mouth of range((p) => p.mouth)) {
++              const happy = Math.max(...played.map((p) => p.happy));
++              const frown = Math.max(...played.map((p) => p.frown));
++              out.push({
++                ...avatarRestPose(),
++                gazeX,
++                gazeY,
++                eyeOpen,
++                eyeWidth,
++                mouth,
++                happy,
++                frown,
++              });
++            }
++          }
++        }
++      }
++    }
++  }
++  return out;
++}
 diff --git a/packages/core/src/avatar-pose.test.ts b/packages/core/src/avatar-pose.test.ts
 new file mode 100644
-index 000000000..a698a2aa9
+index 000000000..13c5d7071
 --- /dev/null
 +++ b/packages/core/src/avatar-pose.test.ts
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,242 @@
 +import { readFileSync } from "node:fs";
 +import { fileURLToPath } from "node:url";
 +import { describe, expect, it } from "vitest";
@@ -1240,7 +1854,9 @@ index 000000000..a698a2aa9
 +  it("calls nothing from a worklet but other worklets and Math", () => {
 +    const allowed = new Set([...worklets, "close", "if", "return", "Math", "Number", "Object"]);
 +    for (const name of worklets) {
-+      const calls = [...bodyOf(name).matchAll(/(?<![.\w])([A-Za-z_]\w*)\s*\(/g)].map((m) => m[1]);
++      const calls = [...bodyOf(name).matchAll(/(?<![.\w])([A-Za-z_]\w*)\s*\(/g)].map(
++        (m) => m[1] ?? "",
++      );
 +      for (const call of calls) expect(allowed.has(call), `${name} calls ${call}`).toBe(true);
 +    }
 +  });
@@ -1623,15 +2239,116 @@ index 000000000..d1630d701
 +export function callAvatarState(phase: "listening" | "thinking" | "speaking"): AvatarStageState {
 +  return phase;
 +}
+diff --git a/packages/core/src/avatar-stage-layout.test.ts b/packages/core/src/avatar-stage-layout.test.ts
+new file mode 100644
+index 000000000..6cd74e922
+--- /dev/null
++++ b/packages/core/src/avatar-stage-layout.test.ts
+@@ -0,0 +1,35 @@
++import { describe, expect, it } from "vitest";
++import {
++  AVATAR_STAGE_AVATAR,
++  AVATAR_STAGE_HANDLE,
++  avatarStageGeometry,
++} from "./avatar-stage-layout.js";
++
++describe("the avatar stage's layout", () => {
++  for (const open of [true, false]) {
++    describe(open ? "open" : "closed", () => {
++      const g = avatarStageGeometry(open);
++
++      it("puts the collapse chevron inside the opaque backing, not in its fade", () => {
++        expect(g.chevron.top).toBeGreaterThanOrEqual(0);
++        expect(g.chevron.bottom).toBeLessThanOrEqual(g.solid);
++      });
++
++      it("keeps the opaque part inside the space the chat reserves, so no message is hidden", () => {
++        expect(g.solid).toBeLessThanOrEqual(g.height);
++        expect(g.fade).toBeGreaterThan(0);
++      });
++
++      it("keeps the chevron clear of the avatar", () => {
++        if (g.avatar) expect(g.chevron.top).toBeGreaterThanOrEqual(g.avatar.bottom);
++      });
++    });
++  }
++
++  it("is the 96–120 pt stage and the 22 pt handle the spec asks for", () => {
++    expect(avatarStageGeometry(true).height).toBeGreaterThanOrEqual(96);
++    expect(avatarStageGeometry(true).height).toBeLessThanOrEqual(120);
++    expect(avatarStageGeometry(true).avatar?.bottom).toBe(4 + AVATAR_STAGE_AVATAR);
++    expect(avatarStageGeometry(false).height).toBe(AVATAR_STAGE_HANDLE);
++  });
++});
+diff --git a/packages/core/src/avatar-stage-layout.ts b/packages/core/src/avatar-stage-layout.ts
+new file mode 100644
+index 000000000..9393d1513
+--- /dev/null
++++ b/packages/core/src/avatar-stage-layout.ts
+@@ -0,0 +1,52 @@
++/**
++ * The vertical layout of the chat header's avatar stage, in points, from the stage's top edge. One
++ * place for the numbers the stage draws with and the clearance the chat reserves under it, so the
++ * collapse handle always sits inside the opaque backing and never over the messages below.
++ */
++
++export const AVATAR_STAGE_AVATAR = 96;
++export const AVATAR_STAGE_PAD_TOP = 4;
++export const AVATAR_STAGE_CHEVRON_GAP = 2;
++/** The row that holds the collapse chevron under the avatar. */
++export const AVATAR_STAGE_CHEVRON_ROW = 14;
++export const AVATAR_STAGE_PAD_BOTTOM = 4;
++/** The closed stage is only a handle under the title. */
++export const AVATAR_STAGE_HANDLE = 22;
++/** The backing dissolves into the chat over this many points below its solid part. */
++export const AVATAR_STAGE_FADE = 20;
++
++export type AvatarStageGeometry = {
++  /** The space the chat reserves under the title pill for the stage. */
++  height: number;
++  /** How much of the stage is opaque backing, from its top. */
++  solid: number;
++  fade: number;
++  /** The chevron row (open: under the avatar, closed: the whole handle), from the top. */
++  chevron: { top: number; bottom: number };
++  /** The avatar, when the stage is open. */
++  avatar: { top: number; bottom: number } | null;
++};
++
++export function avatarStageGeometry(open: boolean): AvatarStageGeometry {
++  if (!open) {
++    return {
++      height: AVATAR_STAGE_HANDLE,
++      solid: AVATAR_STAGE_HANDLE,
++      fade: AVATAR_STAGE_FADE,
++      chevron: { top: 0, bottom: AVATAR_STAGE_HANDLE },
++      avatar: null,
++    };
++  }
++  const avatarBottom = AVATAR_STAGE_PAD_TOP + AVATAR_STAGE_AVATAR;
++  const chevronTop = avatarBottom + AVATAR_STAGE_CHEVRON_GAP;
++  const chevronBottom = chevronTop + AVATAR_STAGE_CHEVRON_ROW;
++  const height = chevronBottom + AVATAR_STAGE_PAD_BOTTOM;
++  return {
++    height,
++    // The backing is opaque through the whole reserved height, the chevron row included.
++    solid: height,
++    fade: AVATAR_STAGE_FADE,
++    chevron: { top: chevronTop, bottom: chevronBottom },
++    avatar: { top: AVATAR_STAGE_PAD_TOP, bottom: avatarBottom },
++  };
++}
 diff --git a/packages/core/src/index.ts b/packages/core/src/index.ts
-index 24c3bbbae..0c0e647bd 100644
+index 24c3bbbae..de9e1c9d7 100644
 --- a/packages/core/src/index.ts
 +++ b/packages/core/src/index.ts
-@@ -23,6 +23,7 @@ export * from "./bot-motion-clips.js";
+@@ -23,6 +23,9 @@ export * from "./bot-motion-clips.js";
  export * from "./lumen-manifest.js";
  export * from "./mochi-avatar.js";
  export * from "./openminis-avatar.js";
++export * from "./avatar-face-fit.js";
 +export * from "./avatar-pose.js";
++export * from "./avatar-stage-layout.js";
  export * from "./bot-look.js";
  export * from "./bot-mentions.js";
  export * from "./bot-messages.js";

@@ -135,6 +135,8 @@ python3 "$HERE/e2e-harness/patch-seed-connected-app.py" "$SRC"
 python3 "$HERE/e2e-harness/patch-app-testids-and-null-guard.py" "$SRC"
 python3 "$HERE/e2e-harness/patch-harness-hierarchy.py" "$SRC"
 python3 "$HERE/e2e-harness/apply-e2e-flow-overlays.py" "$SRC"
+# Chat avatar run (sim-avatar-e2e.sh): the scripted model can also stream a reply slowly.
+[ -n "${AVATAR_E2E:-}" ] && python3 "$HERE/e2e-harness/patch-scripted-slow-reply.py" "$SRC"
 # Static selector check against the FINAL flows (after overlays); needs PyYAML (run 45994571354 lacked it).
 python3 -c "import yaml" 2>/dev/null || python3 -m pip install --user --quiet pyyaml >/dev/null 2>&1 || true
 python3 "$HERE/e2e-harness/verify-flow-assertions.py" "$SRC" > "$OUT/flow-assertions-static.txt" 2>&1 || true
@@ -345,19 +347,53 @@ set +e
 RC=0
 : > "$OUT/screenshots.log"
 : > "$OUT/RETRIES.txt"
-for SECTION in persist settings thread compose; do
+# sim-avatar-e2e.sh sets E2E_SECTIONS to entries like "avatar@dark": that section with the
+# simulator in that appearance, its shots in shots-<section>-<appearance>, filmed when
+# E2E_RECORD=1. Without it, the four v37 sections run exactly as before.
+[ -n "${AVATAR_E2E:-}" ] && xcrun simctl privacy "$UDID" grant microphone "$BID" 2>/dev/null || true
+record_start() {
+  [ -n "${E2E_RECORD:-}" ] || return 0
+  mkdir -p "$OUT/video"
+  xcrun simctl io "$UDID" recordVideo --codec=h264 --force "$OUT/video/$1.mp4" > "$OUT/video/$1.log" 2>&1 &
+  REC_PID=$!
+  sleep 2
+}
+record_stop() {
+  [ -n "${REC_PID:-}" ] || return 0
+  kill -INT "$REC_PID" 2>/dev/null || true
+  wait "$REC_PID" 2>/dev/null || true
+  REC_PID=""
+}
+for ENTRY in ${E2E_SECTIONS:-persist settings thread compose}; do
+  SECTION="${ENTRY%@*}"
+  TAG="$SECTION"
+  if [ "$ENTRY" != "$SECTION" ]; then
+    APPEAR="${ENTRY#*@}"
+    TAG="$SECTION-$APPEAR"
+    xcrun simctl ui "$UDID" appearance "$APPEAR" || true
+    export IOS_SCREENSHOT_OUT="$OUT/shots-$TAG"
+  else
+    export IOS_SCREENSHOT_OUT="$OUT/shots"
+  fi
   quit_unrelated
-  settle_load "$SECTION"
-  pnpm ios:screenshots -- --section "$SECTION" > "$OUT/screenshots-$SECTION.log" 2>&1
+  settle_load "$TAG"
+  record_start "$TAG"
+  pnpm ios:screenshots -- --section "$SECTION" > "$OUT/screenshots-$TAG.log" 2>&1
   R=$?
+  record_stop
+  if [ "$IOS_SCREENSHOT_OUT" != "$OUT/shots" ]; then
+    cp "$IOS_SCREENSHOT_OUT/manifest.json" "$OUT/manifest-$TAG.json" 2>/dev/null || true
+  fi
   cp "$OUT/shots/manifest.json" "$OUT/manifest-$SECTION.json" 2>/dev/null || true
   if [ "$R" -ne 0 ]; then
     echo "::warning::section $SECTION failed (rc=$R); one fresh retry"
     echo "$SECTION rc=$R first try; see screenshots-$SECTION.log" >> "$OUT/RETRIES.txt"
     quit_unrelated
-    settle_load "$SECTION retry"
+    settle_load "$TAG retry"
+    record_start "$TAG-retry"
     pnpm ios:screenshots -- --section "$SECTION" > "$OUT/screenshots-$SECTION-retry.log" 2>&1
     R=$?
+    record_stop
     cp "$OUT/shots/manifest.json" "$OUT/manifest-$SECTION-retry.json" 2>/dev/null || true
     echo "$SECTION rc=$R retry" >> "$OUT/RETRIES.txt"
     cat "$OUT/screenshots-$SECTION.log" "$OUT/screenshots-$SECTION-retry.log" >> "$OUT/screenshots.log"
@@ -388,9 +424,14 @@ xcrun simctl io "$UDID" screenshot "$OUT/screens/post-run.png" 2>/dev/null || tr
 # aborts the script after a green Maestro run (46131920777: all 3 sections passed, no RESULTS.txt).
 FIND_SHOTS=("$OUT/shots")
 [ -d "$OUT/shots-compose" ] && FIND_SHOTS+=("$OUT/shots-compose")
+for d in "$OUT"/shots-*-*; do [ -d "$d" ] && FIND_SHOTS+=("$d"); done
 find "${FIND_SHOTS[@]}" -name '*.png' -print0 2>/dev/null | while IFS= read -r -d '' f; do
   base="$(basename "$f")"
-  if [[ "$base" =~ ^[0-9]{2} ]]; then
+  if [[ "$f" == "$OUT"/shots-*-*/* ]]; then
+    # shots-avatar-dark/avatar/A1-idle.png -> avatar-dark-A1-idle.png (light and dark apart).
+    rel="${f#"$OUT"/shots-}"
+    cp "$f" "$OUT/screens/${rel%%/*}-$base" || true
+  elif [[ "$base" =~ ^[0-9]{2} ]]; then
     cp "$f" "$OUT/screens/$base"
   else
     cp "$f" "$OUT/screens/$(basename "$(dirname "$f")")-$base" 2>/dev/null || cp "$f" "$OUT/screens/" || true
@@ -399,13 +440,15 @@ done
 ls -la "$OUT/screens" | tee "$OUT/screens-list.txt" || true
 
 need=(P2-after-kill-1 P3-after-kill-2 01-thread 07-integrations 04-message-actions 04b-image-stack 04c-image-viewer-paged 05-new-bot-en 11-new-bot-zh 12-new-bot-picked-zh 14-after-create-zh 15-usage-zh)
+[ -n "${E2E_NEED:-}" ] && read -r -a need <<< "$E2E_NEED"
 MISSING=0
 for n in "${need[@]}"; do
-  if ! find "${FIND_SHOTS[@]}" -name "*${n}*" 2>/dev/null | grep -q .; then
+  # -path, so an entry may name the run too (shots-avatar-dark/*A1-idle); plain names match as before.
+  if ! find "${FIND_SHOTS[@]}" -path "*${n}*" 2>/dev/null | grep -q .; then
     echo "::error::missing screenshot $n"
     MISSING=1
   else
-    echo "found screenshot $n: $(find "${FIND_SHOTS[@]}" -name "*${n}*" 2>/dev/null | head -1)"
+    echo "found screenshot $n: $(find "${FIND_SHOTS[@]}" -path "*${n}*" 2>/dev/null | head -1)"
   fi
 done
 if [ "$RC" -ne 0 ] || [ "$MISSING" -ne 0 ]; then

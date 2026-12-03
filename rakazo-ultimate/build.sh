@@ -61,6 +61,11 @@ python3 "$HERE/check-worklet-calls.py" apps/mobile/components/CallCard.tsx "cons
 git apply -v "$HERE/client-avatar.patch"
 grep -q "avatarSize: 60" apps/mobile/components/home-styles.ts || { echo "::error::client-avatar.patch lost the larger home list avatar"; exit 1; }
 grep -q "PINNED_TILE_AVATAR_MAX" apps/mobile/components/inbox-rows.tsx || { echo "::error::client-avatar.patch lost the larger pinned tiles"; exit 1; }
+# Animated chat avatar (2026-12-03): the bot, 96 pt, at the top of a one-to-one chat acting out
+# idle / listening / thinking / speaking / done / error, and the call card's avatar following the
+# call and the mic level. Pure JS (Reanimated + SVG already in the app), so it ships by OTA.
+git apply -v "$HERE/client-animated-avatar.patch"
+bash "$HERE/gates-animated-avatar.sh"
 git diff --stat
 
 # Avatars are drawn in the client (OpenMinis shapes and colours). There is no picture pack to

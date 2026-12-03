@@ -1,0 +1,1467 @@
+diff --git a/apps/mobile/components/CallCard.tsx b/apps/mobile/components/CallCard.tsx
+index 022278766..574b92db1 100644
+--- a/apps/mobile/components/CallCard.tsx
++++ b/apps/mobile/components/CallCard.tsx
+@@ -1,5 +1,6 @@
+ import { ph } from "@lingui/core/macro";
+ import { useLingui } from "@lingui/react/macro";
++import { callAvatarState } from "@rakazo/core";
+ import { typeScale } from "@rakazo/ui-tokens";
+ import { AudioModule } from "expo-audio";
+ import { useKeepAwake } from "expo-keep-awake";
+@@ -20,7 +21,8 @@ import { WAVE_HEIGHT, WAVE_REST_LEVEL, callWaveBarHeight } from "../lib/call-wav
+ import type { CallPhase } from "../lib/call-session";
+ import { hangUp, toggleMute, toggleTranscript, useCallSession } from "../lib/call-session";
+ import { useMobileTokens } from "../lib/native";
+-import { BotAvatar } from "./bot-avatar";
++import { currentCallLevel, subscribeCallLevel } from "../lib/call-level";
++import { AnimatedBotAvatar } from "./animated-bot-avatar";
+ import { GlassIconButton } from "./glass-icon-button";
+ import { GlassSurface } from "./glass-surface";
+ import type { NativeSymbol } from "./native-symbol";
+@@ -36,7 +38,7 @@ const ISLAND_HEIGHT = 76;
+ const ISLAND_RADIUS = ISLAND_HEIGHT / 2;
+ const ISLAND_PAD = 16;
+ const BUTTON_SIZE = 44;
+-const AVATAR_SIZE = 36;
++const AVATAR_SIZE = 44;
+ 
+ /** Fallback until the native call service owns the call. */
+ function KeepCallAwake() {
+@@ -141,13 +143,11 @@ export function CallCard() {
+               router.push({ pathname: "/thread", params: { botId: call.botId, name: call.botName } })
+             }
+           >
+-            <BotAvatar
++            <CallAvatar
+               name={call.botName}
+-              avatarSet={call.botAvatarSet}
+               color={call.botColor}
+               identity={call.botId}
+-              motion="live"
+-              size={AVATAR_SIZE}
++              phase={call.phase}
+             />
+           </Pressable>
+           {/* The waveform is the free space in the capsule, so a tap on it opens the words. */}
+@@ -214,6 +214,47 @@ export function CallCard() {
+   );
+ }
+ 
++/**
++ * The bot on the call, alive: it listens (eyes widening with your voice), thinks, and talks with
++ * its mouth while its reply plays. The microphone level reaches it as a shared value, so the
++ * avatar's frames never wait on JS.
++ */
++function CallAvatar({
++  name,
++  color,
++  identity,
++  phase,
++}: {
++  name: string;
++  color: string;
++  identity: string;
++  phase: CallPhase;
++}) {
++  const level = useSharedValue(currentCallLevel());
++  useEffect(
++    () =>
++      subscribeCallLevel((next) => {
++        level.value = next;
++      }),
++    [level],
++  );
++  // The bot's own voice has no level here: its mouth follows speech-like syllables instead.
++  useEffect(() => {
++    if (phase !== "listening") level.value = -1;
++  }, [phase, level]);
++  return (
++    <AnimatedBotAvatar
++      testID={`call-avatar-${callAvatarState(phase)}`}
++      color={color}
++      name={name}
++      identity={identity}
++      size={AVATAR_SIZE}
++      state={callAvatarState(phase)}
++      level={level}
++    />
++  );
++}
++
+ function RoundButton({
+   label,
+   ios,
+diff --git a/apps/mobile/components/animated-bot-avatar.tsx b/apps/mobile/components/animated-bot-avatar.tsx
+new file mode 100644
+index 000000000..1b0212555
+--- /dev/null
++++ b/apps/mobile/components/animated-bot-avatar.tsx
+@@ -0,0 +1,357 @@
++import type { AvatarStagePose, AvatarStageState } from "@rakazo/core";
++import {
++  avatarFaceLayout,
++  avatarPose,
++  avatarStageFps,
++  openminisEyeHex,
++  openminisSpecFor,
++  openminisSvg,
++} from "@rakazo/core";
++import { memo, useEffect, useMemo } from "react";
++import { Image, View } from "react-native";
++import type { SharedValue } from "react-native-reanimated";
++import Animated, {
++  useAnimatedStyle,
++  useDerivedValue,
++  useFrameCallback,
++  useSharedValue,
++} from "react-native-reanimated";
++import { SvgXml } from "react-native-svg";
++import { useAfterFirstPaint } from "../lib/after-first-paint";
++import { useAvatarOnScreen } from "../lib/avatar-life";
++import { parseLumenLook } from "../lib/lumen/lumen-avatar";
++import { useLumenReducedMotion } from "../lib/lumen/lumen-manifest-store";
++import { useResolvedAppearance } from "../lib/native";
++
++export type AnimatedBotAvatarProps = {
++  color: string;
++  name?: string;
++  identity?: string;
++  /** The main bot wears the chief's face. */
++  chief?: boolean;
++  size: number;
++  state: AvatarStageState;
++  /** A live audio level, 0–1 (negative when unknown), written from JS a few times a second. */
++  level?: SharedValue<number>;
++  /** False stops the clock: the avatar holds its still face for the state. */
++  active?: boolean;
++  testID?: string;
++};
++
++/** The body's drawing square (openminisSvg's viewBox) maps unit coordinates to points. */
++const VIEW_MIN = -0.08;
++const VIEW_SPAN = 1.16;
++
++/**
++ * The bot's avatar, alive: the same OpenMinis body and eyes the still avatar draws, breathing,
++ * blinking, leaning in to listen, looking up to think, talking with a mouth, hopping when done and
++ * frowning on an error. One clock on the UI thread drives every part through shared values and
++ * animated styles: JS sets nothing per frame. Off screen, under Reduce Motion, or with `active`
++ * false the clock stops and the state's still face is drawn. A photo stays a photo.
++ */
++export const AnimatedBotAvatar = memo(function AnimatedBotAvatar({
++  color,
++  name,
++  identity,
++  chief = false,
++  size,
++  state,
++  level,
++  active = true,
++  testID,
++}: AnimatedBotAvatarProps) {
++  const dark = useResolvedAppearance() === "dark";
++  const onScreen = useAvatarOnScreen();
++  const afterFirstPaint = useAfterFirstPaint();
++  const reducedMotion = useLumenReducedMotion();
++  const stored = parseLumenLook(color).color ?? color;
++  const photo = stored.startsWith("data:image/");
++  const spec = openminisSpecFor({ name, identity, chief, value: color });
++  const body = useMemo(
++    () => openminisSvg(spec, { size, dark, showsFace: false }),
++    [spec.shape, spec.color, spec.role, size, dark],
++  );
++  const face = useMemo(() => avatarFaceLayout(spec), [spec.role]);
++  const ink = openminisEyeHex(spec, dark);
++  const unit = size / VIEW_SPAN;
++  const px = (value: number) => (value - VIEW_MIN) * unit;
++
++  const running = active && onScreen && afterFirstPaint && !reducedMotion && !photo;
++  const clock = useSharedValue(0);
++  const since = useSharedValue(0);
++  const stateValue = useSharedValue<AvatarStageState>(state);
++  const still = useSharedValue(!running);
++  const fallbackLevel = useSharedValue(-1);
++  const levelValue = level ?? fallbackLevel;
++  const lastStep = useSharedValue(0);
++
++  useEffect(() => {
++    stateValue.value = state;
++    since.value = 0;
++  }, [state, since, stateValue]);
++  useEffect(() => {
++    still.value = !running;
++  }, [running, still]);
++
++  const frames = useFrameCallback((frame) => {
++    "worklet";
++    const dt = frame.timeSincePreviousFrame ?? 16;
++    lastStep.value += dt;
++    // A resting avatar only breathes and blinks: it steps its clock less often.
++    if (lastStep.value < 1000 / avatarStageFps(stateValue.value) - 1) return;
++    const step = lastStep.value / 1000;
++    lastStep.value = 0;
++    clock.value += step;
++    since.value += step;
++  }, false);
++  useEffect(() => {
++    frames.setActive(running);
++    return () => frames.setActive(false);
++    // `frames` is stable for the component's life.
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [running]);
++
++  const pose = useDerivedValue<AvatarStagePose>(() =>
++    avatarPose({
++      state: stateValue.value,
++      t: clock.value,
++      since: since.value,
++      level: levelValue.value,
++      reducedMotion: still.value,
++    }),
++  );
++
++  const bodyStyle = useAnimatedStyle(() => {
++    const p = pose.value;
++    return {
++      transform: [
++        { translateX: p.x * size },
++        { translateY: p.y * size },
++        { rotate: `${p.rotate}deg` },
++        { scaleX: p.scaleX },
++        { scaleY: p.scaleY },
++      ],
++    };
++  });
++
++  if (photo) {
++    return (
++      <View
++        testID={testID}
++        style={{ width: size, height: size, borderRadius: size / 2, overflow: "hidden" }}
++      >
++        <Image source={{ uri: stored }} style={{ width: size, height: size }} />
++      </View>
++    );
++  }
++
++  const arcs = (flip: boolean) => {
++    const parts = face.eyes.map((eye) => {
++      const w = 0.14;
++      const h = 0.09;
++      const d = flip
++        ? `M${-w / 2} ${-h / 2}Q0 ${h / 2 + h * 0.6} ${w / 2} ${-h / 2}`
++        : `M${-w / 2} ${h / 2}Q0 ${-h / 2 - h * 0.6} ${w / 2} ${h / 2}`;
++      return `<path d="${d}" transform="translate(${eye.x} ${eye.y}) rotate(${eye.rotate})" fill="none" stroke="${ink}" stroke-width="0.07" stroke-linecap="round"/>`;
++    });
++    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEW_MIN} ${VIEW_MIN} ${VIEW_SPAN} ${VIEW_SPAN}" width="${size}" height="${size}">${parts.join("")}</svg>`;
++  };
++
++  return (
++    <View
++      testID={testID}
++      accessibilityElementsHidden
++      importantForAccessibility="no-hide-descendants"
++      pointerEvents="none"
++      style={{ width: size, height: size, overflow: "visible" }}
++    >
++      <Animated.View style={[{ width: size, height: size }, bodyStyle]}>
++        <SvgXml xml={body} width={size} height={size} />
++        {face.eyes.map((eye, index) => (
++          <AvatarEye
++            key={index === 0 ? "eye-left" : "eye-right"}
++            cx={px(eye.x)}
++            cy={px(eye.y)}
++            width={eye.width * unit}
++            height={eye.height * unit}
++            rotate={eye.rotate}
++            gaze={{ x: face.gaze.x * unit, y: face.gaze.y * unit }}
++            ink={ink}
++            pose={pose}
++          />
++        ))}
++        <AvatarArcs xml={arcs(false)} size={size} pose={pose} kind="happy" />
++        <AvatarArcs xml={arcs(true)} size={size} pose={pose} kind="frown" />
++        <AvatarMouth
++          cx={px(face.mouth.x)}
++          cy={px(face.mouth.y)}
++          width={face.mouth.width * unit}
++          height={face.mouth.height * unit}
++          rotate={face.mouth.rotate}
++          gaze={{ x: face.gaze.x * unit, y: face.gaze.y * unit }}
++          ink={ink}
++          pose={pose}
++        />
++      </Animated.View>
++      {[0, 1, 2].map((index) => (
++        <AvatarDot
++          key={`dot-${index + 1}`}
++          index={index}
++          cx={px(face.dots.x + index * face.dots.step)}
++          cy={px(face.dots.y)}
++          radius={face.dots.radius * unit}
++          color={dark ? "#FFFFFF" : "#111111"}
++          pose={pose}
++        />
++      ))}
++    </View>
++  );
++});
++
++function AvatarEye({
++  cx,
++  cy,
++  width,
++  height,
++  rotate,
++  gaze,
++  ink,
++  pose,
++}: {
++  cx: number;
++  cy: number;
++  width: number;
++  height: number;
++  rotate: number;
++  gaze: { x: number; y: number };
++  ink: string;
++  pose: SharedValue<AvatarStagePose>;
++}) {
++  const eyeStyle = useAnimatedStyle(() => {
++    const p = pose.value;
++    const w = width * p.eyeWidth;
++    const h = Math.max(height * Math.max(p.eyeOpen, 0.12), 1);
++    return {
++      left: cx - w / 2 + gaze.x * p.gazeX,
++      top: cy - h / 2 + gaze.y * p.gazeY,
++      width: w,
++      height: h,
++      borderRadius: Math.min(w, h) / 2,
++      opacity: 1 - Math.max(p.happy, p.frown),
++    };
++  });
++  return (
++    <Animated.View
++      style={[
++        { position: "absolute", backgroundColor: ink, transform: [{ rotate: `${rotate}deg` }] },
++        eyeStyle,
++      ]}
++    />
++  );
++}
++
++function AvatarArcs({
++  xml,
++  size,
++  pose,
++  kind,
++}: {
++  xml: string;
++  size: number;
++  pose: SharedValue<AvatarStagePose>;
++  kind: "happy" | "frown";
++}) {
++  const arcStyle = useAnimatedStyle(() => ({
++    opacity: kind === "happy" ? pose.value.happy : pose.value.frown,
++  }));
++  return (
++    <Animated.View
++      style={[{ position: "absolute", left: 0, top: 0, width: size, height: size }, arcStyle]}
++    >
++      <SvgXml xml={xml} width={size} height={size} />
++    </Animated.View>
++  );
++}
++
++function AvatarMouth({
++  cx,
++  cy,
++  width,
++  height,
++  rotate,
++  gaze,
++  ink,
++  pose,
++}: {
++  cx: number;
++  cy: number;
++  width: number;
++  height: number;
++  rotate: number;
++  gaze: { x: number; y: number };
++  ink: string;
++  pose: SharedValue<AvatarStagePose>;
++}) {
++  const mouthStyle = useAnimatedStyle(() => {
++    const p = pose.value;
++    const h = Math.max(height * (0.2 + 0.8 * p.mouth), 1);
++    const w = width * (1 - 0.15 * p.mouth);
++    return {
++      left: cx - w / 2 + gaze.x * p.gazeX * 0.6,
++      top: cy - h / 2 + gaze.y * p.gazeY * 0.6,
++      width: w,
++      height: h,
++      borderRadius: Math.min(w, h) / 2,
++      opacity: p.mouth > 0.02 ? 1 : 0,
++    };
++  });
++  return (
++    <Animated.View
++      style={[
++        { position: "absolute", backgroundColor: ink, transform: [{ rotate: `${rotate}deg` }] },
++        mouthStyle,
++      ]}
++    />
++  );
++}
++
++function AvatarDot({
++  index,
++  cx,
++  cy,
++  radius,
++  color,
++  pose,
++}: {
++  index: number;
++  cx: number;
++  cy: number;
++  radius: number;
++  color: string;
++  pose: SharedValue<AvatarStagePose>;
++}) {
++  const dotStyle = useAnimatedStyle(() => {
++    const p = pose.value;
++    const lift = index === 0 ? p.dot1 : index === 1 ? p.dot2 : p.dot3;
++    return {
++      opacity: p.dots * (0.45 + 0.55 * lift),
++      transform: [{ translateY: -radius * 0.9 * lift }],
++    };
++  });
++  return (
++    <Animated.View
++      style={[
++        {
++          position: "absolute",
++          left: cx - radius,
++          top: cy - radius,
++          width: radius * 2,
++          height: radius * 2,
++          borderRadius: radius,
++          backgroundColor: color,
++        },
++        dotStyle,
++      ]}
++    />
++  );
++}
+diff --git a/apps/mobile/components/avatar-stage.tsx b/apps/mobile/components/avatar-stage.tsx
+new file mode 100644
+index 000000000..6fb93ac30
+--- /dev/null
++++ b/apps/mobile/components/avatar-stage.tsx
+@@ -0,0 +1,112 @@
++import { ph } from "@lingui/core/macro";
++import { useLingui } from "@lingui/react/macro";
++import type { AvatarStageState } from "@rakazo/core";
++import { Pressable, View } from "react-native";
++import { hapticSelection } from "../lib/haptics";
++import { useMobileTokens } from "../lib/native";
++import { AnimatedBotAvatar } from "./animated-bot-avatar";
++import { NativeSymbol } from "./native-symbol";
++
++/** The open stage's height and its avatar's size, in points. */
++export const AVATAR_STAGE_HEIGHT = 120;
++export const AVATAR_STAGE_AVATAR = 96;
++/** The closed stage leaves a small handle to open it again. */
++export const AVATAR_STAGE_HANDLE = 22;
++
++/** How far the chat's first message has to sit below the header for the stage. */
++export function avatarStageClearance(open: boolean): number {
++  return open ? AVATAR_STAGE_HEIGHT : AVATAR_STAGE_HANDLE;
++}
++
++/**
++ * The bot, large, at the top of a one-to-one chat: it breathes while you read, listens while you
++ * type, thinks while the bot works, talks while the reply arrives and hops when it is done. A tap
++ * folds it away to a small handle under the title (the title's own 28 pt avatar stays); a tap on
++ * the handle brings it back. The choice is kept for every chat.
++ */
++export function AvatarStage({
++  bot,
++  state,
++  open,
++  onToggle,
++  top,
++}: {
++  bot: { id: string; name: string; color: string };
++  state: AvatarStageState;
++  open: boolean;
++  onToggle: () => void;
++  /** Where the stage starts: just under the header's title pill. */
++  top: number;
++}) {
++  const { t } = useLingui();
++  const tokens = useMobileTokens();
++  const toggle = () => {
++    hapticSelection();
++    onToggle();
++  };
++  return (
++    <View
++      // On the container, not the avatar: the button hides its children from the accessibility
++      // tree, so an id inside it is never seen by UI tests.
++      testID={open ? `avatar-stage-${state}` : "avatar-stage-closed"}
++      pointerEvents="box-none"
++      style={{
++        position: "absolute",
++        top,
++        left: 0,
++        right: 0,
++        height: avatarStageClearance(open),
++        alignItems: "center",
++        zIndex: 2,
++      }}
++    >
++      {open ? (
++        <Pressable
++          testID="avatar-stage"
++          accessibilityRole="button"
++          accessibilityLabel={t`Hide ${ph({ name: bot.name })}'s avatar`}
++          accessibilityValue={{ text: state }}
++          onPress={toggle}
++          style={{ alignItems: "center", paddingTop: 4 }}
++        >
++          <AnimatedBotAvatar
++            color={bot.color}
++            name={bot.name}
++            identity={bot.id}
++            size={AVATAR_STAGE_AVATAR}
++            state={state}
++          />
++          <View style={{ height: 14, justifyContent: "center", marginTop: 2 }}>
++            <NativeSymbol
++              ios="chevron.compact.up"
++              android="chevron-up"
++              size={12}
++              color={tokens.mutedForeground}
++            />
++          </View>
++        </Pressable>
++      ) : (
++        <Pressable
++          testID="avatar-stage-handle"
++          accessibilityRole="button"
++          accessibilityLabel={t`Show ${ph({ name: bot.name })}'s avatar`}
++          hitSlop={10}
++          onPress={toggle}
++          style={{
++            height: AVATAR_STAGE_HANDLE,
++            width: 44,
++            alignItems: "center",
++            justifyContent: "center",
++          }}
++        >
++          <NativeSymbol
++            ios="chevron.compact.down"
++            android="chevron-down"
++            size={12}
++            color={tokens.mutedForeground}
++          />
++        </Pressable>
++      )}
++    </View>
++  );
++}
+diff --git a/apps/mobile/components/thread-composer.tsx b/apps/mobile/components/thread-composer.tsx
+index cfeecbe1c..d64f2103e 100644
+--- a/apps/mobile/components/thread-composer.tsx
++++ b/apps/mobile/components/thread-composer.tsx
+@@ -115,6 +115,8 @@ type ThreadComposerProps = {
+   onSlashAction: (action: SlashActionId) => void;
+   /** The composer holds no text: the last of it was deleted or sent. */
+   onEmptied?: () => void;
++  /** Whether the composer holds text, each time that changes: the chat's avatar listens. */
++  onHasText?: (hasText: boolean) => void;
+   /** The input took the focus: it now holds the keyboard up. */
+   onInputFocus?: () => void;
+   /** The input lost the focus: the keyboard is no longer held up by this screen. */
+@@ -158,6 +160,7 @@ export function ThreadComposer({
+   startVoiceCall,
+   onSlashAction,
+   onEmptied,
++  onHasText,
+   onInputFocus,
+   onInputBlur,
+ }: ThreadComposerProps) {
+@@ -253,6 +256,10 @@ export function ThreadComposer({
+   useEffect(() => {
+     if (!draft) onEmptied?.();
+   }, [draft, onEmptied]);
++  const hasText = Boolean(draft.trim());
++  useEffect(() => {
++    onHasText?.(hasText);
++  }, [hasText, onHasText]);
+   useEffect(() => {
+     const subscription = AppState.addEventListener("change", (state) => {
+       if (state !== "active") flushDraftSave();
+diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
+index 42b2a24b3..8ca2a861a 100644
+--- a/apps/mobile/components/thread/thread-screen.tsx
++++ b/apps/mobile/components/thread/thread-screen.tsx
+@@ -92,6 +92,8 @@ import { LEDGER_PANEL_GAP, LedgerPanel } from "./ledger-panel";
+ import { QuoteSheet } from "./quote-sheet";
+ import { ThreadComposerDock } from "./thread-composer-dock";
+ import { ThreadHeaderPaper } from "./thread-edge-fade";
++import { AvatarStage, avatarStageClearance } from "../avatar-stage";
++import { toggleAvatarStage, useAvatarStageOpen, useChatAvatarState } from "../../lib/avatar-stage";
+ import { useThreadHeader } from "./thread-header";
+ import { LoadEarlierButton, ThreadWorkingFooter } from "./thread-list-controls";
+ import { ThreadMessageList } from "./thread-message-list";
+@@ -119,7 +121,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+   const { inboxShown, contentWidth: windowWidth } = useSplitView();
+   const nativeHeaderHeight = useHeaderHeight();
+   const headerHeight = threadHeaderFloats() ? nativeHeaderHeight : 0;
+-  const headerClearance = threadHeaderClearance(headerHeight);
++  const baseHeaderClearance = threadHeaderClearance(headerHeight);
+   const insets = useSafeAreaInsets();
+   // An unfolded or tablet window keeps messages and the composer in a centred reading column.
+   const columnInsets = readableGutters(windowWidth, {
+@@ -317,6 +319,26 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+   const hasLiveProgress = visibleMessages.some(
+     (message) => message.id.startsWith("progress:") && liveMessageComposing(message.blocks),
+   );
++  // The bot, large, at the top of a one-to-one chat, acting out what it is doing.
++  const stageOpen = useAvatarStageOpen();
++  const [composerHasText, setComposerHasText] = useState(false);
++  const stageBot = !inGroup && botId && titleBot ? titleBot : undefined;
++  const avatarState = useChatAvatarState({
++    status: currentBotStatus,
++    streaming: hasLiveProgress,
++    typing: composerHasText,
++  });
++  const stageExtra = stageBot ? avatarStageClearance(stageOpen) : 0;
++  const headerClearance = useMemo(
++    () => ({
++      padding: baseHeaderClearance.padding + stageExtra,
++      anchor: baseHeaderClearance.anchor + stageExtra,
++      minHeight: baseHeaderClearance.minHeight + stageExtra,
++    }),
++    [baseHeaderClearance.padding, baseHeaderClearance.anchor, baseHeaderClearance.minHeight, stageExtra],
++  );
++  const stageTop =
++    headerHeight > 0 ? headerHeight - THREAD_HEADER_PILL_BOTTOM_INSET + 4 : 4;
+   const activityLine = liveActivityLine(snap?.messages ?? []);
+   // The front desk answers in seconds and its run ends there, but the work it handed to the back
+   // office keeps going. Its ledger rows name the step that work is on, so the chat's line goes on
+@@ -863,6 +885,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+               startVoiceCall={startVoiceCall}
+               onSlashAction={composer.runSlashAction}
+               onEmptied={composer.composerEmptied}
++              onHasText={setComposerHasText}
+             />
+           </ThreadComposerDock>
+         </View>
+@@ -870,7 +893,18 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+       {headerHeight > 0 ? (
+         // The header's own paper: opaque from the status bar down, clearing below the buttons, so a
+         // message scrolled up dissolves under the title instead of crossing it.
+-        <ThreadHeaderPaper height={headerHeight + THREAD_HEADER_PILL_BOTTOM_INSET + 6} />
++        <ThreadHeaderPaper
++          height={headerHeight + THREAD_HEADER_PILL_BOTTOM_INSET + 6 + stageExtra}
++        />
++      ) : null}
++      {stageBot ? (
++        <AvatarStage
++          bot={stageBot}
++          state={avatarState}
++          open={stageOpen}
++          onToggle={toggleAvatarStage}
++          top={stageTop}
++        />
+       ) : null}
+       {botId && !inGroup ? (
+         <LedgerPanel
+diff --git a/apps/mobile/lib/avatar-stage.ts b/apps/mobile/lib/avatar-stage.ts
+new file mode 100644
+index 000000000..661e08839
+--- /dev/null
++++ b/apps/mobile/lib/avatar-stage.ts
+@@ -0,0 +1,74 @@
++import type { AvatarStageState, ChatAvatarSignals } from "@rakazo/core";
++import { AVATAR_DONE_HOLD_SECONDS, chatAvatarState } from "@rakazo/core";
++import * as SecureStore from "expo-secure-store";
++import { useEffect, useRef, useState, useSyncExternalStore } from "react";
++
++/** Whether the avatar stage at the top of a chat is open; one choice for every chat. */
++export const AVATAR_STAGE_KEY = "rakazo.avatar-stage-open";
++
++let open = true;
++let loaded = false;
++const listeners = new Set<() => void>();
++
++function emit() {
++  for (const listener of [...listeners]) listener();
++}
++
++function load() {
++  if (loaded) return;
++  loaded = true;
++  void SecureStore.getItemAsync(AVATAR_STAGE_KEY)
++    .then((value) => {
++      if (value === "0" && open) {
++        open = false;
++        emit();
++      }
++    })
++    .catch(() => undefined);
++}
++
++function subscribe(listener: () => void) {
++  load();
++  listeners.add(listener);
++  return () => listeners.delete(listener);
++}
++
++export function useAvatarStageOpen(): boolean {
++  return useSyncExternalStore(
++    subscribe,
++    () => open,
++    () => open,
++  );
++}
++
++export function setAvatarStageOpen(next: boolean) {
++  if (open === next) return;
++  open = next;
++  emit();
++  void SecureStore.setItemAsync(AVATAR_STAGE_KEY, next ? "1" : "0").catch(() => undefined);
++}
++
++export function toggleAvatarStage() {
++  setAvatarStageOpen(!open);
++}
++
++/**
++ * The avatar's state for an open chat: thinking while the bot works, speaking while its reply
++ * streams or is read aloud, a short "done" hop when it finishes, then rest.
++ */
++export function useChatAvatarState(signals: ChatAvatarSignals): AvatarStageState {
++  const previous = useRef<AvatarStageState>("idle");
++  const [doneExpired, setDoneExpired] = useState(false);
++  const next = chatAvatarState(signals, previous.current, doneExpired);
++  previous.current = next;
++  useEffect(() => {
++    if (next !== "done") {
++      if (doneExpired) setDoneExpired(false);
++      return;
++    }
++    if (doneExpired) return;
++    const timer = setTimeout(() => setDoneExpired(true), AVATAR_DONE_HOLD_SECONDS * 1000);
++    return () => clearTimeout(timer);
++  }, [next, doneExpired]);
++  return next;
++}
+diff --git a/apps/mobile/lib/call-level.ts b/apps/mobile/lib/call-level.ts
+new file mode 100644
+index 000000000..da17db668
+--- /dev/null
++++ b/apps/mobile/lib/call-level.ts
+@@ -0,0 +1,27 @@
++/**
++ * The call microphone's live level, 0–1, for the call's avatar: written by the recognizer or the
++ * recorder a few times a second, read by a listener that copies it into a shared value. Negative
++ * means no level is known (the microphone is closed, or the bot is talking).
++ */
++let level = -1;
++const listeners = new Set<(level: number) => void>();
++
++export function publishCallLevel(next: number): void {
++  level = Number.isFinite(next) ? Math.max(0, Math.min(1, next)) : -1;
++  for (const listener of [...listeners]) listener(level);
++}
++
++export function clearCallLevel(): void {
++  if (level === -1) return;
++  level = -1;
++  for (const listener of [...listeners]) listener(level);
++}
++
++export function currentCallLevel(): number {
++  return level;
++}
++
++export function subscribeCallLevel(listener: (level: number) => void): () => void {
++  listeners.add(listener);
++  return () => listeners.delete(listener);
++}
+diff --git a/apps/mobile/lib/call-session.ts b/apps/mobile/lib/call-session.ts
+index 096d2d1e8..38c48c8a9 100644
+--- a/apps/mobile/lib/call-session.ts
++++ b/apps/mobile/lib/call-session.ts
+@@ -30,6 +30,7 @@ import type { ApiRequestContext } from "./api";
+ import { captureApiRequestContext, rpc } from "./api";
+ import { subscribeThread } from "./api-live";
+ import { configureSessionEndHangUp } from "./api-server";
++import { clearCallLevel, publishCallLevel } from "./call-level";
+ import type { CallCue } from "./call-sounds";
+ import {
+   playCallCue,
+@@ -1041,7 +1042,7 @@ function productionDeps(requestContext?: ApiRequestContext): CallDeps {
+     dictate: dictateTurn,
+     record: async (signal) => {
+       await ensureVoiceConsent(await callContext());
+-      return recordClip(signal);
++      return recordClip(signal, undefined, publishCallLevel).finally(clearCallLevel);
+     },
+     transcribe: async (clip, signal) => transcribeClip(clip, signal, await callContext()),
+     send: (botId, text, clientNonce) =>
+@@ -1088,7 +1089,11 @@ function productionDeps(requestContext?: ApiRequestContext): CallDeps {
+ async function dictateTurn(handlers: DictationHandlers, signal: AbortSignal): Promise<boolean> {
+   if (!(await dictation.available())) return false;
+   const lang = recognitionLocaleTag(getActiveUiLocale(), await deviceLanguage());
+-  await dictation.listen({ ...handlers, signal, lang, call: true });
++  try {
++    await dictation.listen({ ...handlers, signal, lang, call: true, onLevel: publishCallLevel });
++  } finally {
++    clearCallLevel();
++  }
+   return true;
+ }
+ 
+diff --git a/packages/core/src/avatar-pose.test.ts b/packages/core/src/avatar-pose.test.ts
+new file mode 100644
+index 000000000..a698a2aa9
+--- /dev/null
++++ b/packages/core/src/avatar-pose.test.ts
+@@ -0,0 +1,240 @@
++import { readFileSync } from "node:fs";
++import { fileURLToPath } from "node:url";
++import { describe, expect, it } from "vitest";
++import type { AvatarStageState } from "./avatar-pose.js";
++import {
++  AVATAR_DONE_HOP_SECONDS,
++  AVATAR_STAGE_STATES,
++  avatarBlink,
++  avatarFaceLayout,
++  avatarPose,
++  avatarRestPose,
++  avatarSpeechEnvelope,
++  avatarStageFps,
++  avatarStillPose,
++  callAvatarState,
++  chatAvatarState,
++} from "./avatar-pose.js";
++
++const sample = (state: AvatarStageState, seconds = 6, level?: number) =>
++  Array.from({ length: seconds * 30 }, (_, i) =>
++    avatarPose({ state, t: 10 + i / 30, since: 1 + i / 30, level }),
++  );
++const range = (values: number[]) => Math.max(...values) - Math.min(...values);
++const finite = (pose: object) =>
++  Object.values(pose).every((value) => typeof value === "number" && Number.isFinite(value));
++
++describe("avatarPose", () => {
++  it("returns a finite, sane pose for every state at any time", () => {
++    for (const state of AVATAR_STAGE_STATES) {
++      for (const pose of sample(state)) {
++        expect(finite(pose)).toBe(true);
++        expect(pose.scaleX).toBeGreaterThan(0.9);
++        expect(pose.scaleY).toBeLessThan(1.1);
++        expect(Math.abs(pose.rotate)).toBeLessThanOrEqual(8);
++        expect(Math.abs(pose.x)).toBeLessThan(0.05);
++        expect(pose.mouth).toBeGreaterThanOrEqual(0);
++        expect(pose.mouth).toBeLessThanOrEqual(1);
++      }
++    }
++  });
++
++  it("idle breathes, blinks and looks around, with a closed mouth", () => {
++    const poses = sample("idle");
++    expect(range(poses.map((p) => p.scaleY))).toBeGreaterThan(0.02);
++    expect(Math.min(...poses.map((p) => p.eyeOpen))).toBeLessThan(0.4);
++    expect(range(poses.map((p) => p.gazeX))).toBeGreaterThan(0.5);
++    expect(
++      poses.every((p) => p.mouth === 0 && p.happy === 0 && p.frown === 0 && p.dots === 0),
++    ).toBe(true);
++  });
++
++  it("listening leans in with wide eyes, wider still when it hears a voice", () => {
++    const quiet = avatarPose({ state: "listening", t: 2, since: 1, level: 0 });
++    const loud = avatarPose({ state: "listening", t: 2, since: 1, level: 1 });
++    expect(quiet.rotate).toBeLessThan(0);
++    expect(quiet.eyeOpen).toBeGreaterThan(1.1);
++    expect(loud.eyeOpen).toBeGreaterThan(quiet.eyeOpen);
++    expect(quiet.mouth).toBe(0);
++  });
++
++  it("thinking narrows the eyes, looks up and shows rising dots", () => {
++    const poses = sample("thinking");
++    expect(poses.every((p) => p.dots === 1 && p.gazeY < -0.7 && p.mouth === 0)).toBe(true);
++    expect(Math.max(...poses.map((p) => p.eyeOpen))).toBeLessThanOrEqual(0.63);
++    expect(range(poses.map((p) => p.dot1))).toBeGreaterThan(0.9);
++    // The dots rise in turn, not together.
++    expect(poses.some((p) => Math.abs(p.dot1 - p.dot3) > 0.5)).toBe(true);
++  });
++
++  it("speaking opens and closes the mouth with the voice", () => {
++    const poses = sample("speaking");
++    const mouths = poses.map((p) => p.mouth);
++    expect(Math.max(...mouths)).toBeGreaterThan(0.8);
++    expect(Math.min(...mouths)).toBeLessThan(0.15);
++    expect(poses.every((p) => p.mouth > 0)).toBe(true);
++    // A real level wins over the made-up syllables.
++    expect(avatarPose({ state: "speaking", t: 3, since: 2, level: 0.25 }).mouth).toBeCloseTo(0.25);
++    expect(avatarPose({ state: "speaking", t: 3, since: 2, level: 1 }).mouth).toBeCloseTo(1);
++  });
++
++  it("done hops once with happy eyes, then settles", () => {
++    const mid = avatarPose({ state: "done", t: 5, since: AVATAR_DONE_HOP_SECONDS / 2 });
++    const after = avatarPose({ state: "done", t: 7, since: AVATAR_DONE_HOP_SECONDS + 1 });
++    expect(mid.y).toBeLessThan(-0.05);
++    expect(mid.happy).toBe(1);
++    expect(after.y).toBeGreaterThan(-0.01);
++    expect(Math.abs(after.rotate)).toBeLessThan(0.01);
++    expect(after.happy).toBe(1);
++  });
++
++  it("error shakes at first, then slumps with frowning eyes", () => {
++    const shaking = [0.05, 0.1, 0.15, 0.2].map(
++      (since) => avatarPose({ state: "error", t: 3, since }).x,
++    );
++    const later = avatarPose({ state: "error", t: 6, since: 2 });
++    expect(range(shaking)).toBeGreaterThan(0.01);
++    expect(later.x).toBe(0);
++    expect(later.frown).toBe(1);
++    expect(later.happy).toBe(0);
++  });
++
++  it("eases into a state instead of jumping", () => {
++    const start = avatarPose({ state: "thinking", t: 3, since: 0 });
++    expect(start.dots).toBe(0);
++    expect(start.gazeY).toBeCloseTo(0);
++    expect(avatarPose({ state: "thinking", t: 3, since: 0.15 }).dots).toBeGreaterThan(0.3);
++    expect(avatarPose({ state: "speaking", t: 3, since: 0 }).mouth).toBe(0);
++  });
++
++  it("holds a still, state-naming face under Reduce Motion, whatever the clock says", () => {
++    for (const state of AVATAR_STAGE_STATES) {
++      const a = avatarPose({ state, t: 1, since: 0.1, reducedMotion: true });
++      const b = avatarPose({ state, t: 47.3, since: 9, reducedMotion: true, level: 1 });
++      expect(a).toEqual(b);
++      expect(a).toEqual(avatarStillPose(state));
++      expect(a.x).toBe(0);
++      expect(a.y).toBe(0);
++      expect(a.rotate).toBe(0);
++      expect(a.scaleX).toBe(1);
++      expect(a.scaleY).toBe(1);
++    }
++    expect(avatarStillPose("idle")).toEqual(avatarRestPose());
++    expect(avatarStillPose("speaking").mouth).toBeGreaterThan(0);
++    expect(avatarStillPose("thinking").dots).toBe(1);
++    expect(avatarStillPose("done").happy).toBe(1);
++    expect(avatarStillPose("error").frown).toBe(1);
++    expect(avatarStillPose("listening").eyeOpen).toBeGreaterThan(1);
++  });
++});
++
++describe("helpers", () => {
++  it("blinks about once a period, briefly", () => {
++    const opens = Array.from({ length: 33 * 100 }, (_, i) => avatarBlink(i / 100, 3.3));
++    const shut = opens.filter((o) => o < 0.5).length / 100;
++    expect(shut).toBeGreaterThan(0.5);
++    expect(shut).toBeLessThan(3);
++    expect(Math.min(...opens)).toBeGreaterThanOrEqual(0.1);
++  });
++
++  it("speech envelope stays in 0..1 and pauses", () => {
++    const values = Array.from({ length: 600 }, (_, i) => avatarSpeechEnvelope(i / 60));
++    expect(Math.min(...values)).toBeGreaterThanOrEqual(0);
++    expect(Math.max(...values)).toBeLessThanOrEqual(1);
++    expect(values.filter((v) => v < 0.1).length).toBeGreaterThan(20);
++  });
++
++  it("samples a resting avatar less often", () => {
++    expect(avatarStageFps("idle")).toBeLessThan(avatarStageFps("speaking"));
++  });
++
++  it("puts the mouth under the eyes for the chief and for a plain body", () => {
++    for (const role of ["chief", "custom"]) {
++      const face = avatarFaceLayout({ role });
++      expect(face.eyes).toHaveLength(2);
++      const eyeY = Math.max(...face.eyes.map((e) => e.y));
++      expect(face.mouth.y).toBeGreaterThan(eyeY);
++      expect(face.mouth.x).toBeGreaterThan(0);
++      expect(face.mouth.x).toBeLessThan(1);
++    }
++  });
++});
++
++describe("chatAvatarState", () => {
++  it("maps a working run to thinking, and to speaking while the reply streams", () => {
++    expect(chatAvatarState({ status: "running" })).toBe("thinking");
++    expect(chatAvatarState({ status: "queued" })).toBe("thinking");
++    expect(chatAvatarState({ status: "running", streaming: true })).toBe("speaking");
++    expect(chatAvatarState({ status: "completed", speakingAloud: true })).toBe("speaking");
++  });
++
++  it("shows done when a reply finishes, until the hold expires", () => {
++    expect(chatAvatarState({ status: "completed" }, "speaking")).toBe("done");
++    expect(chatAvatarState({ status: "completed" }, "thinking")).toBe("done");
++    expect(chatAvatarState({ status: "completed" }, "done")).toBe("done");
++    expect(chatAvatarState({ status: "completed" }, "done", true)).toBe("idle");
++    expect(chatAvatarState({ status: "completed" }, "idle")).toBe("idle");
++  });
++
++  it("listens while the person types or the bot waits on them", () => {
++    expect(chatAvatarState({ status: "completed", typing: true })).toBe("listening");
++    expect(chatAvatarState({ status: "waiting_input" })).toBe("listening");
++  });
++
++  it("frowns on a failed run until a new one starts", () => {
++    expect(chatAvatarState({ status: "failed" }, "thinking")).toBe("error");
++    expect(chatAvatarState({ status: "failed" }, "error")).toBe("error");
++    expect(chatAvatarState({ status: "running" }, "error")).toBe("thinking");
++    expect(chatAvatarState({ status: "cancelled" }, "thinking")).toBe("idle");
++  });
++
++  it("maps call phases straight through", () => {
++    expect(callAvatarState("listening")).toBe("listening");
++    expect(callAvatarState("thinking")).toBe("thinking");
++    expect(callAvatarState("speaking")).toBe("speaking");
++  });
++});
++
++describe("UI-thread safety", () => {
++  // The phone runs these on the UI thread; a plain JS function called there aborts the app.
++  const source = readFileSync(fileURLToPath(new URL("./avatar-pose.ts", import.meta.url)), "utf8");
++  const worklets = [
++    "clamp01",
++    "smooth",
++    "frac",
++    "noise",
++    "avatarBlink",
++    "avatarSpeechEnvelope",
++    "avatarRestPose",
++    "avatarStillPose",
++    "avatarPose",
++    "avatarStageFps",
++  ];
++  const bodyOf = (name: string) => {
++    const start = source.search(new RegExp(`function ${name}\\(`));
++    expect(start).toBeGreaterThanOrEqual(0);
++    const open = source.indexOf("{\n", source.indexOf(")", start));
++    let depth = 0;
++    for (let i = open; i < source.length; i++) {
++      if (source[i] === "{") depth++;
++      if (source[i] === "}" && --depth === 0) return source.slice(open, i + 1);
++    }
++    return "";
++  };
++
++  it("marks every function the UI thread calls as a worklet", () => {
++    for (const name of worklets) {
++      expect(bodyOf(name).trimStart().slice(1).trimStart().startsWith('"worklet";'), name).toBe(
++        true,
++      );
++    }
++  });
++
++  it("calls nothing from a worklet but other worklets and Math", () => {
++    const allowed = new Set([...worklets, "close", "if", "return", "Math", "Number", "Object"]);
++    for (const name of worklets) {
++      const calls = [...bodyOf(name).matchAll(/(?<![.\w])([A-Za-z_]\w*)\s*\(/g)].map((m) => m[1]);
++      for (const call of calls) expect(allowed.has(call), `${name} calls ${call}`).toBe(true);
++    }
++  });
++});
+diff --git a/packages/core/src/avatar-pose.ts b/packages/core/src/avatar-pose.ts
+new file mode 100644
+index 000000000..d1630d701
+--- /dev/null
++++ b/packages/core/src/avatar-pose.ts
+@@ -0,0 +1,372 @@
++/**
++ * The animated bot avatar's pose: where the body sits and how the face looks at one moment, for
++ * one state. Pure and time-driven, so the phone samples it on the UI thread every frame (every
++ * function here is a worklet) and the tests sample it at any instant.
++ *
++ * Units: offsets are fractions of the avatar's size, rotation is in degrees, scales are
++ * multipliers of the rest pose, and every weight is 0–1.
++ */
++
++import type { OpenMinisMood } from "./openminis-avatar.js";
++import {
++  OPENMINIS_CHIEF_LOOK,
++  openminisEyeMetrics,
++  openminisFaceTransform,
++  openminisIsChief,
++} from "./openminis-avatar.js";
++import { isRunWaitingOnUser, isRunWorking } from "./run-state.js";
++
++/** What the bot is doing, as the avatar shows it. */
++export type AvatarStageState = "idle" | "listening" | "thinking" | "speaking" | "done" | "error";
++
++export const AVATAR_STAGE_STATES: readonly AvatarStageState[] = [
++  "idle",
++  "listening",
++  "thinking",
++  "speaking",
++  "done",
++  "error",
++];
++
++export type AvatarStagePose = {
++  /** Body offset, as a fraction of the size. */
++  x: number;
++  y: number;
++  /** Body tilt in degrees. */
++  rotate: number;
++  scaleX: number;
++  scaleY: number;
++  /** Eye height multiplier: 1 open, about 0.1 shut, above 1 wide. */
++  eyeOpen: number;
++  /** Eye width multiplier. */
++  eyeWidth: number;
++  /** Where the eyes look, -1 to 1 on each axis. */
++  gazeX: number;
++  gazeY: number;
++  /** How far the mouth is open; 0 hides it. */
++  mouth: number;
++  /** Weight of the happy (arched) eyes over the capsule eyes. */
++  happy: number;
++  /** Weight of the frowning eyes over the capsule eyes. */
++  frown: number;
++  /** Weight of the thinking dots, and each dot's lift (0–1). */
++  dots: number;
++  dot1: number;
++  dot2: number;
++  dot3: number;
++};
++
++export type AvatarPoseInput = {
++  state: AvatarStageState;
++  /** Seconds on the avatar's own clock. */
++  t: number;
++  /** Seconds since the avatar entered this state. */
++  since: number;
++  /** A live audio level, 0–1, or a negative number when there is none. */
++  level?: number;
++  reducedMotion?: boolean;
++};
++
++/** How long the "done" hop lasts; the chat holds "done" a little longer, then rests. */
++export const AVATAR_DONE_HOP_SECONDS = 0.9;
++export const AVATAR_DONE_HOLD_SECONDS = 1.4;
++/** A state's motion eases in over this long, so a change never jumps. */
++export const AVATAR_STATE_EASE_SECONDS = 0.3;
++
++const TAU = Math.PI * 2;
++
++function clamp01(value: number): number {
++  "worklet";
++  return Math.min(1, Math.max(0, value));
++}
++
++function smooth(value: number): number {
++  "worklet";
++  const x = clamp01(value);
++  return x * x * (3 - 2 * x);
++}
++
++function frac(value: number): number {
++  "worklet";
++  return value - Math.floor(value);
++}
++
++/** A stable pseudo-random 0–1 for an integer. */
++function noise(index: number): number {
++  "worklet";
++  return frac(Math.sin(index * 12.9898 + 78.233) * 43758.5453);
++}
++
++/**
++ * Eyelid openness from the clock: one blink in each `period` seconds at a varying moment, and now
++ * and then a double blink. 1 is open, 0.1 shut.
++ */
++export function avatarBlink(t: number, period: number): number {
++  "worklet";
++  const slot = Math.floor(t / period);
++  const at = 0.3 + noise(slot) * (period - 0.8);
++  const phase = t - slot * period - at;
++  const BLINK = 0.16;
++  const close = (d: number) => {
++    "worklet";
++    if (d < 0 || d >= BLINK) return 1;
++    return 0.1 + (0.9 * Math.abs(d - BLINK / 2)) / (BLINK / 2);
++  };
++  let open = close(phase);
++  if (noise(slot + 1000) < 0.2) open = Math.min(open, close(phase - 0.28));
++  return open;
++}
++
++/** A speech-like loudness, 0–1, for when no real level is known: syllables with short pauses. */
++export function avatarSpeechEnvelope(t: number): number {
++  "worklet";
++  const syllables = 0.5 + 0.5 * Math.sin(t * 17) * Math.sin(t * 5.3 + 1) + 0.15 * Math.sin(t * 31);
++  const pause = Math.sin(t * 2.1) > -0.75 ? 1 : 0.1;
++  return clamp01(syllables) * pause;
++}
++
++/** The pose at rest: what a still avatar draws. */
++export function avatarRestPose(): AvatarStagePose {
++  "worklet";
++  return {
++    x: 0,
++    y: 0,
++    rotate: 0,
++    scaleX: 1,
++    scaleY: 1,
++    eyeOpen: 1,
++    eyeWidth: 1,
++    gazeX: 0,
++    gazeY: 0,
++    mouth: 0,
++    happy: 0,
++    frown: 0,
++    dots: 0,
++    dot1: 0,
++    dot2: 0,
++    dot3: 0,
++  };
++}
++
++/**
++ * The still pose for a state, for Reduce Motion: no time in it, only the face that names the
++ * state, so the avatar still says what the bot is doing without moving.
++ */
++export function avatarStillPose(state: AvatarStageState): AvatarStagePose {
++  "worklet";
++  const pose = avatarRestPose();
++  if (state === "listening") {
++    pose.eyeOpen = 1.2;
++    pose.eyeWidth = 1.06;
++  } else if (state === "thinking") {
++    pose.eyeOpen = 0.62;
++    pose.gazeY = -0.8;
++    pose.dots = 1;
++    pose.dot1 = 0.5;
++    pose.dot2 = 0.5;
++    pose.dot3 = 0.5;
++  } else if (state === "speaking") {
++    pose.mouth = 0.35;
++  } else if (state === "done") {
++    pose.happy = 1;
++  } else if (state === "error") {
++    pose.frown = 1;
++  }
++  return pose;
++}
++
++/** The avatar's pose at one instant. */
++export function avatarPose(input: AvatarPoseInput): AvatarStagePose {
++  "worklet";
++  const { state, t } = input;
++  if (input.reducedMotion) return avatarStillPose(state);
++  const since = Math.max(0, input.since);
++  const k = smooth(since / AVATAR_STATE_EASE_SECONDS);
++  const level = input.level ?? -1;
++  const pose = avatarRestPose();
++  // Breathing under every state: the body swells a little and settles.
++  const breathe = Math.sin((t * TAU) / 3.2);
++  pose.scaleY = 1 + 0.018 * breathe;
++  pose.scaleX = 1 - 0.012 * breathe;
++  pose.y = 0.004 * breathe;
++  pose.eyeOpen = avatarBlink(t, 3.3);
++
++  if (state === "idle") {
++    pose.gazeX = 0.6 * Math.sin(t * 1.1);
++    pose.gazeY = 0.2 * Math.sin(t * 0.7);
++  } else if (state === "listening") {
++    // Leans in with wide eyes; a voice it hears widens them further.
++    const heard = level >= 0 ? clamp01(level) : 0;
++    pose.rotate = (-5 + 1.2 * Math.sin(t * 3)) * k;
++    pose.x = -0.02 * k;
++    pose.gazeX = -0.3 * k;
++    pose.eyeOpen *= 1 + (0.22 + 0.18 * heard) * k;
++    pose.eyeWidth = 1 + 0.08 * k;
++    pose.scaleY += 0.02 * heard * k;
++  } else if (state === "thinking") {
++    // Looks up and around, narrowed eyes, three dots rising in turn.
++    pose.rotate = 5 * Math.sin(since * 2.2) * k;
++    pose.gazeX = (0.9 * Math.sin(since * 2.6) - 0.4) * k;
++    pose.gazeY = -0.8 * k;
++    pose.eyeOpen = Math.min(pose.eyeOpen, 1 - 0.38 * k);
++    pose.y -= 0.01 * k;
++    pose.dots = k;
++    pose.dot1 = Math.max(0, Math.sin(t * 6));
++    pose.dot2 = Math.max(0, Math.sin(t * 6 - 0.9));
++    pose.dot3 = Math.max(0, Math.sin(t * 6 - 1.8));
++  } else if (state === "speaking") {
++    // The mouth follows the voice: a real level when one is known, otherwise speech-like syllables.
++    const loud = level >= 0 ? clamp01(level) : avatarSpeechEnvelope(t);
++    pose.mouth = Math.max(0.06, loud) * k;
++    pose.scaleY += 0.03 * loud * k;
++    pose.scaleX -= 0.02 * loud * k;
++    pose.y -= 0.012 * loud * k;
++    pose.rotate = 2.5 * Math.sin(t * 3.3) * k;
++    pose.gazeX = 0.3 * Math.sin(t * 2) * k;
++  } else if (state === "done") {
++    // One happy hop, then a settle.
++    const hop = Math.sin(clamp01(since / AVATAR_DONE_HOP_SECONDS) * Math.PI);
++    const lift = since < AVATAR_DONE_HOP_SECONDS ? Math.max(0, hop) : 0;
++    pose.y -= 0.07 * lift;
++    pose.scaleY += 0.05 * lift;
++    pose.scaleX -= 0.03 * lift;
++    pose.rotate = 3 * Math.sin(since * 6) * (1 - smooth((since - 0.8) / 0.6));
++    pose.happy = 1;
++    pose.eyeOpen = 1;
++  } else if (state === "error") {
++    // A short shake as it happens, then a slump with frowning eyes.
++    const shake = since < 0.5 ? Math.sin(since * 40) * (1 - since / 0.5) : 0;
++    pose.x = 0.025 * shake;
++    pose.y += 0.015 * k;
++    pose.scaleY -= 0.02 * k;
++    pose.rotate = -3 * k;
++    pose.frown = 1;
++    pose.eyeOpen = 1;
++  }
++  return pose;
++}
++
++/**
++ * How often the avatar's clock needs to move, in frames a second: a resting avatar only breathes
++ * and blinks, so it is sampled less often and costs less battery.
++ */
++export function avatarStageFps(state: AvatarStageState): number {
++  "worklet";
++  return state === "idle" ? 12 : 60;
++}
++
++/** One eye of the layout, in the unit square the body is drawn in. */
++export type AvatarFaceEye = { x: number; y: number; width: number; height: number; rotate: number };
++
++export type AvatarFaceLayout = {
++  eyes: AvatarFaceEye[];
++  mouth: { x: number; y: number; width: number; height: number; rotate: number };
++  /** Where the thinking dots start, above the face. */
++  dots: { x: number; y: number; step: number; radius: number };
++  /** How far a full gaze moves the eyes. */
++  gaze: { x: number; y: number };
++};
++
++function rotatePoint(x: number, y: number, degrees: number): { x: number; y: number } {
++  const r = (degrees * Math.PI) / 180;
++  return { x: x * Math.cos(r) - y * Math.sin(r), y: x * Math.sin(r) + y * Math.cos(r) };
++}
++
++/**
++ * Where the face sits on a body, in the unit square of {@link openminisSvg}: the same eyes the still
++ * avatar draws, plus a mouth just under them and the thinking dots above.
++ */
++export function avatarFaceLayout(spec: { role?: string | null }): AvatarFaceLayout {
++  if (openminisIsChief(spec)) {
++    const [a, b] = OPENMINIS_CHIEF_LOOK.eyes;
++    const rotate = OPENMINIS_CHIEF_LOOK.rotate;
++    const eyes = OPENMINIS_CHIEF_LOOK.eyes.map((eye) => ({
++      x: eye.x,
++      y: eye.y,
++      width: eye.width,
++      height: eye.height,
++      rotate,
++    }));
++    // The line through the two eyes, and the direction that is "down" on that face.
++    const dx = b.x - a.x;
++    const dy = b.y - a.y;
++    const length = Math.hypot(dx, dy) || 1;
++    const down = { x: -dy / length, y: dx / length };
++    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
++    const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
++    return {
++      eyes,
++      mouth: {
++        x: mid.x + down.x * 0.17,
++        y: mid.y + down.y * 0.17,
++        width: 0.09,
++        height: 0.105,
++        rotate: angle,
++      },
++      dots: { x: 0.9, y: 0.02, step: 0.085, radius: 0.032 },
++      gaze: { x: 0.018, y: 0.016 },
++    };
++  }
++  const mood: OpenMinisMood = "calm";
++  const face = openminisFaceTransform(mood);
++  const eye = openminisEyeMetrics(mood, 1, 100);
++  const gap = face.spacing + eye.width;
++  const centre = { x: 0.5 + face.x, y: 0.5 + face.y };
++  const eyes = [-gap / 2, gap / 2].map((offset) => {
++    const p = rotatePoint(offset, 0, face.rotate);
++    return {
++      x: centre.x + p.x,
++      y: centre.y + p.y,
++      width: eye.width,
++      height: eye.height,
++      rotate: face.rotate,
++    };
++  });
++  const m = rotatePoint(0, 0.17, face.rotate);
++  return {
++    eyes,
++    mouth: { x: centre.x + m.x, y: centre.y + m.y, width: 0.09, height: 0.1, rotate: face.rotate },
++    dots: { x: 0.86, y: 0.02, step: 0.085, radius: 0.032 },
++    gaze: { x: 0.08 * 0.5, y: 0.07 * 0.5 },
++  };
++}
++
++/** What the chat knows about the bot right now, for the avatar's state. */
++export type ChatAvatarSignals = {
++  /** The run's status, as the chat shows it. */
++  status?: string | null;
++  /** Reply text is arriving. */
++  streaming?: boolean;
++  /** The reply is being read aloud. */
++  speakingAloud?: boolean;
++  /** The person is writing in the composer. */
++  typing?: boolean;
++};
++
++/**
++ * The avatar's state for a chat, from the chat's signals and the state it showed before. A reply
++ * that finishes shows "done" (the caller holds it for {@link AVATAR_DONE_HOLD_SECONDS}, then asks
++ * again with `doneExpired`); a failed run frowns until something new happens.
++ */
++export function chatAvatarState(
++  signals: ChatAvatarSignals,
++  previous: AvatarStageState = "idle",
++  doneExpired = false,
++): AvatarStageState {
++  const status = signals.status ?? "";
++  if (signals.speakingAloud) return "speaking";
++  if (isRunWorking(status)) return signals.streaming ? "speaking" : "thinking";
++  // The person writing, or the bot waiting on them: it listens.
++  if (signals.typing || isRunWaitingOnUser(status)) return "listening";
++  if (status === "failed") return "error";
++  if (status === "cancelled") return "idle";
++  if (previous === "thinking" || previous === "speaking") return "done";
++  if (previous === "done" && !doneExpired) return "done";
++  if (previous === "error" && status !== "completed") return "error";
++  return "idle";
++}
++
++/** The avatar's state on a voice call. */
++export function callAvatarState(phase: "listening" | "thinking" | "speaking"): AvatarStageState {
++  return phase;
++}
+diff --git a/packages/core/src/index.ts b/packages/core/src/index.ts
+index 24c3bbbae..0c0e647bd 100644
+--- a/packages/core/src/index.ts
++++ b/packages/core/src/index.ts
+@@ -23,6 +23,7 @@ export * from "./bot-motion-clips.js";
+ export * from "./lumen-manifest.js";
+ export * from "./mochi-avatar.js";
+ export * from "./openminis-avatar.js";
++export * from "./avatar-pose.js";
+ export * from "./bot-look.js";
+ export * from "./bot-mentions.js";
+ export * from "./bot-messages.js";

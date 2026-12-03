@@ -19,6 +19,7 @@ OVERLAYS = (
     "flows/thread.yaml",
     "flows/compose.yaml",
     "flows/persist.yaml",
+    "flows/avatar.yaml",
     "subflows/persist-sign-out.yaml",
     "subflows/sign-in.yaml",
     "subflows/open-thread.yaml",
@@ -62,6 +63,18 @@ MARKERS = {
         'assertNotVisible: "开始使用|Get started|Sign up for Rakazo|Sign in to Rakazo"',
         "onFlowComplete:\n  - runFlow: ../subflows/persist-sign-out.yaml",
         "- runFlow: ../subflows/persist-sign-out.yaml\n- takeScreenshot: P4-signed-out",
+    ),
+    "flows/avatar.yaml": (
+        "runFlow: ../subflows/open-thread.yaml",
+        'id: "avatar-stage-idle"',
+        'id: "avatar-stage-listening"',
+        'id: "avatar-stage-thinking"',
+        'id: "avatar-stage-speaking"',
+        'id: "avatar-stage-done"',
+        'id: "avatar-stage-error"',
+        'id: "avatar-stage-closed"',
+        "talk slowly for",
+        "takeScreenshot: A6-speaking",
     ),
     "subflows/persist-sign-out.yaml": (
         'tapOn: "Sign out"',
@@ -129,6 +142,14 @@ def main() -> None:
         "title": "Session survives app kill",
         "flow": "flows/persist.yaml",
         "screens": ["index", "sign-in"],
+    })
+    # The chat avatar's states; run on its own by sim-avatar-e2e.sh (not in the v37 section list).
+    catalog = [e for e in catalog if e.get("id") != "avatar"]
+    catalog.append({
+        "id": "avatar",
+        "title": "Chat avatar",
+        "flow": "flows/avatar.yaml",
+        "screens": ["thread"],
     })
     cat_path.write_text(json.dumps(catalog, indent=2) + "\n")
     print("catalog: persist section first")

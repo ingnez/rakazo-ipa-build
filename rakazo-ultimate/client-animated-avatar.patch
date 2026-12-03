@@ -605,8 +605,35 @@ index cfeecbe1c..d64f2103e 100644
    useEffect(() => {
      const subscription = AppState.addEventListener("change", (state) => {
        if (state !== "active") flushDraftSave();
+diff --git a/apps/mobile/components/thread/thread-edge-fade.tsx b/apps/mobile/components/thread/thread-edge-fade.tsx
+index 867fc736a..b6820f5a8 100644
+--- a/apps/mobile/components/thread/thread-edge-fade.tsx
++++ b/apps/mobile/components/thread/thread-edge-fade.tsx
+@@ -52,16 +52,20 @@ export function ThreadEdgeFade({
+  * it instead of a list with a bar stuck over it. It never takes touches: the header's buttons stay
+  * reachable and the list underneath still scrolls where the fade is clear.
+  */
+-export function ThreadHeaderPaper({ height }: { height: number }) {
++export function ThreadHeaderPaper({ height, solid = 0 }: { height: number; solid?: number }) {
+   const color = mobileTokens().background;
+   if (height <= 0) return null;
++  // `solid` points of the height are extra paper under the header's own (the chat's avatar stage
++  // sits there): they stay as opaque as the top, and the fade keeps its usual length below them.
++  const base = Math.max(height - solid, 1);
++  const shoulder = Math.min((0.55 * base + solid) / height, 1);
+   return (
+     <Animated.View pointerEvents="none" style={[paperStyles.paper, { height }]}>
+       <Svg width="100%" height="100%">
+         <Defs>
+           <LinearGradient id="thread-header-paper" x1="0" y1="0" x2="0" y2="1">
+             <Stop offset="0" stopColor={color} stopOpacity={1} />
+-            <Stop offset="0.55" stopColor={color} stopOpacity={0.94} />
++            <Stop offset={shoulder} stopColor={color} stopOpacity={0.94} />
+             <Stop offset="1" stopColor={color} stopOpacity={0} />
+           </LinearGradient>
+         </Defs>
 diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
-index 42b2a24b3..abcb6a641 100644
+index 42b2a24b3..d7b9f7932 100644
 --- a/apps/mobile/components/thread/thread-screen.tsx
 +++ b/apps/mobile/components/thread/thread-screen.tsx
 @@ -92,6 +92,8 @@ import { LEDGER_PANEL_GAP, LedgerPanel } from "./ledger-panel";
@@ -665,13 +692,14 @@ index 42b2a24b3..abcb6a641 100644
              />
            </ThreadComposerDock>
          </View>
-@@ -870,7 +896,18 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -870,7 +896,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
        {headerHeight > 0 ? (
          // The header's own paper: opaque from the status bar down, clearing below the buttons, so a
          // message scrolled up dissolves under the title instead of crossing it.
 -        <ThreadHeaderPaper height={headerHeight + THREAD_HEADER_PILL_BOTTOM_INSET + 6} />
 +        <ThreadHeaderPaper
 +          height={headerHeight + THREAD_HEADER_PILL_BOTTOM_INSET + 6 + stageExtra}
++          solid={stageExtra}
 +        />
 +      ) : null}
 +      {stageBot ? (
@@ -685,6 +713,104 @@ index 42b2a24b3..abcb6a641 100644
        ) : null}
        {botId && !inGroup ? (
          <LedgerPanel
+diff --git a/apps/mobile/lib/avatar-stage.test.tsx b/apps/mobile/lib/avatar-stage.test.tsx
+new file mode 100644
+index 000000000..7187975a8
+--- /dev/null
++++ b/apps/mobile/lib/avatar-stage.test.tsx
+@@ -0,0 +1,92 @@
++/** @vitest-environment jsdom */
++
++import type { AvatarStageState, ChatAvatarSignals } from "@rakazo/core";
++import { act, createElement } from "react";
++import type { Root } from "react-dom/client";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++
++vi.mock("expo-secure-store", () => ({
++  getItemAsync: async () => null,
++  setItemAsync: async () => undefined,
++}));
++
++import { useChatAvatarState } from "./avatar-stage";
++
++let root: Root;
++let container: HTMLDivElement;
++let seen: AvatarStageState;
++
++beforeEach(() => {
++  vi.useFakeTimers();
++  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++  container = document.createElement("div");
++  document.body.appendChild(container);
++  root = createRoot(container);
++});
++
++afterEach(() => {
++  act(() => root.unmount());
++  container.remove();
++  vi.useRealTimers();
++});
++
++function Probe({ signals }: { signals: ChatAvatarSignals }) {
++  seen = useChatAvatarState(signals);
++  return null;
++}
++
++function render(signals: ChatAvatarSignals) {
++  act(() => root.render(createElement(Probe, { signals })));
++}
++
++describe("useChatAvatarState", () => {
++  it("runs a whole reply: listening, thinking, speaking, done, then idle", () => {
++    render({ status: undefined, streaming: false, typing: false });
++    expect(seen).toBe("idle");
++    render({ status: undefined, streaming: false, typing: true });
++    expect(seen).toBe("listening");
++    render({ status: "running", streaming: false, typing: false });
++    expect(seen).toBe("thinking");
++    render({ status: "running", streaming: true, typing: false });
++    expect(seen).toBe("speaking");
++    render({ status: "completed", streaming: false, typing: false });
++    expect(seen).toBe("done");
++    act(() => {
++      vi.advanceTimersByTime(1500);
++    });
++    expect(seen).toBe("idle");
++    // Still idle on later renders with the same finished run.
++    render({ status: "completed", streaming: false, typing: false });
++    act(() => {
++      vi.advanceTimersByTime(5000);
++    });
++    expect(seen).toBe("idle");
++  });
++
++  it("goes idle again after a second reply too", () => {
++    for (let round = 0; round < 2; round++) {
++      render({ status: "running", streaming: false, typing: false });
++      expect(seen).toBe("thinking");
++      render({ status: "completed", streaming: false, typing: false });
++      expect(seen).toBe("done");
++      act(() => {
++        vi.advanceTimersByTime(1500);
++      });
++      expect(seen).toBe("idle");
++    }
++  });
++
++  it("frowns after a failure and stays so until the next reply", () => {
++    render({ status: "running", streaming: false, typing: false });
++    render({ status: "failed", streaming: false, typing: false });
++    expect(seen).toBe("error");
++    act(() => {
++      vi.advanceTimersByTime(5000);
++    });
++    expect(seen).toBe("error");
++    render({ status: "running", streaming: false, typing: false });
++    render({ status: "completed", streaming: false, typing: false });
++    expect(seen).toBe("done");
++  });
++});
 diff --git a/apps/mobile/lib/avatar-stage.ts b/apps/mobile/lib/avatar-stage.ts
 new file mode 100644
 index 000000000..661e08839

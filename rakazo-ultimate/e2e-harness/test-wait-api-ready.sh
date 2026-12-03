@@ -114,4 +114,11 @@ if WAIT_API_READY_TIMEOUT=3 WAIT_API_READY_INITIAL=1 WAIT_API_READY_MAX_DELAY=1 
   fail "a dead port was reported ready"
 fi
 grep -q "not ready" "$TMP/3.err" || fail "dead port error missing: $(cat "$TMP/3.err" "$TMP/3.log")"
+
+# 4. A dead HTTP_PROXY must not hide a ready loopback server (run 47155213604).
+P4=$(free_port)
+start_server 0 "$P4" "$TMP/s4.pid" "$TMP/s4.listen"
+HTTP_PROXY="http://127.0.0.1:1" HTTPS_PROXY="http://127.0.0.1:1" ALL_PROXY="http://127.0.0.1:1" http_proxy="http://127.0.0.1:1" https_proxy="http://127.0.0.1:1" all_proxy="http://127.0.0.1:1" WAIT_API_READY_TIMEOUT=10 WAIT_API_READY_INITIAL=1 WAIT_API_READY_BUDGET_MS=2000   "$WAIT" "http://127.0.0.1:$P4" >"$TMP/4.log" 2>&1 || fail "ready server was hidden by HTTP_PROXY: $(cat "$TMP/4.log")"
+grep -q "API ready" "$TMP/4.log" || fail "proxy-bypass log missing: $(cat "$TMP/4.log")"
+
 echo "wait-api-ready test passed"

@@ -8,7 +8,7 @@
 3. Warm the API (auth + RPC module graph) before the first Maestro flow, so the first real
    sign-in does not pay the lazy-import / cold-path cost on a busy 3-core runner.
 4. waitUntilApiReady: poll /health and a sign-in-like POST with backoff until a probe
-   returns within budget (or exec WAIT_API_READY). A 200 on /health alone is not enough
+   returns within budget, using in-process fetch. A 200 on /health alone is not enough
    (run 47120938436 still outran the app 8s timeout).
 """
 import pathlib
@@ -110,19 +110,14 @@ else:
     fn = """
 /**
  * /health can be up while the process is still too slow for the app's 8s sign-in
- * timeout (run 47120938436). Wait until a sign-in-like POST returns in time, with
- * bounded backoff. If WAIT_API_READY points at wait-api-ready.sh, that script is
- * the source of truth and this is just the caller.
+ * timeout (run 47120938436). Wait in-process with fetch (the same stack as
+ * warmBackend) until a sign-in-like POST returns in time, with bounded backoff.
+ * Do not shell out to wait-api-ready.sh from here: on 47155213604 and
+ * 47164189334, Node warm-up had already gotten /health 200 and a sign-in 401,
+ * then the subprocess curl/urllib waiter timed out for 90s (HTTP_PROXY / macOS
+ * system proxy swallowing 127.0.0.1) and Maestro never launched.
  */
 async function waitUntilApiReady(apiUrl: string) {
-  const script = process.env.WAIT_API_READY;
-  if (script) {
-    const { spawnSync } = await import("node:child_process");
-    const result = spawnSync("bash", [script, apiUrl], { encoding: "utf8", stdio: "inherit" });
-    if (result.status !== 0)
-      throw new Error(`API was not ready at ${apiUrl} (wait-api-ready exited ${result.status})`);
-    return;
-  }
   const deadline = Date.now() + Number(process.env.WAIT_API_READY_TIMEOUT ?? 90) * 1000;
   const budget = Number(process.env.WAIT_API_READY_BUDGET_MS ?? 3000);
   let delay = Number(process.env.WAIT_API_READY_INITIAL ?? 1) * 1000;

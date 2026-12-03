@@ -7,6 +7,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export SCREEN_DIR="$HERE/sim-avatar"
 export AVATAR_E2E=1
 export E2E_RECORD=1
+# The test API streams scripted replies as live progress (patch-scripted-slow-reply.py).
+export E2E_STREAM_SCRIPTED=1
 export E2E_SECTIONS="avatar@light avatar@dark"
 # Every state in both appearances. A4/A7 (done, held ~1.4 s) and A11 (call) are best effort:
 # the flow takes them whatever shows, and they are reviewed by eye and in the films.

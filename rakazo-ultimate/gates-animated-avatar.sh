@@ -123,6 +123,16 @@ want "check-header-layout.py" "$HERE/sim-v37-ui-e2e.sh" "the E2E wrapper does no
 want "E2E_EXTRA_DEVICES" "$HERE/sim-avatar-e2e.sh" "the layout E2E is not run on other device sizes"
 want "patch-layout-section.py" "$HERE/sim-v37-ui-e2e.sh" "the E2E wrapper does not install the layout section"
 want "patch-publish-shots.py" "$HERE/sim-v37-ui-e2e.sh" "the E2E wrapper does not keep A1/L1 stills"
+# The layout checker may not excuse the run-47239081309 bug it was written to catch: a native bar
+# title left in the button row sits on the avatar, and only title: "" keeps it away.
+want "the native bar still draws its title" "$HERE/e2e-harness/check-header-layout.py" "the layout checker no longer fails on a native title over the avatar"
+gone "it is not a message over the avatar" "$HERE/e2e-harness/check-header-layout.py" "the layout checker excuses a native title in the button row"
+want "the keyboard scenario needs it up" "$HERE/e2e-harness/check-header-layout.py" "the layout checker no longer proves the keyboard scenario has the keyboard up"
+# A tagged section writes screenshots-avatar-light.log: logging screenshots-$SECTION.log kept the
+# run log empty for exactly the sections that failed (47239081309).
+want 'screenshots-$TAG.log' "$HERE/sim-v37-ui-e2e.sh" "the run log still drops a tagged section's Maestro output"
+want "section-timings.txt" "$HERE/sim-v37-ui-e2e.sh" "the run does not record how long each section took"
+want 'log config --mode "level:off"' "$HERE/e2e-harness/extra-device.sh" "the other device sizes keep their unified log on and their sections crawl"
 want "avatar-layout*) return 0" "$HERE/sim-v37-ui-e2e.sh" "the layout section is still filmed (it made run 47239081309 time out)"
 gone "A9-collapsed" "$HERE/sim-avatar-e2e.sh" "the avatar run still needs the fold-away screens"
 echo "animated avatar gates passed"

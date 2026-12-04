@@ -122,16 +122,25 @@ def check_dump(tree: dict, kind: str, label: str, keyboard: bool) -> tuple[list[
         ),
         None,
     )
-    if not back or not menu:
-        bad.append("the native back / menu buttons are not in the dump")
+    # Named separately: the two fail for different reasons (a group whose bar lost the gear is not
+    # the same bug as a bot chat that lost Back), and one message for both hid which one it was.
+    if not back:
+        bad.append("the native back button is not in the dump")
+    if not menu:
+        bad.append("the native menu button is not in the dump")
     composer = next((n["frame"] for n in nodes if n["id"] == "chat-composer" and n["frame"]), None)
     if not composer:
         bad.append("the composer is not in the dump")
     else:
-        # The keyboard is up in exactly the keyboard scenario (the composer rides above it).
+        # The keyboard scenario exists to show the header does not move when the keyboard comes up,
+        # so there the composer must ride above it. The other scenarios do not depend on the
+        # keyboard: nothing in the thread lowers it on a tap (only a drag toward older messages
+        # does, lib/thread/scroll/keyboard-scroll-back.ts) and Send keeps the field focused
+        # (blurOnSubmit={false}), so requiring it down failed runs on a flaky hideKeyboard
+        # (47239081309) for a state the header's frames do not depend on.
         up = composer[3] < H - 200
-        if up != keyboard:
-            bad.append(f"the keyboard is {'up' if up else 'down'}, the scenario wants it {'up' if keyboard else 'down'}")
+        if keyboard and not up:
+            bad.append("the keyboard is down, the keyboard scenario needs it up")
 
     if avatar and pill:
         aw, ah = avatar[2] - avatar[0], avatar[3] - avatar[1]
@@ -185,11 +194,19 @@ def check_dump(tree: dict, kind: str, label: str, keyboard: bool) -> tuple[list[
                 continue  # the pill's own name
             if inside(f, pill) and n["text"] in ("进行中", "Group settings", "Profile"):
                 continue
-            # The native bar's title sits in the button row (same y as Back). After title: "" it
-            # should be gone; if VoiceOver still exposes the route name there, it is not a message
-            # over the avatar.
+            # The native bar draws its own title in the button row (same y as Back), and it is
+            # exactly what sat on the avatar in run 47239081309: "Writer" (176,73,225,94) over the
+            # 64 pt face. The name belongs in the pill only, so a route name here is the bug, not
+            # a message that happens to share the bar's row (title: "" keeps it away).
             if back and f[1] >= back[1] - 1 and f[3] <= back[3] + 1:
-                if n["text"] == label or n["text"].startswith(LONG_NAME_PREFIX):
+                # Centred is the title's place; the back button's label sits at the far left in the
+                # same row and must not be mistaken for it.
+                centred = abs((f[0] + f[2]) / 2 - W / 2) <= 8
+                if centred and (n["text"] == label or n["text"].startswith(LONG_NAME_PREFIX)):
+                    bad.append(
+                        f"the native bar still draws its title {n['text'][:40]!r} "
+                        f"{tuple(map(int, f))} in the button row, over the avatar"
+                    )
                     continue
             for what, frame in (("avatar", avatar), ("pill", pill)):
                 if intersects(f, frame):
@@ -331,12 +348,27 @@ def self_test() -> int:
             _retarget(ch)
     _retarget(g)
     expect("a group bubble with a sender prefix passes", g, kind="group", label="Launch team")
-    # A leftover native title in the button row is not a message over the avatar.
+    # A native title left in the button row is the run-47239081309 bug and must fail.
     titled = synthetic()
     titled["children"][0]["children"].append(
         {"attributes": {"accessibilityText": "Writer", "resource-id": "", "bounds": "[176,73][225,94]"}, "children": []}
     )
-    expect("a native title in the button row is ignored", titled)
+    expect("a native title in the button row fails", titled, want_fail="the native bar still draws its title")
+    # The back button's label sits in the same row at the far left; it is not the title.
+    backlabel = synthetic()
+    backlabel["children"][0]["children"].append(
+        {"attributes": {"accessibilityText": "Writer", "resource-id": "", "bounds": "[24,73][72,94]"}, "children": []}
+    )
+    expect("a back button labelled with the name passes", backlabel)
+    # The keyboard: only the keyboard scenario requires it up; a bot dump with it up still passes.
+    expect("a bot dump with the keyboard up passes", synthetic(keyboard=True))
+    expect("the keyboard scenario with the keyboard down fails", synthetic(), keyboard=True, want_fail="the keyboard is down")
+    # Back and the menu are named apart, so a run says which one the bar lost.
+    no_menu = synthetic()
+    no_menu["children"][0]["children"] = [
+        n for n in no_menu["children"][0]["children"] if n["attributes"].get("accessibilityText") != "Chat actions"
+    ]
+    expect("a missing menu button names the menu", no_menu, want_fail="the native menu button is not in the dump")
     # A message with the same words below the header still fails if it intersects the avatar.
     msg = synthetic(first_top=80)
     expect("a message across the avatar still fails", msg, want_fail="intersects the avatar")

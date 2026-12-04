@@ -68,6 +68,10 @@ for key in ("com.apple.CoreSimulator.CoreSimulatorBridge-->rakazo", "com.apple.C
 p.write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_XML))
 PY
   xcrun simctl privacy "$udid" grant microphone "$BID" 2>/dev/null || true
+  # The main device turns its unified log off before Maestro because diagnosticd was the runner's
+  # top CPU user (sim-v37-ui-e2e.sh); the extra sizes need the same, or their sections crawl
+  # (47239081309: 24-34 min per device and appearance). Nothing after this reads their log.
+  xcrun simctl spawn "$udid" log config --mode "level:off" >/dev/null 2>&1 || true
   xcrun simctl uninstall "$udid" "$BID" 2>/dev/null || true
   xcrun simctl install "$udid" "$APP" || return 1
 }

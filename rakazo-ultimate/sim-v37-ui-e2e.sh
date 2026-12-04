@@ -401,8 +401,11 @@ for ENTRY in ${E2E_SECTIONS:-persist settings thread compose}; do
   quit_unrelated
   settle_load "$TAG"
   record_start "$TAG"
+  T0="$(date +%s)"
   pnpm ios:screenshots -- --section "$SECTION" > "$OUT/screenshots-$TAG.log" 2>&1
   R=$?
+  T1="$(date +%s)"
+  echo "$TAG rc=$R $((T1 - T0))s" | tee -a "$OUT/section-timings.txt"
   record_stop
   if [ "$IOS_SCREENSHOT_OUT" != "$OUT/shots" ]; then
     cp "$IOS_SCREENSHOT_OUT/manifest.json" "$OUT/manifest-$TAG.json" 2>/dev/null || true
@@ -410,18 +413,24 @@ for ENTRY in ${E2E_SECTIONS:-persist settings thread compose}; do
   cp "$OUT/shots/manifest.json" "$OUT/manifest-$SECTION.json" 2>/dev/null || true
   if [ "$R" -ne 0 ]; then
     echo "::warning::section $SECTION failed (rc=$R); one fresh retry"
-    echo "$SECTION rc=$R first try; see screenshots-$SECTION.log" >> "$OUT/RETRIES.txt"
+    echo "$SECTION rc=$R first try; see screenshots-$TAG.log" >> "$OUT/RETRIES.txt"
     quit_unrelated
     settle_load "$TAG retry"
     record_start "$TAG-retry"
-    pnpm ios:screenshots -- --section "$SECTION" > "$OUT/screenshots-$SECTION-retry.log" 2>&1
+    T0="$(date +%s)"
+    pnpm ios:screenshots -- --section "$SECTION" > "$OUT/screenshots-$TAG-retry.log" 2>&1
     R=$?
+    T1="$(date +%s)"
+    echo "$TAG-retry rc=$R $((T1 - T0))s" | tee -a "$OUT/section-timings.txt"
     record_stop
     cp "$OUT/shots/manifest.json" "$OUT/manifest-$SECTION-retry.json" 2>/dev/null || true
     echo "$SECTION rc=$R retry" >> "$OUT/RETRIES.txt"
-    cat "$OUT/screenshots-$SECTION.log" "$OUT/screenshots-$SECTION-retry.log" >> "$OUT/screenshots.log"
+    # screenshots-$SECTION.log never existed for a tagged entry (avatar@light writes
+    # screenshots-avatar-light.log), so the run log carried no Maestro output for exactly the
+    # sections that failed (47239081309). Log what was actually written.
+    cat "$OUT/screenshots-$TAG.log" "$OUT/screenshots-$TAG-retry.log" >> "$OUT/screenshots.log"
   else
-    cat "$OUT/screenshots-$SECTION.log" >> "$OUT/screenshots.log"
+    cat "$OUT/screenshots-$TAG.log" >> "$OUT/screenshots.log"
   fi
   [ "$R" -ne 0 ] && RC=1
 done
@@ -475,6 +484,7 @@ print(next((d["name"] for ds in json.load(sys.stdin)["devices"].values() for d i
       record_start "$TAG"
       pnpm ios:screenshots -- --section avatar-layout > "$OUT/screenshots-$TAG.log" 2>&1
       R=$?
+      echo "$TAG rc=$R" | tee -a "$OUT/section-timings.txt"
       record_stop
       if [ "$R" -ne 0 ]; then
         echo "::warning::$TAG failed (rc=$R); one fresh retry"
@@ -484,8 +494,10 @@ print(next((d["name"] for ds in json.load(sys.stdin)["devices"].values() for d i
         record_start "$TAG-retry"
         pnpm ios:screenshots -- --section avatar-layout > "$OUT/screenshots-$TAG-retry.log" 2>&1
         R=$?
+        echo "$TAG-retry rc=$R" | tee -a "$OUT/section-timings.txt"
         record_stop
         echo "$TAG rc=$R retry" >> "$OUT/RETRIES.txt"
+        cat "$OUT/screenshots-$TAG-retry.log" >> "$OUT/screenshots.log"
       fi
       cat "$OUT/screenshots-$TAG.log" >> "$OUT/screenshots.log"
       [ "$R" -ne 0 ] && RC=1

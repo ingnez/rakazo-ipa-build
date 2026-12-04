@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""Frame check of the chat header from `maestro hierarchy` dumps (the screen a flow ended on).
+
+The chat header is one small avatar centred at the top with the name pill over its bottom edge; the
+first message rests below both, and there is no collapse chevron. Maestro cannot compare frames, so
+the layout flows end at a rest state and the harness dumps the hierarchy (with bounds) after each:
+
+  check-header-layout.py --dir <shots dir> [--tag light]   check the four scenarios' dumps
+  check-header-layout.py --self-test                       run the checker against synthetic dumps
+
+Per dump: the avatar and the pill exist once, sit centred, are the right size, the pill overlaps the
+avatar's bottom edge and stays out of the back / menu buttons, no text on screen intersects either
+(at rest, nothing is scrolled under them), the first message is fully visible below the pill, and
+the old stage / chevron ids are gone. Across the dumps of one device the avatar and the pill keep
+the same frame (keyboard open, long name and group move nothing). Exit 1 on any failure.
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import sys
+
+AVATAR = 64
+PILL_HEIGHT = 28
+PILL_OVERLAP = 10
+PILL_MAX = 220
+BUTTON_LANE = 72
+CUTOUT_SAFE_TOP = 44
+FIRST_TEXT = "Hello layout check"
+GROUP_FIRST_TEXT = "The fixture launch plan is ready"
+AVATAR_ID = re.compile(r"^avatar-stage-(idle|listening|thinking|speaking|done|error|group|pending)$")
+GONE_IDS = re.compile(r"^avatar-stage(-handle|-closed|-backing)?$")
+GONE_TEXT = re.compile(r"^(Hide|Show) .*'s avatar$|^(收起|展开).*的头像$")
+TOL = 2.0
+
+# (file, kind, label, keyboard)  - the first message each shows is FIRST_TEXT, or the group's fixture reply
+SCENARIOS = (
+    ("hierarchy-layout-bot.json", "bot", "Writer", False),
+    ("hierarchy-layout-keyboard.json", "bot", "Writer", True),
+    ("hierarchy-layout-long-name.json", "bot", "LONG", False),
+    ("hierarchy-layout-group.json", "group", "Launch team", False),
+)
+LONG_NAME_PREFIX = "Professor Maximilian"
+
+Frame = tuple[float, float, float, float]  # x1, y1, x2, y2
+
+
+def parse_bounds(raw: str) -> Frame | None:
+    m = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", raw or "")
+    return tuple(float(g) for g in m.groups()) if m else None  # type: ignore[return-value]
+
+
+def walk(node: dict, out: list[dict]) -> None:
+    a = node.get("attributes", {})
+    frame = parse_bounds(a.get("bounds", ""))
+    out.append(
+        {
+            "id": a.get("resource-id", "") or "",
+            "text": next((a[k] for k in ("accessibilityText", "text", "title", "value") if a.get(k)), ""),
+            "frame": frame,
+        }
+    )
+    for child in node.get("children", []):
+        walk(child, out)
+
+
+def intersects(a: Frame, b: Frame) -> bool:
+    return min(a[2], b[2]) - max(a[0], b[0]) > 0.5 and min(a[3], b[3]) - max(a[1], b[1]) > 0.5
+
+
+def inside(a: Frame, b: Frame) -> bool:
+    return a[0] >= b[0] - 0.5 and a[1] >= b[1] - 0.5 and a[2] <= b[2] + 0.5 and a[3] <= b[3] + 0.5
+
+
+def near(a: float, b: float, tol: float = TOL) -> bool:
+    return abs(a - b) <= tol
+
+
+def screen_of(nodes: list[dict]) -> tuple[float, float]:
+    """The app window: the first element anchored at the origin (scroll bars can lie past the edge)."""
+    for n in nodes:
+        f = n["frame"]
+        if f and f[0] == 0 and f[1] == 0 and f[2] > 0 and f[3] > 0:
+            return f[2], f[3]
+    frames = [n["frame"] for n in nodes if n["frame"] and n["frame"][2] > 0]
+    return max(f[2] for f in frames), max(f[3] for f in frames)
+
+
+def check_dump(tree: dict, kind: str, label: str, keyboard: bool) -> tuple[list[str], dict]:
+    """Failures for one dump, and the avatar / pill frames for the cross-dump comparison."""
+    nodes: list[dict] = []
+    walk(tree, nodes)
+    bad: list[str] = []
+    W, H = screen_of(nodes)
+
+    def one(pred, what):
+        found = [n for n in nodes if n["frame"] and pred(n)]
+        if len(found) != 1:
+            bad.append(f"expected exactly one {what}, found {len(found)}")
+            return None
+        return found[0]["frame"]
+
+    avatar = one(lambda n: AVATAR_ID.match(n["id"]), "avatar (avatar-stage-<state>)")
+    pill = one(lambda n: n["id"] == "chat-header-pill", "name pill (chat-header-pill)")
+    for n in nodes:
+        if GONE_IDS.match(n["id"]) or GONE_TEXT.match(n["text"]):
+            bad.append(f"the old stage is still there: {n['id'] or n['text']!r}")
+    if kind == "bot" and avatar and not any(n["id"].startswith("avatar-stage-") and n["id"] != "avatar-stage-group" for n in nodes):
+        bad.append("a bot chat shows no bot avatar")
+    if kind == "group" and avatar and not any(n["id"] == "avatar-stage-group" for n in nodes):
+        bad.append("a group chat shows no group avatar")
+
+    back = next((n["frame"] for n in nodes if n["id"] == "BackButton" and n["frame"]), None)
+    menu = next((n["frame"] for n in nodes if n["text"] == "Chat actions" and n["frame"]), None)
+    if not back or not menu:
+        bad.append("the native back / menu buttons are not in the dump")
+    composer = next((n["frame"] for n in nodes if n["id"] == "chat-composer" and n["frame"]), None)
+    if not composer:
+        bad.append("the composer is not in the dump")
+    else:
+        # The keyboard is up in exactly the keyboard scenario (the composer rides above it).
+        up = composer[3] < H - 200
+        if up != keyboard:
+            bad.append(f"the keyboard is {'up' if up else 'down'}, the scenario wants it {'up' if keyboard else 'down'}")
+
+    if avatar and pill:
+        aw, ah = avatar[2] - avatar[0], avatar[3] - avatar[1]
+        if not (near(aw, AVATAR) and near(ah, AVATAR)):
+            bad.append(f"the avatar is {aw:g}x{ah:g}, not {AVATAR}x{AVATAR}")
+        if not near((avatar[0] + avatar[2]) / 2, W / 2):
+            bad.append(f"the avatar is not centred (centre {(avatar[0] + avatar[2]) / 2:g} of {W:g})")
+        if not near((pill[0] + pill[2]) / 2, W / 2):
+            bad.append(f"the pill is not centred (centre {(pill[0] + pill[2]) / 2:g} of {W:g})")
+        if not near(pill[3] - pill[1], PILL_HEIGHT):
+            bad.append(f"the pill is {pill[3] - pill[1]:g} high, not {PILL_HEIGHT}")
+        if not near(avatar[3] - pill[1], PILL_OVERLAP):
+            bad.append(
+                f"the pill does not lie {PILL_OVERLAP} pt over the avatar's bottom edge "
+                f"(overlap {avatar[3] - pill[1]:g})"
+            )
+        pill_max = max(min(PILL_MAX, W - 2 * BUTTON_LANE), AVATAR)
+        if pill[2] - pill[0] > pill_max + TOL:
+            bad.append(f"the pill is {pill[2] - pill[0]:g} wide, over its {pill_max:g} maximum")
+        if back:
+            safe_top = back[1]
+            want_top = safe_top - 10 if safe_top >= CUTOUT_SAFE_TOP else safe_top + 2
+            if not near(avatar[1], want_top):
+                bad.append(f"the avatar starts at {avatar[1]:g}, the layout says {want_top:g}")
+        if avatar[1] < 0:
+            bad.append("the avatar starts above the screen")
+        for name, button in (("back", back), ("menu", menu)):
+            if button:
+                for what, frame in (("avatar", avatar), ("pill", pill)):
+                    if intersects(frame, button):
+                        bad.append(f"the {what} intersects the {name} button")
+        if label == "LONG":
+            # A long name fills the pill and ends in an ellipsis (the pill is one accessible button, so
+            # its text is the button label, not the name).
+            if pill[2] - pill[0] < pill_max - TOL:
+                bad.append(f"a long name does not fill the pill ({pill[2] - pill[0]:g} of {pill_max:g})")
+
+        # Nothing intersects the avatar or the pill, except what belongs to them and the bar's own
+        # full-width container: at rest no message is scrolled under the header.
+        for n in nodes:
+            f = n["frame"]
+            if not f or not n["text"] or AVATAR_ID.match(n["id"]) or n["id"] == "chat-header-pill":
+                continue
+            if "scroll bar" in n["text"]:
+                continue
+            if f[0] <= 1 and f[2] >= W - 1:  # a full-width container (the app, the bar)
+                continue
+            if (f[2] - f[0]) * (f[3] - f[1]) > 0.5 * W * H:
+                continue
+            if inside(f, pill) and (n["text"] == label or n["text"].startswith(LONG_NAME_PREFIX)):
+                continue  # the pill's own name
+            if inside(f, pill) and n["text"] in ("进行中",):
+                continue
+            for what, frame in (("avatar", avatar), ("pill", pill)):
+                if intersects(f, frame):
+                    bad.append(f"{n['text'][:40]!r} {tuple(map(int, f))} intersects the {what}")
+
+        # The first message: fully visible, below the pill.
+        want = GROUP_FIRST_TEXT if kind == "group" else FIRST_TEXT
+        first = [n for n in nodes if n["frame"] and n["text"] and n["text"].startswith(want)]
+        if not first:
+            bad.append(f"the first message {want!r} is not on screen")
+        else:
+            f = min((n["frame"] for n in first), key=lambda fr: fr[1])
+            if f[1] < pill[3]:
+                bad.append(f"the first message starts at {f[1]:g}, above the pill's bottom {pill[3]:g}")
+            if f[0] < 0 or f[2] > W:
+                bad.append("the first message is cut off at the side")
+            if composer and f[3] > composer[1] + 0.5:
+                bad.append("the first message is under the composer")
+    return bad, {"avatar": avatar, "pill": pill}
+
+
+def check_dir(folder: pathlib.Path, tag: str) -> int:
+    failed = 0
+    seen: dict[str, dict] = {}
+    print(f"== header layout ({tag}) in {folder} ==")
+    for file, kind, label, keyboard in SCENARIOS:
+        path = folder / file
+        if not path.is_file():
+            print(f"FAIL {file}: no hierarchy dump (the flow did not reach its rest state)")
+            failed += 1
+            continue
+        try:
+            tree = json.loads(path.read_text())
+        except Exception as error:  # noqa: BLE001
+            print(f"FAIL {file}: not JSON ({error})")
+            failed += 1
+            continue
+        bad, frames = check_dump(tree, kind, label, keyboard)
+        seen[file] = frames
+        nodes: list[dict] = []
+        walk(tree, nodes)
+        print(f"     {file}: screen {'%gx%g' % screen_of(nodes)}")
+        for line in bad:
+            print(f"FAIL {file}: {line}")
+        print(f"{'ok  ' if not bad else 'FAIL'} {file}: {kind} chat, {'keyboard open, ' if keyboard else ''}{label}")
+        failed += len(bad)
+    # Keyboard open, a long name and a group move nothing: same frames as the plain bot chat.
+    ref = seen.get("hierarchy-layout-bot.json")
+    for file, frames in seen.items():
+        if not ref or file == "hierarchy-layout-bot.json":
+            continue
+        for part in ("avatar", "pill"):
+            a, b = ref.get(part), frames.get(part)
+            if a and b and (not near(a[1], b[1]) or not near(a[3], b[3])):
+                print(f"FAIL {file}: the {part} moved ({a[1]:g}-{a[3]:g} -> {b[1]:g}-{b[3]:g})")
+                failed += 1
+    print("HEADER_LAYOUT=PASS" if not failed else f"HEADER_LAYOUT=FAIL ({failed})")
+    return 1 if failed else 0
+
+
+# ---- self-test ---------------------------------------------------------------------------------
+
+def _node(text="", rid="", frame=(0, 0, 0, 0), children=None) -> dict:
+    return {
+        "attributes": {"accessibilityText": text, "resource-id": rid, "bounds": "[%d,%d][%d,%d]" % frame},
+        "children": children or [],
+    }
+
+
+def synthetic(
+    W=402,
+    H=874,
+    safe_top=62,
+    kind="bot",
+    label="Writer",
+    first_top=None,
+    chevron=False,
+    avatar_state="idle",
+    pill_w=None,
+    keyboard=False,
+    pill_over_button=False,
+) -> dict:
+    a_top = safe_top - 10 if safe_top >= CUTOUT_SAFE_TOP else safe_top + 2
+    a_bot = a_top + AVATAR
+    p_top = a_bot - PILL_OVERLAP
+    p_bot = p_top + PILL_HEIGHT
+    pill_max = max(min(PILL_MAX, W - 2 * BUTTON_LANE), AVATAR)
+    pw = pill_w if pill_w is not None else (pill_max if label == "LONG" else 90)
+    shown = LONG_NAME_PREFIX + " Alexander von Hohenzollern" if label == "LONG" else label
+    cx = W / 2
+    if pill_over_button:
+        pw = W  # a pill as wide as the screen runs into both buttons
+    kids = [
+        _node("", "BackButton", (16, safe_top, 60, safe_top + 44)),
+        _node("Chat actions", "", (W - 56, safe_top + 4, W - 20, safe_top + 40)),
+        _node("", "avatar-stage-group" if kind == "group" else f"avatar-stage-{avatar_state}", (int(cx - 32), a_top, int(cx + 32), a_bot)),
+        _node("进行中", "chat-header-pill", (int(cx - pw / 2), p_top, int(cx + pw / 2), p_bot), [_node(shown, "", (int(cx - pw / 2) + 12, p_top + 5, int(cx + pw / 2) - 12, p_bot - 5))]),
+        _node("Message", "chat-composer", (68, H - 90 - (330 if keyboard else 0), 292, H - 68 - (330 if keyboard else 0))),
+        _node("7:36 PM", "", (62, 21, 101, 43)),
+    ]
+    top = first_top if first_top is not None else p_bot + 10
+    kids.append(_node(GROUP_FIRST_TEXT + "." if kind == "group" else FIRST_TEXT, "", (20, top, 200, top + 40)))
+    kids.append(_node("done.", "", (20, top + 52, 92, top + 95)))
+    if chevron:
+        kids.append(_node("", "avatar-stage-handle", (180, p_bot, 222, p_bot + 22)))
+    return _node("Bot", "", (0, 0, W, H), [_node("", "", (0, 0, W, H), kids), _node(shown, "", (0, safe_top, W, safe_top + 54))])
+
+
+def self_test() -> int:
+    ok = True
+
+    def expect(name: str, tree: dict, kind="bot", label="Writer", keyboard=False, want_fail: str | None = None):
+        nonlocal ok
+        bad, _ = check_dump(tree, kind, label, keyboard)
+        passed = (not bad) if want_fail is None else any(want_fail in b for b in bad)
+        print(("ok   " if passed else "FAIL ") + name + ("" if passed else f" -> {bad}"))
+        ok &= passed
+
+    for dev, (W, H, st) in {"iPhone 17 Pro": (402, 874, 62), "Pro Max": (440, 956, 62), "SE": (375, 667, 20), "mini": (375, 812, 50)}.items():
+        expect(f"{dev}: a correct header passes", synthetic(W, H, st))
+        expect(f"{dev}: keyboard open passes", synthetic(W, H, st, keyboard=True), keyboard=True)
+        expect(f"{dev}: a long name fills the pill", synthetic(W, H, st, label="LONG"), label="LONG")
+        expect(f"{dev}: a group passes", synthetic(W, H, st, kind="group", label="Launch team"), kind="group", label="Launch team")
+        expect(f"{dev}: a message under the pill fails", synthetic(W, H, st, first_top=62 + 40), want_fail="above the pill")
+        expect(f"{dev}: a chevron fails", synthetic(W, H, st, chevron=True), want_fail="old stage")
+    expect("a pill as wide as the screen fails", synthetic(pill_over_button=True), want_fail="over its")
+    expect("a message across the avatar fails", synthetic(first_top=80), want_fail="intersects the avatar")
+    expect("a long name that does not fill the pill fails", synthetic(label="LONG", pill_w=100), label="LONG", want_fail="does not fill")
+    # The old design (run 6): the expanded stage, the chevron handle's ids, a 96 pt avatar.
+    old = synthetic()
+    old["children"][0]["children"][2] = _node("", "avatar-stage-idle", (153, 110, 249, 206))
+    expect("a 96 pt avatar fails", old, want_fail="not 64x64")
+    # The directory mode: four dumps pass; a header that moves with the keyboard fails.
+    import contextlib
+    import io
+    import tempfile
+
+    def run_dir(trees: dict) -> int:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, tree in trees.items():
+                (pathlib.Path(tmp) / name).write_text(json.dumps(tree))
+            with contextlib.redirect_stdout(io.StringIO()):
+                return check_dir(pathlib.Path(tmp), "self-test")
+
+    good = {
+        "hierarchy-layout-bot.json": synthetic(),
+        "hierarchy-layout-keyboard.json": synthetic(keyboard=True),
+        "hierarchy-layout-long-name.json": synthetic(label="LONG"),
+        "hierarchy-layout-group.json": synthetic(kind="group", label="Launch team"),
+    }
+    for name, passed in (("four good dumps pass", run_dir(good) == 0),):
+        print(("ok   " if passed else "FAIL ") + name)
+        ok &= passed
+    moved = dict(good)
+    moved["hierarchy-layout-keyboard.json"] = synthetic(keyboard=True, safe_top=80)
+    passed = run_dir(moved) != 0
+    print(("ok   " if passed else "FAIL ") + "a header that moved with the keyboard fails")
+    ok &= passed
+    passed = run_dir({k: v for k, v in good.items() if k != "hierarchy-layout-group.json"}) != 0
+    print(("ok   " if passed else "FAIL ") + "a missing dump fails")
+    ok &= passed
+    print("SELF_TEST_OK" if ok else "SELF_TEST_FAIL")
+    return 0 if ok else 1
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if "--self-test" in args:
+        return self_test()
+    if "--dir" in args:
+        folder = pathlib.Path(args[args.index("--dir") + 1])
+        tag = args[args.index("--tag") + 1] if "--tag" in args else ""
+        return check_dir(folder, tag)
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -463,166 +463,600 @@ index 000000000..03183db52
 +    />
 +  );
 +}
-diff --git a/apps/mobile/components/avatar-stage.tsx b/apps/mobile/components/avatar-stage.tsx
+diff --git a/apps/mobile/components/chat-header-frost.ios.tsx b/apps/mobile/components/chat-header-frost.ios.tsx
 new file mode 100644
-index 000000000..1ffe976c8
+index 000000000..3a3d14011
 --- /dev/null
-+++ b/apps/mobile/components/avatar-stage.tsx
-@@ -0,0 +1,154 @@
-+import { ph } from "@lingui/core/macro";
-+import { useLingui } from "@lingui/react/macro";
-+import type { AvatarStageState } from "@rakazo/core";
-+import {
-+  AVATAR_STAGE_AVATAR,
-+  AVATAR_STAGE_CHEVRON_GAP,
-+  AVATAR_STAGE_CHEVRON_ROW,
-+  AVATAR_STAGE_HANDLE,
-+  AVATAR_STAGE_PAD_TOP,
-+  avatarStageGeometry,
-+} from "@rakazo/core";
-+import { Pressable, View } from "react-native";
-+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-+import { hapticSelection } from "../lib/haptics";
-+import { useMobileTokens } from "../lib/native";
-+import { AnimatedBotAvatar } from "./animated-bot-avatar";
-+import { NativeSymbol } from "./native-symbol";
-+
-+/** The open stage's height and its avatar's size, in points (the numbers live in core's layout). */
-+export const AVATAR_STAGE_HEIGHT = avatarStageGeometry(true).height;
-+export { AVATAR_STAGE_AVATAR, AVATAR_STAGE_HANDLE };
-+
-+/** How far the chat's first message has to sit below the header for the stage. */
-+export function avatarStageClearance(open: boolean): number {
-+  return avatarStageGeometry(open).height;
-+}
++++ b/apps/mobile/components/chat-header-frost.ios.tsx
+@@ -0,0 +1,46 @@
++import { Host, Rectangle } from "@expo/ui/swift-ui";
++import { foregroundStyle } from "@expo/ui/swift-ui/modifiers";
++import { StyleSheet, View } from "react-native";
++import { translucentColor } from "../lib/color";
++import { useMobileTokens, useResolvedAppearance } from "../lib/native";
++import { iosAtLeast } from "../lib/native-controls";
++import { CHAT_HEADER_FROST_ALPHA } from "./chat-header-frost";
 +
 +/**
-+ * The bot, large, at the top of a one-to-one chat: it breathes while you read, listens while you
-+ * type, thinks while the bot works, talks while the reply arrives and hops when it is done. A tap
-+ * folds it away to a small handle under the title (the title's own 28 pt avatar stays); a tap on
-+ * the handle brings it back. The choice is kept for every chat.
++ * The frosted paper behind the chat header: on iOS 26 a bar material that blurs what scrolls
++ * under it, with a thin tint of the page colour on top so the name and the buttons stay readable;
++ * before iOS 26 a nearly opaque paper. It never takes touches.
 + */
-+export function AvatarStage({
-+  bot,
++export function ChatHeaderFrost({ height }: { height: number }) {
++  const scheme = useResolvedAppearance();
++  const tokens = useMobileTokens();
++  const blurred = iosAtLeast(26);
++  return (
++    <View
++      testID="chat-header-frost"
++      pointerEvents="none"
++      style={{
++        position: "absolute",
++        left: 0,
++        right: 0,
++        top: 0,
++        height,
++        backgroundColor: translucentColor(
++          tokens.background,
++          blurred ? 0.28 : CHAT_HEADER_FROST_ALPHA,
++        ),
++      }}
++    >
++      {blurred ? (
++        <Host
++          colorScheme={scheme}
++          ignoreSafeArea="all"
++          pointerEvents="none"
++          style={StyleSheet.absoluteFill}
++        >
++          <Rectangle modifiers={[foregroundStyle({ type: "material", material: "bar" })]} />
++        </Host>
++      ) : null}
++    </View>
++  );
++}
+diff --git a/apps/mobile/components/chat-header-frost.tsx b/apps/mobile/components/chat-header-frost.tsx
+new file mode 100644
+index 000000000..409f9b391
+--- /dev/null
++++ b/apps/mobile/components/chat-header-frost.tsx
+@@ -0,0 +1,28 @@
++import { View } from "react-native";
++import { translucentColor } from "../lib/color";
++import { useMobileTokens } from "../lib/native";
++
++/** How opaque the plain frost is where no native material is available (Android, iOS before 26). */
++export const CHAT_HEADER_FROST_ALPHA = 0.9;
++
++/**
++ * The frosted paper behind the chat header: messages scroll under it and read through, blurred.
++ * It never takes touches. Android and older iOS draw a nearly opaque paper instead of a blur.
++ */
++export function ChatHeaderFrost({ height }: { height: number }) {
++  const tokens = useMobileTokens();
++  return (
++    <View
++      testID="chat-header-frost"
++      pointerEvents="none"
++      style={{
++        position: "absolute",
++        left: 0,
++        right: 0,
++        top: 0,
++        height,
++        backgroundColor: translucentColor(tokens.background, CHAT_HEADER_FROST_ALPHA),
++      }}
++    />
++  );
++}
+diff --git a/apps/mobile/components/chat-header-hero.tsx b/apps/mobile/components/chat-header-hero.tsx
+new file mode 100644
+index 000000000..112057151
+--- /dev/null
++++ b/apps/mobile/components/chat-header-hero.tsx
+@@ -0,0 +1,197 @@
++import { useLingui } from "@lingui/react/macro";
++import type { AvatarStageState, ChatHeaderLayout } from "@rakazo/core";
++import { CHAT_HEADER_AVATAR, displayName as safeDisplayName } from "@rakazo/core";
++import { useRouter } from "expo-router";
++import { useEffect } from "react";
++import { Pressable, StyleSheet, View } from "react-native";
++import Animated, {
++  useAnimatedStyle,
++  useReducedMotion,
++  useSharedValue,
++  withRepeat,
++  withTiming,
++} from "react-native-reanimated";
++import { hapticImpact } from "../lib/haptics";
++import { toggleLedgerOpen, useLedgerOpen, useLedgerTasks } from "../lib/ledger-store";
++import { ledgerOpenCount } from "../lib/ledger-tasks";
++import { useMobileTokens, useThemedStyles } from "../lib/native";
++import { AnimatedBotAvatar } from "./animated-bot-avatar";
++import type { ChatTitleParams } from "./chat-header-title";
++import { useChatTitle } from "./chat-header-title";
++import { ChatTitleLabel } from "./chat-title-label";
++import { GlassSurface } from "./glass-surface";
++import { GroupSeats } from "./group-seats";
++import { createThreadHeaderStyles } from "./thread-header-styles";
++
++/** A group's seats stand in the avatar's place, smaller so the row fits the lane beside it. */
++const GROUP_HEADER_SEAT_SIZE = 44;
++
++/**
++ * The chat's header, in the Muse pattern: one small avatar centred at the very top, alive (it
++ * idles, listens, thinks, talks, hops, frowns) and a slim name pill laid over its bottom edge. The
++ * back and menu buttons stay in the native bar at the sides. A tap on the avatar opens the bot's
++ * profile (the group's settings in a group); a tap on the pill opens the background ledger in a
++ * bot chat, and holding it opens the profile. The chat's messages rest below both and scroll
++ * under the frosted paper behind them.
++ */
++export function ChatHeaderHero({
++  routeKey,
++  params,
++  layout,
 +  state,
-+  open,
-+  onToggle,
-+  top,
 +}: {
-+  bot: { id: string; name: string; color: string };
++  routeKey: string;
++  params: ChatTitleParams;
++  layout: ChatHeaderLayout;
++  /** What the bot is doing; a group has none. */
 +  state: AvatarStageState;
-+  open: boolean;
-+  onToggle: () => void;
-+  /** Where the stage starts: just under the header's title pill. */
-+  top: number;
 +}) {
 +  const { t } = useLingui();
++  const router = useRouter();
++  const styles = useThemedStyles(createThreadHeaderStyles);
 +  const tokens = useMobileTokens();
-+  const toggle = () => {
-+    hapticSelection();
-+    onToggle();
++  const { title, members, inGroup } = useChatTitle(routeKey, params);
++  // The pill of a bot chat opens the background ledger; holding it still opens the profile.
++  const ledgerTarget = !inGroup && Boolean(params.botId) && params.readOnly !== "1";
++  const ledgerTasks = useLedgerTasks(routeKey);
++  const ledgerOpen = useLedgerOpen(routeKey);
++  const label = safeDisplayName(title.name, inGroup ? t`Group` : t`Bot`) || t`Thread`;
++  const opens = title.opens;
++  // Only the work still in hand turns the dot and names the count; a row that just settled does not.
++  const working = ledgerOpenCount(ledgerTasks);
++  const bot = title.bot;
++  const open = () => {
++    if (opens) router.push(opens);
 +  };
 +  return (
 +    <View
-+      // On the container, not the avatar: the button hides its children from the accessibility
-+      // tree, so an id inside it is never seen by UI tests.
-+      testID={open ? `avatar-stage-${state}` : "avatar-stage-closed"}
++      testID="chat-header"
 +      pointerEvents="box-none"
-+      style={{
-+        position: "absolute",
-+        top,
-+        left: 0,
-+        right: 0,
-+        height: avatarStageClearance(open),
-+        alignItems: "center",
-+        zIndex: 2,
-+      }}
++      style={[heroStyles.area, { height: layout.pillBottom }]}
 +    >
-+      <StageBacking color={tokens.background} open={open} />
-+      {open ? (
++      <View
++        pointerEvents="box-none"
++        style={[heroStyles.row, { top: layout.avatarTop, height: CHAT_HEADER_AVATAR }]}
++      >
 +        <Pressable
-+          testID="avatar-stage"
++          // The state rides on the avatar's own id: a UI test reads which face is showing, and
++          // where the avatar is, from one element.
++          testID={
++            inGroup ? "avatar-stage-group" : bot ? `avatar-stage-${state}` : "avatar-stage-pending"
++          }
 +          accessibilityRole="button"
-+          accessibilityLabel={t`Hide ${ph({ name: bot.name })}'s avatar`}
-+          accessibilityValue={{ text: state }}
-+          onPress={toggle}
-+          style={{ alignItems: "center", paddingTop: AVATAR_STAGE_PAD_TOP }}
++          accessibilityLabel={opens ? (inGroup ? t`Group settings` : t`Profile`) : label}
++          accessibilityValue={inGroup ? undefined : { text: state }}
++          disabled={!opens}
++          hitSlop={6}
++          onPress={open}
++          style={heroStyles.avatar}
 +        >
-+          <AnimatedBotAvatar
-+            color={bot.color}
-+            name={bot.name}
-+            identity={bot.id}
-+            size={AVATAR_STAGE_AVATAR}
-+            state={state}
-+          />
-+          <View
-+            style={{
-+              height: AVATAR_STAGE_CHEVRON_ROW,
-+              justifyContent: "center",
-+              marginTop: AVATAR_STAGE_CHEVRON_GAP,
-+            }}
-+          >
-+            <NativeSymbol
-+              ios="chevron.compact.up"
-+              android="chevron-up"
-+              size={12}
-+              color={tokens.mutedForeground}
++          {inGroup ? (
++            <GroupSeats members={members ?? []} size={GROUP_HEADER_SEAT_SIZE} />
++          ) : bot ? (
++            <AnimatedBotAvatar
++              color={bot.color}
++              name={bot.name}
++              identity={bot.id}
++              size={CHAT_HEADER_AVATAR}
++              state={state}
 +            />
-+          </View>
++          ) : (
++            <View
++              accessibilityElementsHidden
++              importantForAccessibility="no-hide-descendants"
++              style={[heroStyles.placeholder, { backgroundColor: tokens.secondary }]}
++            />
++          )}
 +        </Pressable>
-+      ) : (
++      </View>
++      <View
++        pointerEvents="box-none"
++        style={[
++          heroStyles.row,
++          { top: layout.pillTop, height: layout.pillBottom - layout.pillTop },
++        ]}
++      >
 +        <Pressable
-+          testID="avatar-stage-handle"
++          testID="chat-header-pill"
 +          accessibilityRole="button"
-+          accessibilityLabel={t`Show ${ph({ name: bot.name })}'s avatar`}
-+          hitSlop={10}
-+          onPress={toggle}
-+          style={{
-+            height: AVATAR_STAGE_HANDLE,
-+            width: 44,
-+            alignItems: "center",
-+            justifyContent: "center",
++          accessibilityLabel={
++            ledgerTarget
++              ? working > 0
++                ? `进行中，${working} 路在做`
++                : "进行中"
++              : opens
++                ? inGroup
++                  ? t`Group settings`
++                  : t`Profile`
++                : label
++          }
++          accessibilityState={ledgerTarget ? { expanded: ledgerOpen } : undefined}
++          disabled={!opens && !ledgerTarget}
++          onPress={() => {
++            if (ledgerTarget) {
++              // A light tap under the thumb, then the panel slides out of the header.
++              hapticImpact();
++              toggleLedgerOpen(routeKey);
++              return;
++            }
++            open();
 +          }}
++          // Holding the pill keeps the profile reachable now that a tap opens the ledger.
++          onLongPress={
++            ledgerTarget && opens
++              ? () => {
++                  hapticImpact();
++                  open();
++                }
++              : undefined
++          }
++          style={{ maxWidth: layout.pillMaxWidth }}
 +        >
-+          <NativeSymbol
-+            ios="chevron.compact.down"
-+            android="chevron-down"
-+            size={12}
-+            color={tokens.mutedForeground}
-+          />
++          <GlassSurface style={styles.titleCapsule} fallbackStyle={styles.titleCapsuleFill}>
++            <ChatTitleLabel label={label} placeholder={!title.name} style={styles.title} />
++            {ledgerTarget && working > 0 ? (
++              <BreathingLedgerDot color={tokens.warning} expanded={ledgerOpen} />
++            ) : null}
++          </GlassSurface>
 +        </Pressable>
-+      )}
++      </View>
 +    </View>
 +  );
 +}
 +
-+/**
-+ * Paper behind the stage, open or closed. The header's own paper fades out over the stage's height,
-+ * which let a message scrolled up read through the avatar (run 47077515649) and through the collapse
-+ * chevron (run 47101701984): this is opaque through the avatar and the chevron row, and dissolves
-+ * only below them.
-+ */
-+function StageBacking({ color, open }: { color: string; open: boolean }) {
-+  const { solid, fade } = avatarStageGeometry(open);
-+  return (
-+    <View
-+      testID="avatar-stage-backing"
-+      pointerEvents="none"
-+      style={{ position: "absolute", left: 0, right: 0, top: 0, height: solid + fade }}
-+    >
-+      <View style={{ height: solid, backgroundColor: color }} />
-+      <Svg width="100%" height={fade}>
-+        <Defs>
-+          <LinearGradient id="avatar-stage-fade" x1="0" y1="0" x2="0" y2="1">
-+            <Stop offset="0" stopColor={color} stopOpacity={1} />
-+            <Stop offset="1" stopColor={color} stopOpacity={0} />
-+          </LinearGradient>
-+        </Defs>
-+        <Rect width="100%" height="100%" fill="url(#avatar-stage-fade)" />
-+      </Svg>
-+    </View>
-+  );
++/** The tiny breathing dot beside the name: background work is running, without saying it loudly. */
++function BreathingLedgerDot({ color, expanded }: { color: string; expanded: boolean }) {
++  const styles = useThemedStyles(createThreadHeaderStyles);
++  const reducedMotion = useReducedMotion();
++  const pulse = useSharedValue(1);
++  useEffect(() => {
++    if (reducedMotion) return;
++    pulse.value = withRepeat(withTiming(0.3, { duration: 900 }), -1, true);
++    return () => {
++      pulse.value = 1;
++    };
++  }, [pulse, reducedMotion]);
++  // Open, the ledger itself says how much is running; the dot goes solid so it reads as a switch.
++  const style = useAnimatedStyle(() => ({ opacity: expanded ? 1 : pulse.value }));
++  return <Animated.View style={[styles.ledgerDot, { backgroundColor: color }, style]} />;
 +}
++
++const heroStyles = StyleSheet.create({
++  area: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 3 },
++  // A full-width row at a fixed height: what is inside it is centred whatever its width.
++  row: { position: "absolute", left: 0, right: 0, alignItems: "center", justifyContent: "center" },
++  avatar: {
++    width: CHAT_HEADER_AVATAR,
++    height: CHAT_HEADER_AVATAR,
++    alignItems: "center",
++    justifyContent: "center",
++    overflow: "visible",
++  },
++  placeholder: {
++    width: CHAT_HEADER_AVATAR,
++    height: CHAT_HEADER_AVATAR,
++    borderRadius: CHAT_HEADER_AVATAR / 2,
++  },
++});
+diff --git a/apps/mobile/components/chat-header-title.ts b/apps/mobile/components/chat-header-title.ts
+new file mode 100644
+index 000000000..246030fb4
+--- /dev/null
++++ b/apps/mobile/components/chat-header-title.ts
+@@ -0,0 +1,77 @@
++import type { SpaceBot } from "@rakazo/contracts";
++import { useSyncExternalStore } from "react";
++import type { ChatTitleRoute } from "../lib/chat-settings-route";
++import { chatTitleRoute } from "../lib/chat-settings-route";
++import type { MobileBot, MobileGroup } from "../lib/mobile-types";
++import { useInboxBot, useInboxGroup } from "../lib/search-inbox";
++
++/** What an open chat shows in its header, once it has loaded its own data. */
++export type ChatTitle = {
++  bot: MobileBot | SpaceBot | undefined;
++  status: string | undefined;
++  composing: boolean;
++  /** The chat's name, or undefined while only a placeholder is known. */
++  name: string | undefined;
++  /** Where tapping the header goes, or null when it opens nothing. */
++  opens: ChatTitleRoute | null;
++  /** A group's members, in order, for its header. */
++  members?: MobileGroup["members"];
++};
++
++/** The route params a chat screen opens with. */
++export type ChatTitleParams = {
++  botId?: string;
++  groupId?: string;
++  name?: string;
++  readOnly?: string;
++};
++
++// The open chat screens' titles, by screen (route key): two screens of the same chat, as during
++// a push, a pop or a cancelled swipe back, each keep their own.
++const titles = new Map<string, ChatTitle>();
++const listeners = new Set<() => void>();
++
++/** Publishes a chat screen's title; returns the call that withdraws it when the screen goes. */
++export function publishChatTitle(routeKey: string, title: ChatTitle): () => void {
++  titles.set(routeKey, title);
++  for (const listener of listeners) listener();
++  return () => {
++    if (titles.get(routeKey) !== title) return;
++    titles.delete(routeKey);
++    for (const listener of listeners) listener();
++  };
++}
++
++function subscribe(listener: () => void): () => void {
++  listeners.add(listener);
++  return () => listeners.delete(listener);
++}
++
++/**
++ * What a chat's header shows: the title its open screen published, or, until it has, the one the
++ * route's params and the inbox's copy of the bot (or group) can already give.
++ */
++export function useChatTitle(
++  routeKey: string,
++  params: ChatTitleParams,
++): { title: ChatTitle; members: MobileGroup["members"] | undefined; inGroup: boolean } {
++  const published = useSyncExternalStore(subscribe, () => titles.get(routeKey));
++  const inboxBot = useInboxBot(params.botId);
++  const inboxGroup = useInboxGroup(params.groupId);
++  const inGroup = Boolean(params.groupId);
++  const title: ChatTitle = published ?? {
++    bot: inboxBot,
++    status: inboxBot?.status,
++    composing: false,
++    name: params.name || inboxBot?.name,
++    opens: chatTitleRoute({
++      groupId: params.groupId,
++      botId: params.botId,
++      name: params.name || inboxBot?.name,
++      readOnly: params.readOnly === "1",
++    }),
++  };
++  // A group seats its members from the inbox's copy until the chat has loaded its own.
++  const members = inGroup ? (title.members ?? inboxGroup?.members) : undefined;
++  return { title, members, inGroup };
++}
+diff --git a/apps/mobile/components/chat-header-title.tsx b/apps/mobile/components/chat-header-title.tsx
+deleted file mode 100644
+index 4cc265969..000000000
+--- a/apps/mobile/components/chat-header-title.tsx
++++ /dev/null
+@@ -1,179 +0,0 @@
+-import { useLingui } from "@lingui/react/macro";
+-import type { SpaceBot } from "@rakazo/contracts";
+-import { displayName as safeDisplayName } from "@rakazo/core";
+-import { useRouter } from "expo-router";
+-import { useEffect, useSyncExternalStore } from "react";
+-import { Pressable, View } from "react-native";
+-import Animated, {
+-  useAnimatedStyle,
+-  useReducedMotion,
+-  useSharedValue,
+-  withRepeat,
+-  withTiming,
+-} from "react-native-reanimated";
+-import type { ChatTitleRoute } from "../lib/chat-settings-route";
+-import { chatTitleRoute } from "../lib/chat-settings-route";
+-import { hapticImpact } from "../lib/haptics";
+-import { toggleLedgerOpen, useLedgerOpen, useLedgerTasks } from "../lib/ledger-store";
+-import { ledgerOpenCount } from "../lib/ledger-tasks";
+-import type { MobileBot, MobileGroup } from "../lib/mobile-types";
+-import { useMobileTokens, useThemedStyles } from "../lib/native";
+-import { useInboxBot, useInboxGroup } from "../lib/search-inbox";
+-import { CHAT_TITLE_AVATAR_SIZE, ChatTitleAvatar } from "./chat-title-avatar";
+-import { ChatTitleLabel } from "./chat-title-label";
+-import { GlassSurface } from "./glass-surface";
+-import { GroupSeats } from "./group-seats";
+-import { createThreadHeaderStyles } from "./thread-header-styles";
+-
+-/** What an open chat shows in its title, once it has loaded its own data. */
+-export type ChatTitle = {
+-  bot: MobileBot | SpaceBot | undefined;
+-  status: string | undefined;
+-  composing: boolean;
+-  /** The chat's name, or undefined while only a placeholder is known. */
+-  name: string | undefined;
+-  /** Where tapping the title goes, or null when it opens nothing. */
+-  opens: ChatTitleRoute | null;
+-  /** A group's members, in order, for its title. */
+-  members?: MobileGroup["members"];
+-};
+-
+-/** The route params a chat screen opens with. */
+-export type ChatTitleParams = {
+-  botId?: string;
+-  groupId?: string;
+-  name?: string;
+-  readOnly?: string;
+-};
+-
+-// The open chat screens' titles, by screen (route key): two screens of the same chat, as during
+-// a push, a pop or a cancelled swipe back, each keep their own. A chat publishes its title here
+-// instead of replacing its header title, so the native title view is set once, when the screen
+-// is created.
+-const titles = new Map<string, ChatTitle>();
+-const listeners = new Set<() => void>();
+-
+-/** Publishes a chat screen's title; returns the call that withdraws it when the screen goes. */
+-export function publishChatTitle(routeKey: string, title: ChatTitle): () => void {
+-  titles.set(routeKey, title);
+-  for (const listener of listeners) listener();
+-  return () => {
+-    if (titles.get(routeKey) !== title) return;
+-    titles.delete(routeKey);
+-    for (const listener of listeners) listener();
+-  };
+-}
+-
+-function subscribe(listener: () => void): () => void {
+-  listeners.add(listener);
+-  return () => listeners.delete(listener);
+-}
+-
+-/**
+- * A chat's title capsule: its avatar (or the avatar's reserved place) and name, opening the
+- * bot's profile in a one-to-one chat and the group's settings in a group. The chat route renders
+- * it from the screen's first native header, from the route params and the inbox's copy of the
+- * bot, until the open chat publishes its own data.
+- */
+-export function ChatHeaderTitle({
+-  routeKey,
+-  params,
+-}: {
+-  routeKey: string;
+-  params: ChatTitleParams;
+-}) {
+-  const { t } = useLingui();
+-  const router = useRouter();
+-  const styles = useThemedStyles(createThreadHeaderStyles);
+-  const tokens = useMobileTokens();
+-  const published = useSyncExternalStore(subscribe, () => titles.get(routeKey));
+-  const inboxBot = useInboxBot(params.botId);
+-  const inboxGroup = useInboxGroup(params.groupId);
+-  const inGroup = Boolean(params.groupId);
+-  // The pill of a bot chat opens the background ledger; holding it still opens the profile.
+-  const ledgerTarget = !inGroup && Boolean(params.botId) && params.readOnly !== "1";
+-  const ledgerTasks = useLedgerTasks(routeKey);
+-  const ledgerOpen = useLedgerOpen(routeKey);
+-  const title: ChatTitle = published ?? {
+-    bot: inboxBot,
+-    status: inboxBot?.status,
+-    composing: false,
+-    name: params.name || inboxBot?.name,
+-    opens: chatTitleRoute({
+-      groupId: params.groupId,
+-      botId: params.botId,
+-      name: params.name || inboxBot?.name,
+-      readOnly: params.readOnly === "1",
+-    }),
+-  };
+-  // A group seats its members from the inbox's copy until the chat has loaded its own.
+-  const members = inGroup ? (title.members ?? inboxGroup?.members) : undefined;
+-  const label = safeDisplayName(title.name, inGroup ? t`Group` : t`Bot`) || t`Thread`;
+-  const opens = title.opens;
+-  // Only the work still in hand turns the dot and names the count; a row that just settled does not.
+-  const working = ledgerOpenCount(ledgerTasks);
+-  return (
+-    <Pressable
+-      accessibilityRole="button"
+-      accessibilityLabel={
+-        ledgerTarget
+-          ? working > 0
+-            ? `进行中，${working} 路在做`
+-            : "进行中"
+-          : opens
+-            ? inGroup
+-              ? t`Group settings`
+-              : t`Profile`
+-            : label
+-      }
+-      accessibilityState={ledgerTarget ? { expanded: ledgerOpen } : undefined}
+-      disabled={!opens && !ledgerTarget}
+-      onPress={() => {
+-        if (ledgerTarget) {
+-          // A light tap under the thumb, then the panel slides out of the header.
+-          hapticImpact();
+-          toggleLedgerOpen(routeKey);
+-          return;
+-        }
+-        if (opens) router.push(opens);
+-      }}
+-      // Holding the pill keeps the profile reachable now that a tap opens the ledger.
+-      onLongPress={
+-        ledgerTarget && opens
+-          ? () => {
+-              hapticImpact();
+-              router.push(opens);
+-            }
+-          : undefined
+-      }
+-    >
+-      <GlassSurface style={styles.titleCapsule} fallbackStyle={styles.titleCapsuleFill}>
+-        {!inGroup && params.botId ? (
+-          <ChatTitleAvatar bot={title.bot} status={title.status} composing={title.composing} />
+-        ) : null}
+-        {inGroup ? <GroupSeats members={members ?? []} size={CHAT_TITLE_AVATAR_SIZE} /> : null}
+-        <ChatTitleLabel label={label} placeholder={!title.name} style={styles.title} />
+-        {ledgerTarget && working > 0 ? (
+-          <BreathingLedgerDot color={tokens.warning} expanded={ledgerOpen} />
+-        ) : null}
+-      </GlassSurface>
+-    </Pressable>
+-  );
+-}
+-
+-/** The tiny breathing dot beside the pill: background work is running, without saying it loudly. */
+-function BreathingLedgerDot({ color, expanded }: { color: string; expanded: boolean }) {
+-  const styles = useThemedStyles(createThreadHeaderStyles);
+-  const reducedMotion = useReducedMotion();
+-  const pulse = useSharedValue(1);
+-  useEffect(() => {
+-    if (reducedMotion) return;
+-    pulse.value = withRepeat(withTiming(0.3, { duration: 900 }), -1, true);
+-    return () => {
+-      pulse.value = 1;
+-    };
+-  }, [pulse, reducedMotion]);
+-  // Open, the ledger itself says how much is running; the dot goes solid so it reads as a switch.
+-  const style = useAnimatedStyle(() => ({ opacity: expanded ? 1 : pulse.value }));
+-  return <Animated.View style={[styles.ledgerDot, { backgroundColor: color }, style]} />;
+-}
+diff --git a/apps/mobile/components/chat-route-header.tsx b/apps/mobile/components/chat-route-header.tsx
+index 2c3f99480..21edcebcf 100644
+--- a/apps/mobile/components/chat-route-header.tsx
++++ b/apps/mobile/components/chat-route-header.tsx
+@@ -7,7 +7,6 @@ import { iosAtLeast } from "../lib/native-controls";
+ import { setInboxHidden } from "../lib/split-view";
+ import { threadEdgeOptions } from "../lib/thread-edges";
+ import type { ChatTitleParams } from "./chat-header-title";
+-import { ChatHeaderTitle } from "./chat-header-title";
+ import { NativeSymbol } from "./native-symbol";
+ import { trailingHeaderOptions } from "./sheet-header";
+ import { openInvite, threadHeaderRight } from "./thread-header-right";
+@@ -20,10 +19,9 @@ export type ChatSplit = { split: boolean; inboxHidden: boolean; foldActive?: boo
+ 
+ /**
+  * A chat's whole header as its route declares it when the screen is created, before the chat
+- * has rendered: the title capsule, the right-side button and, beside the chat list, the
+- * sidebar button. Everything is in the first native header, so the title sits at its final
+- * place from the first frame of the push and is never re-laid out. The open chat feeds the
+- * title its data without changing the buttons' shape.
++ * has rendered: the right-side button and, beside the chat list, the sidebar button. The native
++ * bar holds only the buttons, so they sit at their final place from the first frame of the push
++ * and are never re-laid out; the chat draws its own avatar and name pill (ChatHeaderHero).
+  */
+ export function chatRouteHeader(
+   route: { key?: string; params?: object },
+@@ -37,7 +35,9 @@ export function chatRouteHeader(
+   return {
+     headerTitleAlign: "center",
+     ...threadEdgeOptions(),
+-    headerTitle: () => <ChatHeaderTitle routeKey={route.key ?? ""} params={params} />,
++    // The name and the avatar are drawn by the chat itself (ChatHeaderHero), centred at the top
++    // and over the bar's lower edge; the native bar keeps only its buttons.
++    headerTitle: () => null,
+     ...threadHeaderRight({
+       inGroup: Boolean(groupId),
+       readOnly,
 diff --git a/apps/mobile/components/thread-composer.tsx b/apps/mobile/components/thread-composer.tsx
 index cfeecbe1c..d64f2103e 100644
 --- a/apps/mobile/components/thread-composer.tsx
@@ -655,63 +1089,172 @@ index cfeecbe1c..d64f2103e 100644
    useEffect(() => {
      const subscription = AppState.addEventListener("change", (state) => {
        if (state !== "active") flushDraftSave();
+diff --git a/apps/mobile/components/thread-header-styles.ts b/apps/mobile/components/thread-header-styles.ts
+index 1d8ec0160..f97232dcb 100644
+--- a/apps/mobile/components/thread-header-styles.ts
++++ b/apps/mobile/components/thread-header-styles.ts
+@@ -1,28 +1,31 @@
+-import { typeScale } from "@rakazo/ui-tokens";
++import { CHAT_HEADER_PILL_HEIGHT } from "@rakazo/core";
+ import { StyleSheet } from "react-native";
+ import { mobileTokens } from "../lib/appearance";
+-import { HEADER_CONTROL_SIZE } from "../lib/native-controls";
+ 
+ export function createThreadHeaderStyles() {
+   const tokens = mobileTokens();
+   return StyleSheet.create({
++    // The name pill laid over the avatar's bottom edge: a slim capsule that gives way to "…".
+     titleCapsule: {
+       flexDirection: "row",
+       alignItems: "center",
+-      gap: 8,
+-      maxWidth: 220,
+-      minHeight: HEADER_CONTROL_SIZE,
+-      paddingStart: 14,
+-      paddingEnd: 10,
+-      borderRadius: 999,
++      justifyContent: "center",
++      gap: 6,
++      height: CHAT_HEADER_PILL_HEIGHT,
++      paddingHorizontal: 12,
++      borderRadius: CHAT_HEADER_PILL_HEIGHT / 2,
+     },
+     titleCapsuleFill: {
+       backgroundColor: tokens.glassFill,
++      borderWidth: StyleSheet.hairlineWidth,
++      borderColor: tokens.glassStroke,
+     },
+     title: {
+-      // A long name gives way to the avatars beside it and ends in "…".
++      // A long name ends in "…" before it reaches the buttons beside the avatar.
+       flexShrink: 1,
+-      ...typeScale.cardTitle,
++      fontSize: 14,
++      lineHeight: 18,
++      fontWeight: "600",
+       color: tokens.foreground,
+     },
+     // The ledger's own mark on the pill: small enough to read as a state, not a badge.
 diff --git a/apps/mobile/components/thread/thread-edge-fade.tsx b/apps/mobile/components/thread/thread-edge-fade.tsx
-index 867fc736a..b6820f5a8 100644
+index 867fc736a..1c88c37cb 100644
 --- a/apps/mobile/components/thread/thread-edge-fade.tsx
 +++ b/apps/mobile/components/thread/thread-edge-fade.tsx
-@@ -52,16 +52,20 @@ export function ThreadEdgeFade({
-  * it instead of a list with a bar stuck over it. It never takes touches: the header's buttons stay
-  * reachable and the list underneath still scrolls where the fade is clear.
-  */
+@@ -1,6 +1,5 @@
+ import type { ComponentProps } from "react";
+ import Animated from "react-native-reanimated";
+-import { StyleSheet } from "react-native";
+ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+ import { mobileTokens } from "../../lib/appearance";
+ 
+@@ -41,36 +40,3 @@ export function ThreadEdgeFade({
+     </Animated.View>
+   );
+ }
+-
+-/**
+- * The paper the floating header sits on: solid at the very top, a hair translucent halfway down,
+- * and clear at the bottom edge, so a message scrolling up dissolves under the title instead of
+- * colliding with it.
+- *
+- * The reference app draws this as the header's own paper (`header-paper` / `scrolled-header-paper`)
+- * rather than as a shadow, which is why a chat scrolled up looks like a page with a header laid on
+- * it instead of a list with a bar stuck over it. It never takes touches: the header's buttons stay
+- * reachable and the list underneath still scrolls where the fade is clear.
+- */
 -export function ThreadHeaderPaper({ height }: { height: number }) {
-+export function ThreadHeaderPaper({ height, solid = 0 }: { height: number; solid?: number }) {
-   const color = mobileTokens().background;
-   if (height <= 0) return null;
-+  // `solid` points of the height are extra paper under the header's own (the chat's avatar stage
-+  // sits there): they stay as opaque as the top, and the fade keeps its usual length below them.
-+  const base = Math.max(height - solid, 1);
-+  const shoulder = Math.min((0.55 * base + solid) / height, 1);
-   return (
-     <Animated.View pointerEvents="none" style={[paperStyles.paper, { height }]}>
-       <Svg width="100%" height="100%">
-         <Defs>
-           <LinearGradient id="thread-header-paper" x1="0" y1="0" x2="0" y2="1">
-             <Stop offset="0" stopColor={color} stopOpacity={1} />
+-  const color = mobileTokens().background;
+-  if (height <= 0) return null;
+-  return (
+-    <Animated.View pointerEvents="none" style={[paperStyles.paper, { height }]}>
+-      <Svg width="100%" height="100%">
+-        <Defs>
+-          <LinearGradient id="thread-header-paper" x1="0" y1="0" x2="0" y2="1">
+-            <Stop offset="0" stopColor={color} stopOpacity={1} />
 -            <Stop offset="0.55" stopColor={color} stopOpacity={0.94} />
-+            <Stop offset={shoulder} stopColor={color} stopOpacity={0.94} />
-             <Stop offset="1" stopColor={color} stopOpacity={0} />
-           </LinearGradient>
-         </Defs>
+-            <Stop offset="1" stopColor={color} stopOpacity={0} />
+-          </LinearGradient>
+-        </Defs>
+-        <Rect width="100%" height="100%" fill="url(#thread-header-paper)" />
+-      </Svg>
+-    </Animated.View>
+-  );
+-}
+-
+-const paperStyles = StyleSheet.create({
+-  paper: { position: "absolute", left: 0, right: 0, top: 0 },
+-});
 diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
-index 42b2a24b3..d7b9f7932 100644
+index 42b2a24b3..cfaa557f4 100644
 --- a/apps/mobile/components/thread/thread-screen.tsx
 +++ b/apps/mobile/components/thread/thread-screen.tsx
-@@ -92,6 +92,8 @@ import { LEDGER_PANEL_GAP, LedgerPanel } from "./ledger-panel";
+@@ -12,6 +12,7 @@ import {
+   newClientId,
+   newestPageCards,
+   replyAttachment,
++  chatHeaderLayout,
+   displayName as safeDisplayName,
+   workingRoutineName,
+ } from "@rakazo/core";
+@@ -22,7 +23,6 @@ import {
+   useRoute,
+   useRouter,
+ } from "expo-router";
+-import { useHeaderHeight } from "expo-router/react-navigation";
+ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+ import { I18nManager, View } from "react-native";
+ import Animated from "react-native-reanimated";
+@@ -54,9 +54,7 @@ import { readDroppedFiles } from "../../lib/pick-attachments";
+ import { useIncomingShareImport, useThreadAttachments } from "../../lib/thread-attachments";
+ import { useThreadBots } from "../../lib/thread-bots";
+ import {
+-  THREAD_HEADER_PILL_BOTTOM_INSET,
+   threadColumnPadding,
+-  threadHeaderClearance,
+   threadHeaderFloats,
+ } from "../../lib/thread-edges";
+ import { useThreadFeedback } from "../../lib/thread-feedback";
+@@ -91,7 +89,9 @@ import { ComposerReplyBar } from "./composer-reply-bar";
+ import { LEDGER_PANEL_GAP, LedgerPanel } from "./ledger-panel";
  import { QuoteSheet } from "./quote-sheet";
  import { ThreadComposerDock } from "./thread-composer-dock";
- import { ThreadHeaderPaper } from "./thread-edge-fade";
-+import { AvatarStage, avatarStageClearance } from "../avatar-stage";
-+import { toggleAvatarStage, useAvatarStageOpen, useChatAvatarState } from "../../lib/avatar-stage";
+-import { ThreadHeaderPaper } from "./thread-edge-fade";
++import { ChatHeaderFrost } from "../chat-header-frost";
++import { ChatHeaderHero } from "../chat-header-hero";
++import { useChatAvatarState } from "../../lib/avatar-stage";
  import { useThreadHeader } from "./thread-header";
  import { LoadEarlierButton, ThreadWorkingFooter } from "./thread-list-controls";
  import { ThreadMessageList } from "./thread-message-list";
-@@ -119,7 +121,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -117,10 +117,21 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+   const router = useRouter();
+   // Beside the chat list on a wide window, the chat has only the width the list leaves.
    const { inboxShown, contentWidth: windowWidth } = useSplitView();
-   const nativeHeaderHeight = useHeaderHeight();
-   const headerHeight = threadHeaderFloats() ? nativeHeaderHeight : 0;
+-  const nativeHeaderHeight = useHeaderHeight();
+-  const headerHeight = threadHeaderFloats() ? nativeHeaderHeight : 0;
 -  const headerClearance = threadHeaderClearance(headerHeight);
-+  const baseHeaderClearance = threadHeaderClearance(headerHeight);
    const insets = useSafeAreaInsets();
++  // The header is the small avatar with the name pill over its bottom edge (core's layout); the
++  // list reserves exactly what it covers, so the first message rests below the pill.
++  const headerLayout = useMemo(
++    () => chatHeaderLayout({ safeTop: insets.top, windowWidth, floating: threadHeaderFloats() }),
++    [insets.top, windowWidth],
++  );
++  const headerClearance = useMemo(
++    () => ({
++      padding: headerLayout.clearance,
++      anchor: headerLayout.clearance + 20,
++      minHeight: headerLayout.clearance,
++    }),
++    [headerLayout.clearance],
++  );
    // An unfolded or tablet window keeps messages and the composer in a centred reading column.
    const columnInsets = readableGutters(windowWidth, {
-@@ -317,6 +319,29 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     left: inboxShown ? 0 : insets.left,
+@@ -317,6 +328,16 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    const hasLiveProgress = visibleMessages.some(
      (message) => message.id.startsWith("progress:") && liveMessageComposing(message.blocks),
    );
-+  // The bot, large, at the top of a one-to-one chat, acting out what it is doing.
-+  const stageOpen = useAvatarStageOpen();
++  // The bot's small avatar at the top of a one-to-one chat, acting out what it is doing.
 +  const [composerHasText, setComposerHasText] = useState(false);
-+  const stageBot = !inGroup && botId && titleBot ? titleBot : undefined;
 +  // Writing counts whether or not streamed text is shown: with streaming off (the default) the
 +  // reply is hidden until it lands, but composingBots still sees it being written.
 +  const botComposing = botId ? composingBots.split(",").includes(botId) : false;
@@ -720,21 +1263,10 @@ index 42b2a24b3..d7b9f7932 100644
 +    streaming: hasLiveProgress || botComposing,
 +    typing: composerHasText,
 +  });
-+  const stageExtra = stageBot ? avatarStageClearance(stageOpen) : 0;
-+  const headerClearance = useMemo(
-+    () => ({
-+      padding: baseHeaderClearance.padding + stageExtra,
-+      anchor: baseHeaderClearance.anchor + stageExtra,
-+      minHeight: baseHeaderClearance.minHeight + stageExtra,
-+    }),
-+    [baseHeaderClearance.padding, baseHeaderClearance.anchor, baseHeaderClearance.minHeight, stageExtra],
-+  );
-+  const stageTop =
-+    headerHeight > 0 ? headerHeight - THREAD_HEADER_PILL_BOTTOM_INSET + 4 : 4;
    const activityLine = liveActivityLine(snap?.messages ?? []);
    // The front desk answers in seconds and its run ends there, but the work it handed to the back
    // office keeps going. Its ledger rows name the step that work is on, so the chat's line goes on
-@@ -863,6 +888,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -863,21 +884,31 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
                startVoiceCall={startVoiceCall}
                onSlashAction={composer.runSlashAction}
                onEmptied={composer.composerEmptied}
@@ -742,33 +1274,42 @@ index 42b2a24b3..d7b9f7932 100644
              />
            </ThreadComposerDock>
          </View>
-@@ -870,7 +896,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
-       {headerHeight > 0 ? (
-         // The header's own paper: opaque from the status bar down, clearing below the buttons, so a
-         // message scrolled up dissolves under the title instead of crossing it.
+       </Animated.View>
+-      {headerHeight > 0 ? (
+-        // The header's own paper: opaque from the status bar down, clearing below the buttons, so a
+-        // message scrolled up dissolves under the title instead of crossing it.
 -        <ThreadHeaderPaper height={headerHeight + THREAD_HEADER_PILL_BOTTOM_INSET + 6} />
-+        <ThreadHeaderPaper
-+          height={headerHeight + THREAD_HEADER_PILL_BOTTOM_INSET + 6 + stageExtra}
-+          solid={stageExtra}
-+        />
-+      ) : null}
-+      {stageBot ? (
-+        <AvatarStage
-+          bot={stageBot}
-+          state={avatarState}
-+          open={stageOpen}
-+          onToggle={toggleAvatarStage}
-+          top={stageTop}
-+        />
-       ) : null}
+-      ) : null}
++      {/* The header's frosted paper, then the avatar and the name pill on it: messages scroll
++          under the frost, and at rest the first one starts below the pill. */}
++      <ChatHeaderFrost height={headerLayout.frostBottom} />
++      <ChatHeaderHero
++        routeKey={route.key}
++        params={{
++          botId,
++          groupId: inGroup ? groupId : undefined,
++          name: titleName,
++          readOnly: readOnly ? "1" : undefined,
++        }}
++        layout={headerLayout}
++        state={avatarState}
++      />
        {botId && !inGroup ? (
          <LedgerPanel
+           open={ledger.open}
+           tasks={ledger.tasks}
+           // The panel starts just under the Bot pill in the title, not under the whole header.
+-          topInset={headerHeight - THREAD_HEADER_PILL_BOTTOM_INSET + LEDGER_PANEL_GAP}
++          topInset={headerLayout.pillBottom + LEDGER_PANEL_GAP}
+           stopping={stoppingLedger}
+           onStop={stopLedgerTask}
+           onOpenTask={(task) => setStepsTaskId(task.taskId ?? null)}
 diff --git a/apps/mobile/lib/avatar-stage.test.tsx b/apps/mobile/lib/avatar-stage.test.tsx
 new file mode 100644
-index 000000000..7187975a8
+index 000000000..80e0d7305
 --- /dev/null
 +++ b/apps/mobile/lib/avatar-stage.test.tsx
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,87 @@
 +/** @vitest-environment jsdom */
 +
 +import type { AvatarStageState, ChatAvatarSignals } from "@rakazo/core";
@@ -776,11 +1317,6 @@ index 000000000..7187975a8
 +import type { Root } from "react-dom/client";
 +import { createRoot } from "react-dom/client";
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-+
-+vi.mock("expo-secure-store", () => ({
-+  getItemAsync: async () => null,
-+  setItemAsync: async () => undefined,
-+}));
 +
 +import { useChatAvatarState } from "./avatar-stage";
 +
@@ -863,63 +1399,13 @@ index 000000000..7187975a8
 +});
 diff --git a/apps/mobile/lib/avatar-stage.ts b/apps/mobile/lib/avatar-stage.ts
 new file mode 100644
-index 000000000..661e08839
+index 000000000..7b95b2816
 --- /dev/null
 +++ b/apps/mobile/lib/avatar-stage.ts
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,24 @@
 +import type { AvatarStageState, ChatAvatarSignals } from "@rakazo/core";
 +import { AVATAR_DONE_HOLD_SECONDS, chatAvatarState } from "@rakazo/core";
-+import * as SecureStore from "expo-secure-store";
-+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-+
-+/** Whether the avatar stage at the top of a chat is open; one choice for every chat. */
-+export const AVATAR_STAGE_KEY = "rakazo.avatar-stage-open";
-+
-+let open = true;
-+let loaded = false;
-+const listeners = new Set<() => void>();
-+
-+function emit() {
-+  for (const listener of [...listeners]) listener();
-+}
-+
-+function load() {
-+  if (loaded) return;
-+  loaded = true;
-+  void SecureStore.getItemAsync(AVATAR_STAGE_KEY)
-+    .then((value) => {
-+      if (value === "0" && open) {
-+        open = false;
-+        emit();
-+      }
-+    })
-+    .catch(() => undefined);
-+}
-+
-+function subscribe(listener: () => void) {
-+  load();
-+  listeners.add(listener);
-+  return () => listeners.delete(listener);
-+}
-+
-+export function useAvatarStageOpen(): boolean {
-+  return useSyncExternalStore(
-+    subscribe,
-+    () => open,
-+    () => open,
-+  );
-+}
-+
-+export function setAvatarStageOpen(next: boolean) {
-+  if (open === next) return;
-+  open = next;
-+  emit();
-+  void SecureStore.setItemAsync(AVATAR_STAGE_KEY, next ? "1" : "0").catch(() => undefined);
-+}
-+
-+export function toggleAvatarStage() {
-+  setAvatarStageOpen(!open);
-+}
++import { useEffect, useRef, useState } from "react";
 +
 +/**
 + * The avatar's state for an open chat: thinking while the bot works, speaking while its reply
@@ -1008,6 +1494,387 @@ index 096d2d1e8..38c48c8a9 100644
    return true;
  }
  
+diff --git a/apps/mobile/lib/chat-header-title.test.tsx b/apps/mobile/lib/chat-header-hero.test.tsx
+similarity index 64%
+rename from apps/mobile/lib/chat-header-title.test.tsx
+rename to apps/mobile/lib/chat-header-hero.test.tsx
+index 947c1dd0a..77f1e7fc7 100644
+--- a/apps/mobile/lib/chat-header-title.test.tsx
++++ b/apps/mobile/lib/chat-header-hero.test.tsx
+@@ -1,11 +1,13 @@
+ // @vitest-environment jsdom
++import { chatHeaderLayout } from "@rakazo/core";
+ import type { ReactNode } from "react";
+ import { act, createElement } from "react";
+ import type { Root } from "react-dom/client";
+ import { createRoot } from "react-dom/client";
+ import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import { ChatHeaderHero } from "../components/chat-header-hero";
+ import type { ChatTitle } from "../components/chat-header-title";
+-import { ChatHeaderTitle, publishChatTitle } from "../components/chat-header-title";
++import { publishChatTitle } from "../components/chat-header-title";
+ import type { InboxSpace } from "./inbox-spaces";
+ import type { MobileBot } from "./mobile-types";
+ import { setSearchInbox } from "./search-inbox";
+@@ -31,6 +33,9 @@ vi.mock("react-native-reanimated", () => ({
+   withTiming: (value: unknown) => value,
+ }));
+ vi.mock("react-native", () => ({
++  StyleSheet: { create: (styles: unknown) => styles },
++  View: ({ children, testID }: { children?: ReactNode; testID?: string }) =>
++    createElement("div", { "data-testid": testID }, children),
+   Pressable: ({
+     children,
+     disabled,
+@@ -38,9 +43,11 @@ vi.mock("react-native", () => ({
+     accessibilityState,
+     onPress,
+     onLongPress,
++    testID,
+   }: {
+     children?: ReactNode;
+     disabled?: boolean;
++    testID?: string;
+     accessibilityLabel?: string;
+     accessibilityState?: { expanded?: boolean };
+     onPress?: () => void;
+@@ -50,6 +57,7 @@ vi.mock("react-native", () => ({
+       "button",
+       {
+         type: "button",
++        "data-testid": testID,
+         disabled,
+         "aria-label": accessibilityLabel,
+         "aria-expanded": accessibilityState?.expanded,
+@@ -66,10 +74,9 @@ vi.mock("expo-router", () => ({ useRouter: () => ({ push }) }));
+ vi.mock("../components/glass-surface", () => ({
+   GlassSurface: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+ }));
+-vi.mock("../components/chat-title-avatar", () => ({
+-  CHAT_TITLE_AVATAR_SIZE: 28,
+-  ChatTitleAvatar: ({ bot, status }: { bot?: { color: string }; status?: string }) =>
+-    createElement("i", { "data-color": bot?.color ?? "slot", "data-status": status }),
++vi.mock("../components/animated-bot-avatar", () => ({
++  AnimatedBotAvatar: ({ color, state, size }: { color: string; state: string; size: number }) =>
++    createElement("i", { "data-color": color, "data-state": state, "data-size": size }),
+ }));
+ vi.mock("../components/group-seats", () => ({
+   GroupSeats: ({ members, size }: { members: { botId: string }[]; size: number }) =>
+@@ -85,7 +92,7 @@ vi.mock("../components/chat-title-label", () => ({
+ vi.mock("../components/thread-header-styles", () => ({ createThreadHeaderStyles: () => ({}) }));
+ vi.mock("./native", () => ({
+   useThemedStyles: () => ({}),
+-  useMobileTokens: () => ({ warning: "#DB941E" }),
++  useMobileTokens: () => ({ warning: "#DB941E", secondary: "#EEE" }),
+ }));
+ vi.mock("./api-server", () => ({}));
+ vi.mock("./api-auth", () => ({}));
+@@ -108,6 +115,7 @@ const inbox = (bots: unknown[], groups: unknown[] = []) =>
+     { id: "space-1", name: "Personal", isDefault: true, hasContent: true, bots, groups },
+   ] as unknown as InboxSpace[];
+ const member = (botId: string) => ({ botId, name: botId, color: "#2A92FE::shape_2" });
++const layout = chatHeaderLayout({ safeTop: 62, windowWidth: 402, floating: true });
+ 
+ let root: Root;
+ let container: HTMLDivElement;
+@@ -122,8 +130,16 @@ afterEach(() => {
+   act(() => root.unmount());
+   vi.unstubAllGlobals();
+ });
+-const render = (params: Parameters<typeof ChatHeaderTitle>[0]["params"], routeKey = "thread-1") =>
+-  act(() => root.render(<ChatHeaderTitle routeKey={routeKey} params={params} />));
++const hero = (
++  params: Parameters<typeof ChatHeaderHero>[0]["params"],
++  routeKey = "thread-1",
++  state: Parameters<typeof ChatHeaderHero>[0]["state"] = "idle",
++) => <ChatHeaderHero routeKey={routeKey} params={params} layout={layout} state={state} />;
++const render = (
++  params: Parameters<typeof ChatHeaderHero>[0]["params"],
++  routeKey = "thread-1",
++  state: Parameters<typeof ChatHeaderHero>[0]["state"] = "idle",
++) => act(() => root.render(hero(params, routeKey, state)));
+ const published = (color: string): ChatTitle => ({
+   bot: { ...helper, color },
+   status: undefined,
+@@ -134,27 +150,39 @@ const published = (color: string): ChatTitle => ({
+ const avatar = () => container.querySelector("i");
+ const name = () => container.querySelector("b");
+ const seats = () => container.querySelector("s");
+-const button = () => container.querySelector("button")!;
++const pill = () => container.querySelector<HTMLButtonElement>('[data-testid="chat-header-pill"]')!;
++const avatarButton = () =>
++  container.querySelector<HTMLButtonElement>('[data-testid^="avatar-stage-"]')!;
+ 
+ it("draws the inbox's bot from the route alone, before the chat publishes anything", () => {
+   setSearchInbox(inbox([helper]));
+   render({ botId: "bot-1" });
+   expect(avatar()?.getAttribute("data-color")).toBe(helper.color);
+-  expect(avatar()?.getAttribute("data-status")).toBe("running");
++  expect(avatar()?.getAttribute("data-size")).toBe("64");
+   expect(name()?.textContent).toBe("Helper");
+   expect(name()?.getAttribute("data-placeholder")).toBe("false");
+   // A bot chat's pill opens the ledger, whatever the roster has said so far.
+-  expect(button().getAttribute("aria-label")).toBe("进行中");
++  expect(pill().getAttribute("aria-label")).toBe("进行中");
++});
++
++it("carries the avatar's state on the avatar's own id, for the face and for UI tests", () => {
++  setSearchInbox(inbox([helper]));
++  for (const state of ["idle", "listening", "thinking", "speaking", "done", "error"] as const) {
++    render({ botId: "bot-1" }, "thread-1", state);
++    expect(avatarButton().getAttribute("data-testid")).toBe(`avatar-stage-${state}`);
++    expect(avatar()?.getAttribute("data-state")).toBe(state);
++  }
+ });
+ 
+ it("reserves the avatar for an unknown bot and marks a missing name as a placeholder", () => {
+   render({ botId: "bot-1" });
+-  expect(avatar()?.getAttribute("data-color")).toBe("slot");
++  expect(avatar()).toBeNull();
++  expect(avatarButton().getAttribute("data-testid")).toBe("avatar-stage-pending");
+   expect(name()?.textContent).toBe("Bot");
+   expect(name()?.getAttribute("data-placeholder")).toBe("true");
+ });
+ 
+-it("shows what the open chat publishes, in the same title", () => {
++it("shows what the open chat publishes, in the same header", () => {
+   render({ botId: "bot-1", name: "Helper" });
+   let clear = () => {};
+   act(() => {
+@@ -162,23 +190,33 @@ it("shows what the open chat publishes, in the same title", () => {
+   });
+   expect(avatar()?.getAttribute("data-color")).toBe("#FF781C");
+   // The pill in a bot chat is the ledger's switch; the published name still titles it.
+-  act(() => button().click());
+-  expect(button().getAttribute("aria-expanded")).toBe("true");
+-  act(() => button().click());
+-  expect(button().getAttribute("aria-expanded")).toBe("false");
++  act(() => pill().click());
++  expect(pill().getAttribute("aria-expanded")).toBe("true");
++  act(() => pill().click());
++  expect(pill().getAttribute("aria-expanded")).toBe("false");
+   act(() => clear());
+-  expect(avatar()?.getAttribute("data-color")).toBe("slot");
++  expect(avatar()).toBeNull();
+ });
+ 
+-it("opens the ledger from the title, and keeps the bot's profile on a hold", () => {
++it("opens the ledger from the pill, and keeps the bot's profile on a hold", () => {
+   render({ botId: "bot-1", name: "Helper" });
+   // A tap is the ledger's, so the profile moves to the hold that used to open the ledger's place.
+-  act(() => button().click());
++  act(() => pill().click());
+   expect(push).not.toHaveBeenCalled();
+-  expect(button().getAttribute("aria-label")).toBe("进行中");
++  expect(pill().getAttribute("aria-label")).toBe("进行中");
+   act(() => {
+-    button().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
++    pill().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
++  });
++  expect(push).toHaveBeenCalledWith({
++    pathname: "/bot-profile",
++    params: { botId: "bot-1", name: "Helper" },
+   });
++});
++
++it("opens the bot's profile from the avatar", () => {
++  render({ botId: "bot-1", name: "Helper" });
++  expect(avatarButton().getAttribute("aria-label")).toBe("Profile");
++  act(() => avatarButton().click());
+   expect(push).toHaveBeenCalledWith({
+     pathname: "/bot-profile",
+     params: { botId: "bot-1", name: "Helper" },
+@@ -189,24 +227,32 @@ it("opens group settings with a visible group mark before members load, and keep
+   render({ groupId: "group-1", name: "Team" });
+   expect(avatar()).toBeNull();
+   expect(seats()?.getAttribute("data-members")).toBe("");
+-  act(() => button().click());
++  expect(avatarButton().getAttribute("data-testid")).toBe("avatar-stage-group");
++  act(() => pill().click());
++  expect(push).toHaveBeenCalledWith({
++    pathname: "/group-settings",
++    params: { groupId: "group-1" },
++  });
++  push.mockClear();
++  act(() => avatarButton().click());
+   expect(push).toHaveBeenCalledWith({
+     pathname: "/group-settings",
+     params: { groupId: "group-1" },
+   });
+   render({ botId: "bot-1", name: "Helper", readOnly: "1" });
+-  expect(button().disabled).toBe(true);
+-  expect(button().getAttribute("aria-label")).toBe("Helper");
++  expect(pill().disabled).toBe(true);
++  expect(pill().getAttribute("aria-label")).toBe("Helper");
++  expect(avatarButton().disabled).toBe(true);
+ });
+ 
+-it("keeps each screen's title its own, even for two screens of the same chat", () => {
++it("keeps each screen's header its own, even for two screens of the same chat", () => {
+   // Two screens of one chat, as during a push onto it, a pop or a cancelled swipe back.
+   const both = (a: string, b: string) =>
+     act(() =>
+       root.render(
+         <>
+-          <ChatHeaderTitle routeKey={a} params={{ botId: "bot-1", name: "Helper" }} />
+-          <ChatHeaderTitle routeKey={b} params={{ botId: "bot-1", name: "Helper" }} />
++          {hero({ botId: "bot-1", name: "Helper" }, a)}
++          {hero({ botId: "bot-1", name: "Helper" }, b)}
+         </>,
+       ),
+     );
+@@ -218,16 +264,16 @@ it("keeps each screen's title its own, even for two screens of the same chat", (
+   act(() => {
+     clearA = publishChatTitle("thread-a", published("#AAAAAA"));
+   });
+-  expect(colors()).toEqual(["#AAAAAA", "slot"]);
++  expect(colors()).toEqual(["#AAAAAA"]);
+   act(() => {
+     clearB = publishChatTitle("thread-b", published("#BBBBBB"));
+   });
+   expect(colors()).toEqual(["#AAAAAA", "#BBBBBB"]);
+   // The leaving screen withdraws only its own title.
+   act(() => clearA());
+-  expect(colors()).toEqual(["slot", "#BBBBBB"]);
++  expect(colors()).toEqual(["#BBBBBB"]);
+   act(() => clearB());
+-  expect(colors()).toEqual(["slot", "slot"]);
++  expect(colors()).toEqual([]);
+ });
+ 
+ it("seats a group's members from the inbox on the first frame, then from the open chat", () => {
+@@ -236,9 +282,8 @@ it("seats a group's members from the inbox on the first frame, then from the ope
+   );
+   render({ groupId: "group-1", name: "Team" });
+   expect(seats()?.getAttribute("data-members")).toBe("b2,b1");
+-  expect(seats()?.getAttribute("data-size")).toBe("28");
+-  // Seats sit before the name, in place of a one-to-one chat's avatar.
+-  expect(seats()?.nextElementSibling).toBe(name());
++  // The seats stand in the avatar's place, smaller than it so the row fits beside the buttons.
++  expect(Number(seats()?.getAttribute("data-size"))).toBeLessThan(64);
+   let clear = () => {};
+   act(() => {
+     clear = publishChatTitle("thread-1", {
+@@ -257,8 +302,9 @@ it("seats a group's members from the inbox on the first frame, then from the ope
+ it("keeps the inbox's seats while the open chat hasn't loaded its members", () => {
+   setSearchInbox(inbox([], [{ id: "group-1", name: "Team", members: [member("b1")] }]));
+   render({ groupId: "group-1" });
++  let clear = () => {};
+   act(() => {
+-    publishChatTitle("thread-1", {
++    clear = publishChatTitle("thread-1", {
+       bot: undefined,
+       status: undefined,
+       composing: false,
+@@ -267,6 +313,7 @@ it("keeps the inbox's seats while the open chat hasn't loaded its members", () =
+     });
+   });
+   expect(seats()?.getAttribute("data-members")).toBe("b1");
++  act(() => clear());
+ });
+ 
+ it("shows a group identity even with no roster, and never on a one-to-one chat", () => {
+@@ -276,3 +323,12 @@ it("shows a group identity even with no roster, and never on a one-to-one chat",
+   render({ botId: "bot-1" });
+   expect(seats()).toBeNull();
+ });
++
++it("has no collapse chevron and no expanded state: the avatar is always the small one", () => {
++  setSearchInbox(inbox([helper]));
++  render({ botId: "bot-1" });
++  expect(container.querySelector('[data-testid="avatar-stage-handle"]')).toBeNull();
++  expect(container.querySelector('[data-testid="avatar-stage-closed"]')).toBeNull();
++  expect(container.querySelector('[data-testid="avatar-stage-backing"]')).toBeNull();
++  expect(avatar()?.getAttribute("data-size")).toBe("64");
++});
+diff --git a/apps/mobile/lib/chat-route-header.test.tsx b/apps/mobile/lib/chat-route-header.test.tsx
+index 720bfc053..cd5f67f99 100644
+--- a/apps/mobile/lib/chat-route-header.test.tsx
++++ b/apps/mobile/lib/chat-route-header.test.tsx
+@@ -16,7 +16,6 @@ vi.mock("./native-controls", () => ({ iosAtLeast: () => true }));
+ vi.mock("./split-view", () => ({ setInboxHidden }));
+ vi.mock("./thread-edges", () => ({ threadEdgeOptions: () => ({ headerTransparent: true }) }));
+ vi.mock("../components/native-symbol", () => ({ NativeSymbol: () => null }));
+-vi.mock("../components/chat-header-title", () => ({ ChatHeaderTitle: () => null }));
+ vi.mock("../components/sheet-header", () => ({
+   trailingHeaderOptions: (label: string) => ({
+     unstable_headerRightItems: () => [{ type: "button", label }],
+@@ -37,7 +36,9 @@ const leftItems = (options: ReturnType<typeof chatRouteHeader>) =>
+ 
+ it("declares a bot chat's title and its invite gift when the screen is created", () => {
+   const options = header({ botId: "bot-1", name: "Helper" }, alone, true);
++  // The native bar keeps only its buttons: the chat draws its own avatar and name pill.
+   expect(options.headerTitle).toBeTypeOf("function");
++  expect((options.headerTitle as () => unknown)()).toBeNull();
+   expect(options.headerTitleAlign).toBe("center");
+   expect(options.headerTransparent).toBe(true);
+   const [item] = rightItems(options);
+diff --git a/apps/mobile/lib/thread-header.test.ts b/apps/mobile/lib/thread-header.test.ts
+index 8b9ede03f..df12ab399 100644
+--- a/apps/mobile/lib/thread-header.test.ts
++++ b/apps/mobile/lib/thread-header.test.ts
+@@ -1,6 +1,6 @@
++import { CHAT_HEADER_PILL_HEIGHT } from "@rakazo/core";
+ import { expect, it, vi } from "vitest";
+ import { createThreadHeaderStyles } from "../components/thread-header-styles";
+-import { HEADER_CONTROL_SIZE } from "./native-controls";
+ 
+ vi.mock("react-native", () => ({
+   Platform: { OS: "ios", Version: 26 },
+@@ -15,36 +15,41 @@ vi.mock("./appearance", () => ({
+   }),
+ }));
+ 
+-it("sizes the chat title like the header buttons beside it", () => {
++it("sizes the chat's name pill as the slim capsule laid over the avatar's edge", () => {
+   const { titleCapsule } = createThreadHeaderStyles();
+-  expect(titleCapsule.minHeight).toBe(HEADER_CONTROL_SIZE);
++  expect(titleCapsule.height).toBe(CHAT_HEADER_PILL_HEIGHT);
++  expect(titleCapsule.borderRadius).toBe(CHAT_HEADER_PILL_HEIGHT / 2);
+   expect(titleCapsule).not.toHaveProperty("paddingVertical");
++  expect(titleCapsule).not.toHaveProperty("minHeight");
+ });
+ 
+-it("pads the chat title 14 at its start and 10 at its end, mirrored for right-to-left", () => {
++it("pads the pill 12 on both sides, in logical terms so right-to-left mirrors it", () => {
+   const { titleCapsule } = createThreadHeaderStyles();
+-  expect(titleCapsule).toMatchObject({ paddingStart: 14, paddingEnd: 10 });
+-  for (const side of ["paddingHorizontal", "paddingLeft", "paddingRight"]) {
++  expect(titleCapsule).toMatchObject({ paddingHorizontal: 12 });
++  for (const side of ["paddingStart", "paddingEnd", "paddingLeft", "paddingRight"]) {
+     expect(titleCapsule).not.toHaveProperty(side);
+   }
+ });
+ 
+-it("uses a borderless fallback title fill and leaves the header buttons clear", () => {
++it("outlines the fallback pill so it reads against the avatar it overlaps", () => {
+   const styles = createThreadHeaderStyles();
+-  expect(styles.titleCapsuleFill).not.toHaveProperty("borderWidth");
++  expect(styles.titleCapsuleFill).toHaveProperty("borderWidth", 1);
++  expect(styles.titleCapsuleFill).toHaveProperty("backgroundColor");
+ });
+ 
+-it("lets a long chat name give way to the avatars beside it", () => {
++it("lets a long chat name give way to the buttons beside the avatar", () => {
+   const { title } = createThreadHeaderStyles();
+   expect(title.flexShrink).toBe(1);
+ });
+ 
+-it("sets the chat title in medium 17 on a 22 line, in the text colour", () => {
++it("sets the pill's name in semibold 14 on an 18 line, in the text colour", () => {
+   const { title } = createThreadHeaderStyles();
+   expect(title).toMatchObject({
+-    fontSize: 17,
+-    lineHeight: 22,
+-    fontWeight: "500",
++    fontSize: 14,
++    lineHeight: 18,
++    fontWeight: "600",
+     color: "foreground",
+   });
++  // The line fits inside the pill.
++  expect(title.lineHeight).toBeLessThanOrEqual(CHAT_HEADER_PILL_HEIGHT);
+ });
 diff --git a/packages/core/src/avatar-face-fit.test.ts b/packages/core/src/avatar-face-fit.test.ts
 new file mode 100644
 index 000000000..54e59a9e2
@@ -2267,107 +3134,168 @@ index 000000000..d1630d701
 +export function callAvatarState(phase: "listening" | "thinking" | "speaking"): AvatarStageState {
 +  return phase;
 +}
-diff --git a/packages/core/src/avatar-stage-layout.test.ts b/packages/core/src/avatar-stage-layout.test.ts
+diff --git a/packages/core/src/chat-header-layout.test.ts b/packages/core/src/chat-header-layout.test.ts
 new file mode 100644
-index 000000000..6cd74e922
+index 000000000..e05048459
 --- /dev/null
-+++ b/packages/core/src/avatar-stage-layout.test.ts
-@@ -0,0 +1,35 @@
++++ b/packages/core/src/chat-header-layout.test.ts
+@@ -0,0 +1,78 @@
 +import { describe, expect, it } from "vitest";
 +import {
-+  AVATAR_STAGE_AVATAR,
-+  AVATAR_STAGE_HANDLE,
-+  avatarStageGeometry,
-+} from "./avatar-stage-layout.js";
++  CHAT_HEADER_AVATAR,
++  CHAT_HEADER_BUTTON_LANE,
++  CHAT_HEADER_PILL_HEIGHT,
++  CHAT_HEADER_PILL_OVERLAP,
++  chatHeaderLayout,
++} from "./chat-header-layout.js";
 +
-+describe("the avatar stage's layout", () => {
-+  for (const open of [true, false]) {
-+    describe(open ? "open" : "closed", () => {
-+      const g = avatarStageGeometry(open);
++/** Windows the app runs in: a small phone, a notched phone, the Pro and Pro Max islands, an iPad. */
++const DEVICES = [
++  { name: "iPhone SE (375x667, flat status bar)", safeTop: 20, width: 375 },
++  { name: "iPhone 13 mini (375x812, notch)", safeTop: 50, width: 375 },
++  { name: "iPhone 17 Pro (402x874, island)", safeTop: 62, width: 402 },
++  { name: "iPhone 16 Pro Max (440x956, island)", safeTop: 62, width: 440 },
++  { name: "iPad split (320 wide)", safeTop: 24, width: 320 },
++  { name: "iPad (820 wide)", safeTop: 24, width: 820 },
++];
++const NATIVE_BAR = 44;
 +
-+      it("puts the collapse chevron inside the opaque backing, not in its fade", () => {
-+        expect(g.chevron.top).toBeGreaterThanOrEqual(0);
-+        expect(g.chevron.bottom).toBeLessThanOrEqual(g.solid);
++describe("the chat header's layout", () => {
++  for (const device of DEVICES) {
++    describe(device.name, () => {
++      const g = chatHeaderLayout({
++        safeTop: device.safeTop,
++        windowWidth: device.width,
++        floating: true,
 +      });
 +
-+      it("keeps the opaque part inside the space the chat reserves, so no message is hidden", () => {
-+        expect(g.solid).toBeLessThanOrEqual(g.height);
-+        expect(g.fade).toBeGreaterThan(0);
++      it("lays the pill over the avatar's bottom edge, both in the header", () => {
++        expect(g.avatarBottom - g.avatarTop).toBe(CHAT_HEADER_AVATAR);
++        expect(g.pillBottom - g.pillTop).toBe(CHAT_HEADER_PILL_HEIGHT);
++        expect(g.avatarBottom - g.pillTop).toBe(CHAT_HEADER_PILL_OVERLAP);
++        expect(g.pillTop).toBeGreaterThan(g.avatarTop);
++        expect(g.pillTop).toBeLessThan(g.avatarBottom);
 +      });
 +
-+      it("keeps the chevron clear of the avatar", () => {
-+        if (g.avatar) expect(g.chevron.top).toBeGreaterThanOrEqual(g.avatar.bottom);
++      it("reserves room so the first message rests below the pill and the frost", () => {
++        expect(g.clearance).toBeGreaterThan(g.pillBottom);
++        expect(g.clearance).toBeGreaterThan(g.frostBottom);
++        expect(g.frostBottom).toBeGreaterThan(g.pillBottom);
++      });
++
++      it("never lets the avatar start above the screen or reach into a cutout's status row", () => {
++        expect(g.avatarTop).toBeGreaterThanOrEqual(0);
++        if (device.safeTop >= 44) expect(g.avatarTop).toBeGreaterThanOrEqual(device.safeTop - 10);
++        else expect(g.avatarTop).toBeGreaterThanOrEqual(device.safeTop);
++      });
++
++      it("reaches below the native bar, so the header covers the buttons' row", () => {
++        expect(g.frostBottom).toBeGreaterThan(device.safeTop + NATIVE_BAR);
++      });
++
++      it("keeps the pill and the avatar out of the back and menu buttons' lanes", () => {
++        const pillHalf = g.pillMaxWidth / 2;
++        expect(device.width / 2 - pillHalf).toBeGreaterThanOrEqual(
++          Math.min(CHAT_HEADER_BUTTON_LANE, (device.width - CHAT_HEADER_AVATAR) / 2) - 0.001,
++        );
++        expect(g.pillMaxWidth).toBeGreaterThanOrEqual(CHAT_HEADER_AVATAR);
 +      });
 +    });
 +  }
 +
-+  it("is the 96–120 pt stage and the 22 pt handle the spec asks for", () => {
-+    expect(avatarStageGeometry(true).height).toBeGreaterThanOrEqual(96);
-+    expect(avatarStageGeometry(true).height).toBeLessThanOrEqual(120);
-+    expect(avatarStageGeometry(true).avatar?.bottom).toBe(4 + AVATAR_STAGE_AVATAR);
-+    expect(avatarStageGeometry(false).height).toBe(AVATAR_STAGE_HANDLE);
++  it("is a 64 pt avatar, as in the reference", () => {
++    expect(CHAT_HEADER_AVATAR).toBe(64);
++  });
++
++  it("starts the avatar just inside the content on a bar that does not float", () => {
++    const g = chatHeaderLayout({ safeTop: 24, windowWidth: 400, floating: false });
++    expect(g.avatarTop).toBe(4);
++    expect(g.clearance).toBe(4 + 64 - 10 + 28 + 10);
++  });
++
++  it("takes far less of a Pro Max than the old 96 pt stage did", () => {
++    const g = chatHeaderLayout({ safeTop: 62, windowWidth: 440, floating: true });
++    expect(g.clearance / 956).toBeLessThan(0.16);
 +  });
 +});
-diff --git a/packages/core/src/avatar-stage-layout.ts b/packages/core/src/avatar-stage-layout.ts
+diff --git a/packages/core/src/chat-header-layout.ts b/packages/core/src/chat-header-layout.ts
 new file mode 100644
-index 000000000..9393d1513
+index 000000000..17a3eaca1
 --- /dev/null
-+++ b/packages/core/src/avatar-stage-layout.ts
-@@ -0,0 +1,52 @@
++++ b/packages/core/src/chat-header-layout.ts
+@@ -0,0 +1,70 @@
 +/**
-+ * The vertical layout of the chat header's avatar stage, in points, from the stage's top edge. One
-+ * place for the numbers the stage draws with and the clearance the chat reserves under it, so the
-+ * collapse handle always sits inside the opaque backing and never over the messages below.
++ * The chat header's layout, in points: one small avatar at the top and centred, the name pill laid
++ * over the avatar's bottom edge, and the chat's first message resting just under both. One place
++ * for the numbers the header draws with and the clearance the message list reserves under it, so
++ * the pill and the avatar can never sit on a message at rest (the test below walks every device).
++ *
++ * The back and menu buttons stay in the native bar at the sides; the avatar and the pill live in
++ * the lane between them.
 + */
 +
-+export const AVATAR_STAGE_AVATAR = 96;
-+export const AVATAR_STAGE_PAD_TOP = 4;
-+export const AVATAR_STAGE_CHEVRON_GAP = 2;
-+/** The row that holds the collapse chevron under the avatar. */
-+export const AVATAR_STAGE_CHEVRON_ROW = 14;
-+export const AVATAR_STAGE_PAD_BOTTOM = 4;
-+/** The closed stage is only a handle under the title. */
-+export const AVATAR_STAGE_HANDLE = 22;
-+/** The backing dissolves into the chat over this many points below its solid part. */
-+export const AVATAR_STAGE_FADE = 20;
++export const CHAT_HEADER_AVATAR = 64;
++export const CHAT_HEADER_PILL_HEIGHT = 28;
++/** How far the pill reaches up over the avatar's bottom edge. */
++export const CHAT_HEADER_PILL_OVERLAP = 10;
++/** Air between the pill's bottom and the first message at rest. */
++export const CHAT_HEADER_CONTENT_GAP = 10;
++/** The frosted header ends this far under the pill; the first message starts below it. */
++export const CHAT_HEADER_FROST_FOOT = 4;
++/** What each side keeps for the native back and menu buttons (44 pt button + its margin). */
++export const CHAT_HEADER_BUTTON_LANE = 72;
++export const CHAT_HEADER_PILL_MAX_WIDTH = 220;
++/** A status bar this tall or taller has a notch or island at its centre. */
++const CUTOUT_SAFE_TOP = 44;
 +
-+export type AvatarStageGeometry = {
-+  /** The space the chat reserves under the title pill for the stage. */
-+  height: number;
-+  /** How much of the stage is opaque backing, from its top. */
-+  solid: number;
-+  fade: number;
-+  /** The chevron row (open: under the avatar, closed: the whole handle), from the top. */
-+  chevron: { top: number; bottom: number };
-+  /** The avatar, when the stage is open. */
-+  avatar: { top: number; bottom: number } | null;
++export type ChatHeaderLayout = {
++  /** The avatar's box, from the screen's top edge. */
++  avatarTop: number;
++  avatarBottom: number;
++  /** The pill, from the screen's top edge. */
++  pillTop: number;
++  pillBottom: number;
++  /** The widest the pill may grow before the name ends in "…". */
++  pillMaxWidth: number;
++  /** Where the frosted header ends. */
++  frostBottom: number;
++  /** The space the message list reserves at its top, so the first message rests under the pill. */
++  clearance: number;
 +};
 +
-+export function avatarStageGeometry(open: boolean): AvatarStageGeometry {
-+  if (!open) {
-+    return {
-+      height: AVATAR_STAGE_HANDLE,
-+      solid: AVATAR_STAGE_HANDLE,
-+      fade: AVATAR_STAGE_FADE,
-+      chevron: { top: 0, bottom: AVATAR_STAGE_HANDLE },
-+      avatar: null,
-+    };
-+  }
-+  const avatarBottom = AVATAR_STAGE_PAD_TOP + AVATAR_STAGE_AVATAR;
-+  const chevronTop = avatarBottom + AVATAR_STAGE_CHEVRON_GAP;
-+  const chevronBottom = chevronTop + AVATAR_STAGE_CHEVRON_ROW;
-+  const height = chevronBottom + AVATAR_STAGE_PAD_BOTTOM;
++export function chatHeaderLayout({
++  safeTop,
++  windowWidth,
++  floating,
++}: {
++  /** The top safe-area inset (status bar, notch or island). */
++  safeTop: number;
++  /** The width the chat has, in points. */
++  windowWidth: number;
++  /** Whether the native bar floats over the screen (iOS); otherwise the screen starts below it. */
++  floating: boolean;
++}): ChatHeaderLayout {
++  // On a notch or island the avatar starts a little inside the status bar, under the cutout; on a
++  // flat status bar (which has the clock at its centre) it starts just below.
++  const avatarTop = floating ? (safeTop >= CUTOUT_SAFE_TOP ? safeTop - 10 : safeTop + 2) : 4;
++  const avatarBottom = avatarTop + CHAT_HEADER_AVATAR;
++  const pillTop = avatarBottom - CHAT_HEADER_PILL_OVERLAP;
++  const pillBottom = pillTop + CHAT_HEADER_PILL_HEIGHT;
 +  return {
-+    height,
-+    // The backing is opaque through the whole reserved height, the chevron row included.
-+    solid: height,
-+    fade: AVATAR_STAGE_FADE,
-+    chevron: { top: chevronTop, bottom: chevronBottom },
-+    avatar: { top: AVATAR_STAGE_PAD_TOP, bottom: avatarBottom },
++    avatarTop,
++    avatarBottom,
++    pillTop,
++    pillBottom,
++    pillMaxWidth: Math.max(
++      Math.min(CHAT_HEADER_PILL_MAX_WIDTH, windowWidth - 2 * CHAT_HEADER_BUTTON_LANE),
++      CHAT_HEADER_AVATAR,
++    ),
++    frostBottom: pillBottom + CHAT_HEADER_FROST_FOOT,
++    clearance: pillBottom + CHAT_HEADER_CONTENT_GAP,
 +  };
 +}
 diff --git a/packages/core/src/index.ts b/packages/core/src/index.ts
-index 24c3bbbae..de9e1c9d7 100644
+index 24c3bbbae..2c419b4a8 100644
 --- a/packages/core/src/index.ts
 +++ b/packages/core/src/index.ts
 @@ -23,6 +23,9 @@ export * from "./bot-motion-clips.js";
@@ -2376,7 +3304,7 @@ index 24c3bbbae..de9e1c9d7 100644
  export * from "./openminis-avatar.js";
 +export * from "./avatar-face-fit.js";
 +export * from "./avatar-pose.js";
-+export * from "./avatar-stage-layout.js";
++export * from "./chat-header-layout.js";
  export * from "./bot-look.js";
  export * from "./bot-mentions.js";
  export * from "./bot-messages.js";

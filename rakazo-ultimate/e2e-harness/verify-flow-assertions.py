@@ -20,8 +20,13 @@ FILES = [
     "flows/settings.yaml", "flows/thread.yaml", "flows/persist.yaml", "subflows/persist-sign-out.yaml",
     "subflows/first-launch.yaml", "subflows/launch-app.yaml",
     "subflows/sign-in.yaml", "subflows/open-thread.yaml",
-    "flows/avatar.yaml",
+    "flows/avatar.yaml", "flows/layout-bot.yaml", "flows/layout-keyboard.yaml",
+    "flows/layout-long-name.yaml", "flows/layout-group.yaml",
 ]
+# What the redesigned chat header no longer has: the flows assert these are NOT there, so the
+# app code is rightly free of them.
+GONE_IDS = {"avatar-stage-handle", "avatar-stage-closed", "avatar-stage-backing"}
+GONE_TEXT = {"(Hide|Show) .*'s avatar"}
 # Fixture-only text: seeded data or system UI that no app source contains.
 SYSTEM = {"Open", "Cancel", "Not Now", "Don’t allow", "Don't allow", "Allow", "OK", "Copy"}
 
@@ -89,6 +94,8 @@ corpus_l = [c for c in corpus if c]
 def check_text(pattern: str) -> str:
     if pattern in SYSTEM:
         return "system"
+    if pattern in GONE_TEXT:
+        return "gone-by-design"
     try:
         rx = re.compile(pattern, re.I | re.S)
     except re.error:
@@ -106,6 +113,8 @@ def check_text(pattern: str) -> str:
     return "MISSING"
 
 def check_id(name: str) -> str:
+    if name in GONE_IDS:
+        return "gone-by-design"
     if name in test_ids:
         return "exact"
     for t in test_ids:
@@ -158,7 +167,7 @@ for where, kind, value in found:
         alts = [a for a in value.split("|")] if "(" not in value else [value]
         res = [(a, check_text(a)) for a in alts]
     for alt, status in res:
-        flag = "  " if status in ("exact", "system", "template") else "!!" if status in ("MISSING", "BADREGEX") else "? "
+        flag = "  " if status in ("exact", "system", "template", "gone-by-design") else "!!" if status in ("MISSING", "BADREGEX") else "? "
         if status in ("MISSING", "BADREGEX"):
             bad += 1
         print(f"{flag} {status:8} {kind:4} {alt or value!r}  [{where}]")

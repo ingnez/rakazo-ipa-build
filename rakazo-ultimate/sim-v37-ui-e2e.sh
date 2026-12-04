@@ -159,6 +159,9 @@ python3 "$HERE/e2e-harness/verify-sign-in-retry.py"   "$SRC/apps/mobile/e2e/ios-
 python3 "$HERE/e2e-harness/patch-memory-store.py" "$SRC/apps/mobile/index.ts"
 python3 "$HERE/e2e-harness/patch-seed-run-as-system.py" \
   "$SRC/packages/testkit/src/cli/ios-screenshot-seed.ts"
+# The header-layout section (avatar-layout): its flows, hierarchy dumps and long-named bot. After the
+# run-as-system patch, which anchors on the seed's final return.
+[ -n "${AVATAR_E2E:-}" ] && python3 "$HERE/e2e-harness/patch-layout-section.py" "$SRC"
 # Additive Open-in-Bot taps after overlays (idempotent; does not rewrite hub waits).
 python3 "$HERE/e2e-harness/patch-open-in-bot.py" \
   "$SRC/apps/mobile/e2e/ios-screenshots"
@@ -418,6 +421,85 @@ for ENTRY in ${E2E_SECTIONS:-persist settings thread compose}; do
   fi
   [ "$R" -ne 0 ] && RC=1
 done
+# The header's frames (avatar and pill against the first message, no chevron): check-header-layout.py
+# reads the hierarchy dumps the avatar-layout section saved. A failed check fails the run.
+LAYOUT_RC=0
+: > "$OUT/header-layout.txt"
+check_layout() { # <shots dir> <tag>
+  python3 "$HERE/e2e-harness/check-header-layout.py" --dir "$1" --tag "$2" 2>&1 | tee -a "$OUT/header-layout.txt"
+  [ "${PIPESTATUS[0]}" -eq 0 ] || LAYOUT_RC=1
+}
+for ENTRY in ${E2E_SECTIONS:-}; do
+  [ "${ENTRY%@*}" = "avatar-layout" ] || continue
+  check_layout "$OUT/shots-avatar-layout-${ENTRY#*@}" "${ENTRY#*@}"
+done
+# The same section on other device sizes (E2E_EXTRA_DEVICES="name|alternative;name"), in both
+# appearances. The app is installed on each; the API is the same local one. A size the runner does
+# not have is reported as NOT RUN in header-layout.txt (and the run summary), never skipped quietly.
+if [ -n "${AVATAR_E2E:-}" ] && [ -n "${E2E_EXTRA_DEVICES:-}" ]; then
+  source "$HERE/e2e-harness/extra-device.sh"
+  export CREATED_DEVICES_FILE="$OUT/created-devices.txt"
+  : > "$CREATED_DEVICES_FILE"
+  MAIN_UDID="$UDID"
+  IFS=';' read -r -a EXTRA_SIZES <<< "$E2E_EXTRA_DEVICES"
+  for SIZE in "${EXTRA_SIZES[@]}"; do
+    SLUG="$(echo "${SIZE%%|*}" | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-')"
+    XU="$(resolve_device "$SIZE" "$MAIN_UDID" 2>/dev/null || true)"
+    if [ -z "$XU" ]; then
+      echo "NOT RUN: no simulator for '$SIZE' on this runner" | tee -a "$OUT/header-layout.txt"
+      echo "::warning::header layout not checked on '$SIZE': no such simulator"
+      continue
+    fi
+    XNAME="$(xcrun simctl list devices -j | python3 -c '
+import json,sys
+u=sys.argv[1]
+print(next((d["name"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["udid"]==u),"?"))' "$XU")"
+    echo "== header layout on $XNAME ($SLUG) ==" | tee -a "$OUT/header-layout.txt"
+    if ! prepare_device "$XU"; then
+      echo "FAIL: could not prepare $XNAME" | tee -a "$OUT/header-layout.txt"
+      LAYOUT_RC=1
+      continue
+    fi
+    UDID="$XU"
+    export SIM_UDID="$UDID"
+    for APPEAR in light dark; do
+      TAG="avatar-layout-$SLUG-$APPEAR"
+      xcrun simctl ui "$UDID" appearance "$APPEAR" || true
+      export IOS_SCREENSHOT_OUT="$OUT/shots-$TAG"
+      quit_unrelated
+      settle_load "$TAG"
+      record_start "$TAG"
+      pnpm ios:screenshots -- --section avatar-layout > "$OUT/screenshots-$TAG.log" 2>&1
+      R=$?
+      record_stop
+      if [ "$R" -ne 0 ]; then
+        echo "::warning::$TAG failed (rc=$R); one fresh retry"
+        echo "$TAG rc=$R first try; see screenshots-$TAG.log" >> "$OUT/RETRIES.txt"
+        quit_unrelated
+        settle_load "$TAG retry"
+        record_start "$TAG-retry"
+        pnpm ios:screenshots -- --section avatar-layout > "$OUT/screenshots-$TAG-retry.log" 2>&1
+        R=$?
+        record_stop
+        echo "$TAG rc=$R retry" >> "$OUT/RETRIES.txt"
+      fi
+      cat "$OUT/screenshots-$TAG.log" >> "$OUT/screenshots.log"
+      [ "$R" -ne 0 ] && RC=1
+      echo "-- $XNAME, $APPEAR --" | tee -a "$OUT/header-layout.txt"
+      check_layout "$IOS_SCREENSHOT_OUT" "$SLUG-$APPEAR"
+    done
+  done
+  # Back on the main simulator; delete only the simulators this run created.
+  UDID="$MAIN_UDID"
+  export SIM_UDID="$UDID"
+  xcrun simctl boot "$UDID" 2>/dev/null || true
+  while read -r made; do
+    [ -n "$made" ] || continue
+    xcrun simctl shutdown "$made" 2>/dev/null || true
+    xcrun simctl delete "$made" 2>/dev/null || true
+  done < "$CREATED_DEVICES_FILE"
+fi
+[ "$LAYOUT_RC" -ne 0 ] && RC=1
 set -e
 tail -120 "$OUT/screenshots.log"
 # What the harness store did across launches (key names and value lengths only, never values).

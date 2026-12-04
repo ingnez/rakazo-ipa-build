@@ -20,6 +20,10 @@ OVERLAYS = (
     "flows/compose.yaml",
     "flows/persist.yaml",
     "flows/avatar.yaml",
+    "flows/layout-bot.yaml",
+    "flows/layout-keyboard.yaml",
+    "flows/layout-long-name.yaml",
+    "flows/layout-group.yaml",
     "subflows/persist-sign-out.yaml",
     "subflows/sign-in.yaml",
     "subflows/open-thread.yaml",
@@ -75,6 +79,31 @@ MARKERS = {
         'id: "avatar-stage-closed"',
         "talk slowly for",
         "takeScreenshot: A6-speaking",
+        'id: "avatar-stage-handle"',
+        'id: "chat-header-pill"',
+        "takeScreenshot: A9-header-at-rest",
+    ),
+    "flows/layout-bot.yaml": (
+        "file: ../subflows/sign-in.yaml",
+        "name=Writer",
+        'visible: "Message Writer"',
+        'inputText: "Hello layout check"',
+        "takeScreenshot: L1-bot",
+    ),
+    "flows/layout-keyboard.yaml": (
+        'tapOn: "Message Writer"',
+        "takeScreenshot: L2-keyboard",
+    ),
+    "flows/layout-long-name.yaml": (
+        "RAKAZO_SCREENSHOT_LONGNAME_BOT_ID",
+        "Message Professor.*",
+        'inputText: "Hello layout check"',
+        "takeScreenshot: L3-long-name",
+    ),
+    "flows/layout-group.yaml": (
+        "group-thread?groupId=${RAKAZO_SCREENSHOT_GROUP_ID}",
+        'id: "avatar-stage-group"',
+        "takeScreenshot: L4-group",
     ),
     "subflows/persist-sign-out.yaml": (
         'tapOn: "Sign out"',
@@ -151,6 +180,15 @@ def main() -> None:
         "title": "Chat avatar",
         "flow": "flows/avatar.yaml",
         "screens": ["thread"],
+    })
+    # The header's frames (avatar and pill against the first message): four flows run in one
+    # session by patch-layout-section.py and checked by check-header-layout.py.
+    catalog = [e for e in catalog if e.get("id") != "avatar-layout"]
+    catalog.append({
+        "id": "avatar-layout",
+        "title": "Chat header layout",
+        "flow": "flows/layout-bot.yaml",
+        "screens": ["thread", "group-thread"],
     })
     cat_path.write_text(json.dumps(catalog, indent=2) + "\n")
     print("catalog: persist section first")

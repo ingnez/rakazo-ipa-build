@@ -10,7 +10,8 @@ the layout flows end at a rest state and the harness dumps the hierarchy (with b
 
 Per dump: the avatar and the pill exist once, sit centred, are the right size, the pill overlaps the
 avatar's bottom edge and stays out of the back / menu buttons, no text on screen intersects either
-(at rest, nothing is scrolled under them), the first message is fully visible below the pill, and
+except what the header's frosted band covers (the thread scrolls under the header, and the frost,
+being the header's own background, hides it), the first message is fully visible below the pill, and
 the old stage / chevron ids are gone. Across the dumps of one device the avatar and the pill keep
 the same frame (keyboard open, long name and group move nothing). Exit 1 on any failure.
 """
@@ -77,6 +78,25 @@ def near(a: float, b: float, tol: float = TOL) -> bool:
     return abs(a - b) <= tol
 
 
+def in_header_frost(f: Frame, frost: Frame | None, W: float, H: float) -> bool:
+    """True when the frame lies wholly under the chat header's frosted backing layer.
+
+    The frost is the header's own background (apps/mobile/components/chat-header-frost.tsx): full
+    width, anchored at the top, as tall as the header, and translucent enough that what scrolls
+    under it reads as a blur, not as text. So a frame the frost covers completely is hidden behind
+    the header instead of stacked on the avatar or the pill. A frame that pokes out below the band
+    is only partly covered and stays a failure, and a band that is not a header band (not full
+    width, not at the top, or most of the screen) excuses nothing.
+    """
+    if frost is None:
+        return False
+    if frost[0] > 1 or frost[1] > 1 or frost[2] < W - 1:
+        return False
+    if frost[3] > H * 0.35:
+        return False
+    return inside(f, frost)
+
+
 def screen_of(nodes: list[dict]) -> tuple[float, float]:
     """The app window: the first element anchored at the origin (scroll bars can lie past the edge)."""
     for n in nodes:
@@ -128,6 +148,7 @@ def check_dump(tree: dict, kind: str, label: str, keyboard: bool) -> tuple[list[
         bad.append("the native back button is not in the dump")
     if not menu:
         bad.append("the native menu button is not in the dump")
+    frost = next((n["frame"] for n in nodes if n["id"] == "chat-header-frost" and n["frame"]), None)
     composer = next((n["frame"] for n in nodes if n["id"] == "chat-composer" and n["frame"]), None)
     if not composer:
         bad.append("the composer is not in the dump")
@@ -208,6 +229,14 @@ def check_dump(tree: dict, kind: str, label: str, keyboard: bool) -> tuple[list[
                         f"{tuple(map(int, f))} in the button row, over the avatar"
                     )
                     continue
+            # On a short screen with the keyboard up the thread scrolls under the header: on the SE
+            # (375x667) the date separator sat at (20,85,355,103), wholly inside the 108 pt frost
+            # band, and the still's pixels show no text there (run 47285842242). That is the header
+            # hiding it, not a message lying on the avatar, so the frost's own band excuses it.
+            # This sits after the native-title check above: a title in the button row is inside the
+            # band too, and it must keep failing.
+            if in_header_frost(f, frost, W, H):
+                continue
             for what, frame in (("avatar", avatar), ("pill", pill)):
                 if intersects(f, frame):
                     bad.append(f"{n['text'][:40]!r} {tuple(map(int, f))} intersects the {what}")
@@ -288,6 +317,9 @@ def synthetic(
     pill_w=None,
     keyboard=False,
     pill_over_button=False,
+    frost=False,
+    frost_bottom=None,
+    under_frost: list | None = None,
 ) -> dict:
     a_top = safe_top - 10 if safe_top >= CUTOUT_SAFE_TOP else safe_top + 2
     a_bot = a_top + AVATAR
@@ -310,6 +342,11 @@ def synthetic(
     top = first_top if first_top is not None else p_bot + 10
     kids.append(_node(GROUP_FIRST_TEXT + "." if kind == "group" else FIRST_TEXT, "", (20, top, 200, top + 40)))
     kids.append(_node("done.", "", (20, top + 52, 92, top + 95)))
+    if frost or frost_bottom is not None:
+        # The header's own background: full width from the top, a few points past the header.
+        kids.append(_node("", "chat-header-frost", (0, 0, W, frost_bottom if frost_bottom is not None else p_bot + 4)))
+    for frame, text in under_frost or []:
+        kids.append(_node(text, "", frame))
     if chevron:
         kids.append(_node("", "avatar-stage-handle", (180, p_bot, 222, p_bot + 22)))
     return _node("Bot", "", (0, 0, W, H), [_node("", "", (0, 0, W, H), kids), _node(shown, "", (0, safe_top, W, safe_top + 54))])
@@ -348,6 +385,49 @@ def self_test() -> int:
             _retarget(ch)
     _retarget(g)
     expect("a group bubble with a sender prefix passes", g, kind="group", label="Launch team")
+    # The frost is the header's own background: the thread scrolling under it is hidden, not stacked
+    # on the avatar (run 47285842242: the SE's date separator at (20,85,355,103) inside a 108 pt
+    # band). Draw it as the dump shows it on the SE, keyboard up.
+    expect(
+        "an SE date row hidden by the frost passes",
+        synthetic(375, 667, 20, keyboard=True, frost_bottom=108, under_frost=[((20, 85, 355, 103), "Today 10:36 AM")]),
+        keyboard=True,
+    )
+    # Only what the band covers is excused: a row poking out below it is still visible.
+    expect(
+        "a date row that pokes out below the frost fails",
+        synthetic(375, 667, 20, keyboard=True, frost_bottom=100, under_frost=[((20, 85, 355, 103), "Today 10:36 AM")]),
+        keyboard=True,
+        want_fail="intersects the avatar",
+    )
+    # ... and the band must be a header band, not the whole screen.
+    expect(
+        "a frost band over the whole screen excuses nothing",
+        synthetic(375, 667, 20, keyboard=True, frost_bottom=660, under_frost=[((20, 85, 355, 103), "Today 10:36 AM")]),
+        keyboard=True,
+        want_fail="intersects the avatar",
+    )
+    # The band must not swallow the run-47239081309 bug: the title sits in the button row, inside
+    # the frost too, and is checked before the band excuses anything.
+    titled_frost = synthetic(402, 874, 62, frost_bottom=138)
+    titled_frost["children"][0]["children"].append(
+        {"attributes": {"accessibilityText": "Writer", "resource-id": "", "bounds": "[176,73][225,94]"}, "children": []}
+    )
+    expect("a native title inside the frost band still fails", titled_frost, want_fail="the native bar still draws its title")
+    # A real overlap that the band does not cover, with the frost in place, still fails.
+    expect(
+        "a message across the avatar below the frost still fails",
+        synthetic(375, 667, 20, keyboard=True, frost_bottom=108, first_top=80),
+        keyboard=True,
+        want_fail="intersects the avatar",
+    )
+    # A dump with no frost node at all excused nothing before this change and still does not.
+    expect(
+        "a date row with no frost band fails",
+        synthetic(375, 667, 20, keyboard=True, frost=False, under_frost=[((20, 85, 355, 103), "Today 10:36 AM")]),
+        keyboard=True,
+        want_fail="intersects the avatar",
+    )
     # A native title left in the button row is the run-47239081309 bug and must fail.
     titled = synthetic()
     titled["children"][0]["children"].append(

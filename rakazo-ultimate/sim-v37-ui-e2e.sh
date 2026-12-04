@@ -135,6 +135,7 @@ python3 "$HERE/e2e-harness/patch-incoming-calls-backoff.py" "$SRC"
 python3 "$HERE/e2e-harness/patch-seed-connected-app.py" "$SRC"
 python3 "$HERE/e2e-harness/patch-app-testids-and-null-guard.py" "$SRC"
 python3 "$HERE/e2e-harness/patch-harness-hierarchy.py" "$SRC"
+python3 "$HERE/e2e-harness/patch-publish-shots.py" "$SRC"
 python3 "$HERE/e2e-harness/apply-e2e-flow-overlays.py" "$SRC"
 # Chat avatar run (sim-avatar-e2e.sh): the scripted model can also stream a reply slowly.
 [ -n "${AVATAR_E2E:-}" ] && python3 "$HERE/e2e-harness/patch-scripted-slow-reply.py" "$SRC"
@@ -372,6 +373,9 @@ RC=0
 [ -n "${AVATAR_E2E:-}" ] && xcrun simctl privacy "$UDID" grant microphone "$BID" 2>/dev/null || true
 record_start() {
   [ -n "${E2E_RECORD:-}" ] || return 0
+  # Layout is stills + hierarchy dumps; filming it doubled the run (run 47239081309) without
+  # tightening the frame checks. Avatar state sections stay filmed.
+  case "$1" in avatar-layout*) return 0 ;; esac
   mkdir -p "$OUT/video"
   xcrun simctl io "$UDID" recordVideo --codec=h264 --force "$OUT/video/$1.mp4" > "$OUT/video/$1.log" 2>&1 &
   REC_PID=$!

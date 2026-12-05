@@ -1,8 +1,40 @@
-# 客户端同步官方 main：阶段 2（2026-12-05）
+# 客户端同步官方 main：阶段 3（2026-12-05）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
-「官方 main + 分批迁回的补丁」。**阶段 2（本提交）把全部定制一次性迁完**，`build.sh` 只应用
-`client-stage2-20261205.patch` 一个补丁。
+「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；**阶段 3（本提交）是服务端三期
+`local-20261205up4` 上线后对客户端做的全量核对与 7 项修复**，`build.sh` 只应用
+`client-stage3-20261205.patch` 一个补丁（阶段 2 的补丁文件已随之删除，历史仍在 git 里）。
+
+## 阶段 3 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage3-20261205.patch`（567 个文件，53.0k 行新增 / 11.6k 删除，含二进制资源） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2 同一个基准） |
+| 工作树 | `work/custom-tree` 提交 `242d81cf`（阶段 2 的 `ae1a5d8c` + 7 项修复） |
+| 类型检查 | `apps/mobile`、`packages/contracts`、`packages/core` 各自 `tsc --noEmit -p <tsconfig>` 全 0 |
+| 测试 | 本次涉及的 10 个测试文件 192/192（thread-composer 92、artifact-open 22、bot 契约 4、voice-realtime 契约 4 等），复核时 214 项里只有 1 个文件因共享 `node_modules` 缺 `expo/build/utils/getBundleUrl` 在加载期失败（与代码无关） |
+
+7 项修复（`build.sh` 里每条都有门禁）：
+
+1. **PPT/Office/PDF 直接预览**：`lib/artifacts/artifact-open.ts` 先 `quickLookOpens(mimeType)` →
+   `openInQuickLook()`，失败或没有模块才回落到 `Sharing.shareAsync`。
+2. **后台思考**：`app/bot-settings.tsx` 在「思考」下补独立「后台思考」（跟随前台 = null / 指定深度），
+   读 `bots/get`、存 `bots/update`；`packages/contracts` 的 `BotSchema`/`UpdateBotInput` 带 `backgroundThinkingLevel`。
+3. **输入框 ModelChip**：恢复官方右下角切模型胶囊，并接回 `ComposerKeyboard`、官方 slash 语义、
+   发送等录音转写；`general` 页补回「Model picker in chat」「Send with Enter」两个开关。
+4. **模型设置页**：恢复官方布局（主模型 / Bot 模型 / 审批模型 / 电脑操作模型 / 生图模型），
+   删除 `ScenarioModelSlots`（114 无此 RPC）。
+5. **Bot 详情页 404 红字**：删除绑定旧前后台 `FrontDeskTask` 的 `BotProfileTabs`。
+6. **旧前后台残留**：`thread-sync.ts` / `thread-screen.tsx` 不再轮询 `frontDeskTasks`，工作行只读
+   transcript + `activeRuns`。
+7. **实时语音契约**：`realtime-protocol.ts` 解析服务端会发的 `tool.call` / `tool.done`，`ready` 带 `tools[]`，
+   与 `work/up4/docs/realtime-voice-114.md` 对齐。
+
+## 阶段 2（上一提交，保留供对照）
+
+阶段 2 把全部定制一次性迁完，`build.sh` 当时只应用 `client-stage2-20261205.patch`
+（568 个文件，52.9k 行新增 / 11.4k 删除，含二进制资源）。
 
 ## 阶段 2 交付
 

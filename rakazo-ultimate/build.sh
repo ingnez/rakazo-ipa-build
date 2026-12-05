@@ -3,13 +3,13 @@
 # against, then the patch set applied on top, then an unsigned .ipa.
 #
 # Branch feat/sync-upstream-20261205 is the sync of the client to upstream main (2026-12-05).
-# Stage 1 (previous commit on this branch) carried only the app's identity and the self-drawn chat
-# header. Stage 2 — this script — carries the whole forked client on top of upstream 23e38e36 in one
-# patch: identity (icon, splash, typeface, name, update channel, permission sentences), the chat
-# header drawn by the chat itself, and every feature of the fork (documents, calls, voice, phone and
-# MCP connectors, models and vault, the new-bot picker, the inbox and settings customizations,
-# UX/smooth rounds). The tree it applies was type-checked clean (`tsc --noEmit` for lib, components
-# and app) before the patch was cut; see SYNC.md.
+# Stage 1 (earlier commit on this branch) carried only the app's identity and the self-drawn chat
+# header. Stage 2 carried the whole forked client on top of upstream 23e38e36. Stage 3 — this
+# script — is that client after the seven fixes the stage-3 audit left (Quick Look for Office/PDF
+# artifacts, background thinking in the bot settings, the official ModelChip and composer keyboard,
+# the official model settings page, the front-desk tabs and polls gone, the realtime voice contract
+# aligned with the 114 up4 server). One patch carries it all, so the built app is exactly the tree
+# that was type-checked clean (`tsc --noEmit` for lib, components and app) and tested; see SYNC.md.
 #
 # The workflow only checks this branch out and calls this script, so a change here needs no
 # workflow edit: push the branch and re-dispatch the run.
@@ -33,8 +33,9 @@ cd src
 git checkout "$BASE"
 git log -1 --format='upstream %H %s'
 
-# The whole client: identity, the self-drawn chat header, and every feature of the fork.
-git apply -v "$HERE/client-stage2-20261205.patch"
+# The whole client: identity, the self-drawn chat header, every feature of the fork, and the
+# stage-3 fixes.
+git apply -v "$HERE/client-stage3-20261205.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -81,6 +82,50 @@ if grep -q 'headerTitle: () => null' apps/mobile/components/thread/header/chat-r
 fi
 grep -q 'ChatHeaderBar' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'chatHeaderLayout({ safeTop: insets.top' apps/mobile/components/thread/thread-screen.tsx
+
+# Stage 3: the seven fixes the stage-3 audit left, each one a way the app used to be wrong against
+# the live 114 server (local-20261205up4). A build that loses any of them ships the old behaviour.
+# 1. A document opens in the phone's own viewer, not the share sheet; the share sheet is only the
+#    fallback when the viewer refuses the file or this build has no module.
+grep -q 'quickLookOpens(mimeType)' apps/mobile/lib/artifacts/artifact-open.ts
+grep -q 'await openInQuickLook(shared.uri)' apps/mobile/lib/artifacts/artifact-open.ts
+grep -q 'shareNamedFile(file, mimeType, name)' apps/mobile/lib/artifacts/artifact-open.ts
+# 2. Background thinking sits under thinking in the bot settings, and the contract carries it.
+grep -q 'backgroundThinkingLevel' apps/mobile/app/bot-settings.tsx
+grep -q 'backgroundThinkingLevel' packages/contracts/src/bots/bot.ts
+# 3. The official model chip is back at the right of the input row, with its keyboard and the two
+#    switches in general settings that turn them on; the voice button and send logic stay.
+grep -q 'ModelChip' apps/mobile/components/composer/thread-composer.tsx
+grep -q 'ComposerKeyboard' apps/mobile/components/composer/thread-composer.tsx
+grep -q 'Model picker in chat' 'apps/mobile/app/(settings)/general.tsx'
+grep -q 'Send with Enter' 'apps/mobile/app/(settings)/general.tsx'
+# 4. The model settings page is the official one (main, bot, computer-use, image); the fork's
+#    scenario slots do not exist on the 114 server and must not come back.
+grep -q 'modelRole="main"' 'apps/mobile/app/(settings)/models.tsx'
+grep -q 'modelRole="computer"' 'apps/mobile/app/(settings)/models.tsx'
+grep -q 'MediaModelSettings' 'apps/mobile/app/(settings)/models.tsx'
+test ! -f apps/mobile/components/scenario-model-slots.tsx
+if grep -q 'ScenarioModelSlots' 'apps/mobile/app/(settings)/models.tsx'; then
+  echo "::error::the model settings page uses the scenario slots again; the 114 server has no such RPC"
+  exit 1
+fi
+# 5. The bot profile carries no front-desk tab block: its reads do not exist on the 114 server and
+#    the red 404 text was the first thing the page showed.
+test ! -f apps/mobile/components/bot-profile-tabs.tsx
+if grep -q 'BotProfileTabs' apps/mobile/app/bot-profile.tsx; then
+  echo "::error::the bot profile mounts the front-desk tabs again"
+  exit 1
+fi
+# 6. The thread no longer polls the fork's front desk: the work rows come from the transcript and
+#    the running turns.
+if grep -q 'frontDeskTasks' apps/mobile/lib/thread/thread-sync.ts apps/mobile/components/thread/thread-screen.tsx; then
+  echo "::error::the thread polls frontDeskTasks again"
+  exit 1
+fi
+# 7. The realtime voice socket speaks the server's tool events; a client that drops them shows a
+#    call where the bot never answers.
+grep -q 'tool.call' apps/mobile/lib/realtime-protocol.ts
+grep -q 'tool.done' apps/mobile/lib/realtime-protocol.ts
 
 # The native modules the client ships: one Swift module per feature, compiled by prebuild.
 for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-document-scanner \

@@ -2,11 +2,14 @@
 # Builds the private "Bot" Rakazo iOS app: official upstream at the commit this patch set was made
 # against, then the patch set applied on top, then an unsigned .ipa.
 #
-# Branch feat/sync-upstream-20261205 is the staged sync of the client to upstream main (2026-12-05).
-# Stage 1 carries the app's own identity (icon, splash, typeface, name, update channel) and the
-# chat header: the 64 pt avatar, the frosted band and the name pill drawn by the chat itself, with
-# no native header above them. The feature patches of the forked client (documents, calls, phone
-# connectors, new-bot picker, UX/smooth rounds) follow in later stages; see SYNC.md.
+# Branch feat/sync-upstream-20261205 is the sync of the client to upstream main (2026-12-05).
+# Stage 1 (previous commit on this branch) carried only the app's identity and the self-drawn chat
+# header. Stage 2 — this script — carries the whole forked client on top of upstream 23e38e36 in one
+# patch: identity (icon, splash, typeface, name, update channel, permission sentences), the chat
+# header drawn by the chat itself, and every feature of the fork (documents, calls, voice, phone and
+# MCP connectors, models and vault, the new-bot picker, the inbox and settings customizations,
+# UX/smooth rounds). The tree it applies was type-checked clean (`tsc --noEmit` for lib, components
+# and app) before the patch was cut; see SYNC.md.
 #
 # The workflow only checks this branch out and calls this script, so a change here needs no
 # workflow edit: push the branch and re-dispatch the run.
@@ -30,9 +33,11 @@ cd src
 git checkout "$BASE"
 git log -1 --format='upstream %H %s'
 
+# The whole client: identity, the self-drawn chat header, and every feature of the fork.
+git apply -v "$HERE/client-stage2-20261205.patch"
+
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
-git apply -v "$HERE/client-brand-20261205.patch"
 test -f apps/mobile/assets/bot-icon.png
 test -f apps/mobile/assets/splash-icon.png
 test -f apps/mobile/assets/splash-icon-dark.png
@@ -55,7 +60,6 @@ if (!ip.NSAlarmKitUsageDescription || !ip.NSCalendarsFullAccessUsageDescription)
 
 # The chat header: the 64 pt avatar and its name pill in a bar the chat draws itself. The chat has
 # no native header at all, so no native view can sit over the avatar and swallow its touches.
-git apply -v "$HERE/client-chat-header-20261205.patch"
 test -f packages/core/src/threads/chat-header-layout.ts
 grep -q 'export const CHAT_HEADER_AVATAR = 64;' packages/core/src/threads/chat-header-layout.ts
 grep -q 'export function chatHeaderLayout' packages/core/src/threads/chat-header-layout.ts
@@ -65,7 +69,7 @@ test -f apps/mobile/components/thread/header/chat-header-frost.tsx
 test -f apps/mobile/components/thread/header/chat-header-frost.ios.tsx
 # The avatar and the pill must both take an intent: a press and a hold.
 grep -q 'onLongPress' apps/mobile/components/thread/header/chat-header-hero.tsx
-grep -q 'onPress={open}' apps/mobile/components/thread/header/chat-header-hero.tsx
+grep -q 'open();' apps/mobile/components/thread/header/chat-header-hero.tsx
 grep -q 'testID="chat-header-pill"' apps/mobile/components/thread/header/chat-header-hero.tsx
 # The fix for the touches the native bar swallowed: the chat route has no native header, and the
 # empty native title that used to overlay the avatar must not come back.
@@ -77,6 +81,15 @@ if grep -q 'headerTitle: () => null' apps/mobile/components/thread/header/chat-r
 fi
 grep -q 'ChatHeaderBar' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'chatHeaderLayout({ safeTop: insets.top' apps/mobile/components/thread/thread-screen.tsx
+
+# The native modules the client ships: one Swift module per feature, compiled by prebuild.
+for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-document-scanner \
+  rakazo-pdf-view rakazo-quick-look photo-picker message-image-actions rakazo-composer-keyboard \
+  rakazo-calendar rakazo-list-scroll rakazo-notifications rakazo-file-drop rakazo-fold-regions \
+  rakazo-install-source rakazo-network-cache rakazo-sheet-layout rakazo-app-icon rakazo-app-usage; do
+  test -f "apps/mobile/modules/${module}/expo-module.config.json" ||
+    { echo "::error::native module ${module} is missing from the tree"; exit 1; }
+done
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.

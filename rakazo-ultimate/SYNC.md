@@ -1,7 +1,31 @@
-# 客户端同步官方 main：阶段 1（2026-12-05）
+# 客户端同步官方 main：阶段 2（2026-12-05）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
-「官方 main + 分批迁回的补丁」。这一轮只交付**第一批**，其余补丁按模块继续迁。
+「官方 main + 分批迁回的补丁」。**阶段 2（本提交）把全部定制一次性迁完**，`build.sh` 只应用
+`client-stage2-20261205.patch` 一个补丁。
+
+## 阶段 2 交付
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage2-20261205.patch`（568 个文件，52.9k 行新增 / 11.4k 删除，含二进制资源） |
+| 内容 | 阶段 1 的应用身份 + 聊天头栏，加上旧 7 个补丁的全部功能：文档/PDF/快扫、通话与语音、手机与 MCP 连接器、模型与 vault、新 Bot 选择器、收件箱与设置页定制、UX/smooth |
+| 类型检查 | `apps/mobile` 的 `lib`/`components`/`app` 分目录 `tsc --noEmit` 全 0；`packages/contracts`、`packages/core` 全 0 |
+| 原生模块 | 19 个自建模块全部在树里，`build.sh` 逐个校验 `expo/modules/*/expo-module.config.json` |
+| 头栏门禁 | 路由 `headerShown: false`、`ChatHeaderBar` 在 `thread-screen.tsx`、`chat-header-hero.tsx` 的 `testID="chat-header-pill"` 等仍在 `build.sh` 里校验 |
+
+阶段 2 收敛时修掉的「半合并」问题：上游改名/改形参的 API（`waitForModelOAuth` 要点名对象、
+`takeIncomingShare(threadKey)`、`createInboxBot` 需要 `send`、`cronLabels(locale)`、
+`botModelState` 去掉 `spaceDefaultLabel`、`InboxHeader` 新增 `activityMode/toggleActivityMode`、
+`IntegrationDetail` 新增 `organizationName/toolsFailed/onOpenChatApp`、`GlassIconButton` 的读屏动作、
+`useComposerDictation.finish` 等）；补回被合并丢掉的定制：收件箱行菜单的「设为主 Bot / 替换主 Bot /
+分享为模板 / Bot 设置」、IntegrationDetail 的「工具权限」折叠区、`useInboxHeader` 左侧 Account、
+聊天头栏回到阶段 1 的「整条头栏由聊天自绘」（路由不再有任何原生头栏，头像触控不会被吃掉）、
+群组头像席位的眼墨与 Lumen 本体一致。
+
+## 阶段 1（上一提交，保留供对照）
+
+阶段 1 只交付应用身份与聊天头栏，其余补丁分模块迁；其说明见本文件此前的记录，历史仍在 git 里。
 
 ## 上游基准
 

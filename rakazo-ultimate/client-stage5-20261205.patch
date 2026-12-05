@@ -148808,10 +148808,10 @@ index 0000000000000000000000000000000000000000..c063a521759bd1abcc934ba8e5a55791
 +}
 diff --git a/apps/mobile/components/animated-bot-avatar.tsx b/apps/mobile/components/animated-bot-avatar.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..0bc3fa933bbe6ca8e6c57672ad61bfc89290f679
+index 0000000000000000000000000000000000000000..aef55614bc2dd042c09aff956c7f8d6c1bbde04d
 --- /dev/null
 +++ b/apps/mobile/components/animated-bot-avatar.tsx
-@@ -0,0 +1,406 @@
+@@ -0,0 +1,414 @@
 +import type { AvatarStagePose, AvatarStageState } from "@rakazo/core";
 +import {
 +  AVATAR_ARC_STROKE,
@@ -148936,15 +148936,19 @@ index 0000000000000000000000000000000000000000..0bc3fa933bbe6ca8e6c57672ad61bfc8
 +    // eslint-disable-next-line react-hooks/exhaustive-deps
 +  }, [running]);
 +
-+  const pose = useDerivedValue<AvatarStagePose>(() =>
-+    avatarPose({
++  const pose = useDerivedValue<AvatarStagePose>(() => {
++    const next = avatarPose({
 +      state: stateValue.value,
 +      t: clock.value,
 +      since: since.value,
 +      level: levelValue.value,
 +      reducedMotion: still.value,
-+    }),
-+  );
++    });
++    // A bot with a laptop in front of it reads what it types: the thinking face looks down at the
++    // keys instead of up into the air, easing with the same weight the state came in on.
++    if (stateValue.value === "thinking") next.gazeY = 0.6 * next.dots;
++    return next;
++  });
 +
 +  const bodyStyle = useAnimatedStyle(() => {
 +    const p = pose.value;
@@ -148961,7 +148965,11 @@ index 0000000000000000000000000000000000000000..0bc3fa933bbe6ca8e6c57672ad61bfc8
 +  // The laptop bobs on the same clock as the thinking dots, so it types while the bot thinks; with
 +  // the clock stopped (Reduce Motion, off screen, not active) it holds its still picture.
 +  const laptopStyle = useAnimatedStyle(() => ({
-+    transform: [{ translateY: -pose.value.dot1 * inner * 0.03 }],
++    transform: [
++      // Keys under the hands: a short lift on each stroke, and a lean into the screen.
++      { translateY: -pose.value.dot1 * inner * 0.02 },
++      { rotate: `${-0.8 + pose.value.dot1 * 1.6}deg` },
++    ],
 +  }));
 +  const ring = {
 +    width: size,
@@ -149506,10 +149514,10 @@ index aeff782e01fa9b51628f5789b919d0397e175e73..37d9932cf222c1d29ef083a8c8e9338e
                identity={bot.id}
 diff --git a/apps/mobile/components/bots/avatar-badge.test.tsx b/apps/mobile/components/bots/avatar-badge.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d8f63db7f8f305296fd66434343bbc1832f7c17
+index 0000000000000000000000000000000000000000..b68ef794d9c07850b9eee42b37d45e1504c56524
 --- /dev/null
 +++ b/apps/mobile/components/bots/avatar-badge.test.tsx
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,119 @@
 +// @vitest-environment jsdom
 +import type { ReactNode } from "react";
 +import { act, createElement } from "react";
@@ -149540,8 +149548,17 @@ index 0000000000000000000000000000000000000000..3d8f63db7f8f305296fd66434343bbc1
 +vi.mock("../native/native-symbol", () => ({
 +  NativeSymbol: () => createElement("i"),
 +}));
++// The laptop is drawn in SVG; here it only has to be there when the bot works.
++vi.mock("react-native-svg", () => ({
++  default: ({ children }: { children?: ReactNode }) => createElement("svg", null, children),
++  Ellipse: () => createElement("ellipse"),
++  G: ({ children }: { children?: ReactNode }) => createElement("g", null, children),
++  Path: () => createElement("path"),
++  Rect: () => createElement("rect"),
++}));
 +vi.mock("../../lib/native/native", () => ({
 +  useMobileTokens: () => ({ secondary: "#7676801F", border: "#14141414", background: "#FCFCFC" }),
++  useResolvedAppearance: () => "dark",
 +}));
 +// The body has its own tests; here it only has to be drawn at the size the badge gives it.
 +vi.mock("../openminis-bot-avatar", () => ({
@@ -149622,10 +149639,10 @@ index 0000000000000000000000000000000000000000..3d8f63db7f8f305296fd66434343bbc1
 +});
 diff --git a/apps/mobile/components/bots/avatar-badge.ts b/apps/mobile/components/bots/avatar-badge.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f83ea0e685db67ade9a68bb89ae22d8631bda41a
+index 0000000000000000000000000000000000000000..83d4982d5110be5e3a980bca5c412d5aa25635d6
 --- /dev/null
 +++ b/apps/mobile/components/bots/avatar-badge.ts
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,36 @@
 +/**
 + * The circular badge a bot's body sits in, in points. The avatar is drawn at `size` everywhere;
 + * the badge is that same square with a round ring of air around the body, so a bot reads as a face
@@ -149643,19 +149660,23 @@ index 0000000000000000000000000000000000000000..f83ea0e685db67ade9a68bb89ae22d86
 +/** Below this the laptop would be a smudge; working bots that small keep just their shape. */
 +export const AVATAR_LAPTOP_MIN_SIZE = 28;
 +
-+/** The laptop's box inside a badge of `size`: its width, height and how far it sits off the foot. */
++/**
++ * The laptop's box inside the body's square, in points: its width and height, and how far it sits
++ * off the foot of the body. The art is drawn at a 100 × 78 viewBox, so `height` is the width at
++ * that ratio. It is sized to the body, not the badge, so a laptop looks the same in the 64 pt chat
++ * avatar and in an inbox row.
++ */
 +export function avatarLaptopLayout(size: number): {
 +  width: number;
 +  height: number;
 +  bottom: number;
-+  radius: number;
 +} {
-+  const width = Math.max(12, Math.round(size * 0.54));
++  const width = Math.max(14, Math.round(size * 0.72));
 +  return {
 +    width,
-+    height: Math.max(8, Math.round(width * 0.64)),
++    height: Math.round((width * 78) / 100),
++    // The deck's foot rests just above the name pill that overlaps the badge's bottom edge.
 +    bottom: Math.round(size * 0.1),
-+    radius: Math.max(1, Math.round(size * 0.04)),
 +  };
 +}
 diff --git a/apps/mobile/components/bots/avatar-clock.test.tsx b/apps/mobile/components/bots/avatar-clock.test.tsx
@@ -150021,7 +150042,7 @@ index e8fa9b30dd87d2c4ec6d9bd6a5346b48fdac447e..6ac2926a2715101f84dbf019edeec2c9
        border: tokens.background,
        background: tokens.background,
 diff --git a/apps/mobile/components/bots/bot-avatar.tsx b/apps/mobile/components/bots/bot-avatar.tsx
-index 5aa19e7c15f8d55287af0fa8780c33fea261f727..a3e5989c5c17ed651a3040b24983b2c12e8cb4dc 100644
+index 5aa19e7c15f8d55287af0fa8780c33fea261f727..7ccb3fc022c99b0cd2e3d942fda91882705c2f0e 100644
 --- a/apps/mobile/components/bots/bot-avatar.tsx
 +++ b/apps/mobile/components/bots/bot-avatar.tsx
 @@ -1,124 +1,23 @@
@@ -150304,7 +150325,7 @@ index 5aa19e7c15f8d55287af0fa8780c33fea261f727..a3e5989c5c17ed651a3040b24983b2c1
 +          pokeable={pokeable}
 +          chief={spec.role === "chief"}
 +        />
-+        {laptop ? <BotLaptop size={size} /> : null}
++        {laptop ? <BotLaptop size={avatarBadgeInner(size)} /> : null}
 +      </View>
 +      <AvatarStatusBadges
          size={size}
@@ -150963,123 +150984,109 @@ index 88921715ec52aa13091faea1103268d6a05c920f..7958942d70ee48b26eee58eae296a7fa
        ))}
 diff --git a/apps/mobile/components/bots/bot-laptop.tsx b/apps/mobile/components/bots/bot-laptop.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..91e2e0f2fdca6b46a12a8710af4add98ade26a70
+index 0000000000000000000000000000000000000000..f31110e3a0f9a60d896e471bdfdd3b898cecc4ea
 --- /dev/null
 +++ b/apps/mobile/components/bots/bot-laptop.tsx
-@@ -0,0 +1,113 @@
-+import { StyleSheet, View } from "react-native";
+@@ -0,0 +1,99 @@
++import { View } from "react-native";
++import Svg, { Ellipse, G, Path, Rect } from "react-native-svg";
++import { useResolvedAppearance } from "../../lib/native/native";
 +import { avatarLaptopLayout } from "./avatar-badge";
 +
-+/** The laptop's shell and screen: a silver body with a dark display, the same in both themes. */
-+const SHELL = "#D9DDE3";
-+const SHELL_EDGE = "#A7ADB6";
-+const HINGE = "#C2C7CE";
-+const SCREEN = "#1B2028";
-+const GLOW = "#7FD4FF";
-+
 +/**
-+ * The little laptop a bot works on: a silver lid with a glowing screen over a base, drawn in plain
-+ * views so it costs nothing at inbox sizes. It sits at the foot of the badge, in front of the
-+ * body, and takes no touches. The animated header avatar lifts it a point or two on the bot's
-+ * typing rhythm; a still avatar leaves it at rest.
++ * The little laptop a bot works on, drawn the way the reference app draws it: a MacBook seen from
++ * behind, leaning a few degrees, so a silver lid with a small mark on its back stands in front of
++ * the bot's body and the deck shows as a thin slab under it, its right tip past the lid.
++ *
++ * It is a handful of shapes on purpose: the lid's top edge catches the light, its foot is shaded,
++ * the deck is a slim silver slab, and the light from the screen escapes in a thin bright line
++ * between the lid and the keys — which is what reads as "the screen is on" when all you can see is
++ * the back. Crisp at any size from an inbox row to the chat's 64 pt avatar, and it takes no
++ * touches. The animated chat avatar bobs and leans it on the bot's own typing rhythm; a still
++ * avatar leaves it at rest.
 + */
++const DESK_SHADOW = "#000000";
++const LID = "#D7DBE0";
++const LID_EDGE = "#A5ACB5";
++const LID_TOP = "#F4F5F7";
++const LID_FOOT = "#C9CED4";
++const LID_MARK = "#B6BDC5";
++const DECK = "#E4E7EB";
++const DECK_EDGE = "#ABB2BA";
++const SCREEN_LIGHT = "#FFFFFF";
++
 +export function BotLaptop({ size }: { size: number }) {
++  const dark = useResolvedAppearance() === "dark";
 +  const box = avatarLaptopLayout(size);
-+  const lidWidth = Math.round(box.width * 0.94);
-+  const lidHeight = Math.round(box.height * 0.72);
 +  return (
 +    <View
 +      testID="avatar-laptop"
 +      pointerEvents="none"
-+      style={[styles.box, { width: box.width, height: box.height, bottom: box.bottom }]}
++      style={{
++        position: "absolute",
++        width: box.width,
++        height: box.height,
++        bottom: box.bottom,
++        alignItems: "center",
++        justifyContent: "flex-end",
++      }}
 +    >
-+      {/* The light the screen throws up over the bot's chin. */}
-+      <View
-+        style={[
-+          styles.spill,
-+          {
-+            width: box.width,
-+            height: Math.round(box.height * 0.9),
-+            borderRadius: box.width / 2,
-+          },
-+        ]}
-+      />
-+      <View
-+        style={[
-+          styles.lid,
-+          {
-+            width: lidWidth,
-+            height: lidHeight,
-+            borderRadius: box.radius,
-+            borderColor: SHELL_EDGE,
-+          },
-+        ]}
-+      >
-+        <View
-+          style={[
-+            styles.screen,
-+            { margin: Math.max(1, Math.round(size * 0.02)), borderRadius: box.radius * 0.7 },
-+          ]}
-+        >
-+          <View style={[styles.glow, { borderRadius: box.radius }]} />
-+        </View>
-+      </View>
-+      <View
-+        style={[
-+          styles.base,
-+          {
-+            width: box.width,
-+            height: Math.max(2, Math.round(box.height * 0.2)),
-+            borderTopLeftRadius: box.radius,
-+            borderTopRightRadius: box.radius,
-+            borderBottomLeftRadius: box.radius * 2,
-+            borderBottomRightRadius: box.radius * 2,
-+          },
-+        ]}
-+      />
++      <Svg width={box.width} height={box.height} viewBox="0 0 100 78">
++        {/* Two soft shadows on the desk, so the machine sits on something. */}
++        <Ellipse cx="54" cy="72" rx="34" ry="4" fill={DESK_SHADOW} opacity={dark ? 0.18 : 0.1} />
++        <Ellipse cx="54" cy="71" rx="22" ry="2.6" fill={DESK_SHADOW} opacity={dark ? 0.14 : 0.07} />
++        {/* The whole machine leans a few degrees, as a laptop does in a person's hands. */}
++        <G transform="rotate(-7 48 46)">
++          {/* The deck: a slim silver slab, its right tip past the lid. */}
++          <Rect x="22" y="55" width="77" height="8" rx="4" fill={DECK} />
++          <Rect
++            x="22"
++            y="55"
++            width="77"
++            height="8"
++            rx="4"
++            fill="none"
++            stroke={DECK_EDGE}
++            strokeWidth={1}
++          />
++          {/* The light the screen throws between the keys and the lid. */}
++          <Path d="M30 59.2 H90" stroke={SCREEN_LIGHT} strokeWidth={1.8} strokeLinecap="round" />
++          {/* The lid: the back of the display, its foot shaded. */}
++          <Rect x="8" y="6" width="80" height="52" rx="7" fill={LID} />
++          <Path d="M8 46 H88 V51 Q88 58 81 58 H15 Q8 58 8 51 Z" fill={LID_FOOT} />
++          {/* The bevelled top edge catching the light. */}
++          <Path
++            d="M8 13 Q8 6 15 6 H81 Q88 6 88 13"
++            fill="none"
++            stroke={LID_TOP}
++            strokeWidth={2.4}
++            strokeLinecap="round"
++          />
++          <Rect
++            x="8"
++            y="6"
++            width="80"
++            height="52"
++            rx="7"
++            fill="none"
++            stroke={LID_EDGE}
++            strokeWidth={1}
++          />
++          {/* The little mark on the lid's back. */}
++          <Ellipse
++            cx="46"
++            cy="29"
++            rx="3.6"
++            ry="4.6"
++            fill="none"
++            stroke={LID_MARK}
++            strokeWidth={2.2}
++          />
++        </G>
++      </Svg>
 +    </View>
 +  );
 +}
-+
-+const styles = StyleSheet.create({
-+  box: {
-+    position: "absolute",
-+    alignItems: "center",
-+    justifyContent: "flex-end",
-+  },
-+  spill: {
-+    position: "absolute",
-+    bottom: "35%",
-+    backgroundColor: GLOW,
-+    opacity: 0.16,
-+  },
-+  lid: {
-+    backgroundColor: SHELL,
-+    borderWidth: 0.5,
-+    alignItems: "stretch",
-+    justifyContent: "flex-start",
-+    overflow: "hidden",
-+  },
-+  screen: {
-+    flex: 1,
-+    backgroundColor: SCREEN,
-+    overflow: "hidden",
-+  },
-+  glow: {
-+    position: "absolute",
-+    left: 0,
-+    right: 0,
-+    top: 0,
-+    height: "55%",
-+    backgroundColor: GLOW,
-+    opacity: 0.35,
-+  },
-+  base: {
-+    backgroundColor: HINGE,
-+    borderTopWidth: 0.5,
-+    borderTopColor: SHELL_EDGE,
-+  },
-+});
 diff --git a/apps/mobile/components/bots/bot-look-picker.tsx b/apps/mobile/components/bots/bot-look-picker.tsx
 index fc5f768c2452147125b12a9be8467dbfd151a7b7..0a498d10129cf4130fe1fccddc700f82f371f614 100644
 --- a/apps/mobile/components/bots/bot-look-picker.tsx
@@ -164944,10 +164951,10 @@ index 0000000000000000000000000000000000000000..c238cdf7a4441368ed0e854c9910eae5
 +});
 diff --git a/apps/mobile/components/thread/header/chat-header-bar.tsx b/apps/mobile/components/thread/header/chat-header-bar.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..4bd654f9b7ec63cbb5a00eaa821951cd4b5c2cb9
+index 0000000000000000000000000000000000000000..01ae395025d8ebc36a991c41cd426f687fd4836c
 --- /dev/null
 +++ b/apps/mobile/components/thread/header/chat-header-bar.tsx
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,272 @@
 +import { MenuView } from "@expo/ui/community/menu";
 +import type { MenuAction } from "@expo/ui/community/menu";
 +import { useLingui } from "@lingui/react/macro";
@@ -164995,6 +165002,7 @@ index 0000000000000000000000000000000000000000..4bd654f9b7ec63cbb5a00eaa821951cd
 +  state,
 +  onShowLedger,
 +  ledgerBadge,
++  statusLabel,
 +}: {
 +  layout: ChatHeaderLayout;
 +  /** The screen's top inset: the buttons line up with the avatar under it. */
@@ -165010,6 +165018,8 @@ index 0000000000000000000000000000000000000000..4bd654f9b7ec63cbb5a00eaa821951cd
 +  onShowLedger?: () => void;
 +  /** Rows still working behind the ledger. */
 +  ledgerBadge?: number;
++  /** What a working bot is doing, on the line under its name; absent at rest. */
++  statusLabel?: string;
 +}) {
 +  const { t } = useLingui();
 +  const router = useRouter();
@@ -165194,6 +165204,7 @@ index 0000000000000000000000000000000000000000..4bd654f9b7ec63cbb5a00eaa821951cd
 +        state={state}
 +        onPillPress={onShowLedger}
 +        pillBadge={ledgerBadge}
++        statusLabel={statusLabel}
 +      />
 +    </View>
 +  );
@@ -165216,195 +165227,327 @@ index 0000000000000000000000000000000000000000..4bd654f9b7ec63cbb5a00eaa821951cd
 +  textButton: { height: BUTTON, paddingHorizontal: 10, justifyContent: "center" },
 +  text: { fontSize: 17, fontWeight: "400" },
 +});
-diff --git a/apps/mobile/components/thread/header/chat-header-frost.ios.tsx b/apps/mobile/components/thread/header/chat-header-frost.ios.tsx
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.test.tsx b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..79bf694dad76d5e814fc8cd7336d632263e62ac1
+index 0000000000000000000000000000000000000000..dbd8de2ef60d76047b5d964e86574521046c55ce
 --- /dev/null
-+++ b/apps/mobile/components/thread/header/chat-header-frost.ios.tsx
-@@ -0,0 +1,48 @@
-+import { Host, Rectangle } from "@expo/ui/swift-ui";
-+import { foregroundStyle } from "@expo/ui/swift-ui/modifiers";
-+import { StyleSheet, View } from "react-native";
-+import { translucentColor } from "../../../lib/appearance/color";
-+import { iosAtLeast } from "../../../lib/native/native-controls";
-+import { useMobileTokens, useResolvedAppearance } from "../../../lib/native/native";
-+import { CHAT_HEADER_FROST_ALPHA, CHAT_HEADER_FROST_TINT_ALPHA } from "./chat-header-frost";
++++ b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+@@ -0,0 +1,122 @@
++// @vitest-environment jsdom
++import type { ReactNode } from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import { describe, expect, it, vi } from "vitest";
++
++vi.mock("react-native", () => ({
++  View: ({
++    children,
++    style,
++    testID,
++    pointerEvents,
++  }: {
++    children?: ReactNode;
++    style?: { backgroundColor?: string; height?: number };
++    testID?: string;
++    pointerEvents?: string;
++  }) => (
++    <div
++      data-testid={testID}
++      data-background={style?.backgroundColor}
++      data-height={style?.height}
++      data-pointer={pointerEvents}
++    >
++      {children}
++    </div>
++  ),
++}));
++vi.mock("react-native-svg", () => ({
++  default: ({ children, height }: { children?: ReactNode; height: number }) => (
++    <svg data-svg-height={height}>{children}</svg>
++  ),
++  Defs: ({ children }: { children?: ReactNode }) => <defs>{children}</defs>,
++  LinearGradient: ({
++    children,
++    id,
++    x1,
++    y1,
++    x2,
++    y2,
++  }: {
++    children?: ReactNode;
++    id: string;
++    x1: string;
++    y1: string;
++    x2: string;
++    y2: string;
++  }) => (
++    <linearGradient
++      data-id={id}
++      data-x1={x1}
++      data-y1={y1}
++      data-x2={x2}
++      data-y2={y2}
++    >
++      {children}
++    </linearGradient>
++  ),
++  Stop: ({
++    offset,
++    stopColor,
++    stopOpacity,
++  }: {
++    offset: number;
++    stopColor: string;
++    stopOpacity: number;
++  }) => <stop data-offset={offset} data-color={stopColor} data-opacity={stopOpacity} />,
++  Rect: ({ fill }: { fill: string }) => <rect data-fill={fill} />,
++}));
++vi.mock("../../../lib/native/native", () => ({
++  useMobileTokens: () => ({ background: "#0A0A0A" }),
++}));
++
++import { ChatHeaderFrost, CHAT_HEADER_FROST_STOPS } from "./chat-header-frost";
++
++/** The stops the wash drew, top first. */
++function stops(html: string): { offset: number; color: string; opacity: number }[] {
++  return [...html.matchAll(/<stop data-offset="([^"]+)" data-color="([^"]+)" data-opacity="([^"]+)"/g)]
++    .map((match) => ({
++      offset: Number(match[1]),
++      color: match[2] ?? "",
++      opacity: Number(match[3]),
++    }))
++    .sort((a, b) => a.offset - b.offset);
++}
++
++describe("the chat header's frost", () => {
++  it("fades the page colour out over the messages instead of laying a solid bar over them", () => {
++    const html = renderToStaticMarkup(<ChatHeaderFrost height={140} />);
++    const wash = stops(html);
++    expect(wash.length).toBe(CHAT_HEADER_FROST_STOPS.length);
++    // Page colour at the top, where the avatar and the status bar sit…
++    expect(wash[0]?.offset).toBe(0);
++    expect(wash[0]?.color).toBe("#0A0A0A");
++    expect(wash[0]?.opacity).toBeGreaterThan(0.5);
++    expect(wash[0]?.opacity).toBeLessThan(1);
++    // …thinning out as it goes down, and clear at the header's foot: a message crossing it is
++    // never cut by a hard edge and reads through all the way up.
++    for (let i = 1; i < wash.length; i += 1) {
++      expect(wash[i]?.opacity).toBeLessThan(wash[i - 1]?.opacity ?? 0);
++    }
++    expect(wash.at(-1)?.offset).toBe(1);
++    expect(wash.at(-1)?.opacity).toBe(0);
++    // The wash is the gradient: no opaque panel behind it.
++    expect(html).toContain("url(#");
++    expect(html).toContain('data-fill="url(#');
++  });
++
++  it("covers exactly the header's height and takes no touches", () => {
++    const html = renderToStaticMarkup(<ChatHeaderFrost height={132} />);
++    expect(html).toContain('data-height="132"');
++    expect(html).toContain('data-svg-height="132"');
++    expect(html).toContain('data-pointer="none"');
++  });
++
++  it("draws the same wash on every platform (no native material)", () => {
++    // The old iOS variant laid a SwiftUI material over the page colour, and on a dark page that
++    // material read as an opaque grey band. The wash is plain React Native + SVG now.
++    const html = renderToStaticMarkup(<ChatHeaderFrost height={140} />);
++    expect(html).not.toContain("swiftui");
++    expect(html).not.toContain("material");
++  });
++});
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.tsx b/apps/mobile/components/thread/header/chat-header-frost.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..05e886f45237be09dd392fca2f9de5a8387a7f73
+--- /dev/null
++++ b/apps/mobile/components/thread/header/chat-header-frost.tsx
+@@ -0,0 +1,59 @@
++import { useId } from "react";
++import { View } from "react-native";
++import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
++import { useMobileTokens } from "../../../lib/native/native";
 +
 +/**
-+ * The frosted paper behind the chat header. From iOS 15 a very thin bar material blurs whatever
-+ * scrolls under the header and lets it read through, and only a light wash of the page colour sits
-+ * over it: the earlier bar material, which is nearly opaque, blacked the messages out behind the
-+ * avatar. It never takes touches.
++ * The chat header's frosted paper. It is a vertical wash of the page's own colour that thins out
++ * as it goes down: the first rows of a message scrolling under the header read through it softly
++ * and the text melts into the page as it reaches the top, instead of disappearing behind the
++ * near-opaque bar a material drawn over a dark page used to make. At rest nothing is behind it, so
++ * it is invisible: no band, no seam at its foot.
++ *
++ * `offset` is a fraction of the header's height, `alpha` the share of the page colour laid over
++ * the messages there. The last stop is fully clear, so a message crossing the header's foot is
++ * never cut by a hard edge.
++ */
++export const CHAT_HEADER_FROST_STOPS: readonly { offset: number; alpha: number }[] = [
++  { offset: 0, alpha: 0.86 },
++  { offset: 0.34, alpha: 0.7 },
++  { offset: 0.6, alpha: 0.44 },
++  { offset: 0.82, alpha: 0.18 },
++  { offset: 1, alpha: 0 },
++];
++
++/** The gradient's id, per mounted header: two chats can be on screen during a push. */
++const FROST_GRADIENT = "chat-header-frost-wash";
++
++/**
++ * The frosted paper behind the chat header: messages scroll under it and read through, each one
++ * fading into the page as it climbs. It never takes touches.
 + */
 +export function ChatHeaderFrost({ height }: { height: number }) {
-+  const scheme = useResolvedAppearance();
 +  const tokens = useMobileTokens();
-+  // SwiftUI materials blur from iOS 15; only the wash is left where there is none.
-+  const blurs = iosAtLeast(15);
++  const instance = useId().replace(/[^a-zA-Z0-9_-]/g, "") || "a";
++  const gradientId = `${FROST_GRADIENT}-${instance}`;
 +  return (
 +    <View
 +      testID="chat-header-frost"
 +      pointerEvents="none"
-+      style={{
-+        position: "absolute",
-+        left: 0,
-+        right: 0,
-+        top: 0,
-+        height,
-+        backgroundColor: translucentColor(
-+          tokens.background,
-+          blurs ? CHAT_HEADER_FROST_TINT_ALPHA : CHAT_HEADER_FROST_ALPHA,
-+        ),
-+      }}
++      style={{ position: "absolute", left: 0, right: 0, top: 0, height }}
 +    >
-+      {blurs ? (
-+        <Host
-+          colorScheme={scheme}
-+          ignoreSafeArea="all"
-+          pointerEvents="none"
-+          style={StyleSheet.absoluteFill}
-+        >
-+          <Rectangle modifiers={[foregroundStyle({ type: "material", material: "ultraThin" })]} />
-+        </Host>
-+      ) : null}
++      <Svg width="100%" height={height}>
++        <Defs>
++          <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
++            {CHAT_HEADER_FROST_STOPS.map((stop) => (
++              <Stop
++                key={stop.offset}
++                offset={stop.offset}
++                stopColor={tokens.background}
++                stopOpacity={stop.alpha}
++              />
++            ))}
++          </LinearGradient>
++        </Defs>
++        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradientId})`} />
++      </Svg>
 +    </View>
 +  );
 +}
-diff --git a/apps/mobile/components/thread/header/chat-header-frost.test.tsx b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.test.tsx b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..c7c620d8864b0b424b275bbbe0b9a2b424f35970
+index 0000000000000000000000000000000000000000..fe88e9bc9f8e434c6c06c0a338a82e45e34f0d77
 --- /dev/null
-+++ b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
-@@ -0,0 +1,78 @@
++++ b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
+@@ -0,0 +1,107 @@
 +// @vitest-environment jsdom
 +import type { ReactNode } from "react";
-+import { renderToStaticMarkup } from "react-dom/server";
-+import { afterEach, describe, expect, it, vi } from "vitest";
-+
-+const platform = vi.hoisted(() => ({ version: 18 }));
++import { act, createElement } from "react";
++import type { Root } from "react-dom/client";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { chatHeaderLayout } from "@rakazo/core";
++import { ChatHeaderHero } from "./chat-header-hero";
 +
 +vi.mock("react-native", () => ({
-+  Platform: {
-+    OS: "ios",
-+    get Version() {
-+      return platform.version;
-+    },
-+  },
-+  StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {} },
++  StyleSheet: { create: <T,>(styles: T) => styles },
 +  View: ({
 +    children,
 +    style,
 +    testID,
 +  }: {
 +    children?: ReactNode;
-+    style?: { backgroundColor?: string };
++    style?: { top?: number; height?: number } & Record<string, unknown>;
 +    testID?: string;
-+  }) => (
-+    <div data-testid={testID} data-background={style?.backgroundColor}>
-+      {children}
-+    </div>
-+  ),
++  }) => createElement("div", { "data-testid": testID, "data-top": style?.top }, children),
++  Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
++  Pressable: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
 +}));
-+vi.mock("@expo/ui/swift-ui", () => ({
-+  Host: ({ children }: { children: ReactNode }) => <div data-host="swiftui">{children}</div>,
-+  Rectangle: ({ modifiers }: { modifiers: unknown[] }) => (
-+    <div data-rectangle={JSON.stringify(modifiers)} />
-+  ),
-+}));
-+vi.mock("@expo/ui/swift-ui/modifiers", () => ({
-+  foregroundStyle: (style: unknown) => ({ foregroundStyle: style }),
++vi.mock("expo-router", () => ({ useRouter: () => ({ push: () => undefined }) }));
++vi.mock("@lingui/react/macro", () => ({ useLingui: () => ({ t: (text: string) => text }) }));
++vi.mock("../../../lib/appearance/appearance", () => ({
++  mobileTokens: () => ({
++    secondary: "#7676801F",
++    border: "#14141414",
++    background: "#0A0A0A",
++    foreground: "#FFFFFF",
++    mutedForeground: "#8E8E93",
++    glassFill: "#FFFFFF14",
++    glassStroke: "#FFFFFF1F",
++  }),
 +}));
 +vi.mock("../../../lib/native/native", () => ({
-+  useResolvedAppearance: () => "dark",
-+  useMobileTokens: () => ({ background: "#0A0A0A" }),
++  useThemedStyles: <T,>(factory: () => T) => factory(),
 +}));
-+vi.mock("../../../lib/appearance/color", () => ({
-+  translucentColor: (color: string, alpha: number) =>
-+    `rgba(${
-+      color
-+        .slice(1)
-+        .match(/../g)!
-+        .map((part) => Number.parseInt(part, 16))
-+        .join(", ")
-+    }, ${alpha})`,
++vi.mock("../../../lib/native/haptics", () => ({ hapticImpact: () => undefined }));
++vi.mock("./chat-header-title", () => ({
++  useChatTitle: () => ({
++    title: { name: "小猪包", opens: null },
++    members: [],
++    inGroup: false,
++  }),
++}));
++vi.mock("../../native/glass-surface", () => ({
++  GlassSurface: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
++}));
++vi.mock("./chat-title-label", () => ({
++  ChatTitleLabel: ({ label }: { label: string }) => createElement("span", null, label),
++}));
++vi.mock("./group-seats", () => ({ GroupSeats: () => createElement("i") }));
++vi.mock("../../animated-bot-avatar", () => ({
++  AnimatedBotAvatar: ({ state }: { state: string }) =>
++    createElement("i", { "data-state": state }),
 +}));
 +
-+import { ChatHeaderFrost } from "./chat-header-frost.ios";
-+import { CHAT_HEADER_FROST_ALPHA } from "./chat-header-frost";
++const LAYOUT = chatHeaderLayout({ safeTop: 62, windowWidth: 402, floating: true, status: true });
 +
-+afterEach(() => {
-+  platform.version = 18;
-+});
++describe("the chat header's working status line", () => {
++  let root: Root | undefined;
++  let container: HTMLDivElement | undefined;
 +
-+describe("the chat header's frost", () => {
-+  it("lets the messages behind it read through a thin material, not a black panel", () => {
-+    const html = renderToStaticMarkup(<ChatHeaderFrost height={140} />);
-+    // The see-through material, not the near-opaque "bar" that hid what scrolled under it.
-+    expect(html).toContain("ultraThin");
-+    expect(html).toContain("material");
-+    expect(html).not.toContain("&quot;bar&quot;");
-+    // Only a light wash of the page colour goes over the blur.
-+    expect(html).toContain("rgba(10, 10, 10, 0.1)");
++  beforeEach(() => {
++    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 +  });
 +
-+  it("keeps the wash alone where no native material exists", () => {
-+    platform.version = 14;
-+    const html = renderToStaticMarkup(<ChatHeaderFrost height={140} />);
-+    expect(html).not.toContain("swiftui");
-+    expect(html).toContain(`rgba(10, 10, 10, ${CHAT_HEADER_FROST_ALPHA})`);
++  afterEach(() => {
++    act(() => root?.unmount());
++    container?.remove();
++  });
++
++  function render(statusLabel?: string) {
++    container = document.createElement("div");
++    document.body.append(container);
++    root = createRoot(container);
++    act(() =>
++      root?.render(
++        <ChatHeaderHero
++          routeKey="chat-1"
++          params={{ botId: "bot-1" }}
++          layout={LAYOUT}
++          state="thinking"
++          statusLabel={statusLabel}
++        />,
++      ),
++    );
++    return container;
++  }
++
++  it("says what the bot is doing on a slim line under its name", () => {
++    const view = render("Working…");
++    const pill = view.querySelector('[data-testid="chat-header-status"]');
++    expect(pill).not.toBeNull();
++    expect(pill?.textContent).toContain("Working…");
++    // It sits where the layout put it, right under the name pill's bottom edge.
++    expect(view.querySelector('[data-testid="chat-header"]')?.getAttribute("data-top")).toBeNull();
++    expect(view.querySelector('[data-testid="chat-header-status-dot"]')).not.toBeNull();
++  });
++
++  it("is not drawn at all while the bot rests, so the header keeps its plain height", () => {
++    const view = render(undefined);
++    expect(view.querySelector('[data-testid="chat-header-status"]')).toBeNull();
 +  });
 +});
-diff --git a/apps/mobile/components/thread/header/chat-header-frost.tsx b/apps/mobile/components/thread/header/chat-header-frost.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..70e40497a9adde6226688d04daafa59cb6436463
---- /dev/null
-+++ b/apps/mobile/components/thread/header/chat-header-frost.tsx
-@@ -0,0 +1,34 @@
-+import { View } from "react-native";
-+import { translucentColor } from "../../../lib/appearance/color";
-+import { useMobileTokens } from "../../../lib/native/native";
-+
-+/**
-+ * How much of the page colour the wash over the blur carries on iOS: enough to keep the avatar,
-+ * the name and the buttons legible, little enough that a message scrolling under them still reads
-+ * through softly rather than disappearing.
-+ */
-+export const CHAT_HEADER_FROST_TINT_ALPHA = 0.1;
-+/** How opaque the plain frost is where no native material is available (Android). */
-+export const CHAT_HEADER_FROST_ALPHA = 0.72;
-+
-+/**
-+ * The frosted paper behind the chat header: messages scroll under it and read through, blurred.
-+ * It never takes touches. Android draws a mostly clear wash of the page colour instead of a blur.
-+ */
-+export function ChatHeaderFrost({ height }: { height: number }) {
-+  const tokens = useMobileTokens();
-+  return (
-+    <View
-+      testID="chat-header-frost"
-+      pointerEvents="none"
-+      style={{
-+        position: "absolute",
-+        left: 0,
-+        right: 0,
-+        top: 0,
-+        height,
-+        backgroundColor: translucentColor(tokens.background, CHAT_HEADER_FROST_ALPHA),
-+      }}
-+    />
-+  );
-+}
 diff --git a/apps/mobile/components/thread/header/chat-header-hero.tsx b/apps/mobile/components/thread/header/chat-header-hero.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..60e047f16081061ee085289cdf64cc93e180cd42
+index 0000000000000000000000000000000000000000..91cb5eab9ee90c9fffc552bd64fa845fbe862592
 --- /dev/null
 +++ b/apps/mobile/components/thread/header/chat-header-hero.tsx
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,202 @@
 +import { useLingui } from "@lingui/react/macro";
 +import type { AvatarStageState, ChatHeaderLayout } from "@rakazo/core";
-+import { CHAT_HEADER_AVATAR, displayName as safeDisplayName } from "@rakazo/core";
++import {
++  CHAT_HEADER_AVATAR,
++  CHAT_HEADER_STATUS_HEIGHT,
++  displayName as safeDisplayName,
++} from "@rakazo/core";
 +import { useRouter } from "expo-router";
-+import { Pressable, StyleSheet, View } from "react-native";
++import { Pressable, StyleSheet, Text, View } from "react-native";
 +import { mobileTokens } from "../../../lib/appearance/appearance";
 +import { hapticImpact } from "../../../lib/native/haptics";
 +import { useThemedStyles } from "../../../lib/native/native";
@@ -165435,6 +165578,7 @@ index 0000000000000000000000000000000000000000..60e047f16081061ee085289cdf64cc93
 +  state,
 +  onPillPress,
 +  pillBadge,
++  statusLabel,
 +}: {
 +  routeKey: string;
 +  params: ChatTitleParams;
@@ -165445,6 +165589,11 @@ index 0000000000000000000000000000000000000000..60e047f16081061ee085289cdf64cc93
 +  onPillPress?: () => void;
 +  /** Work still in hand behind the ledger, shown as a dot on the pill. */
 +  pillBadge?: number;
++  /**
++   * What a working bot is doing, on the slim line under its name ("Working…", or the step it is
++   * on). Empty or absent at rest, and the header then keeps the height it has always had.
++   */
++  statusLabel?: string;
 +  /** Opens the chat actions from the avatar; the same menu the `···` button offers. */
 +  onAvatarLongPress?: () => void;
 +}) {
@@ -165463,7 +165612,7 @@ index 0000000000000000000000000000000000000000..60e047f16081061ee085289cdf64cc93
 +    <View
 +      testID="chat-header"
 +      pointerEvents="box-none"
-+      style={[heroStyles.area, { height: layout.pillBottom }]}
++      style={[heroStyles.area, { height: layout.statusBottom }]}
 +    >
 +      <View
 +        pointerEvents="box-none"
@@ -165541,6 +165690,27 @@ index 0000000000000000000000000000000000000000..60e047f16081061ee085289cdf64cc93
 +          {pillBadge ? <View testID="chat-header-pill-badge" style={heroStyles.badge} /> : null}
 +        </Pressable>
 +      </View>
++      {/* What the bot is doing, on the slim line under its name: the same sentence the chat's
++          footer shows, so a working bot reads the same in the header and in the thread. */}
++      {statusLabel ? (
++        <View
++          pointerEvents="none"
++          style={[
++            heroStyles.row,
++            { top: layout.statusTop, height: layout.statusBottom - layout.statusTop },
++          ]}
++        >
++          <View
++            testID="chat-header-status"
++            style={[styles.statusCapsule, { maxWidth: layout.statusMaxWidth }]}
++          >
++            <View testID="chat-header-status-dot" style={styles.statusDot} />
++            <Text numberOfLines={1} style={styles.status}>
++              {statusLabel}
++            </Text>
++          </View>
++        </View>
++      ) : null}
 +    </View>
 +  );
 +}
@@ -166110,16 +166280,19 @@ index 3dd3df0163c5f8ea94a2ee6271c8272e8b38c184..bf813d3e62461de531c1e86293801f02
 +  );
 +}
 diff --git a/apps/mobile/components/thread/header/thread-header-styles.ts b/apps/mobile/components/thread/header/thread-header-styles.ts
-index 977830b195c767724417ad72667fb5500ed2253c..d7bbe98d3f4305e09070dc350375b9bb8e1166d8 100644
+index 977830b195c767724417ad72667fb5500ed2253c..175668ca2de1774cb894ad7797b87b9fb1280bab 100644
 --- a/apps/mobile/components/thread/header/thread-header-styles.ts
 +++ b/apps/mobile/components/thread/header/thread-header-styles.ts
-@@ -1,4 +1,4 @@
+@@ -1,30 +1,72 @@
 -import { typeScale } from "@rakazo/ui-tokens";
 +import { CHAT_HEADER_PILL_HEIGHT } from "@rakazo/core";
  import { StyleSheet } from "react-native";
  import { mobileTokens } from "../../../lib/appearance/appearance";
  import { HEADER_CONTROL_SIZE } from "../../../lib/native/native-controls";
-@@ -6,25 +6,37 @@ import { HEADER_CONTROL_SIZE } from "../../../lib/native/native-controls";
+ 
++/** The amber dot that says a bot is at work, the same one the pill's ledger mark uses. */
++export const WORKING_DOT = "#FF9F0A";
++
  export function createThreadHeaderStyles() {
    const tokens = mobileTokens();
    return StyleSheet.create({
@@ -166154,6 +166327,33 @@ index 977830b195c767724417ad72667fb5500ed2253c..d7bbe98d3f4305e09070dc350375b9bb
 +      fontWeight: "600",
        color: tokens.foreground,
      },
++    // What the bot is doing, on the slim line under its name: a quiet capsule that repeats the
++    // chat footer's sentence, so the header says the bot is at work without a big banner.
++    statusCapsule: {
++      flexDirection: "row",
++      alignItems: "center",
++      justifyContent: "center",
++      gap: 5,
++      height: 20,
++      paddingHorizontal: 9,
++      borderRadius: 10,
++      backgroundColor: tokens.glassFill,
++      borderWidth: StyleSheet.hairlineWidth,
++      borderColor: tokens.glassStroke,
++    },
++    statusDot: {
++      width: 5,
++      height: 5,
++      borderRadius: 2.5,
++      backgroundColor: WORKING_DOT,
++    },
++    status: {
++      flexShrink: 1,
++      fontSize: 11,
++      lineHeight: 14,
++      fontWeight: "500",
++      color: tokens.mutedForeground,
++    },
 +    // The ledger's own mark on the pill: small enough to read as a state, not a badge.
 +    ledgerDot: {
 +      width: 6,
@@ -170906,7 +171106,7 @@ index 6d8688dc7900ef52ac581d8701228d30ff45d29a..8db2403b9c36ecc54961c7427b4f0626
  
    return { liveItems, renderMessageRow, renderItem };
 diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
-index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6dea69883a2 100644
+index bedb10f84731a64310c17caf179263e11b6d8a8f..66a500c7db1391a3b96609b1d8168538ea85d004 100644
 --- a/apps/mobile/components/thread/thread-screen.tsx
 +++ b/apps/mobile/components/thread/thread-screen.tsx
 @@ -1,63 +1,69 @@
@@ -171038,7 +171238,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
  /**
   * The chat screen. Hook order is effect order: the snapshot, scroll, sync and send hooks run their
   * effects at the positions the screen ran them before they were split out.
-@@ -118,11 +123,28 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -118,10 +123,13 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    const foreground = useAppForeground();
    const router = useRouter();
    // Beside the chat list on a wide window, the chat has only the width the list leaves.
@@ -171054,24 +171254,9 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
 +    contentWidth: windowWidth,
 +  } = useSplitView();
    const insets = useSafeAreaInsets();
-+  // The header is the small avatar with the name pill over its bottom edge (core's layout); the
-+  // list reserves exactly what it covers, so the first message rests below the pill.
-+  const headerLayout = useMemo(
-+    () => chatHeaderLayout({ safeTop: insets.top, windowWidth, floating: threadHeaderFloats() }),
-+    [insets.top, windowWidth],
-+  );
-+  const headerClearance = useMemo(
-+    () => ({
-+      padding: headerLayout.clearance,
-+      anchor: headerLayout.clearance + 20,
-+      minHeight: headerLayout.clearance,
-+    }),
-+    [headerLayout.clearance],
-+  );
    // An unfolded or tablet window keeps messages and the composer in a centred reading column.
    const columnInsets = readableGutters(windowWidth, {
-     left: inboxShown ? 0 : insets.left,
-@@ -138,6 +160,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -138,6 +146,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      groupId,
      name,
      messageId,
@@ -171079,7 +171264,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
      threadId,
      readOnly: readOnlyParam,
    } = useLocalSearchParams<{
-@@ -145,32 +168,29 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -145,32 +154,29 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      groupId?: string;
      name?: string;
      messageId?: string;
@@ -171121,7 +171306,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
    const bottomInset = Math.max(dockHeight, readOnly ? contentBottomInset : 0);
    const activeBotId = useRef(botId);
    activeBotId.current = botId;
-@@ -193,25 +213,38 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -193,25 +199,38 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      : botId
        ? { botId }
        : undefined;
@@ -171177,7 +171362,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
    const {
      routines: mentionRoutines,
      connectors: mentionConnectors,
-@@ -238,24 +271,31 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -238,24 +257,31 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    );
    const feedback = useThreadFeedback(threadKey, newClientId, echoed);
    const { error, setError } = feedback;
@@ -171216,7 +171401,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
          bots: mentionBots.map((bot) => ({
            id: bot.id,
            name: bot.name,
-@@ -273,26 +313,16 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -273,26 +299,16 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
          connectors: mentionConnectors,
          cronLabels: cronLabels(locale),
        }),
@@ -171246,7 +171431,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
    const composerPrompt = displayName ? t`Message ${ph({ name: displayName })}` : t`Message…`;
    const notificationThreadId = snap?.threadId ?? requestedThreadId ?? currentBot?.threadId;
    activeThreadId.current = notificationThreadId;
-@@ -300,15 +330,39 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -300,15 +316,66 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      snap && (!showingSaved || error)
        ? snap.run?.status
        : (titleBot?.threadStatus ?? snap?.run?.status);
@@ -171279,6 +171464,33 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
 +  // The line holds each step for a moment and names the work in a phrase rather than a tool.
 +  const pacedActivity = usePacedActivity(activityLine, isRunWaitingOnUser(currentBotStatus));
    const workingRoutine = workingRoutineName(snap?.activeRuns ?? (snap?.run ? [snap.run] : []));
++  // What the header says under the bot's name while it works: the chat footer's own sentence, so
++  // the two never disagree. At rest the line is gone and the header keeps its plain height.
++  const workingLabel =
++    avatarState === "thinking"
++      ? (pacedActivity.label ??
++        (workingRoutine ? t`Running ${ph({ name: workingRoutine })}…` : t`Working…`))
++      : undefined;
++  // The header is the small avatar with the name pill over its bottom edge (core's layout); the
++  // list reserves exactly what it covers, so the first message rests below the header.
++  const headerLayout = useMemo(
++    () =>
++      chatHeaderLayout({
++        safeTop: insets.top,
++        windowWidth,
++        floating: threadHeaderFloats(),
++        status: Boolean(workingLabel),
++      }),
++    [insets.top, windowWidth, workingLabel],
++  );
++  const headerClearance = useMemo(
++    () => ({
++      padding: headerLayout.clearance,
++      anchor: headerLayout.clearance + 20,
++      minHeight: headerLayout.clearance,
++    }),
++    [headerLayout.clearance],
++  );
    const userBubble = useMemo(
 -    () => (!inGroup && titleBot ? chatUserBubbleColors(titleBot.color, titleBot.id) : undefined),
 -    [inGroup, titleBot?.color, titleBot?.id],
@@ -171288,7 +171500,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
    );
    const activeGroupBots = useMemo(() => {
      if (!inGroup) return [];
-@@ -334,8 +388,11 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -334,8 +401,11 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      showingSaved,
    });
  
@@ -171302,7 +171514,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
  
    const scroll = useThreadListScroll({
      history,
-@@ -351,6 +408,20 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -351,6 +421,20 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      ),
    });
  
@@ -171323,7 +171535,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
    useThreadFocus({
      botId,
      readOnly,
-@@ -360,6 +431,21 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -360,6 +444,21 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      speakFinishedReplyRef,
    });
  
@@ -171345,7 +171557,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
    const { isCurrentTarget, refresh, applyMessageJump, showLatest } = useThreadSync({
      history,
      scroll,
-@@ -381,6 +467,67 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -381,6 +480,67 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      markReadIfVisible,
    });
  
@@ -171413,7 +171625,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
    const paging = useThreadPaging({
      history,
      scroll,
-@@ -411,7 +558,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -411,7 +571,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      // The voice hook below owns bot switching; a send only switches after this render.
      openBotChat: (target, ring) => openBotChat(target, ring),
    });
@@ -171423,7 +171635,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
    // A reply tapped on one of this chat's pages, full screen, lands in the composer unsent.
    useFocusEffect(composer.receivePageReply);
    useIncomingShareImport({
-@@ -452,59 +600,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -452,59 +613,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      activeBotId,
    });
  
@@ -171491,7 +171703,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
      speak,
      react: composer.react,
      markUnread: markUnreadFrom,
-@@ -514,25 +622,47 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -514,25 +635,47 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      // A chat attachment opens the version it was sent with, not the newest.
      previewFile: (artifactId) =>
        router.push({ pathname: "/artifact", params: { artifactId, exact: "1" } }),
@@ -171556,7 +171768,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
      dismissChoice: transcript.dismissChoice,
      openPeerChat: (peer) => {
        if (!botId) return;
-@@ -555,7 +685,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -555,7 +698,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      userId,
      transcript,
      rowActions,
@@ -171564,7 +171776,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
      botId,
      groupId,
      inGroup,
-@@ -570,7 +699,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -570,7 +712,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      readSeq: readBoundary?.visit === readVisit.current.visit ? readBoundary.seq : null,
      markedUnreadMessageId,
      highlightedMessageId: scroll.highlightedMessageId,
@@ -171572,7 +171784,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
    });
  
    const workingBots =
-@@ -581,7 +709,9 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -581,7 +722,9 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
              name: titleBot.name,
              color: titleBot.color,
              avatarSet: titleBot.avatarSet,
@@ -171583,7 +171795,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
            },
          ]
        : inGroup
-@@ -593,6 +723,15 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -593,6 +736,15 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
              status: bot.status,
            }))
          : [];
@@ -171599,7 +171811,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
    const workingFooter = (
      <ThreadWorkingFooter
        bots={workingBots.map((bot) => ({
-@@ -601,8 +740,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -601,8 +753,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
        }))}
        atBottom={!scroll.state.detached}
        label={
@@ -171610,7 +171822,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
        }
      />
    );
-@@ -628,7 +767,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -628,7 +780,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
  
    // Fetch failures stay visible at either paging edge; provider recovery belongs to the live end.
    const visibleRunError = liveEndRunError(normalizedRunError, scroll.pinnedNewerCursor);
@@ -171618,7 +171830,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
    const errorNotice = (
      <ThreadErrorNotice
        error={null}
-@@ -636,26 +774,24 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -636,26 +787,24 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
        resetAt={visibleRunError?.resetAt}
        onDetails={() => setDetailsOpen(true)}
        action={visibleRunError ? runErrorAction : null}
@@ -171658,7 +171870,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
          <View style={{ flex: 1 }}>
            <NewestPageCards.Provider value={newestPages}>
              <ThreadMessageList
-@@ -677,70 +813,75 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -677,70 +826,75 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
                showLatest={showLatest}
              />
            </NewestPageCards.Provider>
@@ -171778,7 +171990,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
                onCall={onCall}
                sending={attachments.shareImporting}
                styles={styles}
-@@ -750,31 +891,69 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -750,31 +904,70 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
                startVoiceCall={startVoiceCall}
                onSlashAction={composer.runSlashAction}
                onEmptied={composer.composerEmptied}
@@ -171810,6 +172022,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
 +        onShowPins={pins.show}
 +        restore={restore}
 +        state={avatarState}
++        statusLabel={workingLabel}
 +        onShowLedger={() => setLedgerOpen(route.key, !ledger.open)}
 +        ledgerBadge={
 +          ledger.tasks.filter((task) => task.status === "running" || task.status === "queued")
@@ -171821,7 +172034,7 @@ index bedb10f84731a64310c17caf179263e11b6d8a8f..20d48e136092f9e6ff76a5dcbc6be6de
 +          open={ledger.open}
 +          tasks={ledger.tasks}
 +          // The panel starts just under the Bot pill in the title, not under the whole header.
-+          topInset={headerLayout.pillBottom + LEDGER_PANEL_GAP}
++          topInset={headerLayout.statusBottom + LEDGER_PANEL_GAP}
 +          stopping={stoppingLedger}
 +          onStop={stopLedgerTask}
 +          onOpenTask={(task) => setStepsTaskId(task.taskId ?? null)}
@@ -219340,16 +219553,20 @@ index 0000000000000000000000000000000000000000..582e8be1fa5b47245e338e68832d5806
 +}
 diff --git a/packages/core/src/threads/chat-header-layout.test.ts b/packages/core/src/threads/chat-header-layout.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e050484597d7f304fd623df80fdb731fbccca37d
+index 0000000000000000000000000000000000000000..17da8557d731ff87d56f4c0e9bba126d444da929
 --- /dev/null
 +++ b/packages/core/src/threads/chat-header-layout.test.ts
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,125 @@
 +import { describe, expect, it } from "vitest";
 +import {
 +  CHAT_HEADER_AVATAR,
 +  CHAT_HEADER_BUTTON_LANE,
++  CHAT_HEADER_CONTENT_GAP,
++  CHAT_HEADER_FROST_FOOT,
 +  CHAT_HEADER_PILL_HEIGHT,
 +  CHAT_HEADER_PILL_OVERLAP,
++  CHAT_HEADER_STATUS_GAP,
++  CHAT_HEADER_STATUS_HEIGHT,
 +  chatHeaderLayout,
 +} from "./chat-header-layout.js";
 +
@@ -219421,18 +219638,62 @@ index 0000000000000000000000000000000000000000..e050484597d7f304fd623df80fdb731f
 +    const g = chatHeaderLayout({ safeTop: 62, windowWidth: 440, floating: true });
 +    expect(g.clearance / 956).toBeLessThan(0.16);
 +  });
++
++  describe("the working status line under the name", () => {
++    for (const device of DEVICES) {
++      const rest = chatHeaderLayout({
++        safeTop: device.safeTop,
++        windowWidth: device.width,
++        floating: true,
++      });
++      const working = chatHeaderLayout({
++        safeTop: device.safeTop,
++        windowWidth: device.width,
++        floating: true,
++        status: true,
++      });
++
++      it(`${device.name}: adds one line and keeps everything off the first message`, () => {
++        expect(working.statusBottom - working.statusTop).toBe(CHAT_HEADER_STATUS_HEIGHT);
++        expect(working.statusTop - working.pillBottom).toBe(CHAT_HEADER_STATUS_GAP);
++        // The frost and the clearance grow by exactly the line the status pill takes.
++        const grew = CHAT_HEADER_STATUS_GAP + CHAT_HEADER_STATUS_HEIGHT;
++        expect(working.frostBottom - rest.frostBottom).toBe(grew);
++        expect(working.clearance - rest.clearance).toBe(grew);
++        expect(working.frostBottom).toBe(working.statusBottom + CHAT_HEADER_FROST_FOOT);
++        expect(working.clearance).toBe(working.statusBottom + CHAT_HEADER_CONTENT_GAP);
++        // The avatar, the name and its pill stay exactly where they were.
++        expect(working.avatarTop).toBe(rest.avatarTop);
++        expect(working.pillTop).toBe(rest.pillTop);
++        expect(working.pillBottom).toBe(rest.pillBottom);
++      });
++
++      it(`${device.name}: a resting chat draws no status line at all`, () => {
++        expect(rest.statusTop).toBe(rest.pillBottom);
++        expect(rest.statusBottom).toBe(rest.pillBottom);
++      });
++
++      it(`${device.name}: the status text stays clear of the buttons beside it`, () => {
++        expect(working.statusMaxWidth).toBeGreaterThanOrEqual(working.pillMaxWidth);
++        expect(device.width / 2 + working.statusMaxWidth / 2).toBeLessThanOrEqual(
++          device.width - 8 + 0.001,
++        );
++      });
++    }
++  });
 +});
 diff --git a/packages/core/src/threads/chat-header-layout.ts b/packages/core/src/threads/chat-header-layout.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e2d6338ae920c492c4755ddb1786189b3454b3dc
+index 0000000000000000000000000000000000000000..07e9d2b5b90a91095612cb5c8a9726fffcb14560
 --- /dev/null
 +++ b/packages/core/src/threads/chat-header-layout.ts
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,94 @@
 +/**
 + * The chat header's layout, in points: one small avatar at the top and centred, the name pill laid
-+ * over the avatar's bottom edge, and the chat's first message resting just under both. One place
-+ * for the numbers the header draws with and the clearance the message list reserves under it, so
-+ * the pill and the avatar can never sit on a message at rest (the test below walks every device).
++ * over the avatar's bottom edge, and, while the bot works, a slim status line under the name. The
++ * chat's first message rests just under whatever the header draws. One place for the numbers the
++ * header draws with and the clearance the message list reserves under it, so nothing can sit on a
++ * message at rest (the test below walks every device).
 + *
 + * The chat draws its own header bar, so the back/menu buttons, the avatar and the pill share one
 + * layer and every one of them takes a touch; nothing native sits over the avatar.
@@ -219442,13 +219703,17 @@ index 0000000000000000000000000000000000000000..e2d6338ae920c492c4755ddb1786189b
 +export const CHAT_HEADER_PILL_HEIGHT = 28;
 +/** How far the pill reaches up over the avatar's bottom edge. */
 +export const CHAT_HEADER_PILL_OVERLAP = 10;
-+/** Air between the pill's bottom and the first message at rest. */
++/** Air between the header's last row and the first message at rest. */
 +export const CHAT_HEADER_CONTENT_GAP = 10;
-+/** The frosted header ends this far under the pill; the first message starts below it. */
++/** The frosted header ends this far under its last row; the first message starts below it. */
 +export const CHAT_HEADER_FROST_FOOT = 4;
 +/** What each side keeps for the native back and menu buttons (44 pt button + its margin). */
 +export const CHAT_HEADER_BUTTON_LANE = 72;
 +export const CHAT_HEADER_PILL_MAX_WIDTH = 220;
++/** The slim line under the name that says what a working bot is doing ("Working…"). */
++export const CHAT_HEADER_STATUS_HEIGHT = 20;
++/** Air between the name pill's bottom and the status line. */
++export const CHAT_HEADER_STATUS_GAP = 5;
 +/** A status bar this tall or taller has a notch or island at its centre. */
 +const CUTOUT_SAFE_TOP = 44;
 +
@@ -219461,9 +219726,17 @@ index 0000000000000000000000000000000000000000..e2d6338ae920c492c4755ddb1786189b
 +  pillBottom: number;
 +  /** The widest the pill may grow before the name ends in "…". */
 +  pillMaxWidth: number;
++  /**
++   * The status line under the name, while the bot works. Without one it collapses onto the pill's
++   * bottom edge, so a resting chat keeps the header it always had.
++   */
++  statusTop: number;
++  statusBottom: number;
++  /** The widest the status line may grow before its text ends in "…". */
++  statusMaxWidth: number;
 +  /** Where the frosted header ends. */
 +  frostBottom: number;
-+  /** The space the message list reserves at its top, so the first message rests under the pill. */
++  /** The space the message list reserves at its top, so the first message rests under the header. */
 +  clearance: number;
 +};
 +
@@ -219471,6 +219744,7 @@ index 0000000000000000000000000000000000000000..e2d6338ae920c492c4755ddb1786189b
 +  safeTop,
 +  windowWidth,
 +  floating,
++  status = false,
 +}: {
 +  /** The top safe-area inset (status bar, notch or island). */
 +  safeTop: number;
@@ -219478,6 +219752,8 @@ index 0000000000000000000000000000000000000000..e2d6338ae920c492c4755ddb1786189b
 +  windowWidth: number;
 +  /** Whether the native bar floats over the screen (iOS); otherwise the screen starts below it. */
 +  floating: boolean;
++  /** Whether the working status line under the name is shown. */
++  status?: boolean;
 +}): ChatHeaderLayout {
 +  // On a notch or island the avatar starts a little inside the status bar, under the cutout; on a
 +  // flat status bar (which has the clock at its centre) it starts just below.
@@ -219485,17 +219761,25 @@ index 0000000000000000000000000000000000000000..e2d6338ae920c492c4755ddb1786189b
 +  const avatarBottom = avatarTop + CHAT_HEADER_AVATAR;
 +  const pillTop = avatarBottom - CHAT_HEADER_PILL_OVERLAP;
 +  const pillBottom = pillTop + CHAT_HEADER_PILL_HEIGHT;
++  // The status line only takes room while a bot is working; at rest it has no height at all.
++  const statusTop = status ? pillBottom + CHAT_HEADER_STATUS_GAP : pillBottom;
++  const statusBottom = status ? statusTop + CHAT_HEADER_STATUS_HEIGHT : pillBottom;
++  const pillMaxWidth = Math.max(
++    Math.min(CHAT_HEADER_PILL_MAX_WIDTH, windowWidth - 2 * CHAT_HEADER_BUTTON_LANE),
++    CHAT_HEADER_AVATAR,
++  );
 +  return {
 +    avatarTop,
 +    avatarBottom,
 +    pillTop,
 +    pillBottom,
-+    pillMaxWidth: Math.max(
-+      Math.min(CHAT_HEADER_PILL_MAX_WIDTH, windowWidth - 2 * CHAT_HEADER_BUTTON_LANE),
-+      CHAT_HEADER_AVATAR,
-+    ),
-+    frostBottom: pillBottom + CHAT_HEADER_FROST_FOOT,
-+    clearance: pillBottom + CHAT_HEADER_CONTENT_GAP,
++    pillMaxWidth,
++    statusTop,
++    statusBottom,
++    // The status line may use the lane the buttons leave, a little wider than the name's.
++    statusMaxWidth: Math.max(pillMaxWidth, Math.min(windowWidth - 2 * 44, 260)),
++    frostBottom: statusBottom + CHAT_HEADER_FROST_FOOT,
++    clearance: statusBottom + CHAT_HEADER_CONTENT_GAP,
 +  };
 +}
 diff --git a/packages/core/src/threads/thread-snapshot-events.ts b/packages/core/src/threads/thread-snapshot-events.ts

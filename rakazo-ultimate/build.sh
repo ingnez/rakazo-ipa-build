@@ -8,11 +8,14 @@
 # client after the seven fixes the stage-3 audit left (Quick Look for Office/PDF artifacts,
 # background thinking in the bot settings, the official ModelChip and composer keyboard, the
 # official model settings page, the front-desk tabs and polls gone, the realtime voice contract
-# aligned with the 114 up4 server). Stage 4 — this script — is the polish pass the running app
-# asked for: a provider list that read "0 个模型", cramped bullet lists, the model chip off by
-# default, a header frost that blacked out the messages behind it, avatars without their round
-# frame and laptop, and unread chats nobody could see. One patch carries it all, so the built app
-# is exactly the tree that was type-checked clean (`tsc --noEmit`) and tested; see SYNC.md.
+# aligned with the 114 up4 server). Stage 4 was the polish pass the running app asked for: a
+# provider list that read "0 个模型", cramped bullet lists, the model chip off by default, a header
+# frost that blacked out the messages behind it, avatars without their round frame and laptop, and
+# unread chats nobody could see. Stage 5 — this script — is the two screens the master found
+# still wrong after installing 4: the header's frost was an even grey band that hid whatever
+# scrolled under it, and the little laptop looked like a box. One patch carries everything, so the
+# built app is exactly the tree that was type-checked clean (`tsc --noEmit`) and tested; see
+# SYNC.md.
 #
 # The workflow only checks this branch out and calls this script, so a change here needs no
 # workflow edit: push the branch and re-dispatch the run.
@@ -37,8 +40,8 @@ git checkout "$BASE"
 git log -1 --format='upstream %H %s'
 
 # The whole client: identity, the self-drawn chat header, every feature of the fork with the
-# stage-3 fixes, and the stage-4 polish pass.
-git apply -v "$HERE/client-stage4-20261205.patch"
+# stage-3 fixes, the stage-4 polish pass and the stage-5 corrections.
+git apply -v "$HERE/client-stage5-20261205.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -70,7 +73,9 @@ grep -q 'export function chatHeaderLayout' packages/core/src/threads/chat-header
 test -f apps/mobile/components/thread/header/chat-header-hero.tsx
 test -f apps/mobile/components/thread/header/chat-header-bar.tsx
 test -f apps/mobile/components/thread/header/chat-header-frost.tsx
-test -f apps/mobile/components/thread/header/chat-header-frost.ios.tsx
+# No platform variant: the wash is drawn by React, so iOS and Android fade alike. A returning
+# `.ios.tsx` is the SwiftUI material that read as a grey band over a dark page.
+test ! -f apps/mobile/components/thread/header/chat-header-frost.ios.tsx
 # The avatar and the pill must both take an intent: a press and a hold.
 grep -q 'onLongPress' apps/mobile/components/thread/header/chat-header-hero.tsx
 grep -q 'open();' apps/mobile/components/thread/header/chat-header-hero.tsx
@@ -84,7 +89,8 @@ if grep -q 'headerTitle: () => null' apps/mobile/components/thread/header/chat-r
   exit 1
 fi
 grep -q 'ChatHeaderBar' apps/mobile/components/thread/thread-screen.tsx
-grep -q 'chatHeaderLayout({ safeTop: insets.top' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'chatHeaderLayout({' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'safeTop: insets.top' apps/mobile/components/thread/thread-screen.tsx
 
 # Stage 3: the seven fixes the stage-3 audit left, each one a way the app used to be wrong against
 # the live 114 server (local-20261205up4). A build that loses any of them ships the old behaviour.
@@ -142,20 +148,36 @@ grep -q 'itemSpacing: LIST_ITEM_GAP' packages/chat-ui/src/native/native-markdown
 grep -q 'const PROSE_LINE_HEIGHT' packages/chat-ui/src/native/native-markdown.tsx
 # 3. The composer's model chip is on until someone turns it off in Settings -> General.
 grep -q 'COMPOSER_MODEL_PICKER_STORAGE_KEY, true' apps/mobile/lib/composer/composer-model-picker-preference.ts
-# 4. The chat header's frost lets the messages behind it read through: a thin material and a light
-#    wash instead of the near-opaque bar that blacked them out.
-grep -q 'material: "ultraThin"' apps/mobile/components/thread/header/chat-header-frost.ios.tsx
-grep -q 'CHAT_HEADER_FROST_TINT_ALPHA = 0.1' apps/mobile/components/thread/header/chat-header-frost.tsx
-if grep -q 'material: "bar"' apps/mobile/components/thread/header/chat-header-frost.ios.tsx; then
-  echo "::error::the header frost is the near-opaque bar material again; it hides the messages"
+# 4. The chat header's frost lets the messages behind it read through: the page colour in a
+#    gradient that thins out downwards, instead of a material that draws an even band over them.
+grep -q 'export const CHAT_HEADER_FROST_STOPS' apps/mobile/components/thread/header/chat-header-frost.tsx
+grep -q 'stopOpacity={stop.alpha}' apps/mobile/components/thread/header/chat-header-frost.tsx
+grep -q 'stopColor={tokens.background}' apps/mobile/components/thread/header/chat-header-frost.tsx
+if grep -qE 'material:|ultraThin|"bar"' apps/mobile/components/thread/header/chat-header-frost.tsx; then
+  echo "::error::the header frost is a native material again; over a dark page it hides the messages"
   exit 1
 fi
-# 5. Every bot body sits in a circular badge, and a working bot types on a little laptop.
+# 5. Every bot body sits in a circular badge, and a working bot types on a little laptop: a silver
+#    MacBook seen from behind (bright bevelled top edge, shaded foot, slim deck, lit keys), not the
+#    dark-screen slab that read as a box.
 grep -q 'export const AVATAR_BADGE_INNER = 0.8' apps/mobile/components/bots/avatar-badge.ts
 test -f apps/mobile/components/bots/bot-laptop.tsx
 grep -q 'testID="avatar-badge"' apps/mobile/components/bots/bot-avatar.tsx
 grep -q 'testID="avatar-badge"' apps/mobile/components/animated-bot-avatar.tsx
 grep -q 'BotLaptop' apps/mobile/components/animated-bot-avatar.tsx
+grep -q 'testID="avatar-laptop"' apps/mobile/components/bots/bot-laptop.tsx
+grep -q 'rotate(-7' apps/mobile/components/bots/bot-laptop.tsx
+if grep -q '#1B2028' apps/mobile/components/bots/bot-laptop.tsx; then
+  echo "::error::the laptop is the blocky dark-screen slab again; it reads as a box on the bot"
+  exit 1
+fi
+# 5b. While the bot works, the header says what it is doing on a slim line under its name, and
+#     core's layout reserves that line only while it is there.
+grep -q 'export const CHAT_HEADER_STATUS_HEIGHT' packages/core/src/threads/chat-header-layout.ts
+grep -q 'status?: boolean' packages/core/src/threads/chat-header-layout.ts
+grep -q 'testID="chat-header-status"' apps/mobile/components/thread/header/chat-header-hero.tsx
+grep -q 'statusLabel={workingLabel}' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'status: Boolean(workingLabel)' apps/mobile/components/thread/thread-screen.tsx
 # 6. Unread chats are visible at a glance: a red disc on the avatar, a pill beside the main bot's
 #    name, and the Unread section open by default.
 grep -q 'export const UNREAD_RED' apps/mobile/lib/inbox/unread-mark.ts

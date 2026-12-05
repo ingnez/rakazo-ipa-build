@@ -1,15 +1,48 @@
-# 客户端同步官方 main：阶段 3（2026-12-05）
+# 客户端同步官方 main：阶段 4（2026-12-05 夜）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
-「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；**阶段 3（本提交）是服务端三期
-`local-20261205up4` 上线后对客户端做的全量核对与 7 项修复**，`build.sh` 只应用
-`client-stage3-20261205.patch` 一个补丁（阶段 2 的补丁文件已随之删除，历史仍在 git 里）。
+「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
+上线后对客户端的 7 项修复；**阶段 4（本提交）是他装上阶段 3 后逐屏反馈的 6 处打磨**，`build.sh`
+只应用 `client-stage4-20261205.patch` 一个补丁（阶段 3 的补丁文件随之删除，内容已并入）。
 
-## 阶段 3 交付（本提交）
+## 阶段 4 交付（本提交）
 
 | 项 | 值 |
 |---|---|
-| 补丁 | `client-stage3-20261205.patch`（567 个文件，53.0k 行新增 / 11.6k 删除，含二进制资源） |
+| 补丁 | `client-stage4-20261205.patch`（575 个文件，含二进制资源） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2、3 同一个基准） |
+| 工作树 | `work/custom-tree` 提交 `3e110566`（阶段 3 的 `242d81cf` + 6 项打磨） |
+| 类型检查 | `packages/core`、`packages/contracts` 全 0；`packages/chat-ui`、`apps/mobile` 改动文件全 0 |
+| 测试 | 改动涉及的文件全过（core 模型 27、chat-ui 原生 markdown 62、composer 偏好 4、头像徽章 4、头栏磨砂 2、inbox 活动 6、inbox 渲染 34 等） |
+
+6 项打磨（`build.sh` 里每条都有门禁）：
+
+1. **Providers 列表显示真实模型数**：`packages/core` 导出 `servedModels()`，`model-providers.tsx`
+   改用它计数——此前用 `connectionModels()`（只算「有可编辑设置」的模型），Anthropic 与
+   OpenAI Codex 因此显示「0 个模型」。设置页仍用 `connectionModels()`。
+2. **长列表不再挤在一起**：`native-markdown.tsx` 的 `list` 用正文行高（17/24）并加 `itemSpacing: 4`，
+   段落行高同步调到 24，接近旧 `react-native-markdown-display` 客户端的疏朗感；底层支持
+   `lineHeight` / `itemSpacing` / `gapWidth`，已核对 1.2.0 的 TypeScript 类型。
+3. **输入框模型胶囊默认开**：`composerModelPicker` 未设置时的默认值改为 `true`，
+   「设置 → 通用 → Model picker in chat」仍可关。
+4. **聊天头栏的磨砂不再挡死消息**：iOS 15+ 改用 SwiftUI `ultraThin` 材质（原先只在 iOS 26
+   用 `bar`，而 `bar` 接近不透明），上面只铺 10% 的页面色；Android/无材质时 0.72 淡纸面。
+   门禁禁止 `material: "bar"` 回来。
+5. **头像加圆圈，干活时敲小电脑**：`BotAvatar`（首页主 Bot、收件箱行、置顶磁贴）与
+   `AnimatedBotAvatar`（聊天头栏）都套上圆形底座（角色占 80%，细边），
+   `state === "thinking"`（或 bot 正在跑）时在角色身前画一台银色小笔电，屏幕发光，按思考节拍轻点；
+   空闲/听/说/完成/错误时收起，Reduce Motion 下静止。
+6. **未读一眼可见**：收件箱行与置顶磁贴的头像右上角加亮红圆点（`UNREAD_RED`，带页面色描边），
+   首页主 Bot 头像加同款圆点并在名字旁加「有新消息」红胶囊，活动列表的「Unread」分组默认展开。
+
+另：删掉 `packages/chat-ui/src/native/render-rules.tsx`（旧 markdown 引擎的渲染规则，引用早已
+不存在的 `./ast`、`./lists`、`./table`，没有任何引用），`packages/chat-ui` 才能整体 `tsc` 通过。
+
+## 阶段 3（上一提交，保留供对照）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage3-20261205.patch`（567 个文件，53.0k 行新增 / 11.6k 删除，含二进制资源；阶段 4 已并入 `client-stage4-20261205.patch`） |
 | 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2 同一个基准） |
 | 工作树 | `work/custom-tree` 提交 `242d81cf`（阶段 2 的 `ae1a5d8c` + 7 项修复） |
 | 类型检查 | `apps/mobile`、`packages/contracts`、`packages/core` 各自 `tsc --noEmit -p <tsconfig>` 全 0 |

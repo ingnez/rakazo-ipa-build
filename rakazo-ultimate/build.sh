@@ -4,12 +4,15 @@
 #
 # Branch feat/sync-upstream-20261205 is the sync of the client to upstream main (2026-12-05).
 # Stage 1 (earlier commit on this branch) carried only the app's identity and the self-drawn chat
-# header. Stage 2 carried the whole forked client on top of upstream 23e38e36. Stage 3 — this
-# script — is that client after the seven fixes the stage-3 audit left (Quick Look for Office/PDF
-# artifacts, background thinking in the bot settings, the official ModelChip and composer keyboard,
-# the official model settings page, the front-desk tabs and polls gone, the realtime voice contract
-# aligned with the 114 up4 server). One patch carries it all, so the built app is exactly the tree
-# that was type-checked clean (`tsc --noEmit` for lib, components and app) and tested; see SYNC.md.
+# header. Stage 2 carried the whole forked client on top of upstream 23e38e36. Stage 3 was that
+# client after the seven fixes the stage-3 audit left (Quick Look for Office/PDF artifacts,
+# background thinking in the bot settings, the official ModelChip and composer keyboard, the
+# official model settings page, the front-desk tabs and polls gone, the realtime voice contract
+# aligned with the 114 up4 server). Stage 4 — this script — is the polish pass the running app
+# asked for: a provider list that read "0 个模型", cramped bullet lists, the model chip off by
+# default, a header frost that blacked out the messages behind it, avatars without their round
+# frame and laptop, and unread chats nobody could see. One patch carries it all, so the built app
+# is exactly the tree that was type-checked clean (`tsc --noEmit`) and tested; see SYNC.md.
 #
 # The workflow only checks this branch out and calls this script, so a change here needs no
 # workflow edit: push the branch and re-dispatch the run.
@@ -33,9 +36,9 @@ cd src
 git checkout "$BASE"
 git log -1 --format='upstream %H %s'
 
-# The whole client: identity, the self-drawn chat header, every feature of the fork, and the
-# stage-3 fixes.
-git apply -v "$HERE/client-stage3-20261205.patch"
+# The whole client: identity, the self-drawn chat header, every feature of the fork with the
+# stage-3 fixes, and the stage-4 polish pass.
+git apply -v "$HERE/client-stage4-20261205.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -126,6 +129,39 @@ fi
 #    call where the bot never answers.
 grep -q 'tool.call' apps/mobile/lib/realtime-protocol.ts
 grep -q 'tool.done' apps/mobile/lib/realtime-protocol.ts
+
+# Stage 4: the polish pass the running app asked for. Each gate is a step back to a screen the
+# 主人 reported as wrong.
+# 1. The providers list counts every model a connection serves. It counted only the models with
+#    settings to edit, so Anthropic and OpenAI Codex read "0 个模型".
+grep -q 'export function servedModels' packages/core/src/models/model-settings-form.ts
+grep -q 'servedModels(credential, catalog).length' apps/mobile/components/models/model-providers.tsx
+# 2. Long bullet lists are set on the body's own line height and spaced between items.
+grep -q 'const LIST_ITEM_GAP' packages/chat-ui/src/native/native-markdown.tsx
+grep -q 'itemSpacing: LIST_ITEM_GAP' packages/chat-ui/src/native/native-markdown.tsx
+grep -q 'const PROSE_LINE_HEIGHT' packages/chat-ui/src/native/native-markdown.tsx
+# 3. The composer's model chip is on until someone turns it off in Settings -> General.
+grep -q 'COMPOSER_MODEL_PICKER_STORAGE_KEY, true' apps/mobile/lib/composer/composer-model-picker-preference.ts
+# 4. The chat header's frost lets the messages behind it read through: a thin material and a light
+#    wash instead of the near-opaque bar that blacked them out.
+grep -q 'material: "ultraThin"' apps/mobile/components/thread/header/chat-header-frost.ios.tsx
+grep -q 'CHAT_HEADER_FROST_TINT_ALPHA = 0.1' apps/mobile/components/thread/header/chat-header-frost.tsx
+if grep -q 'material: "bar"' apps/mobile/components/thread/header/chat-header-frost.ios.tsx; then
+  echo "::error::the header frost is the near-opaque bar material again; it hides the messages"
+  exit 1
+fi
+# 5. Every bot body sits in a circular badge, and a working bot types on a little laptop.
+grep -q 'export const AVATAR_BADGE_INNER = 0.8' apps/mobile/components/bots/avatar-badge.ts
+test -f apps/mobile/components/bots/bot-laptop.tsx
+grep -q 'testID="avatar-badge"' apps/mobile/components/bots/bot-avatar.tsx
+grep -q 'testID="avatar-badge"' apps/mobile/components/animated-bot-avatar.tsx
+grep -q 'BotLaptop' apps/mobile/components/animated-bot-avatar.tsx
+# 6. Unread chats are visible at a glance: a red disc on the avatar, a pill beside the main bot's
+#    name, and the Unread section open by default.
+grep -q 'export const UNREAD_RED' apps/mobile/lib/inbox/unread-mark.ts
+grep -q 'avatarUnreadBadge' apps/mobile/components/inbox/inbox-rows.tsx
+grep -q 'testID="hero-unread-pill"' apps/mobile/components/home-hero-body.tsx
+grep -q 'unreadCount, true' apps/mobile/components/inbox/inbox-activity.tsx
 
 # The native modules the client ships: one Swift module per feature, compiled by prebuild.
 for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-document-scanner \

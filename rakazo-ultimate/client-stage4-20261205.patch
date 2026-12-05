@@ -148808,10 +148808,10 @@ index 0000000000000000000000000000000000000000..c063a521759bd1abcc934ba8e5a55791
 +}
 diff --git a/apps/mobile/components/animated-bot-avatar.tsx b/apps/mobile/components/animated-bot-avatar.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..5711baf132d1ac11aa5b1716dab5f27b0a4db579
+index 0000000000000000000000000000000000000000..0bc3fa933bbe6ca8e6c57672ad61bfc89290f679
 --- /dev/null
 +++ b/apps/mobile/components/animated-bot-avatar.tsx
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,406 @@
 +import type { AvatarStagePose, AvatarStageState } from "@rakazo/core";
 +import {
 +  AVATAR_ARC_STROKE,
@@ -148826,7 +148826,7 @@ index 0000000000000000000000000000000000000000..5711baf132d1ac11aa5b1716dab5f27b
 +  openminisSvg,
 +} from "@rakazo/core";
 +import { memo, useEffect, useMemo } from "react";
-+import { Image, View } from "react-native";
++import { Image, StyleSheet, View } from "react-native";
 +import type { SharedValue } from "react-native-reanimated";
 +import Animated, {
 +  useAnimatedStyle,
@@ -148839,7 +148839,9 @@ index 0000000000000000000000000000000000000000..5711baf132d1ac11aa5b1716dab5f27b
 +import { useAvatarOnScreen } from "../lib/bots/avatar-life";
 +import { parseLumenLook } from "../lib/lumen/lumen-avatar";
 +import { useLumenReducedMotion } from "../lib/lumen/lumen-manifest-store";
-+import { useResolvedAppearance } from "../lib/native/native";
++import { useMobileTokens, useResolvedAppearance } from "../lib/native/native";
++import { AVATAR_LAPTOP_MIN_SIZE, avatarBadgeInner } from "./bots/avatar-badge";
++import { BotLaptop } from "./bots/bot-laptop";
 +
 +export type AnimatedBotAvatarProps = {
 +  color: string;
@@ -148879,21 +148881,24 @@ index 0000000000000000000000000000000000000000..5711baf132d1ac11aa5b1716dab5f27b
 +  testID,
 +}: AnimatedBotAvatarProps) {
 +  const dark = useResolvedAppearance() === "dark";
++  const tokens = useMobileTokens();
 +  const onScreen = useAvatarOnScreen();
 +  const afterFirstPaint = useAfterFirstPaint();
 +  const reducedMotion = useLumenReducedMotion();
 +  const stored = parseLumenLook(color).color ?? color;
 +  const photo = stored.startsWith("data:image/");
 +  const spec = openminisSpecFor({ name, identity, chief, value: color });
++  // The body sits inside a circular badge, scaled down so the ring of air around it shows.
++  const inner = avatarBadgeInner(size);
 +  const body = useMemo(
-+    () => openminisSvg(spec, { size, dark, showsFace: false }),
-+    [spec.shape, spec.color, spec.role, size, dark],
++    () => openminisSvg(spec, { size: inner, dark, showsFace: false }),
++    [spec.shape, spec.color, spec.role, inner, dark],
 +  );
 +  // The face is fitted to this body, so no stroke or eye ever reaches past its edge.
 +  const face = useMemo(() => avatarFittedFace(spec), [spec.shape, spec.role]);
 +  const ink = openminisEyeHex(spec, dark);
 +  const bodyPath = useMemo(() => openminisBodyPath(spec.shape), [spec.shape]);
-+  const unit = size / VIEW_SPAN;
++  const unit = inner / VIEW_SPAN;
 +  const px = (value: number) => (value - VIEW_MIN) * unit;
 +
 +  const running = active && onScreen && afterFirstPaint && !reducedMotion && !photo;
@@ -148945,20 +148950,44 @@ index 0000000000000000000000000000000000000000..5711baf132d1ac11aa5b1716dab5f27b
 +    const p = pose.value;
 +    return {
 +      transform: [
-+        { translateX: p.x * size },
-+        { translateY: p.y * size },
++        { translateX: p.x * inner },
++        { translateY: p.y * inner },
 +        { rotate: `${p.rotate}deg` },
 +        { scaleX: p.scaleX },
 +        { scaleY: p.scaleY },
 +      ],
 +    };
 +  });
++  // The laptop bobs on the same clock as the thinking dots, so it types while the bot thinks; with
++  // the clock stopped (Reduce Motion, off screen, not active) it holds its still picture.
++  const laptopStyle = useAnimatedStyle(() => ({
++    transform: [{ translateY: -pose.value.dot1 * inner * 0.03 }],
++  }));
++  const ring = {
++    width: size,
++    height: size,
++    borderRadius: size / 2,
++    backgroundColor: tokens.secondary,
++    borderWidth: size >= 40 ? 1 : 0.5,
++    borderColor: tokens.border,
++    alignItems: "center" as const,
++    justifyContent: "center" as const,
++  };
++  // A thinking bot is working on its laptop; every other state shows the body alone.
++  const laptop = state === "thinking" && size >= AVATAR_LAPTOP_MIN_SIZE;
 +
 +  if (photo) {
 +    return (
 +      <View
 +        testID={testID}
-+        style={{ width: size, height: size, borderRadius: size / 2, overflow: "hidden" }}
++        style={{
++          width: size,
++          height: size,
++          borderRadius: size / 2,
++          borderWidth: size >= 40 ? 1 : 0.5,
++          borderColor: tokens.border,
++          overflow: "hidden",
++        }}
 +      >
 +        <Image source={{ uri: stored }} style={{ width: size, height: size }} />
 +      </View>
@@ -148976,7 +149005,7 @@ index 0000000000000000000000000000000000000000..5711baf132d1ac11aa5b1716dab5f27b
 +      const rotate = avatarArcRotate(kind, eye.rotate);
 +      return `<path d="${d}" transform="translate(${eye.x} ${eye.y}) rotate(${rotate})" fill="none" stroke="${ink}" stroke-width="${AVATAR_ARC_STROKE * face.scale}" stroke-linecap="round" stroke-linejoin="round"/>`;
 +    });
-+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEW_MIN} ${VIEW_MIN} ${VIEW_SPAN} ${VIEW_SPAN}" width="${size}" height="${size}"><defs><clipPath id="avatar-body-${spec.shape}"><path d="${bodyPath}"/></clipPath></defs><g clip-path="url(#avatar-body-${spec.shape})">${parts.join("")}</g></svg>`;
++    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEW_MIN} ${VIEW_MIN} ${VIEW_SPAN} ${VIEW_SPAN}" width="${inner}" height="${inner}"><defs><clipPath id="avatar-body-${spec.shape}"><path d="${bodyPath}"/></clipPath></defs><g clip-path="url(#avatar-body-${spec.shape})">${parts.join("")}</g></svg>`;
 +  };
 +
 +  return (
@@ -148987,45 +149016,57 @@ index 0000000000000000000000000000000000000000..5711baf132d1ac11aa5b1716dab5f27b
 +      pointerEvents="none"
 +      style={{ width: size, height: size, overflow: "visible" }}
 +    >
-+      <Animated.View style={[{ width: size, height: size }, bodyStyle]}>
-+        <SvgXml xml={body} width={size} height={size} />
-+        {face.eyes.map((eye, index) => (
-+          <AvatarEye
-+            key={index === 0 ? "eye-left" : "eye-right"}
-+            cx={px(eye.x)}
-+            cy={px(eye.y)}
-+            width={eye.width * unit}
-+            height={eye.height * unit}
-+            rotate={eye.rotate}
-+            gaze={{ x: face.gaze.x * unit, y: face.gaze.y * unit }}
-+            ink={ink}
-+            pose={pose}
-+          />
-+        ))}
-+        <AvatarArcs xml={arcs(false)} size={size} pose={pose} kind="happy" />
-+        <AvatarArcs xml={arcs(true)} size={size} pose={pose} kind="frown" />
-+        <AvatarMouth
-+          cx={px(face.mouth.x)}
-+          cy={px(face.mouth.y)}
-+          width={face.mouth.width * unit}
-+          height={face.mouth.height * unit}
-+          rotate={face.mouth.rotate}
-+          gaze={{ x: face.gaze.x * unit, y: face.gaze.y * unit }}
-+          ink={ink}
-+          pose={pose}
-+        />
-+      </Animated.View>
-+      {[0, 1, 2].map((index) => (
-+        <AvatarDot
-+          key={`dot-${index + 1}`}
-+          index={index}
-+          cx={px(face.dots.x + index * face.dots.step)}
-+          cy={px(face.dots.y)}
-+          radius={face.dots.radius * unit}
-+          color={dark ? "#FFFFFF" : "#111111"}
-+          pose={pose}
-+        />
-+      ))}
++      <View testID="avatar-badge" style={ring}>
++        <View style={{ width: inner, height: inner }}>
++          <Animated.View style={[{ width: inner, height: inner }, bodyStyle]}>
++            <SvgXml xml={body} width={inner} height={inner} />
++            {face.eyes.map((eye, index) => (
++              <AvatarEye
++                key={index === 0 ? "eye-left" : "eye-right"}
++                cx={px(eye.x)}
++                cy={px(eye.y)}
++                width={eye.width * unit}
++                height={eye.height * unit}
++                rotate={eye.rotate}
++                gaze={{ x: face.gaze.x * unit, y: face.gaze.y * unit }}
++                ink={ink}
++                pose={pose}
++              />
++            ))}
++            <AvatarArcs xml={arcs(false)} size={inner} pose={pose} kind="happy" />
++            <AvatarArcs xml={arcs(true)} size={inner} pose={pose} kind="frown" />
++            <AvatarMouth
++              cx={px(face.mouth.x)}
++              cy={px(face.mouth.y)}
++              width={face.mouth.width * unit}
++              height={face.mouth.height * unit}
++              rotate={face.mouth.rotate}
++              gaze={{ x: face.gaze.x * unit, y: face.gaze.y * unit }}
++              ink={ink}
++              pose={pose}
++            />
++          </Animated.View>
++          {[0, 1, 2].map((index) => (
++            <AvatarDot
++              key={`dot-${index + 1}`}
++              index={index}
++              cx={px(face.dots.x + index * face.dots.step)}
++              cy={px(face.dots.y)}
++              radius={face.dots.radius * unit}
++              color={dark ? "#FFFFFF" : "#111111"}
++              pose={pose}
++            />
++          ))}
++          {laptop ? (
++            <Animated.View
++              pointerEvents="none"
++              style={[StyleSheet.absoluteFill, laptopStyle]}
++            >
++              <BotLaptop size={inner} />
++            </Animated.View>
++          ) : null}
++        </View>
++      </View>
 +    </View>
 +  );
 +});
@@ -149463,6 +149504,160 @@ index aeff782e01fa9b51628f5789b919d0397e175e73..37d9932cf222c1d29ef083a8c8e9338e
                color={bot.color}
                avatarSet={bot.avatarSet}
                identity={bot.id}
+diff --git a/apps/mobile/components/bots/avatar-badge.test.tsx b/apps/mobile/components/bots/avatar-badge.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d8f63db7f8f305296fd66434343bbc1832f7c17
+--- /dev/null
++++ b/apps/mobile/components/bots/avatar-badge.test.tsx
+@@ -0,0 +1,110 @@
++// @vitest-environment jsdom
++import type { ReactNode } from "react";
++import { act, createElement } from "react";
++import type { Root } from "react-dom/client";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { BotAvatar } from "./bot-avatar";
++
++type Style = Record<string, unknown> | Style[] | undefined | null | false;
++
++function flatten(style: Style): Record<string, unknown> {
++  if (!style) return {};
++  if (Array.isArray(style)) return Object.assign({}, ...style.map(flatten));
++  return style;
++}
++
++vi.mock("react-native", () => ({
++  StyleSheet: { create: (styles: unknown) => styles },
++  View: ({ children, style, testID }: { children?: ReactNode; style?: Style; testID?: string }) =>
++    createElement(
++      "div",
++      { "data-testid": testID, "data-style": JSON.stringify(flatten(style)) },
++      children,
++    ),
++  Image: ({ source }: { source: { uri: string } }) =>
++    createElement("img", { src: source.uri }),
++}));
++vi.mock("../native/native-symbol", () => ({
++  NativeSymbol: () => createElement("i"),
++}));
++vi.mock("../../lib/native/native", () => ({
++  useMobileTokens: () => ({ secondary: "#7676801F", border: "#14141414", background: "#FCFCFC" }),
++}));
++// The body has its own tests; here it only has to be drawn at the size the badge gives it.
++vi.mock("../openminis-bot-avatar", () => ({
++  OpenMinisBotAvatar: ({ size }: { size: number }) =>
++    createElement("div", { "data-testid": "avatar-body", "data-size": String(size) }),
++}));
++vi.mock("../../lib/bots/logo-avatar-activity", () => ({
++  mobileLogoAvatarActivity: {
++    subscribe: () => () => undefined,
++    getActivity: () => "idle",
++    clear: () => undefined,
++  },
++}));
++vi.mock("../../lib/lumen/lumen-avatar", () => ({
++  parseLumenLook: (value: string) => ({ color: value }),
++}));
++
++describe("BotAvatar's circular badge", () => {
++  let root: Root | undefined;
++  let container: HTMLDivElement | undefined;
++
++  beforeEach(() => {
++    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  });
++
++  afterEach(() => {
++    act(() => root?.unmount());
++    container?.remove();
++    root = undefined;
++    container = undefined;
++  });
++
++  function render(props: Parameters<typeof BotAvatar>[0]) {
++    container = document.createElement("div");
++    document.body.append(container);
++    root = createRoot(container);
++    act(() => root?.render(<BotAvatar identity="bot-1" {...props} />));
++    return container;
++  }
++
++  const style = (element: Element | null) =>
++    JSON.parse(element?.getAttribute("data-style") ?? "{}") as Record<string, unknown>;
++
++  it("draws the body inside a circle, scaled down so the ring of air shows", () => {
++    const view = render({ color: "#3EC5A8", size: 60 });
++    const badge = view.querySelector('[data-testid="avatar-badge"]');
++    expect(style(badge)).toMatchObject({ width: 60, height: 60, borderRadius: 30 });
++    expect(view.querySelector('[data-testid="avatar-body"]')?.getAttribute("data-size")).toBe("48");
++  });
++
++  it("gives a photo the same round frame", () => {
++    const view = render({ color: "data:image/png;base64,abc", size: 42 });
++    expect(style(view.querySelector('[data-testid="avatar-badge"]'))).toMatchObject({
++      borderRadius: 21,
++    });
++    expect(view.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,abc");
++  });
++
++  it("puts a laptop in front of a working bot and nowhere else", () => {
++    expect(
++      render({ color: "#3EC5A8", size: 60, status: "running" }).querySelector(
++        '[data-testid="avatar-laptop"]',
++      ),
++    ).not.toBeNull();
++    act(() => root?.unmount());
++    container?.remove();
++    expect(
++      render({ color: "#3EC5A8", size: 60, status: "idle" }).querySelector(
++        '[data-testid="avatar-laptop"]',
++      ),
++    ).toBeNull();
++  });
++
++  it("leaves the laptop off a badge too small to draw one", () => {
++    const view = render({ color: "#3EC5A8", size: 20, status: "running" });
++    expect(view.querySelector('[data-testid="avatar-laptop"]')).toBeNull();
++  });
++});
+diff --git a/apps/mobile/components/bots/avatar-badge.ts b/apps/mobile/components/bots/avatar-badge.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f83ea0e685db67ade9a68bb89ae22d8631bda41a
+--- /dev/null
++++ b/apps/mobile/components/bots/avatar-badge.ts
+@@ -0,0 +1,32 @@
++/**
++ * The circular badge a bot's body sits in, in points. The avatar is drawn at `size` everywhere;
++ * the badge is that same square with a round ring of air around the body, so a bot reads as a face
++ * in a circle (the way a person's photo does) instead of a shape floating on the page.
++ */
++
++/** How much of the badge's width the body takes; the rest is air between it and the ring. */
++export const AVATAR_BADGE_INNER = 0.8;
++
++/** The square the body is drawn in, inside a badge of `size`. */
++export function avatarBadgeInner(size: number): number {
++  return Math.max(1, Math.round(size * AVATAR_BADGE_INNER));
++}
++
++/** Below this the laptop would be a smudge; working bots that small keep just their shape. */
++export const AVATAR_LAPTOP_MIN_SIZE = 28;
++
++/** The laptop's box inside a badge of `size`: its width, height and how far it sits off the foot. */
++export function avatarLaptopLayout(size: number): {
++  width: number;
++  height: number;
++  bottom: number;
++  radius: number;
++} {
++  const width = Math.max(12, Math.round(size * 0.54));
++  return {
++    width,
++    height: Math.max(8, Math.round(width * 0.64)),
++    bottom: Math.round(size * 0.1),
++    radius: Math.max(1, Math.round(size * 0.04)),
++  };
++}
 diff --git a/apps/mobile/components/bots/avatar-clock.test.tsx b/apps/mobile/components/bots/avatar-clock.test.tsx
 index 81e7b7e6e7b513058f6f848769f490f75d13245e..e07d39d7cbd3d83606bc5a428fe313be25ac2150 100644
 --- a/apps/mobile/components/bots/avatar-clock.test.tsx
@@ -149826,10 +150021,10 @@ index e8fa9b30dd87d2c4ec6d9bd6a5346b48fdac447e..6ac2926a2715101f84dbf019edeec2c9
        border: tokens.background,
        background: tokens.background,
 diff --git a/apps/mobile/components/bots/bot-avatar.tsx b/apps/mobile/components/bots/bot-avatar.tsx
-index 5aa19e7c15f8d55287af0fa8780c33fea261f727..2d53be89ac2428b0502637ba89a915e491aab6b8 100644
+index 5aa19e7c15f8d55287af0fa8780c33fea261f727..a3e5989c5c17ed651a3040b24983b2c12e8cb4dc 100644
 --- a/apps/mobile/components/bots/bot-avatar.tsx
 +++ b/apps/mobile/components/bots/bot-avatar.tsx
-@@ -1,124 +1,21 @@
+@@ -1,124 +1,23 @@
  import { useLingui } from "@lingui/react/macro";
  import type { BotAvatarSet } from "@rakazo/contracts";
 -import type { AvatarEyes, AvatarMotionMode, LogoAvatarActivity } from "@rakazo/core";
@@ -149955,6 +150150,8 @@ index 5aa19e7c15f8d55287af0fa8780c33fea261f727..2d53be89ac2428b0502637ba89a915e4
 -  return { x: frame.eyeX, y: frame.eyeY, lid: frame.lid, hidden: grow >= 0.5 };
 -}
 +import { OpenMinisBotAvatar } from "../openminis-bot-avatar";
++import { AVATAR_LAPTOP_MIN_SIZE, avatarBadgeInner } from "./avatar-badge";
++import { BotLaptop } from "./bot-laptop";
  
  export interface BotAvatarProps {
    color: string;
@@ -149963,7 +150160,7 @@ index 5aa19e7c15f8d55287af0fa8780c33fea261f727..2d53be89ac2428b0502637ba89a915e4
    size?: number;
    status?: string;
    identity?: string;
-@@ -128,68 +25,221 @@ export interface BotAvatarProps {
+@@ -128,68 +27,243 @@ export interface BotAvatarProps {
    motion?: AvatarMotionMode;
    composing?: boolean;
    pokeable?: boolean;
@@ -150037,6 +150234,7 @@ index 5aa19e7c15f8d55287af0fa8780c33fea261f727..2d53be89ac2428b0502637ba89a915e4
 -        : liveActivity),
 -  );
 -  const working = isRunWorking(status) && resolved !== "writing" && motion !== "running";
++  const tokens = useMobileTokens();
 +  // The working dot marks a bot at work, not one writing its reply; a running avatar is itself
 +  // that sign, so it carries none.
 +  const working = isRunWorking(status) && !composing && motion !== "running";
@@ -150044,14 +150242,32 @@ index 5aa19e7c15f8d55287af0fa8780c33fea261f727..2d53be89ac2428b0502637ba89a915e4
 +  const stored = parseLumenLook(color).color ?? color;
 +  const spec = openminisSpecFor({ name, identity, chief: main, value: color });
 +  const showMainStar = main && !spec.suppressMainStar;
++  // The ring every body sits in: a wash of the page's fill with a hairline edge, so a bot reads as
++  // a face in a circle on the page instead of a shape floating on it.
++  const ring = {
++    width: size,
++    height: size,
++    borderRadius: size / 2,
++    backgroundColor: tokens.secondary,
++    borderWidth: size >= 40 ? 1 : 0.5,
++    borderColor: tokens.border,
++    alignItems: "center" as const,
++    justifyContent: "center" as const,
++  };
++  // A working bot types on a little laptop at the foot of its circle; too small a badge would draw
++  // it as a smudge.
++  const laptop = working && size >= AVATAR_LAPTOP_MIN_SIZE;
 +  if (stored.startsWith("data:image/")) {
 +    return (
 +      <View style={{ width: size, height: size, overflow: "visible" }}>
 +        <View
++          testID="avatar-badge"
 +          style={{
 +            width: size,
 +            height: size,
 +            borderRadius: size / 2,
++            borderWidth: size >= 40 ? 1 : 0.5,
++            borderColor: tokens.border,
 +            overflow: "hidden",
 +          }}
 +        >
@@ -150071,24 +150287,30 @@ index 5aa19e7c15f8d55287af0fa8780c33fea261f727..2d53be89ac2428b0502637ba89a915e4
    return (
 -    <View style={{ width: size, height: size }}>
 -      <LogoAvatar
-+    <View style={{ width: size, height: size, overflow: "visible" }}>
-+      <OpenMinisBotAvatar
-         color={color}
+-        color={color}
 -        identity={identity}
-+        name={name}
-+        id={identity}
++    <View style={{ width: size, height: size, overflow: "visible" }}>
++      <View testID="avatar-badge" style={ring}>
++        <OpenMinisBotAvatar
++          color={color}
++          name={name}
++          id={identity}
++          size={avatarBadgeInner(size)}
++          status={status}
++          identity={identity}
++          activity={activity ?? liveActivity}
++          motion={motion}
++          composing={composing}
++          pokeable={pokeable}
++          chief={spec.role === "chief"}
++        />
++        {laptop ? <BotLaptop size={size} /> : null}
++      </View>
++      <AvatarStatusBadges
          size={size}
 -        activity={resolved}
-+        status={status}
-+        identity={identity}
-+        activity={activity ?? liveActivity}
-         motion={motion}
-+        composing={composing}
-         pokeable={pokeable}
-+        chief={spec.role === "chief"}
-+      />
-+      <AvatarStatusBadges
-+        size={size}
+-        motion={motion}
+-        pokeable={pokeable}
 +        surface={surface}
 +        main={showMainStar}
 +        lead={lead}
@@ -150221,7 +150443,7 @@ index 5aa19e7c15f8d55287af0fa8780c33fea261f727..2d53be89ac2428b0502637ba89a915e4
          width: dot.diameter + dot.ring * 2,
          height: dot.diameter + dot.ring * 2,
          borderRadius: size,
-@@ -201,19 +251,20 @@ function WorkingDot({ size, muted }: { size: number; muted: boolean }) {
+@@ -201,19 +275,20 @@ function WorkingDot({ size, muted }: { size: number; muted: boolean }) {
    );
  }
  
@@ -150247,7 +150469,7 @@ index 5aa19e7c15f8d55287af0fa8780c33fea261f727..2d53be89ac2428b0502637ba89a915e4
          borderRadius: size,
          borderWidth: 2,
          borderColor: tokens.background,
-@@ -243,232 +294,3 @@ function MutedBadge({ size }: { size: number }) {
+@@ -243,232 +318,3 @@ function MutedBadge({ size }: { size: number }) {
      </View>
    );
  }
@@ -150739,6 +150961,125 @@ index 88921715ec52aa13091faea1103268d6a05c920f..7958942d70ee48b26eee58eae296a7fa
            }
          />
        ))}
+diff --git a/apps/mobile/components/bots/bot-laptop.tsx b/apps/mobile/components/bots/bot-laptop.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..91e2e0f2fdca6b46a12a8710af4add98ade26a70
+--- /dev/null
++++ b/apps/mobile/components/bots/bot-laptop.tsx
+@@ -0,0 +1,113 @@
++import { StyleSheet, View } from "react-native";
++import { avatarLaptopLayout } from "./avatar-badge";
++
++/** The laptop's shell and screen: a silver body with a dark display, the same in both themes. */
++const SHELL = "#D9DDE3";
++const SHELL_EDGE = "#A7ADB6";
++const HINGE = "#C2C7CE";
++const SCREEN = "#1B2028";
++const GLOW = "#7FD4FF";
++
++/**
++ * The little laptop a bot works on: a silver lid with a glowing screen over a base, drawn in plain
++ * views so it costs nothing at inbox sizes. It sits at the foot of the badge, in front of the
++ * body, and takes no touches. The animated header avatar lifts it a point or two on the bot's
++ * typing rhythm; a still avatar leaves it at rest.
++ */
++export function BotLaptop({ size }: { size: number }) {
++  const box = avatarLaptopLayout(size);
++  const lidWidth = Math.round(box.width * 0.94);
++  const lidHeight = Math.round(box.height * 0.72);
++  return (
++    <View
++      testID="avatar-laptop"
++      pointerEvents="none"
++      style={[styles.box, { width: box.width, height: box.height, bottom: box.bottom }]}
++    >
++      {/* The light the screen throws up over the bot's chin. */}
++      <View
++        style={[
++          styles.spill,
++          {
++            width: box.width,
++            height: Math.round(box.height * 0.9),
++            borderRadius: box.width / 2,
++          },
++        ]}
++      />
++      <View
++        style={[
++          styles.lid,
++          {
++            width: lidWidth,
++            height: lidHeight,
++            borderRadius: box.radius,
++            borderColor: SHELL_EDGE,
++          },
++        ]}
++      >
++        <View
++          style={[
++            styles.screen,
++            { margin: Math.max(1, Math.round(size * 0.02)), borderRadius: box.radius * 0.7 },
++          ]}
++        >
++          <View style={[styles.glow, { borderRadius: box.radius }]} />
++        </View>
++      </View>
++      <View
++        style={[
++          styles.base,
++          {
++            width: box.width,
++            height: Math.max(2, Math.round(box.height * 0.2)),
++            borderTopLeftRadius: box.radius,
++            borderTopRightRadius: box.radius,
++            borderBottomLeftRadius: box.radius * 2,
++            borderBottomRightRadius: box.radius * 2,
++          },
++        ]}
++      />
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  box: {
++    position: "absolute",
++    alignItems: "center",
++    justifyContent: "flex-end",
++  },
++  spill: {
++    position: "absolute",
++    bottom: "35%",
++    backgroundColor: GLOW,
++    opacity: 0.16,
++  },
++  lid: {
++    backgroundColor: SHELL,
++    borderWidth: 0.5,
++    alignItems: "stretch",
++    justifyContent: "flex-start",
++    overflow: "hidden",
++  },
++  screen: {
++    flex: 1,
++    backgroundColor: SCREEN,
++    overflow: "hidden",
++  },
++  glow: {
++    position: "absolute",
++    left: 0,
++    right: 0,
++    top: 0,
++    height: "55%",
++    backgroundColor: GLOW,
++    opacity: 0.35,
++  },
++  base: {
++    backgroundColor: HINGE,
++    borderTopWidth: 0.5,
++    borderTopColor: SHELL_EDGE,
++  },
++});
 diff --git a/apps/mobile/components/bots/bot-look-picker.tsx b/apps/mobile/components/bots/bot-look-picker.tsx
 index fc5f768c2452147125b12a9be8467dbfd151a7b7..0a498d10129cf4130fe1fccddc700f82f371f614 100644
 --- a/apps/mobile/components/bots/bot-look-picker.tsx
@@ -155568,10 +155909,10 @@ index 0000000000000000000000000000000000000000..73d9c3b178e98af688e9bb74636531e3
 +}
 diff --git a/apps/mobile/components/home-hero-body.tsx b/apps/mobile/components/home-hero-body.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..d0b5d3371cd70c9d1ae1c24961a28b96d4bc506c
+index 0000000000000000000000000000000000000000..06be5fe02d6d91a8aed7c38f695410a96726f4cd
 --- /dev/null
 +++ b/apps/mobile/components/home-hero-body.tsx
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,294 @@
 +import type { I18n } from "@lingui/core";
 +import { msg } from "@lingui/core/macro";
 +import type { SpaceBot } from "@rakazo/contracts";
@@ -155579,6 +155920,7 @@ index 0000000000000000000000000000000000000000..d0b5d3371cd70c9d1ae1c24961a28b96
 +import { Pressable, StyleSheet, Text, View } from "react-native";
 +import { HERO_AVATAR_SIZE, homeHeroNameStateDot } from "../lib/avatar-badges";
 +import { SNOOZE_LABELS } from "../lib/inbox/inbox-swipe";
++import { UNREAD_RED } from "../lib/inbox/unread-mark";
 +import type { MobileBot } from "../lib/api/mobile-types";
 +import { native, useThemedStyles } from "../lib/native/native";
 +import { BotAvatar } from "./bots/bot-avatar";
@@ -155770,11 +156112,18 @@ index 0000000000000000000000000000000000000000..d0b5d3371cd70c9d1ae1c24961a28b96
 +            surface="home-hero"
 +            main
 +          />
++          {/* An unread chat says so on the avatar itself, where a glance lands first. */}
++          {bot.unread ? <View testID="hero-unread-badge" style={styles.unreadBadge} /> : null}
 +        </View>
 +        <View style={styles.nameRow}>
 +          <Text numberOfLines={1} style={styles.name}>
 +            {bot.name}
 +          </Text>
++          {bot.unread ? (
++            <View testID="hero-unread-pill" style={styles.unreadPill}>
++              <Text style={styles.unreadPillText}>有新消息</Text>
++            </View>
++          ) : null}
 +          {nameDot}
 +        </View>
 +      </Pressable>
@@ -155823,6 +156172,32 @@ index 0000000000000000000000000000000000000000..d0b5d3371cd70c9d1ae1c24961a28b96
 +      alignItems: "center",
 +      gap: 4,
 +      maxWidth: "100%",
++    },
++    // The unread mark on the main bot's avatar: a bright disc with a ring of the page around it, so
++    // it reads against the avatar whatever colour the body is.
++    unreadBadge: {
++      position: "absolute",
++      top: 2,
++      right: 2,
++      width: 18,
++      height: 18,
++      borderRadius: 9,
++      borderWidth: 2,
++      borderColor: native.page,
++      backgroundColor: UNREAD_RED,
++    },
++    // And the same news in words, beside the name, for the bot it is about.
++    unreadPill: {
++      paddingHorizontal: 6,
++      paddingVertical: 1,
++      borderRadius: 8,
++      backgroundColor: UNREAD_RED,
++    },
++    unreadPillText: {
++      color: "#FFFFFF",
++      fontSize: 10,
++      fontWeight: "700",
++      writingDirection: "auto",
 +    },
 +    name: {
 +      color: native.label,
@@ -156695,11 +157070,72 @@ index 0000000000000000000000000000000000000000..8aadc75146e6f31eb6a008d6b4b72d1d
 +    action: { marginTop: 8, minHeight: 34, justifyContent: "center" },
 +  });
 +}
+diff --git a/apps/mobile/components/inbox/inbox-activity.test.tsx b/apps/mobile/components/inbox/inbox-activity.test.tsx
+index 6840c34837095fa8bc7fc239a21e0e52e858da8f..cee179ac948246da248696ecc8bb2d5450828cff 100644
+--- a/apps/mobile/components/inbox/inbox-activity.test.tsx
++++ b/apps/mobile/components/inbox/inbox-activity.test.tsx
+@@ -43,7 +43,7 @@ vi.mock("./inbox-rows", () => ({
+ 
+ import { ActivitySection } from "./inbox-activity";
+ 
+-it("opens Needs attention and folds Working and Unread until the user opens them", () => {
++it("opens Needs attention and Unread, and folds Working until the user opens it", () => {
+   const markup = renderToStaticMarkup(
+     createElement(ActivitySection, {
+       activity: {
+@@ -60,19 +60,36 @@ it("opens Needs attention and folds Working and Unread until the user opens them
+         { id: "writer", name: "Writer", status: "idle", unread: true },
+       ] as never,
+       groups: [],
+-      toggledSections: new Set(["activity:unread"]),
++      toggledSections: new Set<string>(),
+       onToggleSection: () => undefined,
+       openChat: () => undefined,
+     }),
+   );
+   expect(markup).toContain('aria-label="Collapse Needs attention"');
+   expect(markup).toContain('aria-label="Expand Working"');
++  // Unread starts open: the chats waiting on the reader are the first thing the list shows.
+   expect(markup).toContain('aria-label="Collapse Unread"');
+   expect(markup).toContain("Marketing");
+   expect(markup).not.toContain("Research");
+   expect(markup).toContain("Writer");
+ });
+ 
++it("folds Unread once the user closes it", () => {
++  const markup = renderToStaticMarkup(
++    createElement(ActivitySection, {
++      activity: { active: [], recent: [] },
++      status: "loaded",
++      bots: [{ id: "writer", name: "Writer", status: "idle", unread: true }] as never,
++      groups: [],
++      toggledSections: new Set(["activity:unread"]),
++      onToggleSection: () => undefined,
++      openChat: () => undefined,
++    }),
++  );
++  expect(markup).toContain('aria-label="Expand Unread"');
++  expect(markup).not.toContain("Writer");
++});
++
+ it("offers the inbox swipe actions on activity rows and leaves out archived chats", () => {
+   const markup = renderToStaticMarkup(
+     createElement(ActivitySection, {
 diff --git a/apps/mobile/components/inbox/inbox-activity.tsx b/apps/mobile/components/inbox/inbox-activity.tsx
-index 254a1bedd9f32cd786692d287f4bf7a11b36806d..a51105a6fcd4d1c57ca6b2dc69caa208538475e4 100644
+index 254a1bedd9f32cd786692d287f4bf7a11b36806d..2eb7b114258d27778909862cea4891bb5efc9ee4 100644
 --- a/apps/mobile/components/inbox/inbox-activity.tsx
 +++ b/apps/mobile/components/inbox/inbox-activity.tsx
-@@ -178,7 +178,7 @@ export function ActivitySection({
+@@ -142,7 +142,8 @@ export function ActivitySection({
+         </Fold>
+       ) : null}
+       {unreadCount > 0 ? (
+-        <Fold {...fold("unread", t`Unread`, unreadCount, false)}>
++        // Unread chats are the reason someone opens the list, so they start open; a tap folds them.
++        <Fold {...fold("unread", t`Unread`, unreadCount, true)}>
+           {sections.unreadGroups.map((group) =>
+             swipeable({ kind: "group", chat: group }, (actions) => (
+               <ConversationRow
+@@ -178,7 +179,7 @@ export function ActivitySection({
                      identity={bot.id}
                      color={bot.color}
                      avatarSet={bot.avatarSet}
@@ -156708,7 +157144,7 @@ index 254a1bedd9f32cd786692d287f4bf7a11b36806d..a51105a6fcd4d1c57ca6b2dc69caa208
                    />
                  }
                  {...actions}
-@@ -254,7 +254,7 @@ function ActivityRow({
+@@ -254,7 +255,7 @@ function ActivityRow({
            color={bot?.color ?? FALLBACK_COLOR}
            avatarSet={bot?.avatarSet}
            status={run.status}
@@ -157112,7 +157548,7 @@ index e0ed7cd8bcd9fe038ff3dfc84c5c3117425e0374..4202e7784cb775d18f4e6ed1cc45bdbf
    act(() => ui.a11yActions.get("Collapse Ideas")!({ nativeEvent: { actionName: "delete" } }));
    expect(deleteSection).toHaveBeenCalledWith({ id: "s1", name: "Ideas" });
 diff --git a/apps/mobile/components/inbox/inbox-rows.tsx b/apps/mobile/components/inbox/inbox-rows.tsx
-index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..ac9df007f272a70a91be0d7fa11ac870119abb53 100644
+index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..cf904509e5b1e629a1d40dd77a0451feaebb10d9 100644
 --- a/apps/mobile/components/inbox/inbox-rows.tsx
 +++ b/apps/mobile/components/inbox/inbox-rows.tsx
 @@ -1,4 +1,4 @@
@@ -157129,7 +157565,36 @@ index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..ac9df007f272a70a91be0d7fa11ac870
  import { createInboxStyles, INBOX_ROW } from "./inbox-styles";
  import { InboxSwipeRow } from "./inbox-swipe-row";
  
-@@ -217,10 +216,7 @@ export function SectionChevron({ collapsed }: { collapsed: boolean }) {
+@@ -106,7 +105,10 @@ export function ConversationRow({
+         pressed && Platform.OS !== "android" && styles.rowPressed,
+       ]}
+     >
+-      {avatar}
++      <View style={styles.avatarStack}>
++        {avatar}
++        {unread ? <AvatarUnreadBadge /> : null}
++      </View>
+       <View style={styles.rowBody}>
+         <View style={styles.rowTop}>
+           <View style={styles.titleRow}>
+@@ -127,6 +129,16 @@ export function ConversationRow({
+   );
+ }
+ 
++/**
++ * The unread mark on an avatar: a bright red disc with a ring of the page around it, so it reads
++ * whatever the body's colour is. A glance at the list lands on the avatars first, so the news sits
++ * there as well as at the row's trailing edge.
++ */
++export function AvatarUnreadBadge() {
++  const styles = useThemedStyles(createInboxStyles);
++  return <View testID="avatar-unread" accessibilityElementsHidden style={styles.avatarUnreadBadge} />;
++}
++
+ /** The way back to archived chats, at the very end of the list in the section heading style. */
+ export function ArchivedChatsRow({ count, onPress }: { count: number; onPress: () => void }) {
+   const styles = useThemedStyles(createInboxStyles);
+@@ -217,10 +229,7 @@ export function SectionChevron({ collapsed }: { collapsed: boolean }) {
    );
  }
  
@@ -157141,7 +157606,7 @@ index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..ac9df007f272a70a91be0d7fa11ac870
  export const PinnedTiles = memo(function PinnedTiles({
    chats,
    onOpenBot,
-@@ -229,126 +225,90 @@ export const PinnedTiles = memo(function PinnedTiles({
+@@ -229,126 +238,93 @@ export const PinnedTiles = memo(function PinnedTiles({
    onLongPressGroup,
    onBotAction,
    onGroupAction,
@@ -157269,19 +157734,23 @@ index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..ac9df007f272a70a91be0d7fa11ac870
 -                pressed && styles.rowPressed,
 -              ]}
 -            >
--              {chat.kind === "bot" ? (
--                <BotAvatar
--                  color={chat.bot.color || FALLBACK_COLOR}
--                  avatarSet={chat.bot.avatarSet}
--                  identity={chat.bot.id}
--                  size={avatarSize}
--                  status={chat.bot.status}
--                  muted={chat.bot.notifyOnFinish === false}
++            <View style={styles.avatarStack}>
+               {chat.kind === "bot" ? (
+                 <BotAvatar
++                  name={chat.bot.name}
+                   color={chat.bot.color || FALLBACK_COLOR}
+                   avatarSet={chat.bot.avatarSet}
+                   identity={chat.bot.id}
+                   size={avatarSize}
+                   status={chat.bot.status}
+                   muted={chat.bot.notifyOnFinish === false}
 -                  motion="lazy"
--                />
--              ) : (
--                <GroupAvatar members={chat.group.members} size={avatarSize} />
--              )}
++                  lead={Boolean(chat.bot.leadSectionId)}
++                  motion="live"
+                 />
+               ) : (
+                 <GroupAvatar members={chat.group.members} size={avatarSize} />
+               )}
 -              <View style={styles.pinnedNameRow}>
 -                {unread ? <View accessibilityElementsHidden style={styles.unreadDot} /> : null}
 -                <Text style={[styles.pinnedName, unread && styles.pinnedUnread]} numberOfLines={1}>
@@ -157290,21 +157759,8 @@ index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..ac9df007f272a70a91be0d7fa11ac870
 -              </View>
 -            </Pressable>
 -          </ChatTileMenu>
-+            {chat.kind === "bot" ? (
-+              <BotAvatar
-+                name={chat.bot.name}
-+                color={chat.bot.color || FALLBACK_COLOR}
-+                avatarSet={chat.bot.avatarSet}
-+                identity={chat.bot.id}
-+                size={avatarSize}
-+                status={chat.bot.status}
-+                muted={chat.bot.notifyOnFinish === false}
-+                lead={Boolean(chat.bot.leadSectionId)}
-+                motion="live"
-+              />
-+            ) : (
-+              <GroupAvatar members={chat.group.members} size={avatarSize} />
-+            )}
++              {unread ? <AvatarUnreadBadge /> : null}
++            </View>
 +            <PinnedName chat={chat} name={name} />
 +          </Pressable>
          );
@@ -157326,7 +157782,7 @@ index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..ac9df007f272a70a91be0d7fa11ac870
  
  // The iOS row menu opens on a long press; a press handler without onLongPress would still open the
  // chat when the finger lifts.
-@@ -400,11 +360,22 @@ export function ChatSwipe({
+@@ -400,11 +376,22 @@ export function ChatSwipe({
    onEditSection,
    snoozed,
    onSnooze,
@@ -157349,7 +157805,7 @@ index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..ac9df007f272a70a91be0d7fa11ac870
    target:
      | { kind: "bot"; chat: MobileBot | SpaceBot }
      | { kind: "group"; chat: MobileGroup | SpaceGroup };
-@@ -428,9 +399,11 @@ export function ChatSwipe({
+@@ -428,9 +415,11 @@ export function ChatSwipe({
          avatar:
            target.kind === "bot" ? (
              <BotAvatar
@@ -157361,7 +157817,7 @@ index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..ac9df007f272a70a91be0d7fa11ac870
                size={32}
              />
            ) : (
-@@ -442,6 +415,11 @@ export function ChatSwipe({
+@@ -442,6 +431,11 @@ export function ChatSwipe({
        onEditSection={(mode) => onEditSection(kind, chat, mode, sections)}
        snoozed={snoozed}
        onSnooze={onSnooze}
@@ -157373,7 +157829,7 @@ index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..ac9df007f272a70a91be0d7fa11ac870
      >
        {children}
      </InboxSwipeRow>
-@@ -459,6 +437,11 @@ export const BotRow = memo(function BotRow({
+@@ -459,6 +453,11 @@ export const BotRow = memo(function BotRow({
    onOrganize,
    onEditSection,
    onSnooze,
@@ -157385,7 +157841,7 @@ index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..ac9df007f272a70a91be0d7fa11ac870
  }: {
    bot: MobileBot | SpaceBot;
    day: number;
-@@ -467,6 +450,12 @@ export const BotRow = memo(function BotRow({
+@@ -467,6 +466,12 @@ export const BotRow = memo(function BotRow({
    onPress: (bot: MobileBot | SpaceBot) => void;
    onLongPress?: (bot: MobileBot | SpaceBot) => void;
    onAction?: (action: InboxRowAction, bot: MobileBot | SpaceBot) => void;
@@ -157398,7 +157854,7 @@ index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..ac9df007f272a70a91be0d7fa11ac870
  } & RowMenuProps) {
    const { t } = useLingui();
    const preview = previewSnippet(bot.preview, 40) || t`No messages yet`;
-@@ -504,13 +493,15 @@ export const BotRow = memo(function BotRow({
+@@ -504,13 +509,15 @@ export const BotRow = memo(function BotRow({
        avatar={
          <AvatarRow id={bot.id}>
            <BotAvatar
@@ -157415,7 +157871,7 @@ index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..ac9df007f272a70a91be0d7fa11ac870
            />
          </AvatarRow>
        }
-@@ -525,6 +516,11 @@ export const BotRow = memo(function BotRow({
+@@ -525,6 +532,11 @@ export const BotRow = memo(function BotRow({
        onEditSection={onEditSection}
        snoozed={chatSnoozed(bot, now)}
        onSnooze={onSnooze && ((until) => onSnooze("bot", bot, until))}
@@ -157428,11 +157884,14 @@ index 1d49ade77efb1be775e32a18d754750d7d4bc4c6..ac9df007f272a70a91be0d7fa11ac870
        {row}
      </ChatSwipe>
 diff --git a/apps/mobile/components/inbox/inbox-styles.ts b/apps/mobile/components/inbox/inbox-styles.ts
-index fb4babfe4ad8a0ff2bddc930bcc0b27b8258d598..032c1fa4887e754d5d90033a17eda5ed1e65a1b4 100644
+index fb4babfe4ad8a0ff2bddc930bcc0b27b8258d598..034b78603f29f3dc3d91f654107ea288e5f976ef 100644
 --- a/apps/mobile/components/inbox/inbox-styles.ts
 +++ b/apps/mobile/components/inbox/inbox-styles.ts
-@@ -3,8 +3,19 @@ import { StyleSheet } from "react-native";
+@@ -1,10 +1,22 @@
+ import { typeScale } from "@rakazo/ui-tokens";
+ import { StyleSheet } from "react-native";
  import { mobileTokens } from "../../lib/appearance/appearance";
++import { UNREAD_RED } from "../../lib/inbox/unread-mark";
  import { native } from "../../lib/native/native";
  
 -export const INBOX_ROW = { padding: 16, gap: 12, avatarSize: 62 };
@@ -157452,7 +157911,7 @@ index fb4babfe4ad8a0ff2bddc930bcc0b27b8258d598..032c1fa4887e754d5d90033a17eda5ed
  // Drops the Android create menu below the header pill; the trigger's negative margin keeps the layout.
  export const CREATE_MENU_GAP = 6;
  
-@@ -83,6 +94,19 @@ export function createInboxStyles() {
+@@ -83,6 +95,19 @@ export function createInboxStyles() {
        fontSize: 15,
        fontWeight: "600",
      },
@@ -157472,7 +157931,7 @@ index fb4babfe4ad8a0ff2bddc930bcc0b27b8258d598..032c1fa4887e754d5d90033a17eda5ed
      error: {
        color: native.secondaryLabel,
        paddingHorizontal: 20,
-@@ -110,7 +134,10 @@ export function createInboxStyles() {
+@@ -110,7 +135,10 @@ export function createInboxStyles() {
        flexDirection: "row",
        alignItems: "center",
        paddingHorizontal: INBOX_ROW.padding,
@@ -157484,7 +157943,7 @@ index fb4babfe4ad8a0ff2bddc930bcc0b27b8258d598..032c1fa4887e754d5d90033a17eda5ed
        gap: INBOX_ROW.gap,
      },
      rowSelected: {
-@@ -204,10 +231,22 @@ export function createInboxStyles() {
+@@ -204,12 +232,38 @@ export function createInboxStyles() {
        color: native.label,
        fontWeight: "600",
      },
@@ -157509,8 +157968,24 @@ index fb4babfe4ad8a0ff2bddc930bcc0b27b8258d598..032c1fa4887e754d5d90033a17eda5ed
 +      borderRadius: UNREAD_DOT_SIZE / 2,
        backgroundColor: tokens.unread,
      },
++    avatarStack: { position: "relative" },
++    // The unread mark on the avatar itself: a bright disc ringed with the page colour, where a
++    // glance at the list lands before it reaches the row's edge.
++    avatarUnreadBadge: {
++      position: "absolute",
++      top: -1,
++      right: -1,
++      width: 16,
++      height: 16,
++      borderRadius: 8,
++      borderWidth: 2,
++      borderColor: tokens.background,
++      backgroundColor: UNREAD_RED,
++    },
      spaceHeading: {
-@@ -293,3 +332,288 @@ export function createInboxStyles() {
+       flexDirection: "row",
+       alignItems: "center",
+@@ -293,3 +347,302 @@ export function createInboxStyles() {
      },
    });
  }
@@ -157718,6 +158193,20 @@ index fb4babfe4ad8a0ff2bddc930bcc0b27b8258d598..032c1fa4887e754d5d90033a17eda5ed
 +      height: UNREAD_DOT_SIZE,
 +      borderRadius: UNREAD_DOT_SIZE / 2,
 +      backgroundColor: tokens.unread,
++    },
++    avatarStack: { position: "relative" },
++    // The unread mark on the avatar itself: a bright disc ringed with the page colour, where a
++    // glance at the list lands before it reaches the row's edge.
++    avatarUnreadBadge: {
++      position: "absolute",
++      top: -1,
++      right: -1,
++      width: 16,
++      height: 16,
++      borderRadius: 8,
++      borderWidth: 2,
++      borderColor: tokens.background,
++      backgroundColor: UNREAD_RED,
 +    },
 +    spaceHeading: {
 +      flexDirection: "row",
@@ -161140,7 +161629,7 @@ index 1de9acd400dac2684b5871f3fe213f7970a021db..37bd13470e998fd655947df714fe24ba
        color: native.secondaryLabel,
        fontSize: 15,
 diff --git a/apps/mobile/components/models/model-providers.tsx b/apps/mobile/components/models/model-providers.tsx
-index 8af36d9e82f122b6dc0871ec9cc4dd1678919897..84e1776e2fb0af036a6dfd034d1a3d4695561cee 100644
+index 8af36d9e82f122b6dc0871ec9cc4dd1678919897..b126ad6daf5f1ccb632f8499ee18ce5da3651baa 100644
 --- a/apps/mobile/components/models/model-providers.tsx
 +++ b/apps/mobile/components/models/model-providers.tsx
 @@ -3,14 +3,15 @@ import { useLingui } from "@lingui/react/macro";
@@ -161152,7 +161641,7 @@ index 8af36d9e82f122b6dc0871ec9cc4dd1678919897..84e1776e2fb0af036a6dfd034d1a3d46
 -  modelConnectionNames,
  } from "@rakazo/contracts";
 -import { localizeModelEntry } from "@rakazo/i18n/model-provider";
-+import { connectionModels } from "@rakazo/core";
++import { servedModels } from "@rakazo/core";
  import { Alert, Platform } from "react-native";
 -import { useConfirmModelDisconnect } from "../../lib/models/model-disconnect";
 -import { SettingsGroup, SettingsRow } from "../settings/settings-group";
@@ -161163,7 +161652,7 @@ index 8af36d9e82f122b6dc0871ec9cc4dd1678919897..84e1776e2fb0af036a6dfd034d1a3d46
  
  /** Every connection the account has, with the actions that act on one of them. */
  export function ModelProviders({
-@@ -29,27 +30,31 @@ export function ModelProviders({
+@@ -29,27 +30,33 @@ export function ModelProviders({
    onDisconnect: (credential: ModelCredential) => void;
  }) {
    const { t } = useLingui();
@@ -161201,14 +161690,16 @@ index 8af36d9e82f122b6dc0871ec9cc4dd1678919897..84e1776e2fb0af036a6dfd034d1a3d46
 -            : provider,
 +          : [
 +              name.startsWith(provider) ? null : provider,
-+              modelCount(connectionModels(credential, catalog).length),
++              // Every model the connection serves: a provider whose models have no settings to
++              // edit still runs them, and the row used to read "0 个模型".
++              modelCount(servedModels(credential, catalog).length),
 +            ]
 +              .filter(Boolean)
 +              .join(" · "),
        };
      })
      .sort((left, right) => left.name.localeCompare(right.name));
-@@ -75,7 +80,10 @@ export function ModelProviders({
+@@ -75,7 +82,10 @@ export function ModelProviders({
          credential.label,
        );
      else if (id === "disconnect")
@@ -161220,7 +161711,7 @@ index 8af36d9e82f122b6dc0871ec9cc4dd1678919897..84e1776e2fb0af036a6dfd034d1a3d46
    }
  
    return (
-@@ -83,11 +91,10 @@ export function ModelProviders({
+@@ -83,11 +93,10 @@ export function ModelProviders({
        {rows.map(({ credential, name, detail }) => {
          const actions: MenuAction[] = [
            ...(Platform.OS === "ios" ? [{ id: "rename", title: t`Rename` }] : []),
@@ -164727,27 +165218,29 @@ index 0000000000000000000000000000000000000000..4bd654f9b7ec63cbb5a00eaa821951cd
 +});
 diff --git a/apps/mobile/components/thread/header/chat-header-frost.ios.tsx b/apps/mobile/components/thread/header/chat-header-frost.ios.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..c343a3449c27b74366f5f29f7e929159f999bdd8
+index 0000000000000000000000000000000000000000..79bf694dad76d5e814fc8cd7336d632263e62ac1
 --- /dev/null
 +++ b/apps/mobile/components/thread/header/chat-header-frost.ios.tsx
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,48 @@
 +import { Host, Rectangle } from "@expo/ui/swift-ui";
 +import { foregroundStyle } from "@expo/ui/swift-ui/modifiers";
 +import { StyleSheet, View } from "react-native";
 +import { translucentColor } from "../../../lib/appearance/color";
 +import { iosAtLeast } from "../../../lib/native/native-controls";
 +import { useMobileTokens, useResolvedAppearance } from "../../../lib/native/native";
-+import { CHAT_HEADER_FROST_ALPHA } from "./chat-header-frost";
++import { CHAT_HEADER_FROST_ALPHA, CHAT_HEADER_FROST_TINT_ALPHA } from "./chat-header-frost";
 +
 +/**
-+ * The frosted paper behind the chat header: on iOS 26 a bar material that blurs what scrolls
-+ * under it, with a thin tint of the page colour on top so the name and the buttons stay readable;
-+ * before iOS 26 a nearly opaque paper. It never takes touches.
++ * The frosted paper behind the chat header. From iOS 15 a very thin bar material blurs whatever
++ * scrolls under the header and lets it read through, and only a light wash of the page colour sits
++ * over it: the earlier bar material, which is nearly opaque, blacked the messages out behind the
++ * avatar. It never takes touches.
 + */
 +export function ChatHeaderFrost({ height }: { height: number }) {
 +  const scheme = useResolvedAppearance();
 +  const tokens = useMobileTokens();
-+  const blurred = iosAtLeast(26);
++  // SwiftUI materials blur from iOS 15; only the wash is left where there is none.
++  const blurs = iosAtLeast(15);
 +  return (
 +    <View
 +      testID="chat-header-frost"
@@ -164760,39 +165253,129 @@ index 0000000000000000000000000000000000000000..c343a3449c27b74366f5f29f7e929159
 +        height,
 +        backgroundColor: translucentColor(
 +          tokens.background,
-+          blurred ? 0.28 : CHAT_HEADER_FROST_ALPHA,
++          blurs ? CHAT_HEADER_FROST_TINT_ALPHA : CHAT_HEADER_FROST_ALPHA,
 +        ),
 +      }}
 +    >
-+      {blurred ? (
++      {blurs ? (
 +        <Host
 +          colorScheme={scheme}
 +          ignoreSafeArea="all"
 +          pointerEvents="none"
 +          style={StyleSheet.absoluteFill}
 +        >
-+          <Rectangle modifiers={[foregroundStyle({ type: "material", material: "bar" })]} />
++          <Rectangle modifiers={[foregroundStyle({ type: "material", material: "ultraThin" })]} />
 +        </Host>
 +      ) : null}
 +    </View>
 +  );
 +}
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.test.tsx b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..c7c620d8864b0b424b275bbbe0b9a2b424f35970
+--- /dev/null
++++ b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+@@ -0,0 +1,78 @@
++// @vitest-environment jsdom
++import type { ReactNode } from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import { afterEach, describe, expect, it, vi } from "vitest";
++
++const platform = vi.hoisted(() => ({ version: 18 }));
++
++vi.mock("react-native", () => ({
++  Platform: {
++    OS: "ios",
++    get Version() {
++      return platform.version;
++    },
++  },
++  StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {} },
++  View: ({
++    children,
++    style,
++    testID,
++  }: {
++    children?: ReactNode;
++    style?: { backgroundColor?: string };
++    testID?: string;
++  }) => (
++    <div data-testid={testID} data-background={style?.backgroundColor}>
++      {children}
++    </div>
++  ),
++}));
++vi.mock("@expo/ui/swift-ui", () => ({
++  Host: ({ children }: { children: ReactNode }) => <div data-host="swiftui">{children}</div>,
++  Rectangle: ({ modifiers }: { modifiers: unknown[] }) => (
++    <div data-rectangle={JSON.stringify(modifiers)} />
++  ),
++}));
++vi.mock("@expo/ui/swift-ui/modifiers", () => ({
++  foregroundStyle: (style: unknown) => ({ foregroundStyle: style }),
++}));
++vi.mock("../../../lib/native/native", () => ({
++  useResolvedAppearance: () => "dark",
++  useMobileTokens: () => ({ background: "#0A0A0A" }),
++}));
++vi.mock("../../../lib/appearance/color", () => ({
++  translucentColor: (color: string, alpha: number) =>
++    `rgba(${
++      color
++        .slice(1)
++        .match(/../g)!
++        .map((part) => Number.parseInt(part, 16))
++        .join(", ")
++    }, ${alpha})`,
++}));
++
++import { ChatHeaderFrost } from "./chat-header-frost.ios";
++import { CHAT_HEADER_FROST_ALPHA } from "./chat-header-frost";
++
++afterEach(() => {
++  platform.version = 18;
++});
++
++describe("the chat header's frost", () => {
++  it("lets the messages behind it read through a thin material, not a black panel", () => {
++    const html = renderToStaticMarkup(<ChatHeaderFrost height={140} />);
++    // The see-through material, not the near-opaque "bar" that hid what scrolled under it.
++    expect(html).toContain("ultraThin");
++    expect(html).toContain("material");
++    expect(html).not.toContain("&quot;bar&quot;");
++    // Only a light wash of the page colour goes over the blur.
++    expect(html).toContain("rgba(10, 10, 10, 0.1)");
++  });
++
++  it("keeps the wash alone where no native material exists", () => {
++    platform.version = 14;
++    const html = renderToStaticMarkup(<ChatHeaderFrost height={140} />);
++    expect(html).not.toContain("swiftui");
++    expect(html).toContain(`rgba(10, 10, 10, ${CHAT_HEADER_FROST_ALPHA})`);
++  });
++});
 diff --git a/apps/mobile/components/thread/header/chat-header-frost.tsx b/apps/mobile/components/thread/header/chat-header-frost.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..00f51b30bf33ad186cfe771435b385f17f151495
+index 0000000000000000000000000000000000000000..70e40497a9adde6226688d04daafa59cb6436463
 --- /dev/null
 +++ b/apps/mobile/components/thread/header/chat-header-frost.tsx
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,34 @@
 +import { View } from "react-native";
 +import { translucentColor } from "../../../lib/appearance/color";
 +import { useMobileTokens } from "../../../lib/native/native";
 +
-+/** How opaque the plain frost is where no native material is available (Android, iOS before 26). */
-+export const CHAT_HEADER_FROST_ALPHA = 0.9;
++/**
++ * How much of the page colour the wash over the blur carries on iOS: enough to keep the avatar,
++ * the name and the buttons legible, little enough that a message scrolling under them still reads
++ * through softly rather than disappearing.
++ */
++export const CHAT_HEADER_FROST_TINT_ALPHA = 0.1;
++/** How opaque the plain frost is where no native material is available (Android). */
++export const CHAT_HEADER_FROST_ALPHA = 0.72;
 +
 +/**
 + * The frosted paper behind the chat header: messages scroll under it and read through, blurred.
-+ * It never takes touches. Android and older iOS draw a nearly opaque paper instead of a blur.
++ * It never takes touches. Android draws a mostly clear wash of the page colour instead of a blur.
 + */
 +export function ChatHeaderFrost({ height }: { height: number }) {
 +  const tokens = useMobileTokens();
@@ -182620,6 +183203,53 @@ index f9ec15dc5a76a992bba0cbaf77602e651c73a9a0..709b9c1d0336717aed351d12978d02b6
 -  return { status, toggle, finish, cancel, onLevel };
 +  return { status, toggle, finish, cancel, level, transcript };
  }
+diff --git a/apps/mobile/lib/composer/composer-model-picker-preference.test.ts b/apps/mobile/lib/composer/composer-model-picker-preference.test.ts
+index 9e583454f3eae1a6312282ef2ea6c8032b513615..be46fe99f5d6e9b4ade366de88efddd3649b5f96 100644
+--- a/apps/mobile/lib/composer/composer-model-picker-preference.test.ts
++++ b/apps/mobile/lib/composer/composer-model-picker-preference.test.ts
+@@ -17,16 +17,25 @@ describe("mobile composer model picker preference", () => {
+     vi.resetModules();
+   });
+ 
+-  it("stays off until turned on, and saves the choice", async () => {
++  it("shows the model chip until it is turned off, and saves the choice", async () => {
+     const {
+       COMPOSER_MODEL_PICKER_STORAGE_KEY,
+       getCachedComposerModelPicker,
+       setComposerModelPicker,
+     } = await import("./composer-model-picker-preference");
++    expect(getCachedComposerModelPicker()).toBe(true);
++    await setComposerModelPicker(false);
+     expect(getCachedComposerModelPicker()).toBe(false);
+-    await setComposerModelPicker(true);
++    expect(store.get(COMPOSER_MODEL_PICKER_STORAGE_KEY)).toBe("off");
++  });
++
++  it("keeps the chip on when nothing was ever saved", async () => {
++    const { getCachedComposerModelPicker, loadComposerModelPickerPreference } = await import(
++      "./composer-model-picker-preference"
++    );
++    await expect(loadComposerModelPickerPreference()).resolves.toBe(true);
+     expect(getCachedComposerModelPicker()).toBe(true);
+-    expect(store.get(COMPOSER_MODEL_PICKER_STORAGE_KEY)).toBe("on");
++    expect(store.size).toBe(0);
+   });
+ 
+   it("loads a saved choice and notifies subscribers", async () => {
+diff --git a/apps/mobile/lib/composer/composer-model-picker-preference.ts b/apps/mobile/lib/composer/composer-model-picker-preference.ts
+index 0fc97fda83b503f128d016237cc3f5a861233412..321155a3d8052bc102231bddc4689409cdff973b 100644
+--- a/apps/mobile/lib/composer/composer-model-picker-preference.ts
++++ b/apps/mobile/lib/composer/composer-model-picker-preference.ts
+@@ -2,7 +2,8 @@ import { createDeviceBooleanPreference } from "./device-boolean-preference";
+ 
+ export const COMPOSER_MODEL_PICKER_STORAGE_KEY = "rakazo.composerModelPicker";
+ 
+-const preference = createDeviceBooleanPreference(COMPOSER_MODEL_PICKER_STORAGE_KEY, false);
++// The chip is part of the composer until someone turns it off in Settings → General.
++const preference = createDeviceBooleanPreference(COMPOSER_MODEL_PICKER_STORAGE_KEY, true);
+ 
+ export const {
+   get: getCachedComposerModelPicker,
 diff --git a/apps/mobile/lib/composer/composer-model.ts b/apps/mobile/lib/composer/composer-model.ts
 index d3fd6f8165bbe7e898991ba82ac5a40c22aaecd5..72a8c2133501c294a7a31794a7604c1bb3c14748 100644
 --- a/apps/mobile/lib/composer/composer-model.ts
@@ -187039,6 +187669,18 @@ index 1552cc4a98515c388012ac00ac7beae04fdac6d9..0ec56df15ad77d0c61df6a38ad181d00
      void loadCollapsedSections().then((stored) =>
        setCollapsedSections(stored ?? { keys: new Set() }),
      );
+diff --git a/apps/mobile/lib/inbox/unread-mark.ts b/apps/mobile/lib/inbox/unread-mark.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ccc627a4e91391d87877888cfbdee07309d47e0e
+--- /dev/null
++++ b/apps/mobile/lib/inbox/unread-mark.ts
+@@ -0,0 +1,6 @@
++/**
++ * The colour of a chat waiting on you: one bright red wherever the app marks unread — the disc on
++ * an avatar's corner, the pill beside the main bot's name. It is deliberately not the palette's
++ * `unread` blue, which a glance loses against the page.
++ */
++export const UNREAD_RED = "#FF3B30";
 diff --git a/apps/mobile/lib/inbox/use-home-inbox.ts b/apps/mobile/lib/inbox/use-home-inbox.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..034814403ee22c99dbd280886e0ecbb399fd3544
@@ -208335,263 +208977,47 @@ index 0000000000000000000000000000000000000000..6f15fe0f721e72bd4c0343d29d49aac9
 +    })
 +    .join("\n");
 +}
-diff --git a/packages/chat-ui/src/native/render-rules.tsx b/packages/chat-ui/src/native/render-rules.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..61045dd7acbb8347be3923c9c5e405929720ae5e
---- /dev/null
-+++ b/packages/chat-ui/src/native/render-rules.tsx
-@@ -0,0 +1,251 @@
-+import type {
-+  ASTNode,
-+  MarkdownStyleMap,
-+  RenderRules,
-+} from "@ronradtke/react-native-markdown-display";
-+import { renderRules as libraryRenderRules } from "@ronradtke/react-native-markdown-display";
-+import type { ReactNode } from "react";
-+import { StyleSheet, Text, View } from "react-native";
-+import {
-+  inlineMarkdownImageSrc,
-+  isProseFence,
-+  linkLabel,
-+  markdownMentionId,
-+  markdownPageId,
-+  remoteMarkdownImage,
-+  sanitizeMarkdownUrl,
-+} from "../markdown";
-+import { isMermaidFence } from "../mermaid";
-+import { astText, cellPlainText, enclosingLink, soleRemoteImage } from "./ast";
-+import { MarkdownMention, MarkdownPageChip } from "./chips";
-+import { CodeFence, CodeScrollView, MermaidFence, ProseFence } from "./code";
-+import { contraryDirection } from "./direction";
-+import { FitImage, LinkedRemoteImage, RemoteMarkdownImage } from "./images";
-+import {
-+  ISOLATE,
-+  isWebsiteLink,
-+  LinkFavicon,
-+  NativeLink,
-+  POP_ISOLATE,
-+  textStyleForParents,
-+  WORD_JOINER,
-+} from "./links";
-+import { listItemRule } from "./lists";
-+import { layout } from "./styles";
-+import { TableCell, TableRow, TableScrollView } from "./table";
-+
-+// Keep links as Text so they stay inside textgroup; Pressable (a View) is laid out
-+// outside the text flow and collapses the bubble height, overlapping later messages.
-+/** A paragraph that is nothing but bold text: a heading the bot wrote in prose. */
-+function isBoldParagraph(node: ASTNode): boolean {
-+  const inline = node.children.filter((child) => child.type === "inline");
-+  const only = inline.length === 1 ? inline[0] : undefined;
-+  const parts = (only?.children ?? []).filter(
-+    (child) => child.type !== "text" || (child.content ?? "").trim().length > 0,
-+  );
-+  return parts.length === 1 && parts[0]?.type === "strong";
-+}
-+
-+export const renderRules: RenderRules = {
-+  list_item: listItemRule,
-+  // The reference app gives a bold line of its own room above it; the library's paragraph draws the
-+  // same view, so this is that view with the heading's margin.
-+  paragraph: (node, children, _parents, styleMap) => (
-+    <View
-+      key={node.key}
-+      style={[styleMap._VIEW_SAFE_paragraph, isBoldParagraph(node) && layout.boldParagraph]}
-+    >
-+      {children}
-+    </View>
-+  ),
-+  fence: (node, _children, _parents, styleMap, _onCopyCode, colorScheme) => {
-+    const info = typeof node.sourceInfo === "string" ? node.sourceInfo : "";
-+    const source = node.content.replace(/\n$/, "");
-+    const language = info.trim().split(/\s+/)[0] ?? "";
-+    const codeBlock = isProseFence(language) ? (
-+      <ProseFence key={node.key} code={source} language={language} styleMap={styleMap} />
-+    ) : (
-+      <CodeFence
-+        key={node.key}
-+        code={source}
-+        language={language}
-+        colorScheme={colorScheme === "dark" ? "dark" : "light"}
-+        styleMap={styleMap}
-+      />
-+    );
-+    if (!isMermaidFence(info)) return codeBlock;
-+    return <MermaidFence key={node.key} source={source} fallback={codeBlock} />;
-+  },
-+  // The frame moves from the text to a view around it, so the copy control sits inside it.
-+  code_block: (node, children, parents, styleMap, ...extra) => {
-+    const { borderWidth, borderColor, borderRadius, backgroundColor, ...text } =
-+      StyleSheet.flatten(styleMap.code_block) ?? {};
-+    return (
-+      <View
-+        key={node.key}
-+        style={[{ borderWidth, borderColor, borderRadius, backgroundColor }, layout.codeFrame]}
-+      >
-+        <CodeScrollView code={node.content.replace(/\n$/, "")}>
-+          {/* The library's own rule, made here so it draws with the app's Text, which the app
-+              replaces after this file loads. */}
-+          {libraryRenderRules(Text).code_block?.(
-+            node,
-+            children,
-+            parents,
-+            { ...styleMap, code_block: text },
-+            ...extra,
-+          )}
-+        </CodeScrollView>
-+      </View>
-+    );
-+  },
-+  textgroup: (node, children, _parent, styleMap) => (
-+    <Text
-+      key={node.key}
-+      style={[styleMap.textgroup, contraryDirection(cellPlainText(node)) && layout.farSideBlock]}
-+    >
-+      {children}
-+    </Text>
-+  ),
-+  text: (node, _children, parents, styleMap, inherited) => (
-+    <Text key={node.key} style={textStyleForParents(inherited, parents, styleMap)}>
-+      {node.content}
-+    </Text>
-+  ),
-+  table: (node, children, _parent, styleMap) => (
-+    <TableScrollView key={node.key} table={node} style={styleMap._VIEW_SAFE_table}>
-+      {children}
-+    </TableScrollView>
-+  ),
-+  tr: (node, children, _parent, styleMap) => (
-+    <TableRow key={node.key} baseStyle={styleMap._VIEW_SAFE_tr}>
-+      {children}
-+    </TableRow>
-+  ),
-+  th: (node, children, _parent, styleMap) => (
-+    <TableCell key={node.key} columnIndex={node.index} baseStyle={styleMap._VIEW_SAFE_th}>
-+      {children}
-+    </TableCell>
-+  ),
-+  td: (node, children, _parent, styleMap) => (
-+    <TableCell key={node.key} columnIndex={node.index} baseStyle={styleMap._VIEW_SAFE_td}>
-+      {children}
-+    </TableCell>
-+  ),
-+  link: (node, children, _parent, styleMap) => renderMarkdownLink(node, children, styleMap, false),
-+  blocklink: (node, children, _parent, styleMap) =>
-+    renderMarkdownLink(node, children, styleMap, true),
-+  // Replaces the library rule, which loads any http(s) image and prefixes https:// to the rest.
-+  image: (node, _children, parents, styleMap) => {
-+    const src = node.attributes.src ?? "";
-+    const alt = node.attributes.alt;
-+    if (inlineMarkdownImageSrc(src)) {
-+      return (
-+        <FitImage
-+          key={node.key}
-+          // Embedded data has nothing to load; the spinner would stay over the image.
-+          indicator={false}
-+          style={styleMap._VIEW_SAFE_image}
-+          source={{ uri: src }}
-+          accessible={Boolean(alt)}
-+          accessibilityLabel={alt}
-+        />
-+      );
-+    }
-+    const linkParent = enclosingLink(parents);
-+    const linkOpens = Boolean(linkParent && sanitizeMarkdownUrl(linkParent.attributes.href ?? ""));
-+    const labelStyle = linkOpens ? styleMap.link : styleMap.plain_text;
-+    const remote = remoteMarkdownImage(src);
-+    if (remote) {
-+      return (
-+        <RemoteMarkdownImage
-+          key={node.key}
-+          image={remote}
-+          alt={alt}
-+          title={node.attributes.title}
-+          insideLink={Boolean(linkParent)}
-+          rejectedLink={Boolean(linkParent) && !linkOpens}
-+          labelStyle={labelStyle}
-+          styleMap={styleMap}
-+        />
-+      );
-+    }
-+    return (
-+      <Text key={node.key} style={labelStyle}>
-+        {alt || src}
-+      </Text>
-+    );
-+  },
-+};
-+
-+function renderMarkdownLink(
-+  node: ASTNode,
-+  children: ReactNode[],
-+  styleMap: MarkdownStyleMap,
-+  block: boolean,
-+) {
-+  const pageId = markdownPageId(node.attributes.href);
-+  if (pageId) {
-+    return (
-+      <MarkdownPageChip key={node.key} pageId={pageId} titleStyle={styleMap.page_chip_title}>
-+        {children}
-+      </MarkdownPageChip>
-+    );
-+  }
-+  const mentionId = markdownMentionId(node.attributes.href);
-+  if (mentionId) {
-+    return (
-+      <MarkdownMention key={node.key} id={mentionId} name={astText(node) ?? ""}>
-+        {children}
-+      </MarkdownMention>
-+    );
-+  }
-+  const href = sanitizeMarkdownUrl(node.attributes.href ?? "");
-+  if (!href) return <Text key={node.key}>{children}</Text>;
-+  const image = soleRemoteImage(node);
-+  if (image) {
-+    return (
-+      <LinkedRemoteImage
-+        key={node.key}
-+        href={href}
-+        image={image.remote}
-+        alt={image.alt}
-+        title={image.title}
-+        styleMap={styleMap}
-+      />
-+    );
-+  }
-+  if (!block && isWebsiteLink(node)) {
-+    const text = astText(node);
-+    return (
-+      <NativeLink
-+        href={href}
-+        accessibilityLabel={text === undefined ? undefined : linkLabel(text, href)}
-+        key={node.key}
-+        style={styleMap.website_link}
-+      >
-+        <LinkFavicon href={href} plate={styleMap.link_favicon_plate} />
-+        {WORD_JOINER}
-+        {ISOLATE}
-+        {text === undefined ? (
-+          children
-+        ) : (
-+          <Text style={styleMap.website_link_label}>{linkLabel(text, href)}</Text>
-+        )}
-+        {POP_ISOLATE}
-+      </NativeLink>
-+    );
-+  }
-+  if (!block) {
-+    return (
-+      <NativeLink href={href} key={node.key} style={styleMap.link}>
-+        {children}
-+      </NativeLink>
-+    );
-+  }
-+  return (
-+    <NativeLink block href={href} key={node.key} style={styleMap.blocklink}>
-+      <View style={styleMap.image}>{children}</View>
-+    </NativeLink>
-+  );
-+}
+diff --git a/packages/chat-ui/src/native/native-markdown.tsx b/packages/chat-ui/src/native/native-markdown.tsx
+index 3ab2df4f03b6d49227f709644d99a24426035da7..f0d47d840b52a5af9d9c1723c8f6d3c9640a3b2c 100644
+--- a/packages/chat-ui/src/native/native-markdown.tsx
++++ b/packages/chat-ui/src/native/native-markdown.tsx
+@@ -32,6 +32,12 @@ import type { FenceStyles } from "./styles";
+ 
+ const MONO_FONT = Platform.select({ ios: "Menlo", default: "monospace" });
+ const BLOCK_GAP = 8;
++// Body text and list items read at the measure the library itself uses for the body (17 pt in
++// about 24 pt lines); the tighter 22 pt line made a long bullet list read as one block.
++const PROSE_LINE_HEIGHT = typeScale.body.lineHeight + 2;
++// Air between consecutive list items, so a long list keeps its rows apart the way the older
++// client's markdown did.
++const LIST_ITEM_GAP = 4;
+ const WEBSITE_LINK = "^[Hh][Tt][Tt][Pp][Ss]?://";
+ const MENTION_LINK = "^rakazo-mention:";
+ const PAGE_LINK = "^page:";
+@@ -81,7 +87,7 @@ function nativeMarkdownStyle(
+     [PAGE_LINK]: { color: palette.foreground, underline: pagesOpen },
+   });
+   return {
+-    paragraph: { ...text, lineHeight: typeScale.body.lineHeight },
++    paragraph: { ...text, lineHeight: PROSE_LINE_HEIGHT },
+     h1: {
+       ...block,
+       color: palette.foreground,
+@@ -126,7 +132,13 @@ function nativeMarkdownStyle(
+       borderWidth: 3,
+       backgroundColor: "transparent",
+     },
+-    list: { ...text, bulletColor: palette.faintForeground, markerColor: palette.faintForeground },
++    list: {
++      ...text,
++      lineHeight: PROSE_LINE_HEIGHT,
++      itemSpacing: LIST_ITEM_GAP,
++      bulletColor: palette.faintForeground,
++      markerColor: palette.faintForeground,
++    },
+     table: {
+       ...block,
+       fontSize: typeScale.caption.fontSize,
 diff --git a/packages/contracts/src/billing/billing-rpc.ts b/packages/contracts/src/billing/billing-rpc.ts
 index a8c2526650cc81994d83cff013dd8378b2e72d26..d8b23aa7abff2d092b6b139cd4159da8d71da5c0 100644
 --- a/packages/contracts/src/billing/billing-rpc.ts
@@ -217439,10 +217865,18 @@ index 0000000000000000000000000000000000000000..b71f042777614d45c3fedfcd375e006e
 +  return h;
 +}
 diff --git a/packages/core/src/models/model-settings-form.test.ts b/packages/core/src/models/model-settings-form.test.ts
-index e3f178b14b4bbcd9d0cbcd02f1c5ead7bdb51ee3..039a670697b535e93ea4ecca34aeb380573c0d57 100644
+index e3f178b14b4bbcd9d0cbcd02f1c5ead7bdb51ee3..80b9dc3aea41987dec70601123b5668a4b00504b 100644
 --- a/packages/core/src/models/model-settings-form.test.ts
 +++ b/packages/core/src/models/model-settings-form.test.ts
-@@ -54,8 +54,8 @@ describe("modelSettingsDefaults", () => {
+@@ -15,6 +15,7 @@ import {
+   modelSettingsThinkingLevels,
+   modelThinkingLevels,
+   savedThinkingLevel,
++  servedModels,
+ } from "./model-settings-form.js";
+ 
+ const COMPATIBLE = "openai-compatible";
+@@ -54,8 +55,8 @@ describe("modelSettingsDefaults", () => {
        maxTokens: 32_000,
      });
      expect(modelSettingsDefaults(COMPATIBLE, undefined)).toEqual({
@@ -217453,11 +217887,51 @@ index e3f178b14b4bbcd9d0cbcd02f1c5ead7bdb51ee3..039a670697b535e93ea4ecca34aeb380
      });
    });
  });
+@@ -300,6 +301,39 @@ describe("modelSettingsRequest", () => {
+   });
+ });
+ 
++describe("servedModels", () => {
++  const catalog = [
++    { provider: "anthropic", id: "claude-sonnet", label: "Claude Sonnet" },
++    { provider: "anthropic", id: "claude-opus", label: "Claude Opus" },
++    { provider: "anthropic", id: "elsewhere", label: "Someone else's", credentialIds: ["other"] },
++    { provider: "anthropic", id: "custom", label: "Custom", placeholder: true },
++    { provider: "elsewhere", id: "d", label: "D" },
++  ];
++
++  it("counts every model a provider serves, including ones with no settings to edit", () => {
++    // An Anthropic or OpenAI Codex connection has no per-model settings, so the editable list is
++    // empty; the provider row still has to say how many models the connection serves.
++    expect(connectionModels(credential({ provider: "anthropic" }), catalog)).toEqual([]);
++    expect(
++      servedModels(credential({ provider: "anthropic" }), catalog).map((model) => model.id),
++    ).toEqual(["claude-sonnet", "claude-opus"]);
++  });
++
++  it("lists an OpenAI-compatible connection's enabled models, else the one it runs", () => {
++    expect(
++      servedModels(
++        credential({ provider: COMPATIBLE, modelId: "x", enabledModelIds: ["x", "y"] }),
++        catalog,
++      ).map((model) => model.id),
++    ).toEqual(["x", "y"]);
++    expect(
++      servedModels(credential({ provider: COMPATIBLE, modelId: "x" }), catalog).map(
++        (model) => model.id,
++      ),
++    ).toEqual(["x"]);
++  });
++});
++
+ describe("connectionModels", () => {
+   const catalog = [
+     { provider: "zai", id: "a", label: "A" },
 diff --git a/packages/core/src/models/model-settings-form.ts b/packages/core/src/models/model-settings-form.ts
-index 9491e78ef9ae7f4b590f998a1a3993927cef0328..d3dcf46d67b0f8a5e1746e96b3c6f8676dd4dcbb 100644
+index 9491e78ef9ae7f4b590f998a1a3993927cef0328..5734d3b706ff117df94adeab08810f2d894e9e72 100644
 --- a/packages/core/src/models/model-settings-form.ts
 +++ b/packages/core/src/models/model-settings-form.ts
-@@ -96,6 +96,7 @@ type ListedCredential = Pick<
+@@ -96,14 +96,19 @@ type ListedCredential = Pick<
    | "modelSettings"
    | "maxTokens"
    | "contextWindow"
@@ -217465,7 +217939,21 @@ index 9491e78ef9ae7f4b590f998a1a3993927cef0328..d3dcf46d67b0f8a5e1746e96b3c6f867
  >;
  type ListedEntry = Pick<
    ModelCatalogEntry,
-@@ -156,11 +157,14 @@ export function connectionModels(
+   "provider" | "id" | "label" | "placeholder" | "credentialIds" | "live"
+ >;
+ 
+-/** Every model a connection can run: a compatible connection's enabled ones, else its catalog's. */
+-function servedModels(credential: ListedCredential, catalog: readonly ListedEntry[]) {
++/**
++ * Every model a connection can run: a compatible connection's enabled ones, else its catalog's.
++ * This is the number the provider list shows; `connectionModels` narrows the same set to the ones
++ * with settings to edit, which is not what a count of the provider's models means.
++ */
++export function servedModels(credential: ListedCredential, catalog: readonly ListedEntry[]) {
+   return credential.provider === OPENAI_COMPATIBLE_PROVIDER_ID
+     ? (credential.enabledModelIds ?? (credential.modelId ? [credential.modelId] : [])).map(
+         (id) => ({ id, label: id, entry: undefined }),
+@@ -156,11 +161,14 @@ export function connectionModels(
  ): ConnectionModel[] {
    const models = servedModels(credential, catalog)
      .filter((model) => modelSettingsEditable(credential, model.entry, model.id))

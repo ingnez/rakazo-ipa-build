@@ -1,0 +1,1196 @@
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.tsx b/apps/mobile/components/thread/header/chat-header-bar.tsx
+new file mode 100644
+index 000000000..03a110f7c
+--- /dev/null
++++ b/apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -0,0 +1,256 @@
++import { MenuView } from "@expo/ui/community/menu";
++import type { MenuAction } from "@expo/ui/community/menu";
++import { useLingui } from "@lingui/react/macro";
++import type { ChatHeaderLayout } from "@rakazo/core";
++import { displayName as safeDisplayName } from "@rakazo/core";
++import { useRoute, useRouter } from "expo-router";
++import { Alert, Platform, Pressable, StyleSheet, Text, View } from "react-native";
++import { mobileTokens, resolveMobileAppearance } from "../../../lib/appearance/appearance";
++import { useReferral } from "../../../lib/billing/referral";
++import { confirmDeleteBot } from "../../../lib/bots/bot-lifecycle";
++import { setInboxHidden } from "../../../lib/layout/split-view";
++import { hapticImpact } from "../../../lib/native/haptics";
++import { showIOSActionSheet } from "../../../lib/native/ios-action-sheet";
++import { NativeSymbol } from "../../native/native-symbol";
++import type { ChatTitleParams } from "./chat-header-title";
++import { useChatTitle } from "./chat-header-title";
++import { ChatHeaderFrost } from "./chat-header-frost";
++import { ChatHeaderHero } from "./chat-header-hero";
++
++/** The circular touch target a header button gets, tall enough for a thumb. */
++const BUTTON = 44;
++
++type ChatAction = {
++  id: "profile" | "settings" | "invite" | "delete" | "pins";
++  title: string;
++  ios: string;
++  android: "person-circle-outline" | "settings-outline" | "gift-outline" | "trash-outline";
++  destructive?: boolean;
++};
++
++/**
++ * The chat's whole header, drawn by the chat: the frosted paper, the back (or sidebar) button,
++ * the chat actions, and the 64 pt avatar with its name pill between them. It is a plain view
++ * layer over the messages — there is no native header on a chat screen any more — so every touch
++ * lands on the control it is aimed at, the avatar and the pill included.
++ */
++export function ChatHeaderBar({
++  layout,
++  safeTop,
++  split,
++  inboxHidden,
++  foldActive,
++  onShowPins,
++  restore,
++}: {
++  layout: ChatHeaderLayout;
++  /** The screen's top inset: the buttons line up with the avatar under it. */
++  safeTop: number;
++  split: boolean;
++  inboxHidden: boolean;
++  foldActive?: boolean;
++  onShowPins?: () => void;
++  restore?: { onPress: () => void; pending?: boolean };
++}) {
++  const { t } = useLingui();
++  const router = useRouter();
++  const route = useRoute();
++  const routeKey = route.key ?? "";
++  const params = (route.params ?? {}) as ChatTitleParams;
++  const tokens = mobileTokens();
++  const canInvite = Boolean(useReferral());
++  const { title } = useChatTitle(routeKey, params);
++  const inGroup = Boolean(params.groupId);
++  const readOnly = params.readOnly === "1";
++  const botId = params.botId;
++  const botName = safeDisplayName(title.name, t`Bot`);
++
++  const actions: ChatAction[] = [];
++  if (!readOnly) {
++    if (inGroup) {
++      actions.push({
++        id: "settings",
++        title: t`Group settings`,
++        ios: "gearshape",
++        android: "settings-outline",
++      });
++    } else if (botId) {
++      actions.push({
++        id: "profile",
++        title: t`Profile`,
++        ios: "person.crop.circle",
++        android: "person-circle-outline",
++      });
++      actions.push({
++        id: "settings",
++        title: t`Chat settings`,
++        ios: "slider.horizontal.3",
++        android: "settings-outline",
++      });
++      if (canInvite) {
++        actions.push({ id: "invite", title: t`Invite a friend`, ios: "gift", android: "gift-outline" });
++      }
++      actions.push({
++        id: "delete",
++        title: t`Delete…`,
++        ios: "trash",
++        android: "trash-outline",
++        destructive: true,
++      });
++    }
++  }
++  if (!readOnly && onShowPins) {
++    actions.push({ id: "pins", title: t`Pinned messages`, ios: "pin", android: "settings-outline" });
++  }
++
++  function runAction(id: ChatAction["id"]) {
++    hapticImpact();
++    if (id === "pins") {
++      onShowPins?.();
++    } else if (id === "profile" && botId) {
++      router.push({ pathname: "/bot-profile", params: { botId, name: botName } });
++    } else if (id === "settings" && inGroup && params.groupId) {
++      router.push({ pathname: "/group-settings", params: { groupId: params.groupId } });
++    } else if (id === "settings" && botId) {
++      router.push({ pathname: "/bot-settings", params: { botId } });
++    } else if (id === "invite") {
++      router.push("/invite");
++    } else if (id === "delete" && botId) {
++      void confirmDeleteBot({ id: botId, name: botName }, () => {
++        if (router.canGoBack()) router.back();
++        else router.replace("/");
++      }).catch((error: unknown) => {
++        Alert.alert(t`Could not delete bot`, error instanceof Error ? error.message : t`Try again.`);
++      });
++    }
++  }
++
++  /** Holding the avatar offers the same actions the `···` button does, as a sheet. */
++  function presentActions() {
++    if (!actions.length) return;
++    const titles = [...actions.map((action) => action.title), t`Cancel`];
++    if (Platform.OS === "ios") {
++      showIOSActionSheet(
++        {
++          options: titles,
++          cancelButtonIndex: titles.length - 1,
++          destructiveButtonIndex: actions.findIndex((action) => action.destructive),
++        },
++        (index) => {
++          const action = actions[index];
++          if (action) runAction(action.id);
++        },
++      );
++      return;
++    }
++    Alert.alert(botName, undefined, [
++      ...actions.map((action) => ({ text: action.title, onPress: () => runAction(action.id) })),
++      { text: t`Cancel`, style: "cancel" as const },
++    ]);
++  }
++
++  const menuActions: MenuAction[] = actions.map((action) => ({
++    id: action.id,
++    title: action.title,
++    image: action.ios as never,
++    ...(action.destructive ? { attributes: { destructive: true } } : {}),
++  }));
++  const showBack = !split || Boolean(foldActive);
++  // The buttons centre on the avatar's own line.
++  const buttonsTop = layout.avatarTop;
++
++  return (
++    <View
++      testID="chat-header-bar"
++      pointerEvents="box-none"
++      style={[barStyles.area, { height: layout.frostBottom }]}
++    >
++      <ChatHeaderFrost height={layout.frostBottom} />
++      <View pointerEvents="box-none" style={[barStyles.row, { top: buttonsTop, height: BUTTON }]}>
++        <View pointerEvents="box-none" style={barStyles.side}>
++          {showBack ? (
++            <Pressable
++              accessibilityRole="button"
++              accessibilityLabel={t`Back`}
++              hitSlop={8}
++              onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
++              style={barStyles.button}
++            >
++              <NativeSymbol ios="chevron.left" android="chevron-back" size={22} color={tokens.foreground} />
++            </Pressable>
++          ) : (
++            <Pressable
++              accessibilityRole="button"
++              accessibilityLabel={inboxHidden ? t`Show chats` : t`Hide chats`}
++              hitSlop={8}
++              onPress={() => setInboxHidden(!inboxHidden)}
++              style={barStyles.button}
++            >
++              <NativeSymbol
++                ios={inboxHidden ? "sidebar.left" : "arrow.up.left.and.arrow.down.right"}
++                android={inboxHidden ? "contract-outline" : "expand-outline"}
++                size={21}
++                color={tokens.foreground}
++              />
++            </Pressable>
++          )}
++        </View>
++        <View pointerEvents="box-none" style={[barStyles.side, barStyles.right]}>
++          {restore ? (
++            <Pressable
++              accessibilityRole="button"
++              accessibilityLabel={t`Restore`}
++              accessibilityState={restore.pending ? { disabled: true } : undefined}
++              disabled={restore.pending}
++              hitSlop={8}
++              onPress={restore.onPress}
++              style={barStyles.textButton}
++            >
++              <Text style={[barStyles.text, { color: tokens.foreground }]}>{t`Restore`}</Text>
++            </Pressable>
++          ) : menuActions.length ? (
++            <MenuView
++              actions={menuActions}
++              colorScheme={resolveMobileAppearance()}
++              onPressAction={(event) => runAction(event.nativeEvent.event as ChatAction["id"])}
++            >
++              <Pressable
++                testID="chat-header-actions"
++                accessibilityRole="button"
++                accessibilityLabel={t`Chat actions`}
++                hitSlop={8}
++                style={barStyles.button}
++              >
++                <NativeSymbol ios="ellipsis" android="ellipsis-horizontal" size={21} color={tokens.foreground} />
++              </Pressable>
++            </MenuView>
++          ) : null}
++        </View>
++      </View>
++      <ChatHeaderHero
++        routeKey={routeKey}
++        params={params}
++        layout={layout}
++        onAvatarLongPress={actions.length ? presentActions : undefined}
++      />
++    </View>
++  );
++}
++
++const barStyles = StyleSheet.create({
++  area: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 4 },
++  row: {
++    position: "absolute",
++    left: 0,
++    right: 0,
++    flexDirection: "row",
++    alignItems: "center",
++    justifyContent: "space-between",
++    paddingHorizontal: 8,
++  },
++  side: { flexDirection: "row", alignItems: "center", gap: 4, minWidth: BUTTON },
++  right: { justifyContent: "flex-end" },
++  button: { width: BUTTON, height: BUTTON, alignItems: "center", justifyContent: "center" },
++  textButton: { height: BUTTON, paddingHorizontal: 10, justifyContent: "center" },
++  text: { fontSize: 17, fontWeight: "400" },
++});
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.ios.tsx b/apps/mobile/components/thread/header/chat-header-frost.ios.tsx
+new file mode 100644
+index 000000000..c343a3449
+--- /dev/null
++++ b/apps/mobile/components/thread/header/chat-header-frost.ios.tsx
+@@ -0,0 +1,46 @@
++import { Host, Rectangle } from "@expo/ui/swift-ui";
++import { foregroundStyle } from "@expo/ui/swift-ui/modifiers";
++import { StyleSheet, View } from "react-native";
++import { translucentColor } from "../../../lib/appearance/color";
++import { iosAtLeast } from "../../../lib/native/native-controls";
++import { useMobileTokens, useResolvedAppearance } from "../../../lib/native/native";
++import { CHAT_HEADER_FROST_ALPHA } from "./chat-header-frost";
++
++/**
++ * The frosted paper behind the chat header: on iOS 26 a bar material that blurs what scrolls
++ * under it, with a thin tint of the page colour on top so the name and the buttons stay readable;
++ * before iOS 26 a nearly opaque paper. It never takes touches.
++ */
++export function ChatHeaderFrost({ height }: { height: number }) {
++  const scheme = useResolvedAppearance();
++  const tokens = useMobileTokens();
++  const blurred = iosAtLeast(26);
++  return (
++    <View
++      testID="chat-header-frost"
++      pointerEvents="none"
++      style={{
++        position: "absolute",
++        left: 0,
++        right: 0,
++        top: 0,
++        height,
++        backgroundColor: translucentColor(
++          tokens.background,
++          blurred ? 0.28 : CHAT_HEADER_FROST_ALPHA,
++        ),
++      }}
++    >
++      {blurred ? (
++        <Host
++          colorScheme={scheme}
++          ignoreSafeArea="all"
++          pointerEvents="none"
++          style={StyleSheet.absoluteFill}
++        >
++          <Rectangle modifiers={[foregroundStyle({ type: "material", material: "bar" })]} />
++        </Host>
++      ) : null}
++    </View>
++  );
++}
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.tsx b/apps/mobile/components/thread/header/chat-header-frost.tsx
+new file mode 100644
+index 000000000..00f51b30b
+--- /dev/null
++++ b/apps/mobile/components/thread/header/chat-header-frost.tsx
+@@ -0,0 +1,28 @@
++import { View } from "react-native";
++import { translucentColor } from "../../../lib/appearance/color";
++import { useMobileTokens } from "../../../lib/native/native";
++
++/** How opaque the plain frost is where no native material is available (Android, iOS before 26). */
++export const CHAT_HEADER_FROST_ALPHA = 0.9;
++
++/**
++ * The frosted paper behind the chat header: messages scroll under it and read through, blurred.
++ * It never takes touches. Android and older iOS draw a nearly opaque paper instead of a blur.
++ */
++export function ChatHeaderFrost({ height }: { height: number }) {
++  const tokens = useMobileTokens();
++  return (
++    <View
++      testID="chat-header-frost"
++      pointerEvents="none"
++      style={{
++        position: "absolute",
++        left: 0,
++        right: 0,
++        top: 0,
++        height,
++        backgroundColor: translucentColor(tokens.background, CHAT_HEADER_FROST_ALPHA),
++      }}
++    />
++  );
++}
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.tsx b/apps/mobile/components/thread/header/chat-header-hero.tsx
+new file mode 100644
+index 000000000..169038cb3
+--- /dev/null
++++ b/apps/mobile/components/thread/header/chat-header-hero.tsx
+@@ -0,0 +1,145 @@
++import { useLingui } from "@lingui/react/macro";
++import type { ChatHeaderLayout } from "@rakazo/core";
++import { CHAT_HEADER_AVATAR, displayName as safeDisplayName } from "@rakazo/core";
++import { useRouter } from "expo-router";
++import { Pressable, StyleSheet, View } from "react-native";
++import { mobileTokens } from "../../../lib/appearance/appearance";
++import { hapticImpact } from "../../../lib/native/haptics";
++import { useThemedStyles } from "../../../lib/native/native";
++import { BotAvatar } from "../../bots/bot-avatar";
++import { GlassSurface } from "../../native/glass-surface";
++import type { ChatTitleParams } from "./chat-header-title";
++import { useChatTitle } from "./chat-header-title";
++import { ChatTitleLabel } from "./chat-title-label";
++import { GroupSeats } from "./group-seats";
++import { createThreadHeaderStyles } from "./thread-header-styles";
++
++/** A group's seats stand in the avatar's place, smaller so the row fits the lane beside it. */
++const GROUP_HEADER_SEAT_SIZE = 44;
++
++/**
++ * The chat's header, in the Muse pattern: one small avatar centred at the very top, alive (it
++ * idles, blinks, thinks, talks, hops) and a slim name pill laid over its bottom edge. The back and
++ * menu buttons sit at the sides of the same custom bar, so the avatar, the pill and the buttons
++ * are all drawn and hit-tested by the chat itself: no native header view is above them. A tap on
++ * the avatar opens the bot's profile (the group's settings in a group); holding it opens the chat
++ * actions. The chat's messages rest below both and scroll under the frosted paper behind them.
++ */
++export function ChatHeaderHero({
++  routeKey,
++  params,
++  layout,
++  onAvatarLongPress,
++}: {
++  routeKey: string;
++  params: ChatTitleParams;
++  layout: ChatHeaderLayout;
++  /** Opens the chat actions from the avatar; the same menu the `···` button offers. */
++  onAvatarLongPress?: () => void;
++}) {
++  const { t } = useLingui();
++  const router = useRouter();
++  const styles = useThemedStyles(createThreadHeaderStyles);
++  const tokens = mobileTokens();
++  const { title, members, inGroup } = useChatTitle(routeKey, params);
++  const label = safeDisplayName(title.name, inGroup ? t`Group` : t`Bot`) || t`Thread`;
++  const opens = title.opens;
++  const bot = title.bot;
++  const open = () => {
++    if (opens) router.push(opens);
++  };
++  return (
++    <View
++      testID="chat-header"
++      pointerEvents="box-none"
++      style={[heroStyles.area, { height: layout.pillBottom }]}
++    >
++      <View
++        pointerEvents="box-none"
++        style={[heroStyles.row, { top: layout.avatarTop, height: CHAT_HEADER_AVATAR }]}
++      >
++        <Pressable
++          testID={inGroup ? "avatar-stage-group" : bot ? "avatar-stage" : "avatar-stage-pending"}
++          accessibilityRole="button"
++          accessibilityLabel={opens ? (inGroup ? t`Group settings` : t`Profile`) : label}
++          accessibilityHint={onAvatarLongPress ? t`Hold for chat actions` : undefined}
++          disabled={!opens && !onAvatarLongPress}
++          hitSlop={6}
++          onPress={() => {
++            if (!opens) return;
++            hapticImpact();
++            open();
++          }}
++          onLongPress={
++            onAvatarLongPress
++              ? () => {
++                  hapticImpact();
++                  onAvatarLongPress();
++                }
++              : undefined
++          }
++          style={heroStyles.avatar}
++        >
++          {inGroup ? (
++            <GroupSeats members={members ?? []} size={GROUP_HEADER_SEAT_SIZE} />
++          ) : bot ? (
++            <BotAvatar
++              color={bot.color}
++              identity={bot.id}
++              size={CHAT_HEADER_AVATAR}
++              status={title.status}
++              composing={title.composing}
++              pokeable
++            />
++          ) : (
++            <View
++              accessibilityElementsHidden
++              importantForAccessibility="no-hide-descendants"
++              style={[heroStyles.placeholder, { backgroundColor: tokens.secondary }]}
++            />
++          )}
++        </Pressable>
++      </View>
++      <View
++        pointerEvents="box-none"
++        style={[
++          heroStyles.row,
++          { top: layout.pillTop, height: layout.pillBottom - layout.pillTop },
++        ]}
++      >
++        <Pressable
++          testID="chat-header-pill"
++          accessibilityRole="button"
++          accessibilityLabel={
++            opens ? (inGroup ? t`Group settings` : t`Profile`) : label
++          }
++          disabled={!opens}
++          onPress={open}
++          style={{ maxWidth: layout.pillMaxWidth }}
++        >
++          <GlassSurface style={styles.titleCapsule} fallbackStyle={styles.titleCapsuleFill}>
++            <ChatTitleLabel label={label} placeholder={!title.name} style={styles.title} />
++          </GlassSurface>
++        </Pressable>
++      </View>
++    </View>
++  );
++}
++
++const heroStyles = StyleSheet.create({
++  area: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 3 },
++  // A full-width row at a fixed height: what is inside it is centred whatever its width.
++  row: { position: "absolute", left: 0, right: 0, alignItems: "center", justifyContent: "center" },
++  avatar: {
++    width: CHAT_HEADER_AVATAR,
++    height: CHAT_HEADER_AVATAR,
++    alignItems: "center",
++    justifyContent: "center",
++    overflow: "visible",
++  },
++  placeholder: {
++    width: CHAT_HEADER_AVATAR,
++    height: CHAT_HEADER_AVATAR,
++    borderRadius: CHAT_HEADER_AVATAR / 2,
++  },
++});
+diff --git a/apps/mobile/components/thread/header/chat-header-title.tsx b/apps/mobile/components/thread/header/chat-header-title.tsx
+index 2bb7e4ce5..06ab64a85 100644
+--- a/apps/mobile/components/thread/header/chat-header-title.tsx
++++ b/apps/mobile/components/thread/header/chat-header-title.tsx
+@@ -60,21 +60,14 @@ function subscribe(listener: () => void): () => void {
+ }
+ 
+ /**
+- * A chat's title capsule: its avatar (or the avatar's reserved place) and name, opening the
+- * bot's profile in a one-to-one chat and the group's settings in a group. The chat route renders
+- * it from the screen's first native header, from the route params and the inbox's copy of the
+- * bot, until the open chat publishes its own data.
++ * What a chat's header shows: the title its open screen published, or, until it has, the one the
++ * route's params and the inbox's copy of the bot (or group) can already give. The chat's own
++ * header draws it (ChatHeaderHero); nothing here depends on a native title view.
+  */
+-export function ChatHeaderTitle({
+-  routeKey,
+-  params,
+-}: {
+-  routeKey: string;
+-  params: ChatTitleParams;
+-}) {
+-  const { t } = useLingui();
+-  const router = useRouter();
+-  const styles = useThemedStyles(createThreadHeaderStyles);
++export function useChatTitle(
++  routeKey: string,
++  params: ChatTitleParams,
++): { title: ChatTitle; members: MobileGroup["members"] | undefined; inGroup: boolean } {
+   const published = useSyncExternalStore(subscribe, () => titles.get(routeKey));
+   const inboxBot = useInboxBot(params.botId);
+   const inboxGroup = useInboxGroup(params.groupId);
+@@ -93,6 +86,25 @@ export function ChatHeaderTitle({
+   };
+   // A group seats its members from the inbox's copy until the chat has loaded its own.
+   const members = inGroup ? (title.members ?? inboxGroup?.members) : undefined;
++  return { title, members, inGroup };
++}
++
++/**
++ * A chat's title capsule: its avatar (or the avatar's reserved place) and name, opening the
++ * bot's profile in a one-to-one chat and the group's settings in a group. Kept for the screens
++ * that still carry a native title; the chat itself draws ChatHeaderHero instead.
++ */
++export function ChatHeaderTitle({
++  routeKey,
++  params,
++}: {
++  routeKey: string;
++  params: ChatTitleParams;
++}) {
++  const { t } = useLingui();
++  const router = useRouter();
++  const styles = useThemedStyles(createThreadHeaderStyles);
++  const { title, members, inGroup } = useChatTitle(routeKey, params);
+   const label = safeDisplayName(title.name, inGroup ? t`Group` : t`Bot`) || t`Thread`;
+   const opens = title.opens;
+   return (
+diff --git a/apps/mobile/components/thread/header/chat-route-header.test.tsx b/apps/mobile/components/thread/header/chat-route-header.test.tsx
+index c6ad62bbc..794288d60 100644
+--- a/apps/mobile/components/thread/header/chat-route-header.test.tsx
++++ b/apps/mobile/components/thread/header/chat-route-header.test.tsx
+@@ -1,115 +1,42 @@
+ // @vitest-environment jsdom
++import { createElement } from "react";
+ import { beforeEach, expect, it, vi } from "vitest";
+ import type { ChatSplit } from "./chat-route-header";
+-import { chatRouteHeader } from "./chat-route-header";
+-import { threadHeaderRight } from "./thread-header-right";
++import { ShowChatsButton, chatRouteHeader } from "./chat-route-header";
+ 
+-const push = vi.hoisted(() => vi.fn());
+ const setInboxHidden = vi.hoisted(() => vi.fn());
+ vi.mock("react-native", () => ({
+   Platform: { OS: "ios" },
+-  Pressable: () => null,
++  Pressable: ({ children, ...props }: { children?: unknown }) =>
++    createElement("button", { type: "button", ...props }, children as never),
+   View: () => null,
+ }));
+-vi.mock("../../../lib/appearance/appearance", () => ({
+-  mobileTokens: () => ({ foreground: "#000" }),
+-}));
+-vi.mock("../../../lib/native/native-controls", () => ({ iosAtLeast: () => true }));
+ vi.mock("../../../lib/layout/split-view", () => ({ setInboxHidden }));
+-vi.mock("../../../lib/thread/scroll/thread-edges", () => ({
+-  threadEdgeOptions: () => ({ headerTransparent: true }),
+-}));
+ vi.mock("../../native/native-symbol", () => ({ NativeSymbol: () => null }));
+-vi.mock("./chat-header-title", () => ({ ChatHeaderTitle: () => null }));
+-vi.mock("../../native/sheet-header", () => ({
+-  trailingHeaderOptions: (label: string) => ({
+-    unstable_headerRightItems: () => [{ type: "button", label }],
+-  }),
+-}));
+ 
+ beforeEach(() => {
+-  push.mockClear();
+   setInboxHidden.mockClear();
+ });
++
+ const alone: ChatSplit = { split: false, inboxHidden: false };
+ const header = (params: object, split = alone, canInvite = false) =>
+-  chatRouteHeader({ key: "thread-1", params }, split, { push } as never, canInvite);
+-const rightItems = (options: ReturnType<typeof chatRouteHeader>) =>
+-  options.unstable_headerRightItems?.({ tintColor: undefined } as never) ?? [];
+-const leftItems = (options: ReturnType<typeof chatRouteHeader>) =>
+-  options.unstable_headerLeftItems?.({ tintColor: undefined } as never) ?? [];
++  chatRouteHeader({ key: "thread-1", params }, split, { push: vi.fn() } as never, canInvite);
+ 
+-it("declares a bot chat's title and its invite gift when the screen is created", () => {
++it("gives a bot chat no native header, so nothing can sit over the avatar", () => {
+   const options = header({ botId: "bot-1", name: "Helper" }, alone, true);
+-  expect(options.headerTitle).toBeTypeOf("function");
+-  expect(options.headerTitleAlign).toBe("center");
+-  expect(options.headerTransparent).toBe(true);
+-  const [item] = rightItems(options);
+-  expect(item).toMatchObject({ type: "button", icon: { type: "sfSymbol", name: "gift" } });
+-  (item as { onPress: () => void }).onPress();
+-  expect(push).toHaveBeenCalledWith("/invite");
+-  expect(options.headerRight).toBeTypeOf("function");
+-  expect(options.headerBackVisible).toBe(true);
+-});
+-
+-it("leaves a bot chat's right side empty when the account cannot invite", () => {
+-  const options = header({ botId: "bot-1", name: "Helper" });
+-  expect(rightItems(options)).toEqual([]);
+-  expect(options.headerRight).toBeUndefined();
+-});
+-
+-it("declares a group chat's settings button, which opens the group's settings", () => {
+-  const options = header({ groupId: "group-1" });
+-  expect(options.headerTitle).toBeTypeOf("function");
+-  const [item] = rightItems(options);
+-  expect(item).toMatchObject({ type: "button", icon: { type: "sfSymbol", name: "gearshape" } });
+-  (item as { onPress: () => void }).onPress();
+-  expect(push).toHaveBeenCalledWith({
+-    pathname: "/group-settings",
+-    params: { groupId: "group-1" },
+-  });
+-});
+-
+-it("declares an archived chat's Restore button in place of the gift", () => {
+-  const options = header({ botId: "bot-1", readOnly: "1" }, alone, true);
+-  expect(options.headerTitle).toBeTypeOf("function");
+-  expect(rightItems(options)).toEqual([{ type: "button", label: "Restore" }]);
++  expect(options).toEqual({ headerShown: false });
+ });
+ 
+-it("beside the chat list, leaves hiding it to the list and declares Show chats once hidden", () => {
+-  const options = header({ botId: "bot-1" }, { split: true, inboxHidden: false });
+-  expect(options.headerBackVisible).toBe(false);
+-  expect(leftItems(options)).toEqual([]);
+-  const hidden = header({ botId: "bot-1" }, { split: true, inboxHidden: true });
+-  expect(hidden.headerBackVisible).toBe(false);
+-  const [item] = leftItems(hidden);
+-  expect(item).toMatchObject({ type: "button", label: "Show chats" });
+-  (item as { onPress: () => void }).onPress();
+-  expect(setInboxHidden).toHaveBeenCalledWith(false);
++it("gives a group chat the same header-less screen", () => {
++  expect(header({ groupId: "group-1", name: "Duo" })).toEqual({ headerShown: false });
+ });
+ 
+-it("folded like a book beside the chat list, declares neither a back nor a sidebar button", () => {
+-  const options = header({ botId: "bot-1" }, { split: true, inboxHidden: true, foldActive: true });
+-  expect(options.headerBackVisible).toBe(false);
+-  expect(options.headerLeft).toBeUndefined();
+-  expect(leftItems(options)).toEqual([]);
+-  expect(header({ botId: "bot-1" }).headerBackVisible).toBe(true);
++it("gives an archived chat the same header-less screen, Restore included in the chat's bar", () => {
++  expect(header({ botId: "bot-1", readOnly: "1" })).toEqual({ headerShown: false });
+ });
+ 
+-it("keeps the archived chat's Restore action beside its pins", () => {
+-  const showPins = vi.fn();
+-  const actions = rightItems(
+-    threadHeaderRight({
+-      readOnly: true,
+-      inGroup: false,
+-      color: "foreground",
+-      onGroupSettings: vi.fn(),
+-      onInvite: vi.fn(),
+-      onShowPins: showPins,
+-      restore: { onPress: vi.fn() },
+-    }),
+-  );
+-  expect(actions).toMatchObject([{ label: "Restore" }, { label: "Pinned messages" }]);
+-  (actions[1] as { onPress: () => void }).onPress();
+-  expect(showPins).toHaveBeenCalledOnce();
++it("keeps the button that brings the hidden chat list back", () => {
++  // The split view's chat shows this button in its own bar; it un-hides the list.
++  const button = ShowChatsButton({});
++  expect(button).toBeTruthy();
+ });
+diff --git a/apps/mobile/components/thread/header/chat-route-header.tsx b/apps/mobile/components/thread/header/chat-route-header.tsx
+index 4242c0f4a..b63741607 100644
+--- a/apps/mobile/components/thread/header/chat-route-header.tsx
++++ b/apps/mobile/components/thread/header/chat-route-header.tsx
+@@ -1,14 +1,8 @@
+ import { t } from "@lingui/core/macro";
+ import type { ImperativeRouter, NativeStackNavigationOptions } from "expo-router";
+ import { Pressable } from "react-native";
+-import { mobileTokens } from "../../../lib/appearance/appearance";
+ import { setInboxHidden } from "../../../lib/layout/split-view";
+-import { iosAtLeast } from "../../../lib/native/native-controls";
+-import { threadEdgeOptions } from "../../../lib/thread/scroll/thread-edges";
+ import { NativeSymbol } from "../../native/native-symbol";
+-import type { ChatTitleParams } from "./chat-header-title";
+-import { ChatHeaderTitle } from "./chat-header-title";
+-import { openInvite, threadHeaderRight } from "./thread-header-right";
+ 
+ /**
+  * Whether the chat sits beside the chat list, whether that list is hidden, and whether a
+@@ -17,75 +11,19 @@ import { openInvite, threadHeaderRight } from "./thread-header-right";
+ export type ChatSplit = { split: boolean; inboxHidden: boolean; foldActive?: boolean };
+ 
+ /**
+- * A chat's whole header as its route declares it when the screen is created, before the chat
+- * has rendered: the title capsule, the right-side button and, beside the chat list, the
+- * sidebar button. Everything is in the first native header, so the title sits at its final
+- * place from the first frame of the push and is never re-laid out. The open chat feeds the
+- * title its data without changing the buttons' shape.
++ * A chat's route options: no native header at all. The chat draws its own (ChatHeaderBar) from the
++ * first frame, so the avatar and the pill are never covered by a native view.
+  */
+ export function chatRouteHeader(
+-  route: { key?: string; params?: object },
+-  { split, inboxHidden, foldActive }: ChatSplit,
+-  router: ImperativeRouter,
+-  canInvite = false,
++  _route: { key?: string; params?: object },
++  _split: ChatSplit,
++  _router: ImperativeRouter,
++  _canInvite = false,
+ ): NativeStackNavigationOptions {
+-  const params = (route.params ?? {}) as ChatTitleParams;
+-  const { groupId, botId } = params;
+-  const readOnly = params.readOnly === "1";
+-  const color = mobileTokens().foreground;
+-  return {
+-    headerTitleAlign: "center",
+-    ...threadEdgeOptions(),
+-    headerTitle: () => <ChatHeaderTitle routeKey={route.key ?? ""} params={params} />,
+-    ...threadHeaderRight({
+-      inGroup: Boolean(groupId),
+-      readOnly,
+-      color,
+-      onGroupSettings: () =>
+-        router.push({ pathname: "/group-settings", params: { groupId: groupId ?? "" } }),
+-      onInvite: canInvite && botId ? () => openInvite(router) : undefined,
+-      restore: readOnly ? { onPress: () => undefined } : undefined,
+-    }),
+-    ...threadHeaderLeft({ split, inboxHidden, foldActive, color }),
+-  };
+-}
+-
+-/**
+- * Beside the chat list, the list carries its own hide button; once hidden, the chat's left
+- * button brings it back instead of going back.
+- */
+-export function threadHeaderLeft({
+-  split,
+-  inboxHidden,
+-  foldActive,
+-  color,
+-}: ChatSplit & { color: string }): NativeStackNavigationOptions {
+-  if (!split || foldActive || !inboxHidden) {
+-    // Folding back takes the list away, so the chat gets its back button again. Folded like
+-    // a book, or with the list on show, the chat needs neither.
+-    return {
+-      headerBackVisible: !split,
+-      headerLeft: undefined,
+-      ...(iosAtLeast(26) ? { unstable_headerLeftItems: () => [] } : {}),
+-    };
+-  }
+-  const label = t`Show chats`;
+-  return {
+-    headerBackVisible: false,
+-    ...(iosAtLeast(26)
+-      ? {
+-          unstable_headerLeftItems: () => [
+-            {
+-              type: "button" as const,
+-              label,
+-              icon: { type: "sfSymbol" as const, name: "sidebar.left" },
+-              onPress: () => setInboxHidden(false),
+-            },
+-          ],
+-        }
+-      : {}),
+-    headerLeft: () => <ShowChatsButton color={color} />,
+-  };
++  // The chat draws its whole header (ChatHeaderBar): the frost, the back or sidebar button, the
++  // chat actions, the 64 pt avatar and its name pill. A native header would float above them and
++  // swallow the touches aimed at the avatar (the bug this replaced), so the screen has none.
++  return { headerShown: false };
+ }
+ 
+ /** Brings the hidden chat list back. */
+diff --git a/apps/mobile/components/thread/thread-header.tsx b/apps/mobile/components/thread/thread-header.tsx
+index 8300bd6c6..166180f6e 100644
+--- a/apps/mobile/components/thread/thread-header.tsx
++++ b/apps/mobile/components/thread/thread-header.tsx
+@@ -1,38 +1,32 @@
+ import { useLingui } from "@lingui/react/macro";
+ import { useRoute, useRouter } from "expo-router";
+-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
++import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+ import { Alert } from "react-native";
+ import type { MobileBot } from "../../lib/api/mobile-types";
+ import { errorText } from "../../lib/api/user-error";
+ import { useReferral } from "../../lib/billing/referral";
+ import { restoreArchivedBot } from "../../lib/bots/bot-lifecycle";
+ import { notifyArchivedChatsChanged } from "../../lib/inbox/archived/archived-chats";
+-import { useMobileTokens } from "../../lib/native/native";
+ import { chatTitleRoute } from "../../lib/navigation/chat-settings-route";
+-import { useScreenHeader } from "../../lib/navigation/screen-header";
+ import { onConversationCleared } from "../../lib/thread/conversation-cleared";
+-import { threadEdgeOptions } from "../../lib/thread/scroll/thread-edges";
+ import type { ChatTitle } from "./header/chat-header-title";
+ import { publishChatTitle } from "./header/chat-header-title";
+-import { openInvite, threadHeaderRight } from "./header/thread-header-right";
+ 
+ /**
+- * The chat's navigation header: its title (which opens the bot's profile), the invite gift (or
+- * group settings), the split-view inbox toggle, and Restore for an archived bot.
++ * The chat's header data: the title the screen publishes for its own header bar, and Restore for an
++ * archived bot. The bar itself (ChatHeaderBar) draws the buttons, the avatar and the pill; no
++ * native header title is set, so nothing native can sit over the avatar.
+  */
+ export function useThreadHeader({
+   botId,
+   groupId,
+-  inGroup,
+   readOnly,
+-  displayName,
+   titleBot,
+   titleName,
+   groupMembers,
+   currentBotStatus,
+   composingBots,
+   onCleared,
+-  onShowPins,
+ }: {
+   botId?: string;
+   groupId?: string;
+@@ -50,19 +44,13 @@ export function useThreadHeader({
+   onCleared: () => void;
+   onShowPins?: () => void;
+ }) {
+-  const { foreground } = useMobileTokens();
+   const { t } = useLingui();
+-  useScreenHeader({ title: displayName || t`Thread` });
+-  // This screen's own route: its header title reads what this screen publishes, by key.
++  // This screen's own route: its header bar reads what this screen publishes, by key.
+   const route = useRoute();
+   const router = useRouter();
+   const [restoring, setRestoring] = useState(false);
+   const canInvite = Boolean(useReferral());
+ 
+-  const showPins = useRef(onShowPins);
+-  showPins.current = onShowPins;
+-  const hasPins = Boolean(onShowPins);
+-
+   const cleared = useRef(onCleared);
+   cleared.current = onCleared;
+   useEffect(
+@@ -113,34 +101,9 @@ export function useThreadHeader({
+     }
+   }, [botId, restoring, router, t]);
+ 
+-  return useMemo(
+-    () => ({
+-      headerTitleAlign: "center" as const,
+-      ...threadEdgeOptions(),
+-      ...threadHeaderRight({
+-        inGroup,
+-        readOnly,
+-        color: foreground,
+-        onGroupSettings: () =>
+-          router.push({ pathname: "/group-settings", params: { groupId: groupId ?? "" } }),
+-        onInvite: canInvite && botId ? () => openInvite(router) : undefined,
+-        onShowPins: hasPins ? () => showPins.current?.() : undefined,
+-        restore: readOnly
+-          ? { onPress: () => void restoreConversation(), pending: restoring }
+-          : undefined,
+-      }),
+-    }),
+-    [
+-      inGroup,
+-      readOnly,
+-      foreground,
+-      router,
+-      groupId,
+-      canInvite,
+-      botId,
+-      hasPins,
+-      restoreConversation,
+-      restoring,
+-    ],
+-  );
++  // The bar draws Restore for an archived chat; the chat publishes the action it runs.
++  const restore = readOnly
++    ? { onPress: () => void restoreConversation(), pending: restoring }
++    : undefined;
++  return { canInvite, restore };
+ }
+diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
+index bedb10f84..8eb3bcc27 100644
+--- a/apps/mobile/components/thread/thread-screen.tsx
++++ b/apps/mobile/components/thread/thread-screen.tsx
+@@ -3,6 +3,7 @@ import { useLingui } from "@lingui/react/macro";
+ import type { AgentSkillCatalogEntry } from "@rakazo/contracts";
+ import {
+   buildComposerMentionOptions,
++  chatHeaderLayout,
+   chatUserBubbleColors,
+   isRunWaitingOnUser,
+   isRunWorking,
+@@ -17,8 +18,7 @@ import {
+ import { cronLabels } from "@rakazo/i18n/cron";
+ import { imageSkipFailedLabel } from "@rakazo/i18n/image-skip";
+ import { bestEffort } from "@rakazo/logging/best-effort";
+-import { Stack, useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
+-import { useHeaderHeight } from "expo-router/react-navigation";
++import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
+ import { useCallback, useContext, useMemo, useRef, useState } from "react";
+ import { Alert, I18nManager, Platform, View } from "react-native";
+ import { KeyboardAvoidingView, useKeyboardContext } from "react-native-keyboard-controller";
+@@ -44,12 +44,7 @@ import { useAppForeground } from "../../lib/platform/app-foreground";
+ import { rpcQuery, useSave } from "../../lib/query/query";
+ import { useScreenQuery } from "../../lib/query/screen-query";
+ import { useInboxBot } from "../../lib/search/search-inbox";
+-import {
+-  THREAD_HEADER_PILL_BOTTOM_INSET,
+-  threadColumnPadding,
+-  threadHeaderClearance,
+-  threadHeaderFloats,
+-} from "../../lib/thread/scroll/thread-edges";
++import { threadColumnPadding } from "../../lib/thread/scroll/thread-edges";
+ import { useThreadKeyboard } from "../../lib/thread/scroll/thread-keyboard";
+ import { threadKeyboardVerticalOffset } from "../../lib/thread/scroll/thread-keyboard-offset";
+ import { useThreadListScroll } from "../../lib/thread/scroll/thread-list-scroll";
+@@ -91,6 +86,7 @@ import { SelectionBar } from "./selection-bar";
+ import { ThreadComposerDock } from "./thread-composer-dock";
+ import { ThreadEdgeFade } from "./thread-edge-fade";
+ import { ThreadErrorNotice, ThreadFetchErrorNotice } from "./thread-error-notice";
++import { ChatHeaderBar } from "./header/chat-header-bar";
+ import { useThreadHeader } from "./thread-header";
+ import { LoadEarlierButton, ThreadWorkingFooter } from "./thread-list-controls";
+ import { ThreadMessageList } from "./thread-message-list";
+@@ -118,11 +114,18 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+   const foreground = useAppForeground();
+   const router = useRouter();
+   // Beside the chat list on a wide window, the chat has only the width the list leaves.
+-  const { inboxShown, contentWidth: windowWidth } = useSplitView();
+-  const nativeHeaderHeight = useHeaderHeight();
+-  const headerHeight = threadHeaderFloats() ? nativeHeaderHeight : 0;
+-  const headerClearance = threadHeaderClearance(headerHeight);
++  const splitView = useSplitView();
++  const { inboxShown, contentWidth: windowWidth } = splitView;
+   const insets = useSafeAreaInsets();
++  // The chat draws its own header bar, so its numbers (not a native header's height) set the
++  // clearance the first message reserves and the paper the messages scroll under.
++  const headerLayout = chatHeaderLayout({ safeTop: insets.top, windowWidth, floating: true });
++  const headerHeight = headerLayout.frostBottom;
++  const headerClearance = {
++    padding: headerLayout.clearance,
++    anchor: headerLayout.clearance + 20,
++    minHeight: headerLayout.clearance,
++  };
+   // An unfolded or tablet window keeps messages and the composer in a centred reading column.
+   const columnInsets = readableGutters(windowWidth, {
+     left: inboxShown ? 0 : insets.left,
+@@ -477,7 +480,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     jump,
+   });
+ 
+-  const headerOptions = useThreadHeader({
++  const { canInvite, restore } = useThreadHeader({
+     botId,
+     groupId,
+     inGroup,
+@@ -642,16 +645,25 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+ 
+   return (
+     <Animated.View style={[{ flex: 1 }, androidKeyboardPadding]}>
+-      <Stack.Screen options={headerOptions} />
++      <ChatHeaderBar
++        layout={headerLayout}
++        safeTop={insets.top}
++        split={splitView.split}
++        inboxHidden={splitView.inboxHidden}
++        foldActive={splitView.foldActive}
++        onShowPins={pins.show}
++        restore={restore}
++      />
+       <KeyboardAvoidingView
+         enabled={!isAndroid && avoidKeyboard}
+         // Padding always settles to zero. "height" stays shrunk when the keyboard hides without
+         // move frames, such as when a pushed screen closes with its own keyboard up.
+         behavior="padding"
++        // Nothing native displaces the chat any more: the bar floats over it.
+         keyboardVerticalOffset={threadKeyboardVerticalOffset({
+           os: Platform.OS,
+-          floatingHeader: threadHeaderFloats(),
+-          nativeHeaderHeight,
++          floatingHeader: true,
++          nativeHeaderHeight: 0,
+         })}
+         style={{ flex: 1, backgroundColor: tokens.background }}
+       >
+@@ -679,10 +691,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+           </NewestPageCards.Provider>
+           {headerHeight > 0 ? (
+             // Ends halfway down the floating header's 44pt pills.
+-            <ThreadEdgeFade
+-              edge="top"
+-              style={{ height: headerHeight - THREAD_HEADER_PILL_BOTTOM_INSET - 22 }}
+-            />
++            <ThreadEdgeFade edge="top" style={{ height: headerLayout.pillBottom }} />
+           ) : null}
+           {/* Shrinks (the suggestion lists scroll) so the input and Send stay above the keyboard. */}
+           <ThreadComposerDock
+diff --git a/packages/core/src/index.ts b/packages/core/src/index.ts
+index 90e12a2bc..0323f4c1d 100644
+--- a/packages/core/src/index.ts
++++ b/packages/core/src/index.ts
+@@ -160,6 +160,7 @@ export * from "./skills/agent-skill.js";
+ export * from "./skills/agent-skill.prompt.js";
+ export * from "./skills/teach-playbook.js";
+ export * from "./skills/teach-recording.js";
++export * from "./threads/chat-header-layout.js";
+ export * from "./threads/chat-snooze.js";
+ export * from "./threads/thread-message-updates.js";
+ export * from "./threads/thread-scroll.js";
+diff --git a/packages/core/src/threads/chat-header-layout.test.ts b/packages/core/src/threads/chat-header-layout.test.ts
+new file mode 100644
+index 000000000..e05048459
+--- /dev/null
++++ b/packages/core/src/threads/chat-header-layout.test.ts
+@@ -0,0 +1,78 @@
++import { describe, expect, it } from "vitest";
++import {
++  CHAT_HEADER_AVATAR,
++  CHAT_HEADER_BUTTON_LANE,
++  CHAT_HEADER_PILL_HEIGHT,
++  CHAT_HEADER_PILL_OVERLAP,
++  chatHeaderLayout,
++} from "./chat-header-layout.js";
++
++/** Windows the app runs in: a small phone, a notched phone, the Pro and Pro Max islands, an iPad. */
++const DEVICES = [
++  { name: "iPhone SE (375x667, flat status bar)", safeTop: 20, width: 375 },
++  { name: "iPhone 13 mini (375x812, notch)", safeTop: 50, width: 375 },
++  { name: "iPhone 17 Pro (402x874, island)", safeTop: 62, width: 402 },
++  { name: "iPhone 16 Pro Max (440x956, island)", safeTop: 62, width: 440 },
++  { name: "iPad split (320 wide)", safeTop: 24, width: 320 },
++  { name: "iPad (820 wide)", safeTop: 24, width: 820 },
++];
++const NATIVE_BAR = 44;
++
++describe("the chat header's layout", () => {
++  for (const device of DEVICES) {
++    describe(device.name, () => {
++      const g = chatHeaderLayout({
++        safeTop: device.safeTop,
++        windowWidth: device.width,
++        floating: true,
++      });
++
++      it("lays the pill over the avatar's bottom edge, both in the header", () => {
++        expect(g.avatarBottom - g.avatarTop).toBe(CHAT_HEADER_AVATAR);
++        expect(g.pillBottom - g.pillTop).toBe(CHAT_HEADER_PILL_HEIGHT);
++        expect(g.avatarBottom - g.pillTop).toBe(CHAT_HEADER_PILL_OVERLAP);
++        expect(g.pillTop).toBeGreaterThan(g.avatarTop);
++        expect(g.pillTop).toBeLessThan(g.avatarBottom);
++      });
++
++      it("reserves room so the first message rests below the pill and the frost", () => {
++        expect(g.clearance).toBeGreaterThan(g.pillBottom);
++        expect(g.clearance).toBeGreaterThan(g.frostBottom);
++        expect(g.frostBottom).toBeGreaterThan(g.pillBottom);
++      });
++
++      it("never lets the avatar start above the screen or reach into a cutout's status row", () => {
++        expect(g.avatarTop).toBeGreaterThanOrEqual(0);
++        if (device.safeTop >= 44) expect(g.avatarTop).toBeGreaterThanOrEqual(device.safeTop - 10);
++        else expect(g.avatarTop).toBeGreaterThanOrEqual(device.safeTop);
++      });
++
++      it("reaches below the native bar, so the header covers the buttons' row", () => {
++        expect(g.frostBottom).toBeGreaterThan(device.safeTop + NATIVE_BAR);
++      });
++
++      it("keeps the pill and the avatar out of the back and menu buttons' lanes", () => {
++        const pillHalf = g.pillMaxWidth / 2;
++        expect(device.width / 2 - pillHalf).toBeGreaterThanOrEqual(
++          Math.min(CHAT_HEADER_BUTTON_LANE, (device.width - CHAT_HEADER_AVATAR) / 2) - 0.001,
++        );
++        expect(g.pillMaxWidth).toBeGreaterThanOrEqual(CHAT_HEADER_AVATAR);
++      });
++    });
++  }
++
++  it("is a 64 pt avatar, as in the reference", () => {
++    expect(CHAT_HEADER_AVATAR).toBe(64);
++  });
++
++  it("starts the avatar just inside the content on a bar that does not float", () => {
++    const g = chatHeaderLayout({ safeTop: 24, windowWidth: 400, floating: false });
++    expect(g.avatarTop).toBe(4);
++    expect(g.clearance).toBe(4 + 64 - 10 + 28 + 10);
++  });
++
++  it("takes far less of a Pro Max than the old 96 pt stage did", () => {
++    const g = chatHeaderLayout({ safeTop: 62, windowWidth: 440, floating: true });
++    expect(g.clearance / 956).toBeLessThan(0.16);
++  });
++});
+diff --git a/packages/core/src/threads/chat-header-layout.ts b/packages/core/src/threads/chat-header-layout.ts
+new file mode 100644
+index 000000000..e2d6338ae
+--- /dev/null
++++ b/packages/core/src/threads/chat-header-layout.ts
+@@ -0,0 +1,70 @@
++/**
++ * The chat header's layout, in points: one small avatar at the top and centred, the name pill laid
++ * over the avatar's bottom edge, and the chat's first message resting just under both. One place
++ * for the numbers the header draws with and the clearance the message list reserves under it, so
++ * the pill and the avatar can never sit on a message at rest (the test below walks every device).
++ *
++ * The chat draws its own header bar, so the back/menu buttons, the avatar and the pill share one
++ * layer and every one of them takes a touch; nothing native sits over the avatar.
++ */
++
++export const CHAT_HEADER_AVATAR = 64;
++export const CHAT_HEADER_PILL_HEIGHT = 28;
++/** How far the pill reaches up over the avatar's bottom edge. */
++export const CHAT_HEADER_PILL_OVERLAP = 10;
++/** Air between the pill's bottom and the first message at rest. */
++export const CHAT_HEADER_CONTENT_GAP = 10;
++/** The frosted header ends this far under the pill; the first message starts below it. */
++export const CHAT_HEADER_FROST_FOOT = 4;
++/** What each side keeps for the native back and menu buttons (44 pt button + its margin). */
++export const CHAT_HEADER_BUTTON_LANE = 72;
++export const CHAT_HEADER_PILL_MAX_WIDTH = 220;
++/** A status bar this tall or taller has a notch or island at its centre. */
++const CUTOUT_SAFE_TOP = 44;
++
++export type ChatHeaderLayout = {
++  /** The avatar's box, from the screen's top edge. */
++  avatarTop: number;
++  avatarBottom: number;
++  /** The pill, from the screen's top edge. */
++  pillTop: number;
++  pillBottom: number;
++  /** The widest the pill may grow before the name ends in "…". */
++  pillMaxWidth: number;
++  /** Where the frosted header ends. */
++  frostBottom: number;
++  /** The space the message list reserves at its top, so the first message rests under the pill. */
++  clearance: number;
++};
++
++export function chatHeaderLayout({
++  safeTop,
++  windowWidth,
++  floating,
++}: {
++  /** The top safe-area inset (status bar, notch or island). */
++  safeTop: number;
++  /** The width the chat has, in points. */
++  windowWidth: number;
++  /** Whether the native bar floats over the screen (iOS); otherwise the screen starts below it. */
++  floating: boolean;
++}): ChatHeaderLayout {
++  // On a notch or island the avatar starts a little inside the status bar, under the cutout; on a
++  // flat status bar (which has the clock at its centre) it starts just below.
++  const avatarTop = floating ? (safeTop >= CUTOUT_SAFE_TOP ? safeTop - 10 : safeTop + 2) : 4;
++  const avatarBottom = avatarTop + CHAT_HEADER_AVATAR;
++  const pillTop = avatarBottom - CHAT_HEADER_PILL_OVERLAP;
++  const pillBottom = pillTop + CHAT_HEADER_PILL_HEIGHT;
++  return {
++    avatarTop,
++    avatarBottom,
++    pillTop,
++    pillBottom,
++    pillMaxWidth: Math.max(
++      Math.min(CHAT_HEADER_PILL_MAX_WIDTH, windowWidth - 2 * CHAT_HEADER_BUTTON_LANE),
++      CHAT_HEADER_AVATAR,
++    ),
++    frostBottom: pillBottom + CHAT_HEADER_FROST_FOOT,
++    clearance: pillBottom + CHAT_HEADER_CONTENT_GAP,
++  };
++}

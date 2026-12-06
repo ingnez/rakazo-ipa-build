@@ -182,11 +182,16 @@ grep -q 'status?: boolean' packages/core/src/threads/chat-header-layout.ts
 grep -q 'testID="chat-header-status"' apps/mobile/components/thread/header/chat-header-hero.tsx
 grep -q 'statusLabel={workingLabel}' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'status: Boolean(workingLabel)' apps/mobile/components/thread/thread-screen.tsx
-# 6. Unread chats are visible at a glance: a red disc on the avatar, a pill beside the main bot's
-#    name, and the Unread section open by default.
+# 6. Unread chats are visible at a glance: one red disc on the avatar, and the Unread section open
+#    by default. The pinned tile shows it on the avatar alone — the extra pill beside the name and
+#    the literal ", unread" on the tile are gone (stage 6, the product's one-mark rule).
 grep -q 'export const UNREAD_RED' apps/mobile/lib/inbox/unread-mark.ts
 grep -q 'avatarUnreadBadge' apps/mobile/components/inbox/inbox-rows.tsx
-grep -q 'testID="hero-unread-pill"' apps/mobile/components/home-hero-body.tsx
+grep -q 'unread={bot.unread}' apps/mobile/components/home-hero-body.tsx
+if grep -qE 'hero-unread-pill|hero-unread-badge|", unread"' apps/mobile/components/home-hero-body.tsx apps/mobile/components/inbox/inbox-rows.tsx; then
+  echo "::error::an unread mark besides the avatar dot came back"
+  exit 1
+fi
 grep -q 'unreadCount, true' apps/mobile/components/inbox/inbox-activity.tsx
 
 # The native modules the client ships: one Swift module per feature, compiled by prebuild.

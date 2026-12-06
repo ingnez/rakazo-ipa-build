@@ -11,11 +11,13 @@
 # aligned with the 114 up4 server). Stage 4 was the polish pass the running app asked for: a
 # provider list that read "0 个模型", cramped bullet lists, the model chip off by default, a header
 # frost that blacked out the messages behind it, avatars without their round frame and laptop, and
-# unread chats nobody could see. Stage 5 — this script — is the two screens the master found
+# unread chats nobody could see. Stage 5 was the two screens the master found
 # still wrong after installing 4: the header's frost was an even grey band that hid whatever
-# scrolled under it, and the little laptop looked like a box. One patch carries everything, so the
-# built app is exactly the tree that was type-checked clean (`tsc --noEmit`) and tested; see
-# SYNC.md.
+# scrolled under it, and the little laptop looked like a box. Stage 6 — this script — is what the
+# up12 server needs from the phone: dictation that keeps its recording, history that resumes after
+# a network change, one unread mark, real blur, and 300 MiB files streamed instead of Base64'd.
+# One patch carries everything, so the built app is exactly the tree that was type-checked clean
+# (`tsc --noEmit`) and tested; see SYNC.md.
 #
 # The workflow only checks this branch out and calls this script, so a change here needs no
 # workflow edit: push the branch and re-dispatch the run.
@@ -41,7 +43,7 @@ git log -1 --format='upstream %H %s'
 
 # The whole client: identity, the self-drawn chat header, every feature of the fork with the
 # stage-3 fixes, the stage-4 polish pass and the stage-5 corrections.
-git apply -v "$HERE/client-stage5-20261205.patch"
+git apply -v "$HERE/client-stage6-20261206.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -125,10 +127,12 @@ if grep -q 'BotProfileTabs' apps/mobile/app/bot-profile.tsx; then
   echo "::error::the bot profile mounts the front-desk tabs again"
   exit 1
 fi
-# 6. The thread no longer polls the fork's front desk: the work rows come from the transcript and
-#    the running turns.
-if grep -q 'frontDeskTasks' apps/mobile/lib/thread/thread-sync.ts apps/mobile/components/thread/thread-screen.tsx; then
-  echo "::error::the thread polls frontDeskTasks again"
+# 6. The thread's work rows come from the server's snapshot ledger (stage 6, up12): `tasks` first,
+#    with the old `frontDeskTasks` only as a field name an older server may still send. Nothing
+#    polls the fork's removed front-desk RPC.
+grep -q 'snap?.tasks ?? snap?.frontDeskTasks' apps/mobile/components/thread/thread-screen.tsx
+if grep -qE 'frontDesk(Status|Poll|Refetch)\(' apps/mobile/lib/thread/thread-sync.ts apps/mobile/components/thread/thread-screen.tsx; then
+  echo "::error::the thread polls the fork's removed front desk again"
   exit 1
 fi
 # 7. The realtime voice socket speaks the server's tool events; a client that drops them shows a

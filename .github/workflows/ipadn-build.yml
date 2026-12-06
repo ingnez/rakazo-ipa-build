@@ -1,0 +1,47 @@
+name: Build iPadn v2.3.5 (unsigned)
+on:
+  workflow_dispatch:
+  push:
+    branches: [ipadn-v2.3.5-build]
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: src/iPadn-iOS
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: mengangs/ipadn
+          ref: v2.3.5
+          path: src
+      - uses: actions/setup-go@v6
+        with: {go-version: '1.26.5', cache: false}
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios
+      - name: Select newest Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); echo $X
+          sudo xcode-select -s $X/Contents/Developer
+          xcodebuild -version; mkdir -p build
+      - name: Build unsigned IPA
+        env: {IPADN_REQUIRE_MACPKG: '1', IPADN_REQUIRE_NATIVE: '1'}
+        run: |
+          set -o pipefail
+          python3 scripts/assemble_runtime.py
+          bash scripts/build_unsigned_ipa.sh 2>&1 | tee build/build.log
+          python3 scripts/verify_ipa.py build/iPadn-unsigned.ipa
+          python3 scripts/make_lite_ipa.py build/iPadn-unsigned.ipa build/iPadn-lite-unsigned.ipa
+          shasum -a 256 build/*.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ipadn-unsigned
+          path: |
+            src/iPadn-iOS/build/*.ipa
+            src/iPadn-iOS/build/build.log
+          compression-level: 0

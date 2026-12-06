@@ -16,8 +16,8 @@ shutil.copy(fixes / "sanitize-message-blocks.ts", api / "sanitize-message-blocks
 shutil.copy(fixes / "sanitize-message-blocks.test.ts", api / "sanitize-message-blocks.test.ts")
 print("installed sanitize-message-blocks.ts")
 
-# 2) wire toThreadMessage
-pages = api / "thread-message-pages.ts"
+# 2) wire toThreadMessage. Upstream 23e38e36 keeps the message-page builder under threads/.
+pages = api / "threads/thread-message-pages.ts"
 t = pages.read_text()
 if "sanitizeMessageBlocksForClient" not in t:
     old = 'import { MessageBlock as MessageBlockSchema } from "@rakazo/contracts";\n'
@@ -25,20 +25,24 @@ if "sanitizeMessageBlocksForClient" not in t:
         raise SystemExit("thread-message-pages import needle missing")
     t = t.replace(
         old,
-        old + 'import { sanitizeMessageBlocksForClient } from "./sanitize-message-blocks.js";\n',
+        old + 'import { sanitizeMessageBlocksForClient } from "../sanitize-message-blocks.js";\n',
         1,
     )
-    old2 = '    blocks: row.blocks as ThreadMessage["blocks"],\n'
+    old2 = "    blocks: storedMessageBlocks(row),\n"
     if old2 not in t:
         raise SystemExit("blocks assign needle missing")
-    t = t.replace(old2, "    blocks: sanitizeMessageBlocksForClient(row.blocks),\n", 1)
+    t = t.replace(old2, "    blocks: sanitizeMessageBlocksForClient(storedMessageBlocks(row)),\n", 1)
     pages.write_text(t)
     print("wired toThreadMessage")
 else:
     print("toThreadMessage already wired")
 
-# 3) fixture image mimeType
+# 3) fixture image mimeType. The screenshot seed moved out of the cli folder upstream; when this
+# tree has no such file the fixture already carries its own mimeType, so there is nothing to patch.
 seed = src / "packages/testkit/src/cli/ios-screenshot-seed.ts"
+if not seed.exists():
+    print("screenshot seed not in this tree; mimeType patch skipped")
+    raise SystemExit(0)
 st = seed.read_text()
 old = """      ...input.imageIds.map((artifactId, index) => ({
         kind: "image" as const,

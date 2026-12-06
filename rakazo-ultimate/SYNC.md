@@ -16,7 +16,7 @@
 | 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2–6 同一个基准） |
 | 对照服务端 | `up13` 分支 `port-20261206up13`（`/root/rzbuild/v3/wt-custom`，`2adfaa978`）只读核对契约 |
 | 类型检查 | `packages/contracts`、`packages/core` 各自 `tsc --noEmit -p` 全 0；`apps/mobile` 改动文件及其依赖子图全 0（沙箱里仓库自带的 tsgo 受线程上限跑不动，用 TypeScript 5.9 同配置跑） |
-| 测试 | 8 个文件 110 例全过：`thread-accepted` 4、`thread-warmup` 6、`outbox-disk` 36、`artifact-stream` 7、`pick-attachments` 8、契约附件 18、模型默认值 3、模型设置表单 28 |
+| 测试 | 8 个文件 112 例全过：`thread-accepted` 4、`thread-warmup` 6、`outbox-disk` 36、`artifact-stream` 9、`pick-attachments` 8、契约附件 18、模型默认值 3、模型设置表单 28 |
 | 离线核对 | 补丁在干净 `23e38e36` 树上 `git apply --check --binary` 通过；打完补丁的树跑 `build.sh` 全部门禁（含阶段 7 新增）全过，反向门禁已验证会拦 |
 
 五处改动（`build.sh` 里每条都有门禁）：
@@ -45,7 +45,8 @@
    除非服务端自己配了」；≥32 MiB 的文件走 `uploadArtifactChunked`——用 `expo-file-system` 的
    `FileHandle.readBytes` 按 8 MiB 切片、`expo/fetch` 以 `duplex: "half"` 的 `ReadableStream` 直接
    流式发出（不声明 Content-Length，服务端按 chunked 收）；这个构建没有流式 fetch 时回落到原来的
-   整文件原生二进制上传，再回落到 12 MiB 以内的小文件 Base64。发送队列不再把大文件复制进 outbox
+   整文件原生二进制上传，再回落到 12 MiB 以内的小文件 Base64（`expo/fetch` 根本不支持流式请求体时也走整文件上传；
+服务端自己回了 413/404 则照原样报错，不换一种方式重传同一份文件）。发送队列不再把大文件复制进 outbox
    （>16 MiB 只记 `sourceUri` 引用，原文件没了就报 `ATTACHMENT_UNAVAILABLE`），所以 300 MiB 的
    本地预算不会再拦住一个 2 GB 的文件。
 

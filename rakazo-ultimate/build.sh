@@ -244,6 +244,7 @@ grep -q 'export async function uploadArtifactFile' apps/mobile/lib/artifacts/art
 grep -q 'duplex: "half"' apps/mobile/lib/artifacts/artifact-stream.ts
 grep -q 'UPLOAD_CHUNK_BYTES' apps/mobile/lib/artifacts/artifact-stream.ts
 grep -q 'uploadArtifactFile({' apps/mobile/lib/thread/send/unsent-sends.ts
+grep -q 'return uploadArtifactStream(input);' apps/mobile/lib/artifacts/artifact-stream.ts
 grep -q 'export const OUTBOX_COPY_MAX_BYTES' apps/mobile/lib/thread/send/outbox-disk.ts
 if grep -q 'Math.min(Math.floor(maxBytes), ATTACHMENT_HARD_MAX_BYTES)' packages/contracts/src/threads/attachments.ts; then
   echo "::error::the 300 MiB ceiling is back; up13 streams files of any size"

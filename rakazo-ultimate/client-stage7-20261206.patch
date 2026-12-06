@@ -179472,10 +179472,10 @@ index 6cc1b7e..4f88b33 100644
 +}
 diff --git a/apps/mobile/lib/artifacts/artifact-stream.test.ts b/apps/mobile/lib/artifacts/artifact-stream.test.ts
 new file mode 100644
-index 0000000..d251c13
+index 0000000..68aed0c
 --- /dev/null
 +++ b/apps/mobile/lib/artifacts/artifact-stream.test.ts
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,423 @@
 +import { ATTACHMENT_HARD_MAX_BYTES } from "@rakazo/contracts";
 +import { ResponseBodyTooLargeError } from "@rakazo/core";
 +import type { File } from "expo-file-system";
@@ -179845,13 +179845,66 @@ index 0000000..d251c13
 +    expect(chunked).not.toHaveBeenCalled();
 +    expect(uploadFile).toHaveBeenCalledOnce();
 +  });
++  it("falls back to one native request when this build cannot stream a request body", async () => {
++    disk.files.set("file:///cache/big.mov", "");
++    disk.sizes.set("file:///cache/big.mov", CHUNKED_UPLOAD_THRESHOLD_BYTES * 2);
++    setChunkedUploadTransportForTest(
++      vi.fn(async () => {
++        throw new TypeError("ReadableStream body is not supported");
++      }),
++    );
++    const uploadFile = vi.fn(async () => ({
++      status: 200,
++      headers: { "content-type": "application/json" },
++      body: JSON.stringify({ id: "art-binary-2" }),
++    }));
++    setArtifactStreamTransportForTest({ uploadFile, downloadFile: vi.fn() });
++
++    const result = await uploadArtifactFile({
++      apiBase: "https://api.example.test",
++      headers: {},
++      target: { botId: "bot-1" },
++      fileUri: "file:///cache/big.mov",
++      name: "big.mov",
++      mimeType: "video/quicktime",
++    });
++
++    expect(result).toEqual({ supported: true, id: "art-binary-2" });
++    expect(uploadFile).toHaveBeenCalledOnce();
++  });
++
++  it("keeps a server's own refusal instead of uploading the same file a second way", async () => {
++    disk.files.set("file:///cache/big.mov", "");
++    disk.sizes.set("file:///cache/big.mov", CHUNKED_UPLOAD_THRESHOLD_BYTES * 2);
++    setChunkedUploadTransportForTest(
++      vi.fn(async () => ({
++        status: 413,
++        headers: { "content-type": "application/json" },
++        body: JSON.stringify({ error: "Attachment exceeds the 50 MiB limit" }),
++      })),
++    );
++    const uploadFile = vi.fn();
++    setArtifactStreamTransportForTest({ uploadFile, downloadFile: vi.fn() });
++
++    await expect(
++      uploadArtifactFile({
++        apiBase: "https://api.example.test",
++        headers: {},
++        target: { botId: "bot-1" },
++        fileUri: "file:///cache/big.mov",
++        name: "big.mov",
++        mimeType: "video/quicktime",
++      }),
++    ).rejects.toThrow("Attachment exceeds the 50 MiB limit");
++    expect(uploadFile).not.toHaveBeenCalled();
++  });
 +});
 diff --git a/apps/mobile/lib/artifacts/artifact-stream.ts b/apps/mobile/lib/artifacts/artifact-stream.ts
 new file mode 100644
-index 0000000..3eb0d32
+index 0000000..3dc32fa
 --- /dev/null
 +++ b/apps/mobile/lib/artifacts/artifact-stream.ts
-@@ -0,0 +1,433 @@
+@@ -0,0 +1,441 @@
 +import { ATTACHMENT_NO_LIMIT } from "@rakazo/contracts";
 +import { ResponseBodyTooLargeError } from "@rakazo/core";
 +import type { File } from "expo-file-system";
@@ -180205,8 +180258,16 @@ index 0000000..3eb0d32
 +    }
 +  }
 +  if (size !== undefined && size >= CHUNKED_UPLOAD_THRESHOLD_BYTES) {
-+    const chunked = await uploadArtifactChunked(input);
-+    if (chunked.supported) return chunked;
++    try {
++      const chunked = await uploadArtifactChunked(input);
++      if (chunked.supported) return chunked;
++    } catch (error) {
++      // A server that answered with a status said no (too large, not found): that answer stands.
++      // A transport that could not stream a body at all says nothing about the file, so the whole
++      // file goes in one native request instead of failing the send.
++      const status = (error as { status?: number } | null)?.status;
++      if (status !== undefined && status >= 400) throw error;
++    }
 +  }
 +  return uploadArtifactStream(input);
 +}

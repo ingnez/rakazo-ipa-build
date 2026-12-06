@@ -1,13 +1,68 @@
-# 客户端同步官方 main：阶段 5（2026-12-06 凌晨）
+# 客户端同步官方 main：阶段 7（2026-12-07 凌晨）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
-上线后对客户端的 7 项修复；阶段 4 是他装上阶段 3 后逐屏反馈的 6 处打磨；**阶段 5（本提交）是
-他装上阶段 4 后指出的两处**：头栏「还是一条实心深色横条，把下面滚动的消息挡住」，以及干活时的
-小笔电「好丑，这个电脑」。`build.sh` 只应用 `client-stage5-20261205.patch` 一个补丁（阶段 4 的
-补丁文件随之删除，内容已并入）。
+上线后对客户端的 7 项修复；阶段 4 是他装上阶段 3 后逐屏反馈的 6 处打磨；阶段 5 是头栏磨砂与
+小笔电；阶段 6 是 `up12` 服务端要手机配合的 6 件事；**阶段 7（本提交）是他装上阶段 6 后仍坏的
+5 处**：发出去还挂着「正在发送…」、长模型名盖住输入框提示、OpenAI 兼容默认值还停在旧模型、
+点进 Bot 没有静默预热、大文件仍受 300 MiB 硬顶。`build.sh` 只应用
+`client-stage7-20261206.patch` 一个补丁（阶段 6 的补丁文件随之删除，内容已并入）。
 
-## 阶段 5 交付（本提交）
+## 阶段 7 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage7-20261206.patch`（669 个文件，含二进制资源） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2–6 同一个基准） |
+| 对照服务端 | `up13` 分支 `port-20261206up13`（`/root/rzbuild/v3/wt-custom`，`2adfaa978`）只读核对契约 |
+| 类型检查 | `packages/contracts`、`packages/core` 各自 `tsc --noEmit -p` 全 0；`apps/mobile` 改动文件及其依赖子图全 0（沙箱里仓库自带的 tsgo 受线程上限跑不动，用 TypeScript 5.9 同配置跑） |
+| 测试 | 8 个文件 110 例全过：`thread-accepted` 4、`thread-warmup` 6、`outbox-disk` 36、`artifact-stream` 7、`pick-attachments` 8、契约附件 18、模型默认值 3、模型设置表单 28 |
+| 离线核对 | 补丁在干净 `23e38e36` 树上 `git apply --check --binary` 通过；打完补丁的树跑 `build.sh` 全部门禁（含阶段 7 新增）全过，反向门禁已验证会拦 |
+
+五处改动（`build.sh` 里每条都有门禁）：
+
+1. **「正在发送…」不再挂着**：根因是服务端 91 ms 就回了 200，可客户端把「已被接收」仍记作
+   `pending`——气泡只有等回显 seq 出现在当前transcript 里才会消失；回显一旦没落地（刷新失败、
+   消息在窗口外、seq 对不上），就永远停在「正在发送…」。现在 `threads/send` 一返回就把发送标成
+   **`accepted`**：气泡立刻按「已发送」的样子画（不带进度条、不带 Sending…、不透明度 1），只在
+   等 transcript 把它显示回来；transcript 一旦越过它的 seq（`confirmAcceptedThrough`，按屏幕上
+   最高 seq 判断，即使消息在分页窗口外）或回显出现，气泡就撤掉。另外：`threads/send` 加了
+   60 s 自己的超时（以前一个卡死的请求会把整个发送队列堵住，后面的消息全排队）；重连分支加了
+   退避等待（以前网络路径一变就无间隔地重订阅+刷新，表现为「发卡」）。
+2. **长模型名不再盖住提示**：`ModelChip` 有 196 pt 上限（`MODEL_CHIP_MAX_WIDTH`），名字和思考档
+   位同处一个可收缩的盒子，各自 `numberOfLines={1}` + 尾部省略；输入框里的「给 … 发消息」占位符
+   改为包在一层 `overflow: "hidden"` 的绝对定位盒子里——以前输入框被挤窄后，绝对定位的占位文字
+   会画到框外、跑到胶囊底下。
+3. **OpenAI 兼容默认值拉满**：`packages/contracts` 的 `DEFAULT_MODEL_CONTEXT_WINDOW` 从
+   `131_072` 改为 `1_048_576`，`DEFAULT_MODEL_MAX_TOKENS` 从 `16_384` 改为 `393_216`；一个什么都不
+   上报的连接（Ollama、LM Studio、vLLM）不再被按旧模型的窗口截断，对应测试同步改。
+4. **点进 Bot 静默预热**：新增 `lib/thread/thread-warmup.ts`，聊天页一出现就对**这一个** Bot 发一次
+   `threads/warmup { botId }`（`packages/contracts` 按 up13 补齐了 `warmup` 的入参/出参：`botId`、
+   可选 `threadId`/`familyId` → `{ warmed, reason? }`），按「服务器 + botId」记 4 分钟冷却去重；
+   群聊、只读、后台、非焦点都不发；up13 之前的服务端没有这个 procedure，404 被静默吞掉。
+5. **大文件真的没有总量上限了**：up13 把 300 MiB 总上限拆掉、改成有界分块流式（`ATTACHMENT_NO_LIMIT`
+   = `MAX_SAFE_INTEGER`，上传按块读、边收边写）。客户端随之：契约与选择器的上限改成「没有上限，
+   除非服务端自己配了」；≥32 MiB 的文件走 `uploadArtifactChunked`——用 `expo-file-system` 的
+   `FileHandle.readBytes` 按 8 MiB 切片、`expo/fetch` 以 `duplex: "half"` 的 `ReadableStream` 直接
+   流式发出（不声明 Content-Length，服务端按 chunked 收）；这个构建没有流式 fetch 时回落到原来的
+   整文件原生二进制上传，再回落到 12 MiB 以内的小文件 Base64。发送队列不再把大文件复制进 outbox
+   （>16 MiB 只记 `sourceUri` 引用，原文件没了就报 `ATTACHMENT_UNAVAILABLE`），所以 300 MiB 的
+   本地预算不会再拦住一个 2 GB 的文件。
+
+## 阶段 6（上一提交，保留供对照）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage6-20261206.patch`（664 个文件，已并入 `client-stage7-20261206.patch`） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36` |
+| 提交 | `b54786d`（六项）+ `3033eb7`（未读只留头像红点） |
+
+`up12` 服务端要手机配合的六件事（`build.sh` 里每条都有门禁）：听写时保留录音、屏幕不熄；网络
+切换后历史自动续上（不再停在重连）；未读只留头像上的一个红点（置顶磁贴不再多一个胶囊/字面
+「, unread」）；头栏用真的模糊；工作行的状态取自服务端 snapshot 的 `tasks`；300 MiB 以内的文件
+双向走二进制流而不是 Base64。
+
+## 阶段 5（上一提交，保留供对照）
 
 | 项 | 值 |
 |---|---|
@@ -131,7 +186,7 @@
 旧补丁是按平铺路径写的，逐个重放会在 900 多个文件上失配（详见
 `work/upstream-sync-20261205/ANALYSIS.md`）。
 
-## 本轮交付（build.sh 实际应用的补丁）
+## 早期补丁（阶段 1、2，历史）
 
 1. `client-brand-20261205.patch` — 应用身份
    - `apps/mobile/app.json`：Bot 图标 / 启动图（含深色）/ 显示名 `Bot`、`1.0.24`、

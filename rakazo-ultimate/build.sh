@@ -13,9 +13,13 @@
 # frost that blacked out the messages behind it, avatars without their round frame and laptop, and
 # unread chats nobody could see. Stage 5 was the two screens the master found
 # still wrong after installing 4: the header's frost was an even grey band that hid whatever
-# scrolled under it, and the little laptop looked like a box. Stage 6 — this script — is what the
-# up12 server needs from the phone: dictation that keeps its recording, history that resumes after
-# a network change, one unread mark, real blur, and 300 MiB files streamed instead of Base64'd.
+# scrolled under it, and the little laptop looked like a box. Stage 6 — the up12 server's list — made
+# dictation keep its recording, history resume after a network change, one unread mark, a real
+# blur, and 300 MiB files stream instead of Base64. Stage 7 — this script — is what the phone still
+# got wrong against up13: a send that kept saying "正在发送…" after the server had already taken it,
+# a long model name that covered the composer's placeholder, OpenAI-compatible defaults left at an
+# older model's window, no silent warm-up when a bot's chat opens, and a 300 MiB ceiling that up13
+# no longer has (files now stream in bounded chunks at any size).
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -42,8 +46,9 @@ git checkout "$BASE"
 git log -1 --format='upstream %H %s'
 
 # The whole client: identity, the self-drawn chat header, every feature of the fork with the
-# stage-3 fixes, the stage-4 polish pass and the stage-5 corrections.
-git apply -v "$HERE/client-stage6-20261206.patch"
+# stage-3 fixes, the stage-4 polish pass, the stage-5 corrections, the stage-6 up12 list and the
+# stage-7 up13 list.
+git apply -v "$HERE/client-stage7-20261206.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -193,6 +198,57 @@ if grep -qE 'hero-unread-pill|hero-unread-badge|", unread"' apps/mobile/componen
   exit 1
 fi
 grep -q 'unreadCount, true' apps/mobile/components/inbox/inbox-activity.tsx
+
+# Stage 7: what the phone still got wrong against up13. Each gate is a step back to a screen the
+# 主人 reported, or to a contract the up13 server holds.
+# 1. A send stops saying "正在发送…" the moment the server takes it: the accepted answer is its own
+#    state, not a longer "pending", and the bubble is the sent message until the transcript shows
+#    it back. A send that never answers is a stuck queue, so it has its own timeout.
+grep -q 'state: "queued" | "pending" | "accepted" | "failed" | "refused"' apps/mobile/lib/thread/send/thread-feedback.ts
+grep -q 'attempt.state = "accepted";' apps/mobile/lib/thread/send/thread-feedback.ts
+grep -q 'export function confirmAcceptedThrough' apps/mobile/lib/thread/send/thread-feedback.ts
+grep -q 'confirmAcceptedThrough(threadKey, latestSeq)' apps/mobile/lib/thread/send/thread-feedback.ts
+grep -q 'useThreadFeedback(threadKey, newClientId, echoed, latestTranscriptSeq)' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'const SEND_TIMEOUT_MS' apps/mobile/lib/thread/send/thread-feedback.ts
+grep -q 'timeoutMs: SEND_TIMEOUT_MS' apps/mobile/lib/thread/send/thread-feedback.ts
+grep -q 'const accepted = state === "accepted";' apps/mobile/components/thread/failed-send-bubble.tsx
+if grep -q 'sending = state === "pending" || state === "accepted"' apps/mobile/components/thread/failed-send-bubble.tsx; then
+  echo "::error::an accepted send still reads as Sending…; the server already has it"
+  exit 1
+fi
+# 2. A long model name ends in an ellipsis inside its own ceiling, and the composer's placeholder
+#    is clipped to the field, so neither can draw under the other.
+grep -q 'export const MODEL_CHIP_MAX_WIDTH' apps/mobile/components/composer/composer-model-chip.tsx
+grep -q 'maxWidth: MODEL_CHIP_MAX_WIDTH' apps/mobile/components/composer/composer-model-chip.tsx
+grep -q 'testID="composer-model-chip"' apps/mobile/components/composer/composer-model-chip.tsx
+grep -q 'testID="composer-placeholder"' apps/mobile/components/composer/thread-composer.tsx
+grep -q 'overflow: "hidden"' apps/mobile/components/composer/thread-composer.tsx
+# 3. An OpenAI-compatible connection that reports no limits of its own gets the 1M window and the
+#    output budget that goes with it, not an older model's 131k/16k.
+grep -q 'DEFAULT_MODEL_MAX_TOKENS = 393_216' packages/contracts/src/models/model-connections.ts
+grep -q 'DEFAULT_MODEL_CONTEXT_WINDOW = 1_048_576' packages/contracts/src/models/model-connections.ts
+# 4. Entering a bot's chat silently warms that one bot, at most once per four minutes, and says
+#    nothing when the server predates up13 and has no such procedure.
+test -f apps/mobile/lib/thread/thread-warmup.ts
+grep -q 'THREAD_WARMUP_COOLDOWN_MS = 4 \* 60_000' apps/mobile/lib/thread/thread-warmup.ts
+grep -q 'rpc("threads/warmup", { botId })' apps/mobile/lib/thread/thread-warmup.ts
+grep -q 'useThreadWarmup({ botId, groupId, focused, foreground, readOnly })' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'warmup: oc' packages/contracts/src/threads/threads-rpc.ts
+grep -q 'botId: Id,' packages/contracts/src/threads/threads-rpc.ts
+# 5. A file has no total-size ceiling: up13 streams it to storage in bounded chunks, so the phone
+#    reads it in slices and sends a chunked body instead of a 300 MiB Base64 or one huge request.
+grep -q 'ATTACHMENT_NO_LIMIT = Number.MAX_SAFE_INTEGER' packages/contracts/src/threads/attachments.ts
+grep -q 'export const CHUNKED_UPLOAD_THRESHOLD_BYTES' apps/mobile/lib/artifacts/artifact-stream.ts
+grep -q 'export async function uploadArtifactChunked' apps/mobile/lib/artifacts/artifact-stream.ts
+grep -q 'export async function uploadArtifactFile' apps/mobile/lib/artifacts/artifact-stream.ts
+grep -q 'duplex: "half"' apps/mobile/lib/artifacts/artifact-stream.ts
+grep -q 'UPLOAD_CHUNK_BYTES' apps/mobile/lib/artifacts/artifact-stream.ts
+grep -q 'uploadArtifactFile({' apps/mobile/lib/thread/send/unsent-sends.ts
+grep -q 'export const OUTBOX_COPY_MAX_BYTES' apps/mobile/lib/thread/send/outbox-disk.ts
+if grep -q 'Math.min(Math.floor(maxBytes), ATTACHMENT_HARD_MAX_BYTES)' packages/contracts/src/threads/attachments.ts; then
+  echo "::error::the 300 MiB ceiling is back; up13 streams files of any size"
+  exit 1
+fi
 
 # The native modules the client ships: one Swift module per feature, compiled by prebuild.
 for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-document-scanner \

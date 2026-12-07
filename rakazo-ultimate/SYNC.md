@@ -1,18 +1,60 @@
-# 客户端同步官方 main：阶段 7（2026-12-07 凌晨）
+# 客户端同步官方 main：阶段 8（2026-12-07 傍晚）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
 上线后对客户端的 7 项修复；阶段 4 是他装上阶段 3 后逐屏反馈的 6 处打磨；阶段 5 是头栏磨砂与
-小笔电；阶段 6 是 `up12` 服务端要手机配合的 6 件事；**阶段 7（本提交）是他装上阶段 6 后仍坏的
-5 处**：发出去还挂着「正在发送…」、长模型名盖住输入框提示、OpenAI 兼容默认值还停在旧模型、
-点进 Bot 没有静默预热、大文件仍受 300 MiB 硬顶。`build.sh` 只应用
-`client-stage7-20261206.patch` 一个补丁（阶段 6 的补丁文件随之删除，内容已并入）。
+小笔电；阶段 6 是 `up12` 服务端要手机配合的 6 件事；阶段 7 是装上阶段 6 后仍坏的 5 处（发出去
+还挂着「正在发送…」、长模型名盖住输入框提示、OpenAI 兼容默认值还停在旧模型、点进 Bot 没有静默
+预热、大文件仍受 300 MiB 硬顶）；**阶段 8（本提交）是对 `up16` 服务端的适配**：回复默认边写边显示、
+前台新给的三个助手工具在手机上认得、助手每推进一步都立刻出现在聊天的工作行和后台面板里。
+`build.sh` 只应用 `client-stage8-20261207.patch` 一个补丁（阶段 7 的补丁文件随之删除，内容已并入）。
 
-## 阶段 7 交付（本提交）
+## 阶段 8 交付（本提交）
 
 | 项 | 值 |
 |---|---|
-| 补丁 | `client-stage7-20261206.patch`（669 个文件，含二进制资源） |
+| 补丁 | `client-stage8-20261207.patch`（675 个文件，含二进制资源） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2–7 同一个基准） |
+| 对照服务端 | `feat/up16-async-frontdesk` @ `c6ad6f834`（只读 `git show` / `git diff`，未改 `server` 任何文件或分支） |
+| 类型检查 | `packages/contracts`、`packages/core` 各自 `tsc --noEmit -p` 全 0；`apps/mobile` 本次改动的 6 个文件及其依赖子图除仓库既有的 `ask-block.tsx` TS2783（未改动文件）外全 0（TypeScript 5.9 同配置） |
+| 测试 | 7 个文件 291 例全过：`events` 85、`thread-snapshot-events` 102、`ledger-tasks` 29（新增 4）、`activity-label` 21、`response-streaming` 4、`bot-avatar` 8、契约 `index` 42 |
+| 离线核对 | 补丁在干净 `23e38e36` 树上 `git apply --check --binary` 通过；打完补丁的树跑 `build.sh` 全部门禁（含阶段 8 新增 3 组）全过，两条反向门禁实测会拦 |
+
+三处改动（`build.sh` 里每条都有门禁）：
+
+1. **回复默认边写边显示**：`2cb4c57db` 把流式响应的默认值在 core / web / mobile 全部翻成「开」，
+   手机这边的四处随之对齐——`packages/core/src/messages/events.ts` 的
+   `normalizeResponseStreamingPreference` 只把显式 `off` 当关闭（缺失、空串、无法识别都算开），
+   `responseStreamingEnabled` 的默认参数改为 `"on"`；`apps/mobile/lib/preferences/response-streaming.ts`
+   的内存默认与 SecureStore 读取失败的回退都改成 `"on"`；`thread-history.ts` 与
+   `app/(settings)/general.tsx` 的 `useSyncExternalStore` 服务端快照从 `() => false` 改为
+   `() => true`，免得聊天第一帧先按「不流式」画再翻过来。用户自己关掉的（保存了 `off`）仍然关着。
+2. **前台新给的助手工具在手机上认得**：`d04f85275` 给内置工具加了 `cancel_helper`、`steer_helper`、
+   `helper_progress`（前两个分别来自 up13 / up16，`helper_progress` 来自 up14，此前一直没同步到
+   客户端）。`packages/contracts/src/bots/builtin-tools.ts` 的 `BUILTIN_TOOL_NAMES` 补齐这三个名字，
+   审批规则选择器与 `DisabledBuiltinToolsSchema` 才不会把服务端下发的工具名当成未知；
+   `apps/mobile/lib/activity-label.ts` 给它们各配一句工作行文案（「正在给后台任务补充要求」
+   「正在停下后台任务」「正在看后台进度」），否则工作行只会显示 humanize 后的英文名字。
+3. **助手每推进一步，聊天立刻看到**：`d04f85275` 新增的 `publishHelperLiveStep` 把助手的每一步写进
+   父会话里那张 `subagent` 卡片（`progress` + `steps`，最快 350 ms 一次），并发一条
+   `thread.message.updated`。手机端的事件解析（`thread-snapshot-events` 的 reduce）和卡片的实时步数
+   展示（`special-message-card` 的 `TaskStatusLine`）本来就支持，缺的是「谁来把这条推送用到面板上」：
+   后台面板和工作行读的是快照里的 ledger 行，而 ledger 行只能靠 4 秒一次的快照轮询更新。现在
+   `apps/mobile/lib/ledger-tasks.ts` 新增 `withLiveHelperSteps`——按 `cardMessageId` 把正在运行的卡片里
+   已经推到的 `progress` 覆盖到对应 ledger 行（不动已结束的行，也不在没有推送时改动引用），
+   `thread-screen.tsx` 让后台面板与工作行都用它，于是推送的步数在下一次轮询之前就显示出来。
+
+不需要改的项（都以 up16 的实际代码核实过）：`thread.message.updated` 的解析与合并、
+`subagent` 卡片的 `style: "line"` / `steps` 渲染、`threads/warmup` 契约（up16 的 `f1921f1ab` 只调整了
+warmup 的组装与格式，入参/出参没变）、`984c0377f` 的「分发后回合立即结束」（只是服务端 run 的生命
+周期，事件与消息形状不变）、`c6ad6f834`（只在 `run_subagent` 的 wire 参数里暴露 `lane`/`join_policy`
+两个 enum，手机不读工具 schema）。
+
+## 阶段 7（上一提交，保留供对照）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage7-20261206.patch`（669 个文件，已并入 `client-stage8-20261207.patch`） |
 | 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2–6 同一个基准） |
 | 对照服务端 | `up13` 分支 `port-20261206up13`（`/root/rzbuild/v3/wt-custom`，`2adfaa978`）只读核对契约 |
 | 类型检查 | `packages/contracts`、`packages/core` 各自 `tsc --noEmit -p` 全 0；`apps/mobile` 改动文件及其依赖子图全 0（沙箱里仓库自带的 tsgo 受线程上限跑不动，用 TypeScript 5.9 同配置跑） |
@@ -239,6 +281,20 @@ iOS 的原生 `UINavigationBar` 仍然是不透明的覆盖层（`headerTranspar
 手机连接器、照片选择器、预加载/启动预热、i18n 抽取与中文补全。
 
 ## 本地验证（本轮实际跑过的）
+
+阶段 8（2026-12-07）：
+
+- `client-stage8-20261207.patch` 在干净 `23e38e36` 树上 `git apply --check --binary` 通过；
+  打完补丁的树跑 `build.sh` 全部门禁 exit 0；两条反向门禁实测会拦（把流式默认改回「只认 on」、
+  把工作行改回只读 `serverTasks`）。
+- `vitest`：上述 7 个文件 291 例全过。
+- 顺手修正一个**本来就失败**的单测：`packages/contracts/src/bots/bot-avatar.test.ts` 还在期待
+  `resolveBotAvatarSet("rakazo") === "rakazo"`，而实现从阶段 5 起只画参考应用的 bodies、对任何
+  存储值都返回 `organic`（已改为期待 `organic`）。
+- **未验证**：真机上的流式手感与助手实时步数的观感（要装机构建后人工看），以及 `skip_ui_e2e`
+  的原因仍与阶段 6/7 相同（仓库自带的 Maestro harness 锚的是旧树路径，属独立的维护活）。
+
+更早的轮次：
 
 - 两个补丁在干净 `23e38e36` 树上 `git apply --check --binary` 通过（`work/apply-test`）。
 - `vitest`：`apps/mobile/components/thread/header` 7 个文件 45 例全过（含重写的

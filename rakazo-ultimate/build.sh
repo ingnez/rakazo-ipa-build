@@ -15,11 +15,14 @@
 # still wrong after installing 4: the header's frost was an even grey band that hid whatever
 # scrolled under it, and the little laptop looked like a box. Stage 6 — the up12 server's list — made
 # dictation keep its recording, history resume after a network change, one unread mark, a real
-# blur, and 300 MiB files stream instead of Base64. Stage 7 — this script — is what the phone still
-# got wrong against up13: a send that kept saying "正在发送…" after the server had already taken it,
-# a long model name that covered the composer's placeholder, OpenAI-compatible defaults left at an
-# older model's window, no silent warm-up when a bot's chat opens, and a 300 MiB ceiling that up13
-# no longer has (files now stream in bounded chunks at any size).
+# blur, and 300 MiB files stream instead of Base64. Stage 7 made the phone behave against up13: a
+# send that no longer says "正在发送…" once the server has it, a long model name that stays inside
+# its chip, OpenAI-compatible defaults at the 1M window, a silent warm-up when a bot's chat opens,
+# and no 300 MiB ceiling (files stream in bounded chunks at any size). Stage 8 — this script — is
+# what up16 asks of the phone: replies stream as they are written unless turned off (the server now
+# streams by default), the helper controls the front desk gained are listed and named (steer_helper,
+# cancel_helper, helper_progress), and a helper's pushed step reaches the chat's working line and
+# ledger panel between snapshots instead of waiting for the next poll.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -46,9 +49,9 @@ git checkout "$BASE"
 git log -1 --format='upstream %H %s'
 
 # The whole client: identity, the self-drawn chat header, every feature of the fork with the
-# stage-3 fixes, the stage-4 polish pass, the stage-5 corrections, the stage-6 up12 list and the
-# stage-7 up13 list.
-git apply -v "$HERE/client-stage7-20261206.patch"
+# stage-3 fixes, the stage-4 polish pass, the stage-5 corrections, the stage-6 up12 list, the
+# stage-7 up13 list and the stage-8 up16 list.
+git apply -v "$HERE/client-stage8-20261207.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -248,6 +251,50 @@ grep -q 'return uploadArtifactStream(input);' apps/mobile/lib/artifacts/artifact
 grep -q 'export const OUTBOX_COPY_MAX_BYTES' apps/mobile/lib/thread/send/outbox-disk.ts
 if grep -q 'Math.min(Math.floor(maxBytes), ATTACHMENT_HARD_MAX_BYTES)' packages/contracts/src/threads/attachments.ts; then
   echo "::error::the 300 MiB ceiling is back; up13 streams files of any size"
+  exit 1
+fi
+
+# Stage 8: what up16 asks of the phone. Each gate is a step back to a screen the 主人 reported, or
+# to a contract the up16 server holds.
+# 1. A reply streams as it is written unless the person turned it off: up16 streams by default on
+#    every client, so a phone that still starts out waiting for the whole reply is the one that is
+#    wrong. Only an explicit "off" (or a saved off) stops the live text.
+grep -q 'return raw?.trim().toLowerCase() === "off" ? "off" : "on";' packages/core/src/messages/events.ts
+grep -q 'export function responseStreamingEnabled(preference: ResponseStreamingPreference = "on"): boolean {' packages/core/src/messages/events.ts
+grep -q 'return memoryPreference ?? "on";' apps/mobile/lib/preferences/response-streaming.ts
+grep -q 'memoryPreference = memoryPreference ?? "on";' apps/mobile/lib/preferences/response-streaming.ts
+if grep -q '=== "on" ? "on" : "off"' packages/core/src/messages/events.ts; then
+  echo "::error::an unknown streaming value still turns streaming off; up16 defaults it on"
+  exit 1
+fi
+# Both screens that read the preference draw it on before SecureStore answers, so the first frame
+# of a chat is already streaming instead of flipping once the saved choice loads.
+node -e '
+const fs = require("fs");
+for (const path of ["apps/mobile/lib/thread/thread-history.ts", "apps/mobile/app/(settings)/general.tsx"]) {
+  const src = fs.readFileSync(path, "utf8");
+  const match = /subscribeResponseStreaming,\s*getCachedResponseStreamingEnabled,\s*(\(\) => (?:true|false)),/.exec(src);
+  if (!match) throw new Error(`${path} does not read the streaming preference`);
+  if (match[1] !== "() => true") throw new Error(`${path} still draws streaming off before the saved choice loads`);
+}
+'
+
+# 2. The helper controls up16 gives the front desk are tools the phone knows: an approval rule can
+#    name them, and the working line says what they are doing rather than "Steer helper".
+grep -q '"cancel_helper",' packages/contracts/src/bots/builtin-tools.ts
+grep -q '"steer_helper",' packages/contracts/src/bots/builtin-tools.ts
+grep -q '"helper_progress",' packages/contracts/src/bots/builtin-tools.ts
+grep -q '"steer helper"' apps/mobile/lib/activity-label.ts
+grep -q '"cancel helper"' apps/mobile/lib/activity-label.ts
+grep -q '"helper progress"' apps/mobile/lib/activity-label.ts
+
+# 3. A running helper's step, which up16 pushes into its card as thread.message.updated (at most
+#    every 350 ms), reaches the chat: the ledger panel and the working line take the pushed step
+#    from the card instead of waiting up to four seconds for the next snapshot.
+grep -q 'export function withLiveHelperSteps' apps/mobile/lib/ledger-tasks.ts
+grep -q 'withLiveHelperSteps(serverTasks, snap?.messages)' apps/mobile/components/thread/thread-screen.tsx
+if grep -q 'frontDeskActivity(serverTasks)' apps/mobile/components/thread/thread-screen.tsx; then
+  echo "::error::the working line ignores a pushed helper step until the next snapshot"
   exit 1
 fi
 

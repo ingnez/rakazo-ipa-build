@@ -15,13 +15,14 @@
 # still wrong after installing 4: the header's frost was an even grey band that hid whatever
 # scrolled under it, and the little laptop looked like a box. Stage 6 — the up12 server's list — made
 # dictation keep its recording, history resume after a network change, one unread mark, a real
-# blur, and 300 MiB files stream instead of Base64. Stage 7 — this script — is what the phone still
-# got wrong against up13: a send that kept saying "正在发送…" after the server had already taken it,
-# a long model name that covered the composer's placeholder, OpenAI-compatible defaults left at an
-# older model's window, no silent warm-up when a bot's chat opens, and a 300 MiB ceiling that up13
-# no longer has (files now stream in bounded chunks at any size).
+# blur, and 300 MiB files stream instead of Base64. Stage 7 fixed up13 client issues (send status
+# tracking, long model name overlapping placeholder, OpenAI-compatible defaults, silent bot warmup,
+# and removing the 300 MiB hard ceiling). Stage 8 — this script — pairs with `up19-realtime-voice-ux`
+# so real-time voice matches text chat UX: live PCM waveform levels, dynamic docking under the
+# self-drawn chat header, 2-line live caption + scrollable transcript drawer, thumb-level composer
+# mute/hang-up controls, pure text messages routed into the live call, and device calendar kept enabled.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
-# (`tsc --noEmit`) and tested; see SYNC.md.
+# (`tsrs --noEmit` / `tsc --noEmit`) and tested; see SYNC.md.
 #
 # The workflow only checks this branch out and calls this script, so a change here needs no
 # workflow edit: push the branch and re-dispatch the run.
@@ -46,9 +47,9 @@ git checkout "$BASE"
 git log -1 --format='upstream %H %s'
 
 # The whole client: identity, the self-drawn chat header, every feature of the fork with the
-# stage-3 fixes, the stage-4 polish pass, the stage-5 corrections, the stage-6 up12 list and the
-# stage-7 up13 list.
-git apply -v "$HERE/client-stage7-20261206.patch"
+# stage-3 fixes, stage-4 polish pass, stage-5 corrections, stage-6 up12 list, stage-7 up13 list,
+# and stage-8 realtime-voice UX parity.
+git apply -v "$HERE/client-stage8-20261208.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -248,6 +249,24 @@ grep -q 'return uploadArtifactStream(input);' apps/mobile/lib/artifacts/artifact
 grep -q 'export const OUTBOX_COPY_MAX_BYTES' apps/mobile/lib/thread/send/outbox-disk.ts
 if grep -q 'Math.min(Math.floor(maxBytes), ATTACHMENT_HARD_MAX_BYTES)' packages/contracts/src/threads/attachments.ts; then
   echo "::error::the 300 MiB ceiling is back; up13 streams files of any size"
+  exit 1
+fi
+
+# Stage 8 (up19-realtime-voice-ux): real-time voice UX parity (PCM envelope, dynamic header docking,
+# 2-line live caption + transcript drawer, thumb-level call controls, text-in-call injection, and
+# keeping device calendar enabled during active calls).
+test -f apps/mobile/lib/realtime-pcm-level.ts
+grep -q 'export function pcm16AudioLevel' apps/mobile/lib/realtime-pcm-level.ts
+grep -q 'export const CALL_CARD_REST_CLEARANCE' apps/mobile/lib/call-level.ts
+grep -q 'testID="call-live-subtitle"' apps/mobile/components/calls/CallCard.tsx
+grep -q 'testID="call-transcript-toggle"' apps/mobile/components/calls/CallCard.tsx
+grep -q 'testID="call-transcript-drawer"' apps/mobile/components/calls/CallCard.tsx
+test -f apps/mobile/components/composer/composer-call-controls.tsx
+grep -q 'ComposerCallControls' apps/mobile/components/composer/thread-composer.tsx
+grep -q 'export function sendTextToActiveRealtimeCall' apps/mobile/lib/calls/call-session.ts
+grep -q 'sendRealtimeCallText(' apps/mobile/lib/thread/send/thread-send.ts
+if grep -q 'useDeviceCalendar(botId, focused && !readOnly && !inGroup && !onCall)' apps/mobile/components/thread/thread-screen.tsx; then
+  echo "::error::device calendar is disabled during calls again"
   exit 1
 fi
 

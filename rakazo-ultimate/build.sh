@@ -21,11 +21,17 @@
 # and no 300 MiB ceiling (files stream in bounded chunks at any size). Stage 8 made the phone obey
 # up16: replies stream as they are written unless turned off, the helper controls the front desk
 # gained are listed and named, and a helper's pushed step reaches the chat between snapshots.
-# Stage 9 — this script — is the scene slots the server has had since up13: 快速解答, 代码与分析 and
-# 高难任务 each run a model of their own (scenario:fast / scenario:code / scenario:heavy), with the
-# effort that scene thinks at, and a scene left empty follows 主模型. Stage 3 removed that block when
-# the 114 server had no such RPC; the server has it now (models/scenarios), so the page shows the
-# three slots again — in the official model page's own style, beside it, not instead of it.
+# Stage 9 was the scene slots the server has had since up13: 快速解答, 代码与分析 and 高难任务 each
+# run a model of their own (scenario:fast / scenario:code / scenario:heavy), with the effort that
+# scene thinks at, and a scene left empty follows 主模型. Stage 3 removed that block when the 114
+# server had no such RPC; the server has it now (models/scenarios), so the page shows the three
+# slots again — in the official model page's own style, beside it, not instead of it.
+# Stage 10 — this script — brings the realtime voice call up to the text chat's standard against the
+# up19 server: the waveform and the avatar move on the mic's own PCM16 envelope, the call card docks
+# under the self-drawn header instead of being clipped at a fixed 76 pt, the live caption keeps two
+# lines with a transcript drawer under it, thumb-height mute and hang-up sit in the composer while a
+# call is open, a message typed during a call goes into the live conversation instead of opening a
+# new turn, and the device calendar stays connected for the call.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -53,8 +59,9 @@ git log -1 --format='upstream %H %s'
 
 # The whole client: identity, the self-drawn chat header, every feature of the fork with the
 # stage-3 fixes, the stage-4 polish pass, the stage-5 corrections, the stage-6 up12 list, the
-# stage-7 up13 list, the stage-8 up16 list and the stage-9 scene slots.
-git apply -v "$HERE/client-stage9-20261207.patch"
+# stage-7 up13 list, the stage-8 up16 list, the stage-9 scene slots and the stage-10 up19
+# realtime voice call.
+git apply -v "$HERE/client-stage10-20261208.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -327,6 +334,49 @@ grep -q 'msgid "Quick answers"' packages/i18n/locales/zh-CN/messages.po
 grep -q 'msgid "Code and analysis"' packages/i18n/locales/zh-CN/messages.po
 grep -q 'msgid "Hard tasks"' packages/i18n/locales/zh-CN/messages.po
 grep -q 'msgstr "跟随主模型"' packages/i18n/locales/zh-CN/messages.po
+
+# Stage 10: what up19 asks of the phone's realtime voice call. Each gate is a screen the 主人 called
+# worse than text chat, or a contract the up19 server holds.
+# 1. The waveform and the avatar follow the microphone's own PCM16 envelope, so a quiet room and a
+#    raised voice do not look the same; the call card's rest clearance is a named constant the
+#    header docking reads.
+test -f apps/mobile/lib/realtime-pcm-level.ts
+grep -q 'export function pcm16AudioLevel' apps/mobile/lib/realtime-pcm-level.ts
+grep -q 'export const CALL_CARD_REST_CLEARANCE' apps/mobile/lib/call-level.ts
+grep -q 'CALL_CARD_REST_CLEARANCE' apps/mobile/components/thread/thread-screen.tsx
+# 2. The call card carries a two-line live caption, a transcript drawer that opens from it, and the
+#    working line says what the bot's own tools are doing in the person's language.
+grep -q 'testID="call-live-subtitle"' apps/mobile/components/calls/CallCard.tsx
+grep -q 'testID="call-transcript-toggle"' apps/mobile/components/calls/CallCard.tsx
+grep -q 'testID="call-transcript-drawer"' apps/mobile/components/calls/CallCard.tsx
+grep -q 'export function realtimeToolKind' apps/mobile/lib/realtime-pcm-level.ts
+# 3. Mute and hang-up are within thumb reach in the composer's own control slot while a call is open.
+test -f apps/mobile/components/composer/composer-call-controls.tsx
+grep -q '<ComposerCallControls' apps/mobile/components/composer/thread-composer.tsx
+grep -q 'muted={callMuted}' apps/mobile/components/composer/thread-composer.tsx
+grep -q 'onHangUp={onHangUpCall}' apps/mobile/components/composer/thread-composer.tsx
+grep -q 'testID="composer-call-mute"' apps/mobile/components/composer/composer-call-controls.tsx
+grep -q 'testID="composer-call-hangup"' apps/mobile/components/composer/composer-call-controls.tsx
+# 4. A message typed during a call goes into the live conversation rather than opening a second turn
+#    beside it: the send path hands plain text to the call session first.
+grep -q 'export function sendRealtimeCallText' apps/mobile/lib/call-level.ts
+grep -q 'export function sendTextToActiveRealtimeCall' apps/mobile/lib/calls/call-session.ts
+grep -q 'sendRealtimeCallText(' apps/mobile/lib/thread/send/thread-send.ts
+# 5. The device calendar stays connected during a call: up19 serves calendar requests inside the
+#    live session too, and a phone that drops the bridge mid-call loses them.
+grep -q 'useDeviceCalendar(botId, focused && !readOnly && !inGroup);' apps/mobile/components/thread/thread-screen.tsx
+if grep -q 'useDeviceCalendar(botId, focused && !readOnly && !inGroup && !onCall)' apps/mobile/components/thread/thread-screen.tsx; then
+  echo "::error::the device calendar is dropped during a call again"
+  exit 1
+fi
+
+# 6. The call speaks the phone's language too: the line spoken when the call connects and the status
+#    the card shows while the bot runs a tool are in the catalogues, so a live call does not fall
+#    back to English halfway through the Chinese interface.
+grep -q 'msgstr "已接通，请讲。"' packages/i18n/locales/zh-CN/messages.po
+grep -q 'msgstr "正在搜索网页…"' packages/i18n/locales/zh-CN/messages.po
+grep -q 'msgstr "正在收尾通话…"' packages/i18n/locales/zh-CN/messages.po
+grep -q 'msgstr "已接通，請說。"' packages/i18n/locales/zh-TW/messages.po
 
 # The native modules the client ships: one Swift module per feature, compiled by prebuild.
 for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-document-scanner \

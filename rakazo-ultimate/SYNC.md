@@ -1,18 +1,65 @@
-# 客户端同步官方 main：阶段 9（2026-12-07 晚）
+# 客户端同步官方 main：阶段 10（2026-12-08）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
 上线后对客户端的 7 项修复；阶段 4 是他装上阶段 3 后逐屏反馈的 6 处打磨；阶段 5 是头栏磨砂与
 小笔电；阶段 6 是 `up12` 服务端要手机配合的 6 件事；阶段 7 是装上阶段 6 后仍坏的 5 处；阶段 8
 是对 `up16` 服务端的适配（回复默认边写边显示、三个新助手工具在手机上认得、助手推进一步立刻
-出现在工作行和后台面板里）；**阶段 9（本提交）把场景模型槽位补回手机**：服务端按消息
-把回合路由到 `scenario:fast`（快速解答）、`scenario:code`（代码与分析）、`scenario:heavy`
-（高难任务），每个场景有自己的模型与思考强度，阶段 3 因为当时的 114 服务端没有这组 RPC 把入口
-摘掉了；现在 114（`c6ad6f834`）提供 `models/scenarios` / `models/setScenario` /
-`models/scenarioCatalog`，模型设置页把这三个槽位按原有列表风格接回来。
-`build.sh` 只应用 `client-stage9-20261207.patch` 一个补丁（阶段 8 的补丁文件随之删除，内容已并入）。
+出现在工作行和后台面板里）；阶段 9 把场景模型槽位补回模型页（`scenario:fast` 快速解答 /
+`scenario:code` 代码与分析 / `scenario:heavy` 高难任务，各带自己的思考强度）；**阶段 10（本提交）
+把实时语音通话拉到文字聊天同一水准**：波形与头像按麦克风自己的 PCM16 包络动，通话卡片按自绘
+头栏高度动态停靠、不再被 76 pt 固定高度裁掉，实时字幕固定两行、下面挂可展开滚动的通话记录抽屉，
+输入栏空着时拇指区就是静音/挂断，通话中打的纯文字直接注入实时会话而不另起一轮，设备日历在通话
+期间保持连着。本阶段的内容来自反重力在 114 上完成的分支 `feat/stage8-realtime-voice-ux`
+（`da884a7`，对齐服务端 `feat/up19-realtime-voice-ux`），与阶段 9 逐文件三方合并后并存。
+`build.sh` 只应用 `client-stage10-20261208.patch` 一个补丁（阶段 9 的补丁文件随之删除，内容已并入）。
 
-## 阶段 9 交付（本提交）
+## 阶段 10 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage10-20261208.patch`（681 个文件，含二进制资源；阶段 9 + 阶段 10 合并） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2–9 同一个基准） |
+| 合并来源 | 反重力本地分支 `feat/stage8-realtime-voice-ux` @ `da884a7`（114 `/root/workspace-rakazo/ios`，基于阶段 7 `d8ebfca`）；以阶段 7 的补丁树为共同祖先做三方合并，两侧唯一同时改过的文件是 `components/thread/thread-screen.tsx`，改动区域互不相交，自动合并后两段都在 |
+| 配套服务端 | `feat/up19-realtime-voice-ux`（`5140cf5f7`，反重力记录；本阶段只改客户端） |
+| 类型检查 | `packages/contracts`、`packages/core` 各自 `tsc --noEmit -p` 全 0；`apps/mobile`（TypeScript 5.9.3）对 20 个改动/新增文件及其依赖子图检查，唯一报错是仓库既有的 `components/thread/ask-block.tsx(294,13)` TS2783（`autoComplete` 写了两遍，上游 `23e38e36` 原样如此，本补丁没碰它；阶段 8 的记录里也已注明） |
+| 测试 | 6 个文件 128 例全过：`realtime-pcm-level` 2、`realtime-call` 14、`thread-send` 8、`call-card-keep-awake` 7、`thread-composer` 93、`models/scenario-slots` 4；i18n 2 个文件 47 例全过；模型页 UI `model-settings.test.tsx` 43/49，其余 6 例是阶段 9 就记录过的既有失败（Ollama 预设、模型上下限、模型搜索、密钥遮蔽），与本阶段无关 |
+| 离线核对 | 补丁在干净 `23e38e36` 树上 `git apply --check --binary` 与实际应用均通过，应用后的树与合并树逐字节一致（`git write-tree` 同为 `7bd84f01`）；该树跑 `build.sh` 阶段 1–10 全部门禁通过 |
+
+五处改动（`build.sh` 里每条都有门禁）：
+
+1. **波形和头像跟着真实音量动**：新增 `apps/mobile/lib/realtime-pcm-level.ts` 的 `pcm16AudioLevel`，
+   把麦克风与助手各自的 PCM16 mono 字节算成 0..1 的 RMS 包络（4 倍增益 + 0.45/0.55 平滑，安静房间
+   与抬高的声音不再看起来一样），通话界面用它驱动头像与声波；同一文件里的 `realtimeToolKind` 把
+   服务端实时工具名（`dispatch_backoffice`、`task_progress`、`steer_task`、`cancel_task`、
+   `send_to_chat`、`web_search`、`schedule_create`、`remember`、`end_call` 等）归成十一类，
+   给工作行本地化文案用。
+2. **通话卡片按头栏停靠**：`apps/mobile/lib/call-level.ts` 新增 `CALL_CARD_REST_CLEARANCE = 116` 与
+   `CALL_CARD_DOCK_GAP`，`thread-screen.tsx` 用 `headerLayout.clearance + (call ? CALL_CARD_REST_CLEARANCE : 0)`
+   作为顶部留白，卡片跟着自绘头栏走，不再被固定 76 pt 的裁切框切掉。
+3. **两行实时字幕 + 通话记录抽屉**：`CallCard.tsx` 的实时字幕固定两行（`testID="call-live-subtitle"`），
+   下面是 `testID="call-transcript-toggle"` 的抽屉手柄与 `testID="call-transcript-drawer"` 的可滚动
+   通话记录，整场对话能回看而不挤占主界面。
+4. **拇指区的静音/挂断**：新增 `components/composer/composer-call-controls.tsx`（`composer-call-mute` /
+   `composer-call-hangup`，玻璃胶囊，静音时染主色），`thread-composer.tsx` 在「通话中且草稿为空」时
+   用它占住发送键的位置，要打字时让位给发送键。
+5. **通话中打字直接进会话、日历不断**：`lib/call-level.ts` 加 `registerRealtimeCallTextSender` /
+   `sendRealtimeCallText`，`lib/calls/call-session.ts` 提供 `sendTextToActiveRealtimeCall` 并在会话
+   就绪时注册；`lib/thread/send/thread-send.ts` 在「有 bot、无附件、无引用、非群聊改道」时先把它交给
+   通话发送，成功就清草稿、跟到最新一条并返回，不再另起一轮。`thread-screen.tsx` 的
+   `useDeviceCalendar` 去掉 `!onCall` 条件：up19 在实时会话里也要日历，通话中 bridge 不能断。
+
+6. **通话界面的话也是中文**：反重力的补丁只写了 `t` 宏没跑 `intl:extract`，通话里 11 条工具状态
+   （「正在搜索网页…」「正在安排后台任务…」「正在收尾通话…」等）和接通时那句「已接通，请讲。」
+   在三个目录里都没有条目，中文界面会在通话中途冒英文。本提交把 12 条一并补进 `en` / `zh-CN` /
+   `zh-TW` 的 `messages.po`（繁体按繁体用字），`lingui compile` 逐语言编译通过，`build.sh` 里
+   有一条门禁盯着中文/繁体这两条最常出现的文案。
+
+## 阶段 9（上一提交，保留供对照）
+
+阶段 9 的补丁内容已经并入 `client-stage10-20261208.patch`，下表保留原记录以便对照。
+
+### 阶段 9 交付
 
 | 项 | 值 |
 |---|---|

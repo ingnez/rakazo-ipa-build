@@ -152696,14 +152696,14 @@ index 0000000..2778191
 +  );
 +}
 diff --git a/apps/mobile/components/calls/CallCard.tsx b/apps/mobile/components/calls/CallCard.tsx
-index ac72bb5..4a35ce6 100644
+index ac72bb5..7ba44f6 100644
 --- a/apps/mobile/components/calls/CallCard.tsx
 +++ b/apps/mobile/components/calls/CallCard.tsx
-@@ -1,32 +1,44 @@
+@@ -1,32 +1,54 @@
  import { ph } from "@lingui/core/macro";
  import { useLingui } from "@lingui/react/macro";
 -import { accountDisplay } from "@rakazo/core";
-+import { callAvatarState } from "@rakazo/core";
++import { callAvatarState, chatHeaderLayout } from "@rakazo/core";
  import { typeScale } from "@rakazo/ui-tokens";
 -import { useQuery } from "@tanstack/react-query";
  import { AudioModule } from "expo-audio";
@@ -152714,7 +152714,7 @@ index ac72bb5..4a35ce6 100644
 -import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 -import { useReducedMotion } from "react-native-reanimated";
 +import { useEffect, useRef, useState } from "react";
-+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
++import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 +import type { SharedValue } from "react-native-reanimated";
 +import Animated, {
 +  useAnimatedStyle,
@@ -152724,44 +152724,54 @@ index ac72bb5..4a35ce6 100644
 +} from "react-native-reanimated";
  import { useSafeAreaInsets } from "react-native-safe-area-context";
 -import { currentSessionGeneration, subscribeSessionGeneration } from "../../lib/api/session";
++import {
++  CALL_CARD_DOCK_GAP,
++  CALL_CARD_REST_CLEARANCE,
++  currentCallLevel,
++  subscribeCallLevel,
++} from "../../lib/call-level";
++import {
++  callWaveBarHeight,
++  WAVE_HEIGHT,
++  WAVE_MIN_HEIGHT,
++  WAVE_REST_LEVEL,
++} from "../../lib/call-waveform";
  import { startCallBackground, stopCallBackground } from "../../lib/calls/call-background";
-+import { WAVE_HEIGHT, WAVE_REST_LEVEL, callWaveBarHeight } from "../../lib/call-waveform";
  import type { CallPhase } from "../../lib/calls/call-session";
  import { hangUp, toggleMute, toggleTranscript, useCallSession } from "../../lib/calls/call-session";
  import { useMobileTokens } from "../../lib/native/native";
 -import { accountRpcQuery, queryClient } from "../../lib/query/query";
 -import { getVoicePlaybackState, subscribeVoicePlayback } from "../../lib/voice/voice";
 -import { BotAvatar } from "../bots/bot-avatar";
-+import { currentCallLevel, subscribeCallLevel } from "../../lib/call-level";
++import { realtimeToolKind } from "../../lib/realtime-pcm-level";
 +import { AnimatedBotAvatar } from "../animated-bot-avatar";
  import { GlassIconButton } from "../native/glass-icon-button";
  import { GlassSurface } from "../native/glass-surface";
  import type { NativeSymbol } from "../native/native-symbol";
  
 -const BARS = [9, 15, 21, 15, 9];
+-const TRANSCRIPT_LINES = 4;
++export { CALL_CARD_REST_CLEARANCE };
++
 +const BARS = 14;
- const TRANSCRIPT_LINES = 4;
++const TRANSCRIPT_LINES = 8;
  const START_RETRY_MS = 3000;
  const START_ATTEMPTS = 20;
-+/** Height of a screen's navigation bar, which the dock sits just under. */
-+const NAV_BAR_HEIGHT = 54;
-+/** The island: a 44 pt control row plus 16 pt of padding on either side. */
-+const ISLAND_HEIGHT = 76;
-+const ISLAND_RADIUS = ISLAND_HEIGHT / 2;
-+const ISLAND_PAD = 16;
++const ISLAND_MIN_HEIGHT = 76;
++const ISLAND_RADIUS = 28;
++const ISLAND_PAD = 14;
 +const BUTTON_SIZE = 44;
 +const AVATAR_SIZE = 44;
  
  /** Fallback until the native call service owns the call. */
  function KeepCallAwake() {
-@@ -34,21 +46,21 @@ function KeepCallAwake() {
+@@ -34,23 +56,20 @@ function KeepCallAwake() {
    return null;
  }
  
 +/**
-+ * The call, as a glass capsule docked under the navigation bar: the bot that is talking, its
-+ * waveform, and the three buttons a call needs. It floats over whatever screen is open instead of
-+ * taking a row at the bottom, so it never pushes the composer or meets the keyboard.
++ * The call card docked below `ChatHeaderBar`: avatar, reactive waveform, transcript drawer
++ * toggle, mute, hang-up, and an always-visible two-line rolling subtitle / live tool status.
 + */
  export function CallCard() {
    const call = useCallSession();
@@ -152778,12 +152788,51 @@ index ac72bb5..4a35ce6 100644
    const onCall = Boolean(call);
 -  const me = useQuery({ ...accountRpcQuery("me"), enabled: onCall }, queryClient).data;
 -  const initial = me ? (accountDisplay(me, t`You`).initial ?? "") : "";
-   // A crash inside the call UI unmounts this card without ending the call, so the
-   // service and its wake lock are released here rather than on the next call change.
+-  // A crash inside the call UI unmounts this card without ending the call, so the
+-  // service and its wake lock are released here rather than on the next call change.
    const mountedCall = useRef(false);
-@@ -108,107 +120,138 @@ export function CallCard() {
+   mountedCall.current = onCall;
+   useEffect(
+@@ -60,10 +79,6 @@ export function CallCard() {
+     [],
+   );
+ 
+-  // A microphone foreground service keeps the call alive when the display sleeps.
+-  // Start it only after the microphone permission is granted; retry when the call
+-  // phase changes or a moment passes, because the first turn may have just shown
+-  // the permission prompt.
+   useEffect(() => {
+     if (!call) {
+       startSeq.current += 1;
+@@ -89,7 +104,6 @@ export function CallCard() {
+         if (cancelled || seq !== startSeq.current) return;
+         if (!permission.granted) return retry();
+         const started = await startCallBackground(call.botName);
+-        // A newer attempt owns the service now, so its result decides the fallback.
+         if (cancelled || seq !== startSeq.current) return;
+         if (!started) return retry();
+         serviceStartedFor.current = call.botId;
+@@ -106,113 +120,194 @@ export function CallCard() {
+   }, [call?.botId, call?.botName, call?.phase]);
+ 
    if (!call) return null;
++
++  const headerLayout = chatHeaderLayout({
++    safeTop: insets.top,
++    windowWidth: 390,
++    floating: Platform.OS === "ios",
++    status: true,
++  });
++  const dockTop = headerLayout.frostBottom + CALL_CARD_DOCK_GAP;
    const recentExchanges = call.exchanges.slice(-TRANSCRIPT_LINES);
++  const toolCaption = call.activeTool ? formatToolActivity(call.activeTool, t) : "";
++  const liveSubtitle =
++    toolCaption ||
++    call.heard.trim() ||
++    call.caption.trim() ||
++    call.exchanges.at(-1)?.text ||
++    (call.phase === "thinking" ? t`Thinking…` : t`Listening…`);
++
    return (
 -    <GlassSurface
 -      shape="roundedRectangle"
@@ -152820,7 +152869,77 @@ index ac72bb5..4a35ce6 100644
 -        <Waveform phase={call.phase} />
 -        <View style={[styles.initial, { backgroundColor: tokens.muted }]}>
 -          <Text style={[styles.initialText, { color: tokens.mutedForeground }]}>{initial}</Text>
--        </View>
++    <View pointerEvents="box-none" style={[styles.dock, { top: dockTop }]}>
++      <GlassSurface
++        shape="roundedRectangle"
++        style={styles.capsule}
++        fallbackStyle={[
++          styles.capsuleFallback,
++          {
++            backgroundColor: tokens.glassFill,
++            borderColor: tokens.glassStroke,
++            shadowColor: tokens.foreground,
++          },
++        ]}
++      >
++        {Platform.OS !== "android" || !serviceStarted ? <KeepCallAwake /> : null}
++        <View style={styles.row}>
++          <Pressable
++            accessibilityRole="button"
++            accessibilityLabel={t`On a call with ${ph({ name: call.botName })}`}
++            hitSlop={6}
++            onPress={() =>
++              router.push({
++                pathname: "/thread",
++                params: { botId: call.botId, name: call.botName },
++              })
++            }
++          >
++            <CallAvatar
++              name={call.botName}
++              color={call.botColor}
++              identity={call.botId}
++              phase={call.phase}
++            />
++          </Pressable>
++          <Pressable
++            accessibilityRole="button"
++            accessibilityLabel={call.transcriptOpen ? t`Hide transcript` : t`Transcript`}
++            accessibilityState={{ selected: call.transcriptOpen }}
++            onPress={toggleTranscript}
++            style={styles.waveformTouch}
++          >
++            <Waveform phase={call.phase} />
++          </Pressable>
++          <RoundButton
++            testID="call-transcript-toggle"
++            android="chatbubble-ellipses-outline"
++            border={tokens.border}
++            color={tokens.foreground}
++            ios={call.transcriptOpen ? "text.bubble.fill" : "text.bubble"}
++            label={call.transcriptOpen ? t`Hide transcript` : t`Transcript`}
++            onPress={toggleTranscript}
++            selected={call.transcriptOpen}
++          />
++          <RoundButton
++            android={call.muted ? "mic-off-outline" : "mic-outline"}
++            border={tokens.border}
++            color={call.muted ? tokens.mutedForeground : tokens.foreground}
++            ios={call.muted ? "mic.slash" : "mic"}
++            label={call.muted ? t`Unmute` : t`Mute`}
++            onPress={toggleMute}
++            selected={call.muted}
++          />
++          <RoundButton
++            android={{ material: "phone-hangup" }}
++            background={tokens.destructiveFill}
++            border={tokens.destructiveFill}
++            color={tokens.destructiveForeground}
++            ios="phone.down.fill"
++            label={t`Hang up`}
++            onPress={hangUp}
++          />
+         </View>
 -      </View>
 -      <View style={styles.actions}>
 -        <RoundButton
@@ -152864,125 +152983,82 @@ index ac72bb5..4a35ce6 100644
 -          {Array.from({ length: TRANSCRIPT_LINES }, (_, index) => {
 -            const exchange = recentExchanges[index];
 -            return (
--              <Text
--                key={`transcript-${index + 1}`}
++        <Text
++          testID="call-live-subtitle"
++          numberOfLines={2}
++          style={[styles.subtitle, { color: toolCaption ? tokens.primary : tokens.foreground }]}
++        >
++          {liveSubtitle}
++        </Text>
++        {call.transcriptOpen ? (
++          <ScrollView
++            testID="call-transcript-drawer"
++            style={[styles.transcript, { borderTopColor: tokens.border }]}
++            contentContainerStyle={styles.transcriptContent}
++          >
++            {recentExchanges.map((exchange, index) => (
+               <Text
+                 key={`transcript-${index + 1}`}
 -                numberOfLines={1}
--                style={[
--                  styles.line,
+                 style={[
+                   styles.line,
 -                  { color: exchange?.role === "bot" ? tokens.foreground : tokens.mutedForeground },
--                ]}
--              >
++                  { color: exchange.role === "bot" ? tokens.foreground : tokens.mutedForeground },
+                 ]}
+               >
 -                {exchange?.text || " "}
--              </Text>
++                {exchange.role === "bot" ? `${call.botName}: ` : `${t`You`}: `}
++                {exchange.text}
+               </Text>
 -            );
 -          })}
 -          <Text numberOfLines={1} style={[styles.line, { color: tokens.mutedForeground }]}>
 -            {call.caption || call.heard || " "}
 -          </Text>
-+    <View pointerEvents="box-none" style={[styles.dock, { top: insets.top + NAV_BAR_HEIGHT }]}>
-+      <GlassSurface
-+        shape="capsule"
-+        style={styles.capsule}
-+        fallbackStyle={[
-+          styles.capsuleFallback,
-+          {
-+            backgroundColor: tokens.glassFill,
-+            borderColor: tokens.glassStroke,
-+            shadowColor: tokens.foreground,
-+          },
-+        ]}
-+      >
-+        {Platform.OS !== "android" || !serviceStarted ? <KeepCallAwake /> : null}
-+        <View style={styles.row}>
-+          <Pressable
-+            accessibilityRole="button"
-+            accessibilityLabel={t`On a call with ${ph({ name: call.botName })}`}
-+            hitSlop={6}
-+            onPress={() =>
-+              router.push({ pathname: "/thread", params: { botId: call.botId, name: call.botName } })
-+            }
-+          >
-+            <CallAvatar
-+              name={call.botName}
-+              color={call.botColor}
-+              identity={call.botId}
-+              phase={call.phase}
-+            />
-+          </Pressable>
-+          {/* The waveform is the free space in the capsule, so a tap on it opens the words. */}
-+          <Pressable
-+            accessibilityRole="button"
-+            accessibilityLabel={call.transcriptOpen ? t`Hide transcript` : t`Transcript`}
-+            accessibilityState={{ selected: call.transcriptOpen }}
-+            onPress={toggleTranscript}
-+            style={styles.waveformTouch}
-+          >
-+            <Waveform phase={call.phase} />
-+          </Pressable>
-+          <RoundButton
-+            android="settings-outline"
-+            border={tokens.border}
-+            color={tokens.foreground}
-+            ios="gearshape"
-+            label={t`Settings`}
-+            onPress={() => router.push("/voice")}
-+          />
-+          <RoundButton
-+            android={call.muted ? "mic-off-outline" : "mic-outline"}
-+            border={tokens.border}
-+            color={call.muted ? tokens.mutedForeground : tokens.foreground}
-+            ios={call.muted ? "mic.slash" : "mic"}
-+            label={call.muted ? t`Unmute` : t`Mute`}
-+            onPress={toggleMute}
-+            selected={call.muted}
-+          />
-+          <RoundButton
-+            android={{ material: "phone-hangup" }}
-+            background={tokens.destructiveFill}
-+            border={tokens.destructiveFill}
-+            color={tokens.destructiveForeground}
-+            ios="phone.down.fill"
-+            label={t`Hang up`}
-+            onPress={hangUp}
-+          />
-         </View>
+-        </View>
 -      ) : call.phase === "listening" && call.caption ? (
 -        <Text style={[styles.line, { color: tokens.mutedForeground, marginTop: 12 }]}>
 -          {call.caption}
 -        </Text>
 -      ) : null}
 -    </GlassSurface>
-+        {call.transcriptOpen ? (
-+          <View style={[styles.transcript, { borderTopColor: tokens.border }]}>
-+            {Array.from({ length: TRANSCRIPT_LINES }, (_, index) => {
-+              const exchange = recentExchanges[index];
-+              return (
-+                <Text
-+                  key={`transcript-${index + 1}`}
-+                  numberOfLines={1}
-+                  style={[
-+                    styles.line,
-+                    { color: exchange?.role === "bot" ? tokens.foreground : tokens.mutedForeground },
-+                  ]}
-+                >
-+                  {exchange?.text || " "}
-+                </Text>
-+              );
-+            })}
-+            <Text numberOfLines={1} style={[styles.line, { color: tokens.mutedForeground }]}>
-+              {call.caption || call.heard || " "}
-+            </Text>
-+          </View>
++            ))}
++          </ScrollView>
 +        ) : null}
 +      </GlassSurface>
 +    </View>
 +  );
 +}
 +
++function formatToolActivity(toolName: string, tFn: ReturnType<typeof useLingui>["t"]): string {
++  switch (realtimeToolKind(toolName)) {
++    case "dispatch":
++      return tFn`Dispatching background task…`;
++    case "progress":
++      return tFn`Checking background task progress…`;
++    case "steer":
++      return tFn`Updating background task…`;
++    case "cancel":
++      return tFn`Stopping background task…`;
++    case "chat":
++      return tFn`Sending details to chat…`;
++    case "bot":
++      return tFn`Messaging another bot…`;
++    case "web":
++      return tFn`Searching the web…`;
++    case "schedule":
++      return tFn`Updating reminder…`;
++    case "memory":
++      return tFn`Checking memory…`;
++    case "hangup":
++      return tFn`Wrapping up call…`;
++    default:
++      return tFn`Running tool…`;
++  }
++}
++
 +/**
-+ * The bot on the call, alive: it listens (eyes widening with your voice), thinks, and talks with
-+ * its mouth while its reply plays. The microphone level reaches it as a shared value, so the
-+ * avatar's frames never wait on JS.
++ * The bot on the call, alive: listens and talks with live PCM16 audio level reactivity.
 + */
 +function CallAvatar({
 +  name,
@@ -153003,9 +153079,8 @@ index ac72bb5..4a35ce6 100644
 +      }),
 +    [level],
 +  );
-+  // The bot's own voice has no level here: its mouth follows speech-like syllables instead.
 +  useEffect(() => {
-+    if (phase !== "listening") level.value = -1;
++    if (phase === "thinking") level.value = -1;
 +  }, [phase, level]);
 +  return (
 +    <AnimatedBotAvatar
@@ -153020,9 +153095,24 @@ index ac72bb5..4a35ce6 100644
    );
  }
  
-@@ -234,17 +277,17 @@ function RoundButton({
+ function RoundButton({
++  testID,
+   label,
+   ios,
+   android,
+@@ -222,6 +317,7 @@ function RoundButton({
+   selected,
+   onPress,
+ }: {
++  testID?: string;
+   label: string;
+   ios: string;
+   android: ComponentProps<typeof NativeSymbol>["android"];
+@@ -233,18 +329,19 @@ function RoundButton({
+ }) {
    return (
      <GlassIconButton
++      testID={testID}
        accessibilityLabel={label}
 -      ios={ios}
        android={android}
@@ -153043,15 +153133,22 @@ index ac72bb5..4a35ce6 100644
      />
    );
  }
-@@ -252,83 +295,81 @@ function RoundButton({
+@@ -252,83 +349,109 @@ function RoundButton({
  function Waveform({ phase }: { phase: CallPhase }) {
    const tokens = useMobileTokens();
    const reduceMotion = useReducedMotion();
 -  const values = useRef(BARS.map(() => new Animated.Value(0.35))).current;
    const still = phase === "thinking" || reduceMotion;
 -
-+  // One clock on the UI thread drives all 14 bars every display frame; JS does nothing per frame.
 +  const clock = useSharedValue(0);
++  const liveLevel = useSharedValue(currentCallLevel());
++  useEffect(
++    () =>
++      subscribeCallLevel((next) => {
++        liveLevel.value = next;
++      }),
++    [liveLevel],
++  );
 +  const frames = useFrameCallback((frame) => {
 +    clock.value = frame.timeSinceFirstFrame / 1000;
 +  }, false);
@@ -153077,7 +153174,6 @@ index ac72bb5..4a35ce6 100644
 -  }, [phase, still, values]);
 +    frames.setActive(!still);
 +    return () => frames.setActive(false);
-+    // `frames` is stable for the component's life.
 +    // eslint-disable-next-line react-hooks/exhaustive-deps
 +  }, [still]);
  
@@ -153086,7 +153182,10 @@ index ac72bb5..4a35ce6 100644
 -    <View accessible={false} style={styles.waveform}>
 -      {BARS.map((height, index) => (
 -        <Animated.View
--          key={`bar-${index + 1}`}
++    <View accessible={false} style={[styles.waveform, { height: WAVE_HEIGHT }]}>
++      {Array.from({ length: BARS }, (_, index) => (
++        <WaveBar
+           key={`bar-${index + 1}`}
 -          style={{
 -            width: 3,
 -            height,
@@ -153094,10 +153193,12 @@ index ac72bb5..4a35ce6 100644
 -            backgroundColor: still ? tokens.mutedForeground : tokens.foreground,
 -            transform: [{ scaleY: values[index] ?? 1 }],
 -          }}
--        />
-+    <View accessible={false} style={[styles.waveform, { height: WAVE_HEIGHT }]}>
-+      {Array.from({ length: BARS }, (_, index) => (
-+        <WaveBar key={`bar-${index + 1}`} index={index} clock={clock} still={still} color={color} />
++          index={index}
++          clock={clock}
++          liveLevel={liveLevel}
++          still={still}
++          color={color}
+         />
        ))}
      </View>
    );
@@ -153106,20 +153207,22 @@ index ac72bb5..4a35ce6 100644
 +function WaveBar({
 +  index,
 +  clock,
++  liveLevel,
 +  still,
 +  color,
 +}: {
 +  index: number;
 +  clock: SharedValue<number>;
++  liveLevel: SharedValue<number>;
 +  still: boolean;
 +  color: string;
 +}) {
-+  const style = useAnimatedStyle(
-+    () => ({
-+      height: still ? WAVE_REST_LEVEL * WAVE_HEIGHT : callWaveBarHeight(index, BARS, clock.value),
-+    }),
-+    [still, index],
-+  );
++  const style = useAnimatedStyle(() => {
++    if (still) return { height: WAVE_REST_LEVEL * WAVE_HEIGHT };
++    const base = callWaveBarHeight(index, BARS, clock.value);
++    const audioGain = liveLevel.value >= 0 ? 0.35 + liveLevel.value * 0.85 : 1;
++    return { height: Math.max(WAVE_MIN_HEIGHT, Math.min(WAVE_HEIGHT, base * audioGain)) };
++  }, [still, index]);
 +  return <Animated.View style={[{ width: 3, borderRadius: 1.5, backgroundColor: color }, style]} />;
 +}
 +
@@ -153135,14 +153238,15 @@ index ac72bb5..4a35ce6 100644
 +    left: 12,
 +    right: 12,
 +    zIndex: 50,
++  },
++  capsule: {
++    minHeight: ISLAND_MIN_HEIGHT,
++    paddingHorizontal: ISLAND_PAD,
++    paddingVertical: 10,
++    justifyContent: "center",
    },
 -  cardFallback: {
 -    borderRadius: 18,
-+  capsule: {
-+    height: ISLAND_HEIGHT,
-+    paddingHorizontal: ISLAND_PAD,
-+    justifyContent: "center",
-+  },
 +  capsuleFallback: {
 +    borderRadius: ISLAND_RADIUS,
 +    borderCurve: "continuous",
@@ -153177,7 +153281,19 @@ index ac72bb5..4a35ce6 100644
 -  actions: { flexDirection: "row", justifyContent: "center", gap: 12, marginTop: 12 },
    buttonFallback: { borderWidth: StyleSheet.hairlineWidth },
 -  transcript: { marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, gap: 5 },
-+  transcript: { marginTop: 8, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, gap: 4 },
++  subtitle: {
++    ...typeScale.secondary,
++    marginTop: 6,
++    paddingHorizontal: 4,
++    writingDirection: "auto",
++  },
++  transcript: {
++    marginTop: 8,
++    paddingTop: 8,
++    maxHeight: 160,
++    borderTopWidth: StyleSheet.hairlineWidth,
++  },
++  transcriptContent: { gap: 4 },
    line: { ...typeScale.secondary, writingDirection: "auto" },
  });
 diff --git a/apps/mobile/components/calls/IncomingCall.tsx b/apps/mobile/components/calls/IncomingCall.tsx
@@ -153218,10 +153334,18 @@ index 734755a..ce7bc59 100644
    },
    // 40 tall around the 22 pt title line, growing with it at larger text sizes.
 diff --git a/apps/mobile/components/calls/call-card-keep-awake.test.tsx b/apps/mobile/components/calls/call-card-keep-awake.test.tsx
-index 8db0da9..665a9ef 100644
+index 8db0da9..b94180c 100644
 --- a/apps/mobile/components/calls/call-card-keep-awake.test.tsx
 +++ b/apps/mobile/components/calls/call-card-keep-awake.test.tsx
-@@ -49,7 +49,17 @@ vi.mock("expo-secure-store", () => ({
+@@ -5,7 +5,6 @@ import { act, createElement, useEffect } from "react";
+ import type { Root } from "react-dom/client";
+ import { createRoot } from "react-dom/client";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+-import { rpc } from "../../lib/api/api";
+ import type { CallDeps } from "../../lib/calls/call-session";
+ import { endCall, startCall, toggleTranscript, useCallActive } from "../../lib/calls/call-session";
+ import { hapticImpact } from "../../lib/native/haptics";
+@@ -49,17 +48,29 @@ vi.mock("expo-secure-store", () => ({
    deleteItemAsync: vi.fn(async () => undefined),
  }));
  vi.mock("expo-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -153240,7 +153364,55 @@ index 8db0da9..665a9ef 100644
  vi.mock("react-native-safe-area-context", () => ({
    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
  }));
-@@ -153,6 +163,8 @@ const deps: CallDeps = {
+ vi.mock("react-native", () => {
+-  function View({ children }: { children?: ReactNode }) {
+-    return createElement("div", null, children);
++  function View({ children, testID }: { children?: ReactNode; testID?: string }) {
++    return createElement("div", { "data-testid": testID }, children);
+   }
+   return {
+     View,
+-    Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
++    ScrollView: View,
++    Text: ({ children, testID }: { children?: ReactNode; testID?: string }) =>
++      createElement("span", { "data-testid": testID }, children),
+     Pressable: (props: {
+       children?: ReactNode;
+       onPress?: () => void;
+@@ -86,13 +97,20 @@ vi.mock("react-native", () => {
+ });
+ vi.mock("../native/glass-icon-button", () => ({
+   GlassIconButton: ({
++    testID,
+     accessibilityLabel,
+     onPress,
+   }: {
++    testID?: string;
+     accessibilityLabel: string;
+     onPress: () => void;
+   }) =>
+-    createElement("button", { type: "button", "aria-label": accessibilityLabel, onClick: onPress }),
++    createElement("button", {
++      type: "button",
++      "data-testid": testID,
++      "aria-label": accessibilityLabel,
++      onClick: onPress,
++    }),
+ }));
+ vi.mock("../../lib/api/api", () => ({
+   rpc: vi.fn().mockResolvedValue({ name: "Test" }),
+@@ -123,6 +141,10 @@ vi.mock("../../lib/api/session", () => ({
+ }));
+ vi.mock("../../lib/native/native", () => ({ useMobileTokens: () => ({}) }));
+ vi.mock("../bots/bot-avatar", () => ({ BotAvatar: () => null }));
++vi.mock("../animated-bot-avatar", () => ({ AnimatedBotAvatar: () => null }));
++vi.mock("../native/glass-surface", () => ({
++  GlassSurface: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
++}));
+ vi.mock("../native/native-symbol", () => ({ NativeSymbol: () => null }));
+ vi.mock("expo-file-system", () => ({ File: class {} }));
+ const idlePlayback = vi.hoisted(() => ({ status: "idle" }));
+@@ -153,6 +175,8 @@ const deps: CallDeps = {
    followUp: vi.fn(),
    endCall: async () => undefined,
    speak: async () => undefined,
@@ -153249,7 +153421,7 @@ index 8db0da9..665a9ef 100644
    watch: () => vi.fn(),
    stopSpeaking: vi.fn(),
    audio: async () => undefined,
-@@ -272,31 +284,27 @@ describe("CallCard background lifetime", () => {
+@@ -272,31 +296,43 @@ describe("CallCard background lifetime", () => {
      expect(activeTags.has("rakazo-call")).toBe(true);
    });
  
@@ -153287,6 +153459,22 @@ index 8db0da9..665a9ef 100644
 +    await vi.waitFor(() =>
 +      expect(container.querySelector('button[aria-label="Hang up"]')).not.toBeNull(),
 +    );
++  });
++
++  it("renders live subtitle, replaces gear with transcript drawer toggle", async () => {
++    act(() => root.render(<CallCard />));
++    await act(async () => {
++      startCall({ botId: "bot-1", botName: "Ada" }, deps);
++    });
++    expect(container.querySelector('[data-testid="call-live-subtitle"]')).not.toBeNull();
++    expect(container.querySelector('[aria-label="Settings"]')).toBeNull();
++    const toggle = container.querySelector<HTMLButtonElement>(
++      '[data-testid="call-transcript-toggle"]',
++    );
++    expect(toggle).not.toBeNull();
++    expect(container.querySelector('[data-testid="call-transcript-drawer"]')).toBeNull();
++    await act(async () => toggle?.click());
++    expect(container.querySelector('[data-testid="call-transcript-drawer"]')).not.toBeNull();
    });
  });
 diff --git a/apps/mobile/components/calls/voice-player-bar.tsx b/apps/mobile/components/calls/voice-player-bar.tsx
@@ -154763,6 +154951,82 @@ index 0f7c0eb..d1d6d41 100644
                color={bot.color}
                avatarSet={bot.avatarSet}
                identity={bot.id}
+diff --git a/apps/mobile/components/composer/composer-call-controls.tsx b/apps/mobile/components/composer/composer-call-controls.tsx
+new file mode 100644
+index 0000000..ca2cca0
+--- /dev/null
++++ b/apps/mobile/components/composer/composer-call-controls.tsx
+@@ -0,0 +1,70 @@
++import { useLingui } from "@lingui/react/macro";
++import type { ViewStyle } from "react-native";
++import { Pressable, View } from "react-native";
++import { useMobileTokens } from "../../lib/native/native";
++import { GlassSurface } from "../native/glass-surface";
++import { NativeSymbol } from "../native/native-symbol";
++
++/**
++ * Thumb-reach Mute and Hang-up pills rendered in the composer's trailing control slot whenever a
++ * call is active in the open chat and the user is not currently sending text.
++ */
++export function ComposerCallControls({
++  muted,
++  onToggleMute,
++  onHangUp,
++  pillStyle,
++}: {
++  muted: boolean;
++  onToggleMute?: () => void;
++  onHangUp?: () => void;
++  pillStyle: ViewStyle;
++}) {
++  const { t } = useLingui();
++  const tokens = useMobileTokens();
++  return (
++    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "center" }}>
++      <Pressable
++        testID="composer-call-mute"
++        accessibilityRole="button"
++        accessibilityLabel={muted ? t`Unmute` : t`Mute`}
++        accessibilityState={{ selected: muted }}
++        hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
++        onPress={onToggleMute}
++      >
++        <GlassSurface
++          tint={muted ? tokens.primary : undefined}
++          style={pillStyle}
++          fallbackStyle={{ backgroundColor: muted ? tokens.primary : tokens.muted }}
++        >
++          <NativeSymbol
++            ios={muted ? "mic.slash" : "mic"}
++            android={muted ? "mic-off-outline" : "mic-outline"}
++            size={18}
++            color={muted ? tokens.primaryForeground : tokens.foreground}
++          />
++        </GlassSurface>
++      </Pressable>
++      <Pressable
++        testID="composer-call-hangup"
++        accessibilityRole="button"
++        accessibilityLabel={t`Hang up`}
++        hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
++        onPress={onHangUp}
++      >
++        <GlassSurface
++          tint={tokens.destructiveFill}
++          style={pillStyle}
++          fallbackStyle={{ backgroundColor: tokens.destructiveFill }}
++        >
++          <NativeSymbol
++            ios="phone.down.fill"
++            android={{ material: "phone-hangup" }}
++            size={18}
++            color={tokens.destructiveForeground}
++          />
++        </GlassSurface>
++      </Pressable>
++    </View>
++  );
++}
 diff --git a/apps/mobile/components/composer/composer-model-chip.tsx b/apps/mobile/components/composer/composer-model-chip.tsx
 index 88a1804..bf7bf73 100644
 --- a/apps/mobile/components/composer/composer-model-chip.tsx
@@ -155061,7 +155325,7 @@ index 86ef5dc..df8bbcc 100644
      <Image
        source={{ uri }}
 diff --git a/apps/mobile/components/composer/thread-composer.test.tsx b/apps/mobile/components/composer/thread-composer.test.tsx
-index f11228d..4a79abb 100644
+index f11228d..bfb8430 100644
 --- a/apps/mobile/components/composer/thread-composer.test.tsx
 +++ b/apps/mobile/components/composer/thread-composer.test.tsx
 @@ -89,6 +89,46 @@ function nativeText(node: ReactNode): string {
@@ -155111,7 +155375,19 @@ index f11228d..4a79abb 100644
  vi.mock("react-native", () => {
    const Surface = ({
      children,
-@@ -108,6 +148,30 @@ vi.mock("react-native", () => {
+@@ -101,6 +141,11 @@ vi.mock("react-native", () => {
+   }) =>
+     createElement("div", { "data-testid": testID, "data-style": JSON.stringify(style) }, children);
+   return {
++    Alert: {
++      alert: vi.fn((_title?: string, _msg?: string, buttons?: Array<{ onPress?: () => void }>) => {
++        buttons?.[1]?.onPress?.();
++      }),
++    },
+     AppState: {
+       addEventListener: (_type: string, listener: (state: string) => void) => {
+         appState.listeners.add(listener);
+@@ -108,6 +153,30 @@ vi.mock("react-native", () => {
        },
      },
      useWindowDimensions: () => dimensions,
@@ -155142,7 +155418,7 @@ index f11228d..4a79abb 100644
      View: Surface,
      ActivityIndicator: () => null,
      ScrollView: Surface,
-@@ -119,6 +183,7 @@ vi.mock("react-native", () => {
+@@ -119,6 +188,7 @@ vi.mock("react-native", () => {
        accessible,
        disabled,
        style,
@@ -155150,7 +155426,7 @@ index f11228d..4a79abb 100644
      }: {
        children?: ReactNode;
        onPress: () => void;
-@@ -126,6 +191,7 @@ vi.mock("react-native", () => {
+@@ -126,6 +196,7 @@ vi.mock("react-native", () => {
        accessible?: boolean;
        disabled?: boolean;
        style?: object;
@@ -155158,7 +155434,7 @@ index f11228d..4a79abb 100644
      }) =>
        createElement(
          "button",
-@@ -133,6 +199,7 @@ vi.mock("react-native", () => {
+@@ -133,6 +204,7 @@ vi.mock("react-native", () => {
            type: "button",
            onClick: onPress,
            "aria-label": accessibilityLabel,
@@ -155166,7 +155442,19 @@ index f11228d..4a79abb 100644
            "data-accessible": accessible,
            disabled,
            "data-style": JSON.stringify(style),
-@@ -255,11 +322,29 @@ vi.mock("../bots/bot-avatar", () => ({
+@@ -231,7 +303,10 @@ vi.mock("expo", () => ({
+         ),
+       ),
+ }));
+-vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn() }));
++vi.mock("expo-secure-store", () => ({
++  getItemAsync: vi.fn(async () => null),
++  setItemAsync: vi.fn(async () => undefined),
++}));
+ 
+ vi.mock("@expo/ui/community/menu", () => ({
+   MenuView: ({ children }: { children?: ReactNode }) => children,
+@@ -255,11 +330,29 @@ vi.mock("../bots/bot-avatar", () => ({
      createElement("span", { "data-avatar": identity, "data-size": size }),
  }));
  vi.mock("../../lib/native/native", () => ({
@@ -155197,7 +155485,7 @@ index f11228d..4a79abb 100644
    toggle: vi.fn(),
    cancel: vi.fn(),
    finish: vi.fn((_then: () => void) => {}),
-@@ -285,12 +370,12 @@ const props: Omit<ComponentProps<typeof ThreadComposer>, "ref"> = {
+@@ -285,12 +378,12 @@ const props: Omit<ComponentProps<typeof ThreadComposer>, "ref"> = {
    agentSkills: [skill],
    composerMentionTargets: [bot],
    composerPrompt: "Message…",
@@ -155212,7 +155500,7 @@ index f11228d..4a79abb 100644
    attachActions: [],
    attachFrom: vi.fn(),
    send: vi.fn(async () => {}),
-@@ -377,6 +462,8 @@ describe("thread composer isolation", () => {
+@@ -377,6 +470,8 @@ describe("thread composer isolation", () => {
      disk.moveFails = false;
      appState.listeners.clear();
      dictation.status = "idle";
@@ -155221,7 +155509,7 @@ index f11228d..4a79abb 100644
      mentionApi.generation = 1;
      mentionApi.rpc.mockReset().mockResolvedValue([]);
      mentionApi.capture.mockReset().mockImplementation(async () => ({
-@@ -1123,14 +1210,14 @@ describe("thread composer isolation", () => {
+@@ -1123,14 +1218,14 @@ describe("thread composer isolation", () => {
      type("Draft");
      render({
        replyTargetId: "reply-1",
@@ -155238,7 +155526,7 @@ index f11228d..4a79abb 100644
        attachmentIds: ["attachment-1"],
      });
      render({ threadKey: "bot-2" });
-@@ -1453,6 +1540,23 @@ describe("thread composer isolation", () => {
+@@ -1453,6 +1548,23 @@ describe("thread composer isolation", () => {
      expect(field().value).toBe("，总结");
    });
  
@@ -155262,7 +155550,7 @@ index f11228d..4a79abb 100644
    it("clears a slash query before routing and uses the call control for an empty draft", () => {
      type("/settings");
      press("Chat Settings");
-@@ -1497,6 +1601,8 @@ describe("thread composer isolation", () => {
+@@ -1497,6 +1609,8 @@ describe("thread composer isolation", () => {
      const then = dictation.finish.mock.calls[0]![0];
      act(() => {
        dictation.status = "idle";
@@ -155271,7 +155559,7 @@ index f11228d..4a79abb 100644
        dictation.onWords("check the bank");
        then();
      });
-@@ -1519,7 +1625,8 @@ describe("thread composer isolation", () => {
+@@ -1519,7 +1633,8 @@ describe("thread composer isolation", () => {
      press("Dictate");
      dictation.status = "listening";
      act(() => dictation.onWords("call the bank"));
@@ -155281,7 +155569,7 @@ index f11228d..4a79abb 100644
      expect(dictation.cancel).toHaveBeenCalled();
      expect(container.querySelector("input")!.value).toBe("Note");
    });
-@@ -1557,8 +1664,9 @@ describe("thread composer isolation", () => {
+@@ -1557,8 +1672,9 @@ describe("thread composer isolation", () => {
          const field = container.querySelector("input")!;
          const fieldStyle = JSON.parse(field.dataset.style!);
          const wrapperStyle = JSON.parse(field.parentElement!.dataset.style!);
@@ -155293,7 +155581,7 @@ index f11228d..4a79abb 100644
          expect(fieldStyle.padding).toBe(0);
          expect(fieldStyle.paddingTop).toBeUndefined();
          expect(fieldStyle.paddingBottom).toBeUndefined();
-@@ -1573,16 +1681,29 @@ describe("thread composer isolation", () => {
+@@ -1573,16 +1689,29 @@ describe("thread composer isolation", () => {
      },
    );
  
@@ -155330,7 +155618,7 @@ index f11228d..4a79abb 100644
      }
    });
  
-@@ -1596,8 +1717,15 @@ describe("thread composer isolation", () => {
+@@ -1596,8 +1725,34 @@ describe("thread composer isolation", () => {
      ] as const) {
        type(draft);
        const button = container.querySelector(`button[aria-label="${label}"]`)!;
@@ -155347,9 +155635,28 @@ index f11228d..4a79abb 100644
 +      expect(gap).toBeGreaterThan(0);
      }
    });
++
++  it("shows thumb-level mute and hang-up controls during an active call when draft is empty", () => {
++    const onToggleCallMute = vi.fn();
++    const onHangUpCall = vi.fn();
++    render({ onCall: true, callMuted: false, onToggleCallMute, onHangUpCall });
++    const mute = container.querySelector<HTMLButtonElement>('button[aria-label="Mute"]');
++    const hangUp = container.querySelector<HTMLButtonElement>('button[aria-label="Hang up"]');
++    expect(mute).not.toBeNull();
++    expect(hangUp).not.toBeNull();
++    act(() => mute?.click());
++    act(() => hangUp?.click());
++    expect(onToggleCallMute).toHaveBeenCalledOnce();
++    expect(onHangUpCall).toHaveBeenCalledOnce();
++
++    // Typing swaps call controls cleanly for Send so text can be sent mid-call.
++    type("把表格发我");
++    expect(container.querySelector('button[aria-label="Mute"]')).toBeNull();
++    expect(container.querySelector('button[aria-label="Send"]')).not.toBeNull();
++  });
  });
 diff --git a/apps/mobile/components/composer/thread-composer.tsx b/apps/mobile/components/composer/thread-composer.tsx
-index cc7ca76..b9e7071 100644
+index cc7ca76..183bf79 100644
 --- a/apps/mobile/components/composer/thread-composer.tsx
 +++ b/apps/mobile/components/composer/thread-composer.tsx
 @@ -2,7 +2,6 @@ import type { MenuAction } from "@expo/ui/community/menu";
@@ -155390,7 +155697,7 @@ index cc7ca76..b9e7071 100644
    Pressable,
    ScrollView,
    Text,
-@@ -47,14 +50,22 @@ import type { ComposerDraftScope } from "../../lib/composer/composer-draft";
+@@ -47,14 +50,23 @@ import type { ComposerDraftScope } from "../../lib/composer/composer-draft";
  import { readComposerDraft, writeComposerDraft } from "../../lib/composer/composer-draft";
  import { useComposerHardwareEnterPreference } from "../../lib/composer/composer-enter-to-send-preference";
  import type { ComposerModel } from "../../lib/composer/composer-model";
@@ -155408,6 +155715,7 @@ index cc7ca76..b9e7071 100644
  import { GlassSurface } from "../native/glass-surface";
  import { NativeSymbol } from "../native/native-symbol";
 +import { PressScale } from "../press-scale";
++import { ComposerCallControls } from "./composer-call-controls";
  import { ComposerKeyboard } from "./composer-keyboard";
 -import { ComposerMentionPicker } from "./composer-mention-picker";
 -import { ModelChip, TrailingControls } from "./composer-model-chip";
@@ -155417,7 +155725,7 @@ index cc7ca76..b9e7071 100644
  
  type NativeEdit = {
    beforeText: string;
-@@ -74,13 +85,16 @@ export type ThreadComposerHandle = {
+@@ -74,13 +86,16 @@ export type ThreadComposerHandle = {
  };
  
  const DRAFT_SAVE_DELAY_MS = 500;
@@ -155440,7 +155748,7 @@ index cc7ca76..b9e7071 100644
  
  type ThreadComposerProps = {
    ref: Ref<ThreadComposerHandle>;
-@@ -91,23 +105,51 @@ type ThreadComposerProps = {
+@@ -91,23 +106,54 @@ type ThreadComposerProps = {
    composerMentionTargets: ReturnType<typeof buildComposerMentionOptions>;
    composerPrompt: string;
    replyTargetId?: string;
@@ -155459,6 +155767,9 @@ index cc7ca76..b9e7071 100644
 +  /** The chat's model, shown at the trailing edge when the person turned the model picker on. */
 +  model?: ComposerModel;
    onCall: boolean;
++  callMuted?: boolean;
++  onToggleCallMute?: () => void;
++  onHangUpCall?: () => void;
    sending: boolean;
 -  styles: { composerFill: ViewStyle };
 +  styles: { circleButton: ViewStyle; composerFill: ViewStyle };
@@ -155496,7 +155807,7 @@ index cc7ca76..b9e7071 100644
  export function ThreadComposer({
    ref,
    draftScope,
-@@ -116,19 +158,28 @@ export function ThreadComposer({
+@@ -116,19 +162,31 @@ export function ThreadComposer({
    composerMentionTargets,
    composerPrompt,
    replyTargetId,
@@ -155511,6 +155822,9 @@ index cc7ca76..b9e7071 100644
 +  botColor,
 +  model,
    onCall,
++  callMuted = false,
++  onToggleCallMute,
++  onHangUpCall,
    sending,
    styles,
    attachActions,
@@ -155527,7 +155841,7 @@ index cc7ca76..b9e7071 100644
  }: ThreadComposerProps) {
    const tokens = useMobileTokens();
    // A mention is plain text in the link blue; it turns bold while a backspace has it selected.
-@@ -141,18 +192,22 @@ export function ThreadComposer({
+@@ -141,18 +199,22 @@ export function ThreadComposer({
    const textScale = Math.min(fontScale, MAX_FONT_SCALE);
    const colorScheme = useResolvedAppearance();
    const { t } = useLingui();
@@ -155553,7 +155867,7 @@ index cc7ca76..b9e7071 100644
    const [mentionBindings, setMentionBindings] = useState(saved.bindings);
    const bindingsRef = useRef(saved.bindings);
    const selectionHistory = useRef<ComposerMentionRange[]>([]);
-@@ -194,43 +249,55 @@ export function ThreadComposer({
+@@ -194,43 +256,55 @@ export function ThreadComposer({
      setSlashQuery(null);
    }
    const dictation = useComposerDictation({ disabled: onCall, onWords: showDictation });
@@ -155624,7 +155938,7 @@ index cc7ca76..b9e7071 100644
    useEffect(() => {
      const subscription = AppState.addEventListener("change", (state) => {
        if (state !== "active") flushDraftSave();
-@@ -246,7 +313,7 @@ export function ThreadComposer({
+@@ -246,7 +320,7 @@ export function ThreadComposer({
        mentions: composerMentionsForPrompt(draft, selectedSkill, mentionBindings),
        skill: selectedSkill,
        replyTargetId,
@@ -155633,7 +155947,7 @@ index cc7ca76..b9e7071 100644
        attachmentIds,
      }),
      reset: () => {
-@@ -256,7 +323,6 @@ export function ThreadComposer({
+@@ -256,7 +330,6 @@ export function ThreadComposer({
        inputRef.current?.clear();
        draftRef.current = "";
        setDraft("");
@@ -155641,7 +155955,7 @@ index cc7ca76..b9e7071 100644
        nativeSelection.current = { start: 0, end: 0 };
        completedSelection.current = null;
        setSelection({ start: 0, end: 0 });
-@@ -269,8 +335,6 @@ export function ThreadComposer({
+@@ -269,8 +342,6 @@ export function ThreadComposer({
        pendingNativeEdit.current = null;
      },
      insert: (text) => {
@@ -155650,7 +155964,7 @@ index cc7ca76..b9e7071 100644
        // A delayed selection must not replay the edit from before the share.
        pendingNativeEdit.current = null;
        const current = draftRef.current;
-@@ -278,8 +342,6 @@ export function ThreadComposer({
+@@ -278,8 +349,6 @@ export function ThreadComposer({
        setDraft(draftRef.current);
      },
      addReply: (text) => {
@@ -155659,7 +155973,7 @@ index cc7ca76..b9e7071 100644
        const current = draftRef.current;
        draftRef.current = current.trim() ? `${current.trimEnd()} ${text}` : text;
        setDraft(draftRef.current);
-@@ -299,6 +361,21 @@ export function ThreadComposer({
+@@ -299,6 +368,21 @@ export function ThreadComposer({
        MENTION_PICKER_MAX_ROWS,
      );
    }, [composerMentionTargets, mentionQuery]);
@@ -155681,7 +155995,7 @@ index cc7ca76..b9e7071 100644
    function slashActionLabel(id: SlashActionId) {
      switch (id) {
        case "chat-settings":
-@@ -309,39 +386,44 @@ export function ThreadComposer({
+@@ -309,39 +393,44 @@ export function ThreadComposer({
          return t`Settings: Usage`;
      }
    }
@@ -155753,7 +156067,7 @@ index cc7ca76..b9e7071 100644
    }
  
    function updateDraft(nativeValue: string) {
-@@ -380,7 +462,8 @@ export function ThreadComposer({
+@@ -380,7 +469,8 @@ export function ThreadComposer({
      const caret = widenedCaret ?? nativeValue.length - suffix;
      if (widenedCaret !== null) nativeSelection.current = { start: caret, end: caret };
      setSelection(widenedCaret === null ? undefined : nativeSelection.current);
@@ -155763,7 +156077,7 @@ index cc7ca76..b9e7071 100644
    }
  
    function applyNativeEdit(edit: NativeEdit, after: ComposerMentionRange) {
-@@ -399,8 +482,6 @@ export function ThreadComposer({
+@@ -399,8 +489,6 @@ export function ThreadComposer({
      updateBindings(resolved.bindings);
      draftRef.current = resolved.text;
      setDraft(resolved.text);
@@ -155772,7 +156086,7 @@ index cc7ca76..b9e7071 100644
      completedSelection.current = null;
      return resolved;
    }
-@@ -421,16 +502,16 @@ export function ThreadComposer({
+@@ -421,16 +509,16 @@ export function ThreadComposer({
      inputRef.current?.focus();
    }
  
@@ -155795,7 +156109,7 @@ index cc7ca76..b9e7071 100644
      selectMention(null);
      selectionHistory.current = [];
      pendingNativeEdit.current = null;
-@@ -446,44 +527,79 @@ export function ThreadComposer({
+@@ -446,44 +534,79 @@ export function ThreadComposer({
      if (removeSlashQuery()) onSlashAction(action);
    }
  
@@ -155905,7 +156219,7 @@ index cc7ca76..b9e7071 100644
    function onHardwareKey(key: string) {
      const action = resolveMentionPickerKey({
        key: key === "CommandEnter" ? "Enter" : key,
-@@ -504,10 +620,8 @@ export function ThreadComposer({
+@@ -504,10 +627,8 @@ export function ThreadComposer({
        }
        case "move":
          setPickerIndex(action.index);
@@ -155916,7 +156230,7 @@ index cc7ca76..b9e7071 100644
          setMentionQuery(null);
          setSlashQuery(null);
          break;
-@@ -517,51 +631,96 @@ export function ThreadComposer({
+@@ -517,51 +638,96 @@ export function ThreadComposer({
      }
    }
  
@@ -156045,7 +156359,7 @@ index cc7ca76..b9e7071 100644
              marginTop: 12,
              borderRadius: 14,
              borderWidth: 1,
-@@ -572,21 +731,21 @@ export function ThreadComposer({
+@@ -572,21 +738,21 @@ export function ThreadComposer({
          >
            {slashSkillOptions.map((skill, index) => (
              <Pressable
@@ -156073,7 +156387,7 @@ index cc7ca76..b9e7071 100644
                }}
              >
                <NativeSymbol
-@@ -608,17 +767,13 @@ export function ThreadComposer({
+@@ -608,17 +774,13 @@ export function ThreadComposer({
            ))}
            {slashActionOptions.map((action, index) => (
              <Pressable
@@ -156093,7 +156407,7 @@ index cc7ca76..b9e7071 100644
                style={{
                  flexDirection: "row",
                  alignItems: "center",
-@@ -642,323 +797,445 @@ export function ThreadComposer({
+@@ -642,323 +804,452 @@ export function ThreadComposer({
            ))}
          </ScrollView>
        ) : null}
@@ -156748,8 +157062,15 @@ index cc7ca76..b9e7071 100644
 +                </GlassSurface>
 +              </Pressable>
 +            ) : null}
-+            {/* Send takes the waveform's place while there is something to send, and is absent
-+              with an empty box: the reference bar never shows a greyed-out third control. */}
++            {onCall && !canSend ? (
++              <ComposerCallControls
++                muted={callMuted}
++                onToggleMute={onToggleCallMute}
++                onHangUp={onHangUpCall}
++                pillStyle={composerPillStyle}
++              />
++            ) : null}
++            {/* Send takes the waveform/call-controls place while there is something to send. */}
 +            {canSend ? (
 +              <PressScale
 +                accessibilityRole="button"
@@ -174115,10 +174436,10 @@ index 6d8688d..28e9864 100644
  
    return { liveItems, renderMessageRow, renderItem };
 diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
-index bedb10f..150cbe6 100644
+index bedb10f..38aeb5e 100644
 --- a/apps/mobile/components/thread/thread-screen.tsx
 +++ b/apps/mobile/components/thread/thread-screen.tsx
-@@ -1,63 +1,78 @@
+@@ -1,63 +1,79 @@
  import { ph } from "@lingui/core/macro";
  import { useLingui } from "@lingui/react/macro";
  import type { AgentSkillCatalogEntry } from "@rakazo/contracts";
@@ -174167,8 +174488,10 @@ index bedb10f..150cbe6 100644
  import type { MobileArtifactTarget } from "../../lib/artifacts/artifact-open";
 +import { imageArtifactUri } from "../../lib/artifacts/artifact-open";
 +import { useChatAvatarState } from "../../lib/avatar-stage";
++import { CALL_CARD_REST_CLEARANCE } from "../../lib/call-level";
  import { CallKeyboardContext } from "../../lib/calls/call-keyboard-context";
- import { useCallSession } from "../../lib/calls/call-session";
+-import { useCallSession } from "../../lib/calls/call-session";
++import { hangUp, toggleMute, useCallSession } from "../../lib/calls/call-session";
  import { composerDraftScope } from "../../lib/composer/composer-draft";
  import { useComposerModel } from "../../lib/composer/composer-model";
 +import { readDroppedFiles } from "../../lib/composer/pick-attachments";
@@ -174220,7 +174543,7 @@ index bedb10f..150cbe6 100644
  import {
    useIncomingShareImport,
    useThreadAttachments,
-@@ -68,10 +83,9 @@ import { useThreadBots } from "../../lib/thread/thread-bots";
+@@ -68,10 +84,9 @@ import { useThreadBots } from "../../lib/thread/thread-bots";
  import { useThreadFocus } from "../../lib/thread/thread-focus";
  import { useThreadSnapshot } from "../../lib/thread/thread-history";
  import { useThreadMentionCatalog } from "../../lib/thread/thread-mention-catalog";
@@ -174232,7 +174555,7 @@ index bedb10f..150cbe6 100644
  import { threadGroupMembers } from "../../lib/thread/thread-snapshot";
  import { useThreadSync } from "../../lib/thread/thread-sync";
  import { useThreadTranscript } from "../../lib/thread/thread-transcript";
-@@ -80,16 +94,19 @@ import {
+@@ -80,16 +95,19 @@ import {
    useSpeakMessages,
    useThreadVoiceCall,
  } from "../../lib/thread/thread-voice";
@@ -174254,7 +174577,7 @@ index bedb10f..150cbe6 100644
  import { ThreadErrorNotice, ThreadFetchErrorNotice } from "./thread-error-notice";
  import { useThreadHeader } from "./thread-header";
  import { LoadEarlierButton, ThreadWorkingFooter } from "./thread-list-controls";
-@@ -102,7 +119,7 @@ function isActiveStatus(status: string | undefined): boolean {
+@@ -102,7 +120,7 @@ function isActiveStatus(status: string | undefined): boolean {
    return isRunWorking(status) || isRunWaitingOnUser(status);
  }
  
@@ -174263,7 +174586,7 @@ index bedb10f..150cbe6 100644
  
  /**
   * The chat screen. Hook order is effect order: the snapshot, scroll, sync and send hooks run their
-@@ -110,7 +127,7 @@ const noAgentSkills: AgentSkillCatalogEntry[] = [];
+@@ -110,7 +128,7 @@ const noAgentSkills: AgentSkillCatalogEntry[] = [];
   */
  export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId: string }) {
    useChatOnScreen();
@@ -174272,7 +174595,7 @@ index bedb10f..150cbe6 100644
    const styles = useThemedStyles(createThreadHeaderStyles);
    const { t } = useLingui();
    const locale = useUiLocale();
-@@ -118,10 +135,13 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -118,10 +136,13 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    const foreground = useAppForeground();
    const router = useRouter();
    // Beside the chat list on a wide window, the chat has only the width the list leaves.
@@ -174290,7 +174613,7 @@ index bedb10f..150cbe6 100644
    const insets = useSafeAreaInsets();
    // An unfolded or tablet window keeps messages and the composer in a centred reading column.
    const columnInsets = readableGutters(windowWidth, {
-@@ -138,6 +158,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -138,6 +159,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      groupId,
      name,
      messageId,
@@ -174298,7 +174621,7 @@ index bedb10f..150cbe6 100644
      threadId,
      readOnly: readOnlyParam,
    } = useLocalSearchParams<{
-@@ -145,32 +166,29 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -145,32 +167,28 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      groupId?: string;
      name?: string;
      messageId?: string;
@@ -174320,9 +174643,9 @@ index bedb10f..150cbe6 100644
 +  useFocusEffect(useCallback(() => releaseKeyboardLift, [releaseKeyboardLift]));
    const contentBottomInset = useContentBottomInset();
    const onCall = Boolean(botId) && call?.botId === botId;
-+  // While this chat is on screen and the person has allowed it, the bot's calendar requests are
-+  // served from the phone's own calendars through the native module.
-   useDeviceCalendar(botId, focused && !readOnly && !inGroup && !onCall);
+-  useDeviceCalendar(botId, focused && !readOnly && !inGroup && !onCall);
++  // Keep the phone calendar bridge available even when conversing on a voice call.
++  useDeviceCalendar(botId, focused && !readOnly && !inGroup);
    // The composer floats over the list, which scrolls underneath; this keeps the newest message
    // clear of it. A read-only chat has no composer.
    const [dockHeight, setDockHeight] = useState(0);
@@ -174482,7 +174805,7 @@ index bedb10f..150cbe6 100644
    const composerPrompt = displayName ? t`Message ${ph({ name: displayName })}` : t`Message…`;
    const notificationThreadId = snap?.threadId ?? requestedThreadId ?? currentBot?.threadId;
    activeThreadId.current = notificationThreadId;
-@@ -300,15 +341,72 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -300,15 +341,73 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      snap && (!showingSaved || error)
        ? snap.run?.status
        : (titleBot?.threadStatus ?? snap?.run?.status);
@@ -174541,13 +174864,14 @@ index bedb10f..150cbe6 100644
 +      }),
 +    [insets.top, windowWidth, workingLabel],
 +  );
++  const topClearance = headerLayout.clearance + (call ? CALL_CARD_REST_CLEARANCE : 0);
 +  const headerClearance = useMemo(
 +    () => ({
-+      padding: headerLayout.clearance,
-+      anchor: headerLayout.clearance + 20,
-+      minHeight: headerLayout.clearance,
++      padding: topClearance,
++      anchor: topClearance + 20,
++      minHeight: topClearance,
 +    }),
-+    [headerLayout.clearance],
++    [topClearance],
 +  );
    const userBubble = useMemo(
 -    () => (!inGroup && titleBot ? chatUserBubbleColors(titleBot.color, titleBot.id) : undefined),
@@ -174558,7 +174882,7 @@ index bedb10f..150cbe6 100644
    );
    const activeGroupBots = useMemo(() => {
      if (!inGroup) return [];
-@@ -334,9 +432,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -334,9 +433,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      showingSaved,
    });
  
@@ -174568,7 +174892,7 @@ index bedb10f..150cbe6 100644
    const scroll = useThreadListScroll({
      history,
      threadKey,
-@@ -351,6 +446,20 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -351,6 +447,20 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      ),
    });
  
@@ -174589,7 +174913,7 @@ index bedb10f..150cbe6 100644
    useThreadFocus({
      botId,
      readOnly,
-@@ -360,6 +469,24 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -360,6 +470,24 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      speakFinishedReplyRef,
    });
  
@@ -174614,7 +174938,7 @@ index bedb10f..150cbe6 100644
    const { isCurrentTarget, refresh, applyMessageJump, showLatest } = useThreadSync({
      history,
      scroll,
-@@ -369,6 +496,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -369,6 +497,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      readOnly,
      foreground,
      focused,
@@ -174623,7 +174947,7 @@ index bedb10f..150cbe6 100644
      sessionEpoch,
      userId,
      activeBotId,
-@@ -381,6 +510,61 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -381,6 +511,61 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      markReadIfVisible,
    });
  
@@ -174685,7 +175009,7 @@ index bedb10f..150cbe6 100644
    const paging = useThreadPaging({
      history,
      scroll,
-@@ -411,7 +595,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -411,7 +596,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      // The voice hook below owns bot switching; a send only switches after this render.
      openBotChat: (target, ring) => openBotChat(target, ring),
    });
@@ -174695,7 +175019,7 @@ index bedb10f..150cbe6 100644
    // A reply tapped on one of this chat's pages, full screen, lands in the composer unsent.
    useFocusEffect(composer.receivePageReply);
    useIncomingShareImport({
-@@ -452,59 +637,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -452,59 +638,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      activeBotId,
    });
  
@@ -174763,7 +175087,7 @@ index bedb10f..150cbe6 100644
      speak,
      react: composer.react,
      markUnread: markUnreadFrom,
-@@ -514,25 +659,47 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -514,25 +660,47 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      // A chat attachment opens the version it was sent with, not the newest.
      previewFile: (artifactId) =>
        router.push({ pathname: "/artifact", params: { artifactId, exact: "1" } }),
@@ -174828,7 +175152,7 @@ index bedb10f..150cbe6 100644
      dismissChoice: transcript.dismissChoice,
      openPeerChat: (peer) => {
        if (!botId) return;
-@@ -555,7 +722,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -555,7 +723,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      userId,
      transcript,
      rowActions,
@@ -174836,7 +175160,7 @@ index bedb10f..150cbe6 100644
      botId,
      groupId,
      inGroup,
-@@ -570,18 +736,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -570,18 +737,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      readSeq: readBoundary?.visit === readVisit.current.visit ? readBoundary.seq : null,
      markedUnreadMessageId,
      highlightedMessageId: scroll.highlightedMessageId,
@@ -174859,7 +175183,7 @@ index bedb10f..150cbe6 100644
            },
          ]
        : inGroup
-@@ -593,6 +760,15 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -593,6 +761,15 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
              status: bot.status,
            }))
          : [];
@@ -174875,7 +175199,7 @@ index bedb10f..150cbe6 100644
    const workingFooter = (
      <ThreadWorkingFooter
        bots={workingBots.map((bot) => ({
-@@ -601,8 +777,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -601,8 +778,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
        }))}
        atBottom={!scroll.state.detached}
        label={
@@ -174886,7 +175210,7 @@ index bedb10f..150cbe6 100644
        }
      />
    );
-@@ -628,7 +804,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -628,7 +805,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
  
    // Fetch failures stay visible at either paging edge; provider recovery belongs to the live end.
    const visibleRunError = liveEndRunError(normalizedRunError, scroll.pinnedNewerCursor);
@@ -174894,7 +175218,7 @@ index bedb10f..150cbe6 100644
    const errorNotice = (
      <ThreadErrorNotice
        error={null}
-@@ -636,26 +811,24 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -636,26 +812,24 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
        resetAt={visibleRunError?.resetAt}
        onDetails={() => setDetailsOpen(true)}
        action={visibleRunError ? runErrorAction : null}
@@ -174934,7 +175258,7 @@ index bedb10f..150cbe6 100644
          <View style={{ flex: 1 }}>
            <NewestPageCards.Provider value={newestPages}>
              <ThreadMessageList
-@@ -677,104 +850,146 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -677,104 +851,149 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
                showLatest={showLatest}
              />
            </NewestPageCards.Provider>
@@ -175052,6 +175376,9 @@ index bedb10f..150cbe6 100644
                botId={botId}
 +              model={composerModel}
                onCall={onCall}
++              callMuted={Boolean(call?.muted)}
++              onToggleCallMute={toggleMute}
++              onHangUpCall={hangUp}
                sending={attachments.shareImporting}
                styles={styles}
                attachActions={attachments.attachActions}
@@ -183591,17 +183918,21 @@ index b16793e..7f34582 100644
    await click("Researcher");
 diff --git a/apps/mobile/lib/call-level.ts b/apps/mobile/lib/call-level.ts
 new file mode 100644
-index 0000000..da17db6
+index 0000000..b9a6810
 --- /dev/null
 +++ b/apps/mobile/lib/call-level.ts
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,43 @@
 +/**
 + * The call microphone's live level, 0–1, for the call's avatar: written by the recognizer or the
 + * recorder a few times a second, read by a listener that copies it into a shared value. Negative
 + * means no level is known (the microphone is closed, or the bot is talking).
 + */
++export const CALL_CARD_DOCK_GAP = 6;
++export const CALL_CARD_REST_CLEARANCE = 116;
++
 +let level = -1;
 +const listeners = new Set<(level: number) => void>();
++let textSender: ((botId: string | undefined, text: string) => boolean) | null = null;
 +
 +export function publishCallLevel(next: number): void {
 +  level = Number.isFinite(next) ? Math.max(0, Math.min(1, next)) : -1;
@@ -183621,6 +183952,18 @@ index 0000000..da17db6
 +export function subscribeCallLevel(listener: (level: number) => void): () => void {
 +  listeners.add(listener);
 +  return () => listeners.delete(listener);
++}
++
++/** Registers the active call session's text channel without coupling composer modules to audio imports. */
++export function registerRealtimeCallTextSender(
++  sender: ((botId: string | undefined, text: string) => boolean) | null,
++): void {
++  textSender = sender;
++}
++
++/** Sends typed text into an active realtime call for `botId` if connected and ready. */
++export function sendRealtimeCallText(botId: string | undefined, text: string): boolean {
++  return textSender ? textSender(botId, text) : false;
 +}
 diff --git a/apps/mobile/lib/call-waveform.test.ts b/apps/mobile/lib/call-waveform.test.ts
 new file mode 100644
@@ -185372,7 +185715,7 @@ index a587725..cdd956c 100644
      await flush();
  
 diff --git a/apps/mobile/lib/calls/call-session.ts b/apps/mobile/lib/calls/call-session.ts
-index 9d57a95..0293db8 100644
+index 9d57a95..e0ac4a4 100644
 --- a/apps/mobile/lib/calls/call-session.ts
 +++ b/apps/mobile/lib/calls/call-session.ts
 @@ -1,38 +1,71 @@
@@ -185416,39 +185759,28 @@ index 9d57a95..0293db8 100644
 +import { subscribeThread } from "../api/api-live";
  import { configureSessionEndHangUp } from "../api/api-server";
 -import type { MobileMessage, MobileSnapshot } from "../api/mobile-types";
--import { currentSessionGeneration, subscribeSessionGeneration } from "../api/session";
--import { errorText } from "../api/user-error";
-+import { clearCallLevel, publishCallLevel } from "../call-level";
-+import type { CallCue } from "./call-sounds";
-+import {
-+  playCallCue,
-+  preloadWaitSound,
-+  releaseWaitSound,
-+  startWaitSound,
-+  stopWaitSound,
-+} from "./call-sounds";
-+import type { DictationGiveUp } from "../voice/dictation";
-+import * as dictation from "../voice/dictation";
-+import { meteringToLevel } from "../dictation-level";
- import { hapticImpact, hapticSuccess } from "../native/haptics";
-+import { deviceLanguage, getActiveUiLocale } from "../i18n/i18n";
 +import type { MobileSnapshot } from "../api/mobile-types";
 +import { blockText } from "../api/mobile-types";
++import { fetchServer } from "../api/server-headers";
+ import { currentSessionGeneration, subscribeSessionGeneration } from "../api/session";
+-import { errorText } from "../api/user-error";
++import { errorText, voiceAccountErrorText } from "../api/user-error";
++import { clearCallLevel, publishCallLevel, registerRealtimeCallTextSender } from "../call-level";
++import { meteringToLevel } from "../dictation-level";
++import { deviceLanguage, getActiveUiLocale } from "../i18n/i18n";
+ import { hapticImpact, hapticSuccess } from "../native/haptics";
  import { reportMobileError } from "../platform/monitoring";
--import type { DictationGiveUp } from "../voice/dictation";
--import type { VoiceClip } from "../voice/voice-clip";
--import { ExpectedTurnFailure } from "../voice/voice-clip";
--import { MAX_TURN_FAILURES, productionDeps } from "./call-deps";
--import { autoLanguageNeedsTranscription } from "./call-language-preference";
--import type { CallCue } from "./call-sounds";
 +import { createRealtimeAudio } from "../realtime-audio";
 +import type { RealtimeCallClosed } from "../realtime-call";
 +import { RealtimeCall } from "../realtime-call";
 +import { openRealtimeSocket } from "../realtime-socket";
-+import { fetchServer } from "../api/server-headers";
-+import { currentSessionGeneration, subscribeSessionGeneration } from "../api/session";
 +import { takeSpeakablePiece } from "../stream-speech";
-+import { errorText, voiceAccountErrorText } from "../api/user-error";
+ import type { DictationGiveUp } from "../voice/dictation";
+-import type { VoiceClip } from "../voice/voice-clip";
+-import { ExpectedTurnFailure } from "../voice/voice-clip";
+-import { MAX_TURN_FAILURES, productionDeps } from "./call-deps";
+-import { autoLanguageNeedsTranscription } from "./call-language-preference";
++import * as dictation from "../voice/dictation";
 +import type { SpeechOwner } from "../voice/voice";
 +import {
 +  appendSpeech,
@@ -185460,10 +185792,22 @@ index 9d57a95..0293db8 100644
 +  stopSpeaking,
 +  waitForSpeechEnd,
 +} from "../voice/voice";
+ import type { CallCue } from "./call-sounds";
++import {
++  playCallCue,
++  preloadWaitSound,
++  releaseWaitSound,
++  startWaitSound,
++  stopWaitSound,
++} from "./call-sounds";
  
  export type CallPhase = "listening" | "thinking" | "speaking";
  
-@@ -49,6 +82,14 @@ export type CallState = {
+@@ -46,9 +79,18 @@ export type CallState = {
+   transcriptOpen: boolean;
+   caption: string;
+   heard: string;
++  activeTool?: string | null;
    exchanges: CallExchange[];
  };
  
@@ -185478,7 +185822,7 @@ index 9d57a95..0293db8 100644
  /** What one microphone session reports back: a running guess, then the finished turn. */
  export type DictationHandlers = {
    onInterim: (text: string) => void;
-@@ -64,8 +105,8 @@ export type CallDeps = {
+@@ -64,8 +106,8 @@ export type CallDeps = {
     * Fallback when the device cannot: record a clip and send it to the voice provider. Asks for
     * voice data sharing first, so it can throw AiConsentBlocked before the microphone opens.
     */
@@ -185489,7 +185833,7 @@ index 9d57a95..0293db8 100644
    /** Resolves with the run the message started, so only that run's reply is spoken. */
    send: (botId: string, text: string, clientNonce: string) => Promise<string | undefined>;
    /** Answers the open question the bot's waiting run asked. */
-@@ -78,9 +119,13 @@ export type CallDeps = {
+@@ -78,9 +120,13 @@ export type CallDeps = {
    followUp: (botId: string, text: string, clientNonce: string) => Promise<void>;
    /** Tells the server the caller hung up, so it files the call marker and the wrap-up run. */
    endCall: (botId: string, callId: string) => Promise<void>;
@@ -185505,7 +185849,7 @@ index 9d57a95..0293db8 100644
    stopSpeaking: () => void;
    /** The opening cue as the call starts, the closing one once the caller's turn is heard. */
    cue: (cue: CallCue) => Promise<void>;
-@@ -89,10 +134,14 @@ export type CallDeps = {
+@@ -89,10 +135,14 @@ export type CallDeps = {
    waitSound: (action: "preload" | "start" | "stop" | "release") => void;
    watch: (
      botId: string,
@@ -185523,7 +185867,7 @@ index 9d57a95..0293db8 100644
    ) => () => void;
  };
  
-@@ -102,6 +151,27 @@ export type CallSwitch = { name: string; ring: () => void };
+@@ -102,6 +152,27 @@ export type CallSwitch = { name: string; ring: () => void };
  /** What the bot's own `end_call` carries: the call it ends and the goodbye to speak. */
  export type CallEnded = { callId?: string; farewell?: string };
  
@@ -185551,7 +185895,7 @@ index 9d57a95..0293db8 100644
  let state: CallState | null = null;
  /** The session the call started in: a sign-out or an account or server change ends the call. */
  let callSessionGeneration = 0;
-@@ -113,7 +183,12 @@ const callSends = createCallSendTracker();
+@@ -113,7 +184,12 @@ const callSends = createCallSendTracker();
  const hangUps = new Set<Promise<void>>();
  /** The run this call's last turn started: replies to anything else are not spoken. */
  let callRunId: string | null = null;
@@ -185565,7 +185909,7 @@ index 9d57a95..0293db8 100644
  let turn: AbortController | null = null;
  let unwatch: (() => void) | null = null;
  let hangUpAfterReply = false;
-@@ -125,10 +200,8 @@ let consentBlocked = false;
+@@ -125,10 +201,8 @@ let consentBlocked = false;
  let botEndedCall = false;
  let hangUpTimer: ReturnType<typeof setTimeout> | null = null;
  let spokenMessageId: string | null = null;
@@ -185578,7 +185922,7 @@ index 9d57a95..0293db8 100644
  /** The call's thread as the live feed last reported it. */
  let thread: MobileSnapshot | null = null;
  /** The microphone stays shut while the bot waits on a code typed on screen. */
-@@ -140,17 +213,22 @@ let turnSeq = 0;
+@@ -140,17 +214,22 @@ let turnSeq = 0;
  let speechSeq = 0;
  /** Whether the provider can transcribe, so the fallback path is worth trying at all. */
  let canTranscribe = true;
@@ -185606,7 +185950,7 @@ index 9d57a95..0293db8 100644
  /** Takes over a turn that asks for another bot: the bot to hand over to, or nothing. */
  let switchBot: ((text: string) => CallSwitch | undefined) | undefined;
  let switching = false;
-@@ -206,9 +284,15 @@ export function startCall(
+@@ -206,9 +285,15 @@ export function startCall(
      botColor?: string;
      botAvatarSet?: BotAvatarSet;
      transcribe?: boolean;
@@ -185622,7 +185966,7 @@ index 9d57a95..0293db8 100644
      answered?: { callId: string };
      requestContext?: ApiRequestContext;
      /** Called with each finished turn; a target means the caller asked for that bot instead. */
-@@ -221,18 +305,20 @@ export function startCall(
+@@ -221,18 +306,20 @@ export function startCall(
    if (call.session !== undefined && call.session !== currentSessionGeneration()) return undefined;
    endCall();
    callSessionGeneration = currentSessionGeneration();
@@ -185648,8 +185992,11 @@ index 9d57a95..0293db8 100644
    state = {
      botId: call.botId,
      botName: call.botName,
-@@ -245,12 +331,18 @@ export function startCall(
+@@ -243,14 +330,21 @@ export function startCall(
+     transcriptOpen: false,
+     caption: "",
      heard: "",
++    activeTool: null,
      exchanges: [],
    };
 +  emit();
@@ -185670,7 +186017,7 @@ index 9d57a95..0293db8 100644
    void openCall(callId, call.greeting);
    return callId;
  }
-@@ -271,6 +363,113 @@ async function openCall(openedCallId: string, greeting?: string): Promise<void>
+@@ -271,6 +365,148 @@ async function openCall(openedCallId: string, greeting?: string): Promise<void>
    else void listen();
  }
  
@@ -185709,7 +186056,9 @@ index 9d57a95..0293db8 100644
 +    endCall();
 +    return;
 +  }
-+  set({ phase: "thinking", caption: t`Connecting…` });
++  let userDraft = "";
++  let assistantDraft = "";
++  set({ phase: "thinking", caption: t`Connecting…`, activeTool: null });
 +  const session = new RealtimeCall(
 +    setup.plan,
 +    { audio, openSocket: openRealtimeSocket },
@@ -185717,47 +186066,78 @@ index 9d57a95..0293db8 100644
 +      onReady: () => {
 +        if (!state || callId !== openedCallId) return;
 +        // The call is live: say so once, under the bot's name, the way a call announces itself.
-+        set({ phase: "listening", caption: t`Connected — just talk.`, heard: "" });
++        set({ phase: "listening", caption: t`Connected, go ahead.`, heard: "" });
 +      },
 +      onPhase: (phase) => {
 +        if (!state || callId !== openedCallId) return;
++        if (phase === "speaking") assistantDraft = "";
++        if (phase === "listening") userDraft = "";
 +        // Until the provider's session is up the call is still being made, and the card's three
 +        // phases have no "connecting": the waiting one is the honest answer.
 +        set({ phase: phase === "connecting" ? "thinking" : phase, heard: "" });
 +      },
 +      onUserText: (text, final) => {
 +        if (!state || callId !== openedCallId) return;
-+        const said = text.trim();
-+        if (!said) return;
 +        if (final) {
++          const said = text.trim() || userDraft.trim();
++          userDraft = "";
++          if (!said) return;
 +          set({ heard: "", exchanges: [...state.exchanges, { role: "user", text: said }] });
-+        } else {
-+          set({ heard: said });
++        } else if (text) {
++          userDraft += text;
++          const preview = userDraft.trim();
++          if (preview) set({ heard: preview });
 +        }
 +      },
 +      onAssistantText: (text, final) => {
 +        if (!state || callId !== openedCallId) return;
-+        const said = text.trim();
-+        if (!said) return;
 +        if (final) {
++          const said = text.trim() || assistantDraft.trim();
++          assistantDraft = "";
++          if (!said) return;
 +          set({ caption: "", exchanges: [...state.exchanges, { role: "bot", text: said }] });
-+        } else {
-+          set({ caption: said });
++        } else if (text) {
++          assistantDraft += text;
++          const preview = assistantDraft.trim();
++          if (preview) set({ caption: preview });
 +        }
 +      },
 +      onCaption: (text) => {
 +        if (!state || callId !== openedCallId) return;
 +        set({ caption: text });
 +      },
++      onToolCall: (toolName) => {
++        if (!state || callId !== openedCallId) return;
++        set({ activeTool: toolName });
++      },
++      onAudioLevel: (next) => {
++        if (!state || callId !== openedCallId) return;
++        publishCallLevel(next);
++      },
 +      onClosed: (closed) => onRealtimeClosed(openedCallId, closed),
 +    },
 +  );
 +  realtimeCall = session;
 +  realtimeActive = true;
++  registerRealtimeCallTextSender(sendTextToActiveRealtimeCall);
 +  session.connect({
 +    apiBase: setup.requestContext.apiBase,
 +    headers: setup.requestContext.headers,
 +  });
++}
++
++/**
++ * Sends typed text into an open, ready realtime voice call for `botId` without starting a
++ * duplicate HTTP text run. Returns false when no connected realtime call owns `botId`.
++ */
++export function sendTextToActiveRealtimeCall(botId: string | undefined, text: string): boolean {
++  const trimmed = text.trim();
++  if (!trimmed || !botId || state?.botId !== botId || !realtimeActive || !realtimeCall?.isReady) {
++    return false;
++  }
++  realtimeCall.say(trimmed);
++  set({ phase: "thinking", heard: trimmed });
++  return true;
 +}
 +
 +/** Whether the phone will let this app record: the call needs it before its audio engine starts. */
@@ -185776,6 +186156,8 @@ index 9d57a95..0293db8 100644
 +  if (callId !== openedCallId) return;
 +  realtimeCall = null;
 +  realtimeActive = false;
++  registerRealtimeCallTextSender(null);
++  clearCallLevel();
 +  if (!state) return;
 +  if (closed.error) set({ caption: closed.error });
 +  endCall();
@@ -185784,7 +186166,7 @@ index 9d57a95..0293db8 100644
  /** A background voice/status result can enable provider fallback after the call has started. */
  export function setCallProviderTranscribe(enabled: boolean, forCallId?: string): void {
    if (!state || (forCallId !== undefined && forCallId !== callId)) return;
-@@ -287,9 +486,18 @@ export function hangUp(): void {
+@@ -287,9 +523,20 @@ export function hangUp(): void {
  }
  
  export function endCall(): void {
@@ -185797,6 +186179,8 @@ index 9d57a95..0293db8 100644
 +    session.hangUp();
 +  }
 +  realtimeActive = false;
++  registerRealtimeCallTextSender(null);
++  clearCallLevel();
    // The bot's own end_call already closed the call server-side; only a caller hang-up
    // has to say so. Fire and forget: the card is going away either way.
 -  if (state && !botEndedCall) {
@@ -185804,7 +186188,7 @@ index 9d57a95..0293db8 100644
      const { botId } = state;
      const closingCallId = callId;
      const closeServerCall = deps.endCall;
-@@ -309,9 +517,6 @@ export function endCall(): void {
+@@ -309,9 +556,6 @@ export function endCall(): void {
    if (state) void deps.audio(false).catch(() => undefined);
    unwatch?.();
    unwatch = null;
@@ -185814,7 +186198,7 @@ index 9d57a95..0293db8 100644
    if (hangUpTimer) clearTimeout(hangUpTimer);
    hangUpTimer = null;
    hangUpAfterReply = false;
-@@ -320,40 +525,24 @@ export function endCall(): void {
+@@ -320,40 +564,24 @@ export function endCall(): void {
    botEndedCall = false;
    callRunId = null;
    spokenMessageId = null;
@@ -185857,7 +186241,7 @@ index 9d57a95..0293db8 100644
  /**
   * Hangs up while the session still exists, waiting at most `SIGN_OUT_HANG_UP_MS` for pending
   * sends and the hang-up. What follows — a sign-out or a server switch — discards the session,
-@@ -362,9 +551,14 @@ function guardThenListen(): void {
+@@ -362,9 +590,14 @@ function guardThenListen(): void {
   */
  export async function endCallBeforeSessionEnd(): Promise<void> {
    endCall();
@@ -185875,7 +186259,7 @@ index 9d57a95..0293db8 100644
  }
  
  // A server switch discards the old server's session; the call hangs up on it first.
-@@ -373,12 +567,15 @@ configureSessionEndHangUp(endCallBeforeSessionEnd);
+@@ -373,12 +606,15 @@ configureSessionEndHangUp(endCallBeforeSessionEnd);
  export function toggleMute(): void {
    if (!state) return;
    const muted = !state.muted;
@@ -185892,7 +186276,7 @@ index 9d57a95..0293db8 100644
      return;
    }
    consentBlocked = false;
-@@ -390,36 +587,21 @@ export function toggleTranscript(): void {
+@@ -390,36 +626,21 @@ export function toggleTranscript(): void {
    set({ transcriptOpen: !state.transcriptOpen });
  }
  
@@ -185932,7 +186316,7 @@ index 9d57a95..0293db8 100644
    // A code is typed on screen: the call must not hear or transcribe it. Until the thread's
    // first snapshot arrives, the call cannot tell, so it waits for that too.
    if (!thread || pendingCallSecretAsk(thread)) {
-@@ -433,11 +615,13 @@ async function openMic(): Promise<void> {
+@@ -433,11 +654,13 @@ async function openMic(): Promise<void> {
    const { botId } = state;
    const mine = () => !controller.signal.aborted && state?.botId === botId;
    try {
@@ -185948,7 +186332,7 @@ index 9d57a95..0293db8 100644
            },
            onFinal: (text) => {
              if (!mine()) return;
-@@ -448,12 +632,14 @@ async function openMic(): Promise<void> {
+@@ -448,12 +671,14 @@ async function openMic(): Promise<void> {
              if (!mine()) return;
              controller.abort();
              micOpen = false;
@@ -185964,7 +186348,7 @@ index 9d57a95..0293db8 100644
            },
          },
          controller.signal,
-@@ -474,23 +660,13 @@ async function openMic(): Promise<void> {
+@@ -474,23 +699,13 @@ async function openMic(): Promise<void> {
      if (!canTranscribe) {
        micOpen = false;
        set({
@@ -185990,7 +186374,7 @@ index 9d57a95..0293db8 100644
      if (!mine()) return;
      micOpen = false;
      if (recognitionFailures === 1) onDevice = null;
-@@ -498,40 +674,41 @@ async function openMic(): Promise<void> {
+@@ -498,40 +713,41 @@ async function openMic(): Promise<void> {
    } catch (error) {
      if (!mine()) return;
      micOpen = false;
@@ -186048,7 +186432,7 @@ index 9d57a95..0293db8 100644
    const handOver = switchBot?.(text);
    if (handOver) {
      void switchCall(handOver, text);
-@@ -636,26 +813,23 @@ async function handleTranscript(raw: string): Promise<void> {
+@@ -636,26 +852,23 @@ async function handleTranscript(raw: string): Promise<void> {
  }
  
  function failTurn(error: unknown): void {
@@ -186079,7 +186463,7 @@ index 9d57a95..0293db8 100644
    set({
      phase: "listening",
      muted: true,
-@@ -664,77 +838,62 @@ function blockForConsent(error: AiConsentBlocked): void {
+@@ -664,77 +877,62 @@ function blockForConsent(error: AiConsentBlocked): void {
    });
  }
  
@@ -186198,7 +186582,7 @@ index 9d57a95..0293db8 100644
      // Also when the mic never opened (the thread loaded late): the caller still needs to know.
      if (heldForCode) set({ caption: t`Hang up, then enter the code on screen.` });
      if (!micOpen) return;
-@@ -742,23 +901,21 @@ function onThread(next: MobileSnapshot, nextReply?: MobileMessage): void {
+@@ -742,23 +940,21 @@ function onThread(next: MobileSnapshot, nextReply?: MobileMessage): void {
      turn?.abort();
      turn = null;
      micOpen = false;
@@ -186226,7 +186610,7 @@ index 9d57a95..0293db8 100644
    const { botId } = state;
    const switchingCallId = callId;
    const notice = t`OK, switching to ${ph({ name: target.name })}.`;
-@@ -790,45 +947,39 @@ async function switchCall(target: CallSwitch, heard: string): Promise<void> {
+@@ -790,45 +986,39 @@ async function switchCall(target: CallSwitch, heard: string): Promise<void> {
    target.ring();
  }
  
@@ -186283,7 +186667,7 @@ index 9d57a95..0293db8 100644
        if (superseded()) return;
        if (error instanceof AiConsentBlocked) {
          blockedByConsent = true;
-@@ -845,27 +996,21 @@ function speakAndListen(text: string, { queue = false, continues = false } = {})
+@@ -845,27 +1035,21 @@ function speakAndListen(text: string, { queue = false, continues = false } = {})
      .finally(() => {
        if (superseded()) return;
        if (blockedByConsent) return;
@@ -186321,7 +186705,7 @@ index 9d57a95..0293db8 100644
  /** The bot hung up: speak the goodbye it wrote, then end — the rest lands in the thread. */
  function onCallEnded(ended: CallEnded): void {
    if (!state || switching || ended.callId !== callId || botEndedCall) return;
-@@ -873,33 +1018,369 @@ function onCallEnded(ended: CallEnded): void {
+@@ -873,33 +1057,367 @@ function onCallEnded(ended: CallEnded): void {
    botEndedCall = true;
    if (hangUpTimer) clearTimeout(hangUpTimer);
    hangUpTimer = setTimeout(endCall, CALL_FAREWELL_TIMEOUT_MS);
@@ -186379,7 +186763,9 @@ index 9d57a95..0293db8 100644
 +    record: async (signal) => {
 +      await ensureVoiceConsent(await callContext());
 +      return recordClip(signal, undefined, publishCallLevel).finally(clearCallLevel);
-+    },
+     },
+-    onFeedLost: () => {
+-      if (callId === ownCallId) endCall();
 +    transcribe: async (clip, signal) =>
 +      transcribeClip(clip, signal, await callContext(), { autoLanguage, deleteOnSuccess: true }),
 +    send: (botId, text, clientNonce) =>
@@ -186416,8 +186802,6 @@ index 9d57a95..0293db8 100644
 +      else if (action === "preload") void preloadWaitSound().catch(() => undefined);
 +      else releaseWaitSound();
      },
--    onFeedLost: () => {
--      if (callId === ownCallId) endCall();
 +    watch: (botId, onReply, onEnded, onThread) =>
 +      watchReplies(botId, onReply, onEnded, onThread, requestContext),
 +  };
@@ -186562,7 +186946,7 @@ index 9d57a95..0293db8 100644
 +        callId,
 +      }),
 +      signal,
-     },
++    },
 +    apiBase,
 +  );
 +  const body = await readJsonObjectWithin<{ text?: string; error?: string; code?: string }>(res, {
@@ -186571,9 +186955,7 @@ index 9d57a95..0293db8 100644
 +    signal,
    });
 +  if (!res.ok) {
-+    throw new ExpectedTurnFailure(
-+      voiceAccountErrorText(body) ?? t`Could not transcribe that.`,
-+    );
++    throw new ExpectedTurnFailure(voiceAccountErrorText(body) ?? t`Could not transcribe that.`);
 +  }
 +  const text = body.text ?? "";
 +  if (deleteOnSuccess) deleteQuietly(clip.uri ?? null);
@@ -204371,14 +204753,18 @@ index 0000000..1f1e512
 +}
 diff --git a/apps/mobile/lib/realtime-call.test.ts b/apps/mobile/lib/realtime-call.test.ts
 new file mode 100644
-index 0000000..da59e22
+index 0000000..9ad0fcb
 --- /dev/null
 +++ b/apps/mobile/lib/realtime-call.test.ts
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,286 @@
 +import type { RealtimeCallPlan } from "@rakazo/contracts";
 +import { describe, expect, it, vi } from "vitest";
 +import type { RealtimeAudioPort } from "./realtime-audio";
-+import type { OpenRealtimeSocket, RealtimeCallPhase, RealtimeSocketHandlers } from "./realtime-call";
++import type {
++  OpenRealtimeSocket,
++  RealtimeCallPhase,
++  RealtimeSocketHandlers,
++} from "./realtime-call";
 +import { RealtimeCall } from "./realtime-call";
 +
 +const PLAN: RealtimeCallPlan = {
@@ -204401,6 +204787,8 @@ index 0000000..da59e22
 +  const sent: Array<string | ArrayBuffer> = [];
 +  const phases: RealtimeCallPhase[] = [];
 +  const captions: string[] = [];
++  const tools: Array<string | null> = [];
++  const levels: number[] = [];
 +  const userText: Array<[string, boolean]> = [];
 +  const botText: Array<[string, boolean]> = [];
 +  const closed: Array<Record<string, unknown>> = [];
@@ -204449,6 +204837,8 @@ index 0000000..da59e22
 +      onUserText: (text, final) => userText.push([text, final]),
 +      onAssistantText: (text, final) => botText.push([text, final]),
 +      onCaption: (text) => captions.push(text),
++      onToolCall: (tool) => tools.push(tool),
++      onAudioLevel: (level) => levels.push(level),
 +      onClosed: (result) => closed.push(result as unknown as Record<string, unknown>),
 +    },
 +  );
@@ -204459,6 +204849,8 @@ index 0000000..da59e22
 +    sent,
 +    phases,
 +    captions,
++    tools,
++    levels,
 +    userText,
 +    botText,
 +    closed,
@@ -204629,16 +205021,38 @@ index 0000000..da59e22
 +    expect(h.sent.map((item) => String(item))).toEqual(['{"type":"cancel"}']);
 +    expect(h.audio.flush).toHaveBeenCalledOnce();
 +  });
++
++  it("tracks tool activity, computes PCM16 levels, and sends typed text frames", () => {
++    const h = harness();
++    frame(h.socket(), { type: "ready" });
++    frame(h.socket(), { type: "tool.call", name: "dispatch_backoffice", callId: "c1" });
++    expect(h.tools.at(-1)).toBe("dispatch_backoffice");
++    frame(h.socket(), { type: "tool.done", name: "dispatch_backoffice", callId: "c1" });
++    expect(h.tools.at(-1)).toBeNull();
++
++    // Non-zero signed 16-bit PCM raises audio level above 0.
++    const pcm = new Uint8Array(16);
++    const view = new DataView(pcm.buffer);
++    view.setInt16(0, 8000, true);
++    view.setInt16(8, -8000, true);
++    h.socket()?.onMessage(pcm.buffer);
++    expect(h.levels.at(-1)).toBeGreaterThan(0);
++
++    h.sent.length = 0;
++    h.call.say("发到聊天里");
++    expect(h.sent.map((item) => String(item))).toEqual(['{"type":"text","text":"发到聊天里"}']);
++  });
 +});
 diff --git a/apps/mobile/lib/realtime-call.ts b/apps/mobile/lib/realtime-call.ts
 new file mode 100644
-index 0000000..5c36ed7
+index 0000000..169f787
 --- /dev/null
 +++ b/apps/mobile/lib/realtime-call.ts
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,363 @@
 +import { t } from "@lingui/core/macro";
 +import type { RealtimeCallPlan } from "@rakazo/contracts";
 +import type { RealtimeAudioPort } from "./realtime-audio";
++import { pcm16AudioLevel } from "./realtime-pcm-level";
 +import type { RealtimeServerEvent } from "./realtime-protocol";
 +import {
 +  callRates,
@@ -204677,6 +205091,10 @@ index 0000000..5c36ed7
 +  onAssistantText: (text: string, final: boolean) => void;
 +  /** A line to show under the call: an error the gateway explained, or its own reason for ending. */
 +  onCaption: (text: string) => void;
++  /** Latest tool currently running on the server during the call, or null when idle. */
++  onToolCall?: (toolName: string | null) => void;
++  /** Smoothed 0..1 audio level from caller microphone or model speech playback. */
++  onAudioLevel?: (level: number) => void;
 +  onClosed: (closed: RealtimeCallClosed) => void;
 +};
 +
@@ -204717,6 +205135,8 @@ index 0000000..5c36ed7
 +  private muted = false;
 +  private hangingUp = false;
 +  private lastError = "";
++  private activeTools = new Map<string, string>();
++  private level = 0;
 +  private closeTimer: unknown;
 +  private durationTimer: unknown;
 +  private readonly setTimer: (callback: () => void, ms: number) => unknown;
@@ -204814,6 +205234,8 @@ index 0000000..5c36ed7
 +
 +  private sendAudio(pcm: Uint8Array): void {
 +    if (this.closed || !this.ready || this.hangingUp || this.muted || !this.socket) return;
++    this.level = pcm16AudioLevel(pcm, this.level);
++    this.handlers.onAudioLevel?.(this.level);
 +    const whole = pcm.byteOffset === 0 && pcm.byteLength === pcm.buffer.byteLength;
 +    this.socket.send(whole ? (pcm.buffer as ArrayBuffer) : (pcm.slice().buffer as ArrayBuffer));
 +  }
@@ -204822,14 +205244,20 @@ index 0000000..5c36ed7
 +    if (this.closed) return;
 +    // The default format: the model's own PCM16, straight into the player.
 +    if (data instanceof ArrayBuffer) {
-+      this.deps.audio.play(new Uint8Array(data));
++      const pcm = new Uint8Array(data);
++      this.level = pcm16AudioLevel(pcm, this.level);
++      this.handlers.onAudioLevel?.(this.level);
++      this.deps.audio.play(pcm);
 +      return;
 +    }
 +    // A build that hands the frame over as a view of the buffer gives the same bytes; reading only
 +    // the view keeps a stray header out of the front of the reply.
 +    if (ArrayBuffer.isView(data)) {
 +      const view = data as ArrayBufferView;
-+      this.deps.audio.play(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
++      const pcm = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
++      this.level = pcm16AudioLevel(pcm, this.level);
++      this.handlers.onAudioLevel?.(this.level);
++      this.deps.audio.play(pcm);
 +      return;
 +    }
 +    if (typeof data !== "string") return;
@@ -204865,9 +205293,13 @@ index 0000000..5c36ed7
 +      case "assistant.text":
 +        this.handlers.onAssistantText(event.text, event.final);
 +        return;
-+      case "audio":
-+        this.deps.audio.play(decodeBase64(event.audio));
++      case "audio": {
++        const pcm = decodeBase64(event.audio);
++        this.level = pcm16AudioLevel(pcm, this.level);
++        this.handlers.onAudioLevel?.(this.level);
++        this.deps.audio.play(pcm);
 +        return;
++      }
 +      case "error":
 +        this.lastError = event.message;
 +        this.handlers.onCaption(event.message);
@@ -204883,11 +205315,28 @@ index 0000000..5c36ed7
 +        return;
 +      case "pong":
 +        return;
-+      // The gateway names the tool it runs on the line; the wrap-up run writes the result into the
-+      // chat, so the call card has nothing to show for it beyond staying connected.
-+      case "tool.call":
-+      case "tool.done":
++      case "tool.call": {
++        const key = event.callId ?? event.name;
++        if (key) this.activeTools.set(key, event.name);
++        this.handlers.onToolCall?.(event.name || null);
 +        return;
++      }
++      case "tool.done": {
++        const key = event.callId ?? event.name;
++        if (key && this.activeTools.has(key)) {
++          this.activeTools.delete(key);
++        } else if (event.name) {
++          for (const [entryKey, entryName] of this.activeTools) {
++            if (entryName === event.name) {
++              this.activeTools.delete(entryKey);
++              break;
++            }
++          }
++        }
++        const remaining = [...this.activeTools.values()].at(-1) ?? null;
++        this.handlers.onToolCall?.(remaining);
++        return;
++      }
 +    }
 +  }
 +
@@ -204936,6 +205385,9 @@ index 0000000..5c36ed7
 +  private finish(closed: RealtimeCallClosed): void {
 +    if (this.closed) return;
 +    this.closed = true;
++    this.activeTools.clear();
++    this.level = 0;
++    this.handlers.onToolCall?.(null);
 +    this.clearTimers();
 +    this.stopAudio();
 +    this.socket?.close();
@@ -204958,6 +205410,133 @@ index 0000000..5c36ed7
 +    if (this.durationTimer !== undefined) this.clearTimer(this.durationTimer);
 +    this.closeTimer = undefined;
 +    this.durationTimer = undefined;
++  }
++}
+diff --git a/apps/mobile/lib/realtime-pcm-level.test.ts b/apps/mobile/lib/realtime-pcm-level.test.ts
+new file mode 100644
+index 0000000..eec712d
+--- /dev/null
++++ b/apps/mobile/lib/realtime-pcm-level.test.ts
+@@ -0,0 +1,38 @@
++import { describe, expect, it } from "vitest";
++import { pcm16AudioLevel, realtimeToolKind } from "./realtime-pcm-level";
++
++describe("realtime PCM level and tool labels", () => {
++  it("computes normalized audio level with smoothing from PCM16 mono bytes", () => {
++    expect(pcm16AudioLevel(new Uint8Array(0))).toBe(0);
++
++    const silence = new Uint8Array(32);
++    expect(pcm16AudioLevel(silence, 0)).toBe(0);
++
++    const speech = new Uint8Array(32);
++    const view = new DataView(speech.buffer);
++    for (let i = 0; i < 16; i += 1) {
++      view.setInt16(i * 2, i % 2 === 0 ? 6_000 : -6_000, true);
++    }
++    const level = pcm16AudioLevel(speech, 0);
++    expect(level).toBeGreaterThan(0.2);
++    expect(level).toBeLessThanOrEqual(1);
++
++    const decayed = pcm16AudioLevel(silence, level);
++    expect(decayed).toBeLessThan(level);
++    expect(decayed).toBeGreaterThan(0);
++  });
++
++  it("maps live realtime tool names to activity categories", () => {
++    expect(realtimeToolKind("dispatch_backoffice")).toBe("dispatch");
++    expect(realtimeToolKind("task_progress")).toBe("progress");
++    expect(realtimeToolKind("steer_task")).toBe("steer");
++    expect(realtimeToolKind("cancel_task")).toBe("cancel");
++    expect(realtimeToolKind("send_to_chat")).toBe("chat");
++    expect(realtimeToolKind("message_bot")).toBe("bot");
++    expect(realtimeToolKind("web_search")).toBe("web");
++    expect(realtimeToolKind("schedule_create")).toBe("schedule");
++    expect(realtimeToolKind("remember")).toBe("memory");
++    expect(realtimeToolKind("end_call")).toBe("hangup");
++    expect(realtimeToolKind("custom_unknown")).toBe("generic");
++  });
++});
+diff --git a/apps/mobile/lib/realtime-pcm-level.ts b/apps/mobile/lib/realtime-pcm-level.ts
+new file mode 100644
+index 0000000..6acf300
+--- /dev/null
++++ b/apps/mobile/lib/realtime-pcm-level.ts
+@@ -0,0 +1,77 @@
++/**
++ * Lightweight PCM16 signal helpers and realtime voice tool labels used while a call is active.
++ */
++
++const PCM_BYTES_PER_SAMPLE = 2;
++const SAMPLE_STRIDE = 4;
++const SPEECH_RMS_GAIN = 4.5;
++const SMOOTH_PREV = 0.45;
++const SMOOTH_NEXT = 0.55;
++
++/**
++ * Computes a smoothed 0..1 audio envelope from raw little-endian signed PCM16 mono bytes so both
++ * the caller's mic frames and the assistant's audio frames drive live avatar/waveform motion.
++ */
++export function pcm16AudioLevel(pcm: Uint8Array, previous = 0): number {
++  const sampleCount = Math.floor(pcm.byteLength / PCM_BYTES_PER_SAMPLE);
++  if (sampleCount <= 0) return Math.max(0, Math.min(1, previous));
++  const view = new DataView(pcm.buffer, pcm.byteOffset, sampleCount * PCM_BYTES_PER_SAMPLE);
++  let sumSquares = 0;
++  let counted = 0;
++  for (let i = 0; i < sampleCount; i += SAMPLE_STRIDE) {
++    const sample = view.getInt16(i * PCM_BYTES_PER_SAMPLE, true) / 32_768;
++    sumSquares += sample * sample;
++    counted += 1;
++  }
++  if (counted === 0) return Math.max(0, Math.min(1, previous));
++  const rms = Math.sqrt(sumSquares / counted);
++  const target = Math.min(1, Math.max(0, rms * SPEECH_RMS_GAIN));
++  const base = Number.isFinite(previous) && previous >= 0 ? previous : 0;
++  return Math.min(1, Math.max(0, base * SMOOTH_PREV + target * SMOOTH_NEXT));
++}
++
++export type RealtimeToolActivityKind =
++  | "dispatch"
++  | "progress"
++  | "steer"
++  | "cancel"
++  | "chat"
++  | "bot"
++  | "web"
++  | "schedule"
++  | "memory"
++  | "hangup"
++  | "generic";
++
++/** Categorizes a server realtime tool name for localized UI status labels. */
++export function realtimeToolKind(name: string): RealtimeToolActivityKind {
++  switch (name) {
++    case "dispatch_backoffice":
++      return "dispatch";
++    case "task_progress":
++      return "progress";
++    case "steer_task":
++      return "steer";
++    case "cancel_task":
++      return "cancel";
++    case "send_to_chat":
++      return "chat";
++    case "message_bot":
++      return "bot";
++    case "web_search":
++    case "web_fetch":
++      return "web";
++    case "schedule_create":
++    case "schedule_list":
++    case "schedule_cancel":
++      return "schedule";
++    case "remember":
++    case "search_history":
++    case "read_history":
++      return "memory";
++    case "end_call":
++      return "hangup";
++    default:
++      return "generic";
 +  }
 +}
 diff --git a/apps/mobile/lib/realtime-protocol.test.ts b/apps/mobile/lib/realtime-protocol.test.ts
@@ -208710,10 +209289,18 @@ index e82cec9..681dea6 100644
    };
  }
 diff --git a/apps/mobile/lib/thread/send/thread-send.test.tsx b/apps/mobile/lib/thread/send/thread-send.test.tsx
-index a961fd2..454f289 100644
+index a961fd2..7581546 100644
 --- a/apps/mobile/lib/thread/send/thread-send.test.tsx
 +++ b/apps/mobile/lib/thread/send/thread-send.test.tsx
-@@ -110,7 +110,7 @@ async function chat(messages: object[]) {
+@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
+ import { Alert } from "react-native";
+ import { expect, it, vi } from "vitest";
+ import { rpc } from "../../api/api";
++import { registerRealtimeCallTextSender } from "../../call-level";
+ import { hapticImpact, hapticSuccess } from "../../native/haptics";
+ import { startWorkActivity } from "../../notifications/work-activity";
+ import * as feedbackModule from "./thread-feedback";
+@@ -110,7 +111,7 @@ async function chat(messages: object[]) {
        mentions: [],
        skill: null,
        replyTargetId: sender.replyTarget?.id,
@@ -208722,7 +209309,7 @@ index a961fd2..454f289 100644
        attachmentIds: [],
      }),
      addReply: (text: string) => {
-@@ -120,6 +120,7 @@ async function chat(messages: object[]) {
+@@ -120,6 +121,7 @@ async function chat(messages: object[]) {
        draft = "";
      },
    } as never;
@@ -208730,7 +209317,7 @@ index a961fd2..454f289 100644
    const sent = async (): Promise<Record<string, unknown> | undefined> => {
      payloads.length = 0;
      await act(async () => sender.send());
-@@ -249,14 +250,14 @@ it("sends a page's reply about that page: its card here, else a link, over an ea
+@@ -249,14 +251,14 @@ it("sends a page's reply about that page: its card here, else a link, over an ea
    });
  
    // A message picked to reply to before the page opened gives way to the page.
@@ -208747,7 +209334,7 @@ index a961fd2..454f289 100644
    await noCard.tapOnPage("p-old", "Q3 [draft]", "Use option B");
    const linked = await noCard.sent();
    expect(linked).toMatchObject({ text: "[Q3 \\[draft\\]](page:p-old)\nUse option B" });
-@@ -271,7 +272,7 @@ it("sends a page's reply about that page: its card here, else a link, over an ea
+@@ -271,7 +273,7 @@ it("sends a page's reply about that page: its card here, else a link, over an ea
  it("keeps a reply the user picks after the page's reply lands", async () => {
    const picked = await chat([card("m1", "p-old"), said("m3", "hi")]);
    await picked.tapOnPage("p-old", "Old plan", "Use option B");
@@ -208756,7 +209343,7 @@ index a961fd2..454f289 100644
    expect(await picked.sent()).toMatchObject({
      replyToMessageId: "m3",
      text: "Use option B",
-@@ -299,22 +300,6 @@ it("forgets the page once the user clears its reply from the composer", async ()
+@@ -299,22 +301,6 @@ it("forgets the page once the user clears its reply from the composer", async ()
    await act(async () => cleared.root.unmount());
  });
  
@@ -208779,8 +209366,28 @@ index a961fd2..454f289 100644
  it("refuses text over the message limit with an alert and keeps the draft", async () => {
    const view = await chat([]);
    try {
+@@ -337,3 +323,19 @@ it("refuses text over the message limit with an alert and keeps the draft", asyn
+     await act(async () => view.root.unmount());
+   }
+ });
++
++it("routes pure typed text to the active realtime call instead of starting an HTTP run", async () => {
++  const view = await chat([]);
++  const sentToCall = vi.fn(() => true);
++  registerRealtimeCallTextSender(sentToCall);
++  try {
++    view.sender().composerRef.current?.addReply("把刚刚那张单号发我文字版");
++    await act(async () => view.sender().send());
++    expect(sentToCall).toHaveBeenCalledWith("bot-1", "把刚刚那张单号发我文字版");
++    expect(view.sender().composerRef.current?.snapshot().promptText).toBe("");
++    expect(rpc).not.toHaveBeenCalledWith("threads/send", expect.anything(), expect.anything());
++  } finally {
++    registerRealtimeCallTextSender(null);
++    await act(async () => view.root.unmount());
++  }
++});
 diff --git a/apps/mobile/lib/thread/send/thread-send.ts b/apps/mobile/lib/thread/send/thread-send.ts
-index e3369f7..96e0337 100644
+index e3369f7..6c87814 100644
 --- a/apps/mobile/lib/thread/send/thread-send.ts
 +++ b/apps/mobile/lib/thread/send/thread-send.ts
 @@ -1,19 +1,16 @@
@@ -208806,7 +209413,15 @@ index e3369f7..96e0337 100644
  import { useNavigation, useRouter } from "expo-router";
  import type { RefObject } from "react";
  import { useCallback, useEffect, useRef, useState } from "react";
-@@ -32,6 +29,7 @@ import { cancelFocusPrompt } from "../../notifications/focus-prompt";
+@@ -23,6 +20,7 @@ import { currentApiBase, rpc, selectedSpaceId } from "../../api/api";
+ import type { MobileBot, MobileMessage, MobileSnapshot } from "../../api/mobile-types";
+ import { currentSessionGeneration, loadSessionToken } from "../../api/session";
+ import { errorText } from "../../api/user-error";
++import { sendRealtimeCallText } from "../../call-level";
+ import { findSwitchTarget } from "../../calls/bot-switch";
+ import { subscribeComposerOffer } from "../../composer/composer-offer";
+ import { dateLocaleForUi } from "../../i18n/i18n";
+@@ -32,6 +30,7 @@ import { cancelFocusPrompt } from "../../notifications/focus-prompt";
  import { resumeLiveNotifications } from "../../notifications/live-notifications";
  import { startWorkActivity } from "../../notifications/work-activity";
  import { takePageReply } from "../../pages/pages";
@@ -208814,7 +209429,7 @@ index e3369f7..96e0337 100644
  import type { ThreadListScroll } from "../scroll/thread-list-scroll";
  import { answerThreadMessage } from "../thread-answer";
  import type { ThreadHistory } from "../thread-history";
-@@ -41,10 +39,6 @@ import type { SendAttempt, useThreadFeedback } from "./thread-feedback";
+@@ -41,10 +40,6 @@ import type { SendAttempt, useThreadFeedback } from "./thread-feedback";
  import { subscribeDelivered } from "./thread-feedback";
  import { prepareUnsentSends } from "./unsent-sends";
  
@@ -208825,7 +209440,7 @@ index e3369f7..96e0337 100644
  /**
   * What the chat sends: composer messages with their reply and attachments, retries, ask
   * answers and reactions, and slash actions.
-@@ -93,7 +87,7 @@ export function useThreadSend({
+@@ -93,7 +88,7 @@ export function useThreadSend({
    const { setError } = feedback;
    const composerRef = useRef<ThreadComposerHandle>(null);
    const [replyTarget, setReplyTarget] = useState<MobileMessage | null>(null);
@@ -208834,7 +209449,7 @@ index e3369f7..96e0337 100644
    const [quoteTarget, setQuoteTarget] = useState<MobileMessage | null>(null);
    const replyPage = useRef<{ id: string; title: string } | null>(null);
    const preparingSend = useRef(false);
-@@ -101,7 +95,7 @@ export function useThreadSend({
+@@ -101,7 +96,7 @@ export function useThreadSend({
    useEffect(() => {
      setPendingAttachments((current) => attachmentsForThread(current, threadKey));
      setReplyTarget(null);
@@ -208843,7 +209458,7 @@ index e3369f7..96e0337 100644
      setQuoteTarget(null);
      replyPage.current = null;
      setAttachmentNotice(null);
-@@ -116,41 +110,9 @@ export function useThreadSend({
+@@ -116,41 +111,9 @@ export function useThreadSend({
      handle.addReply(reply.text);
      // The page is what it answers now, not a message picked before the page opened.
      setReplyTarget(null);
@@ -208886,7 +209501,7 @@ index e3369f7..96e0337 100644
    // An app card in this chat offers its text straight into the open composer.
    useEffect(
      () =>
-@@ -194,12 +156,11 @@ export function useThreadSend({
+@@ -194,12 +157,11 @@ export function useThreadSend({
      const plan = resolveComposerSendPlan({
        text: submitted.promptText,
        mentions: submitted.mentions,
@@ -208901,7 +209516,30 @@ index e3369f7..96e0337 100644
          ? findSwitchTarget(plan.trimmed, mentionBotsRef.current)
          : undefined;
      if (typedSwitch && typedSwitch.id !== initialBotTarget) {
-@@ -232,49 +193,28 @@ export function useThreadSend({
+@@ -226,55 +188,51 @@ export function useThreadSend({
+     );
+     const groupTarget = plan.rerouteGroupId ?? initialGroupTarget;
+     const botTarget = reroutedToGroup ? undefined : initialBotTarget;
++    if (
++      !reroutedToGroup &&
++      botTarget &&
++      attachments.length === 0 &&
++      !replyTarget &&
++      !replyPage.current &&
++      plan.shouldSend &&
++      sendRealtimeCallText(botTarget, plan.trimmed)
++    ) {
++      composerRef.current?.reset();
++      setReplyTarget(null);
++      setReplyQuote(null);
++      replyPage.current = null;
++      setAttachmentNotice(null);
++      followOwnSend();
++      return;
++    }
+     // As on the web: a page's reply goes to its card here, or names the page when none is loaded.
+     const messages = history.snapRef.current?.messages ?? [];
+     const fromPage =
        plan.shouldSend && !reroutedToGroup
          ? pageReply(plan.trimmed, messages, replyPage.current, replyTarget?.id)
          : { text: plan.trimmed };
@@ -208957,7 +209595,7 @@ index e3369f7..96e0337 100644
          fromPage: pageCard ? true : undefined,
        });
      } catch (error) {
-@@ -286,13 +226,81 @@ export function useThreadSend({
+@@ -286,13 +244,81 @@ export function useThreadSend({
        current.filter((attachment) => !submitted.attachmentIds.includes(attachment.id)),
      );
      setReplyTarget(null);
@@ -209040,7 +209678,7 @@ index e3369f7..96e0337 100644
    async function deliver(attempt: SendAttempt, force = false) {
      if (!readOnly) await feedback.send(attempt, force);
    }
-@@ -412,16 +420,15 @@ export function useThreadSend({
+@@ -412,16 +438,15 @@ export function useThreadSend({
    return {
      composerRef,
      replyTarget,
@@ -229163,10 +229801,65 @@ index ebcb88c..7386933 100644
  /**
   * Recover a durable stream while its caller owns snapshot commits and UI effects.
 diff --git a/packages/i18n/locales/en/messages.po b/packages/i18n/locales/en/messages.po
-index f59b6c5..369fe1c 100644
+index f59b6c5..6a86b8f 100644
 --- a/packages/i18n/locales/en/messages.po
 +++ b/packages/i18n/locales/en/messages.po
-@@ -14672,3 +14672,43 @@ msgstr "Zero data retention"
+@@ -18,6 +18,54 @@ msgstr ""
+ msgid " (unread)"
+ msgstr " (unread)"
+ 
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Checking background task progress…"
++msgstr "Checking background task progress…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Checking memory…"
++msgstr "Checking memory…"
++
++#: apps/mobile/lib/calls/call-session.ts
++msgid "Connected, go ahead."
++msgstr "Connected, go ahead."
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Dispatching background task…"
++msgstr "Dispatching background task…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Messaging another bot…"
++msgstr "Messaging another bot…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Running tool…"
++msgstr "Running tool…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Searching the web…"
++msgstr "Searching the web…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Sending details to chat…"
++msgstr "Sending details to chat…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Stopping background task…"
++msgstr "Stopping background task…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Updating background task…"
++msgstr "Updating background task…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Updating reminder…"
++msgstr "Updating reminder…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Wrapping up call…"
++msgstr "Wrapping up call…"
++
+ #. placeholder {0}: servers.length
+ #: apps/web/src/pages/plugins/manage-view.tsx
+ msgid "{0, plural, one {# connector} other {# connectors}}"
+@@ -14672,3 +14720,43 @@ msgstr "Zero data retention"
  #: apps/web/src/components/vault/VaultItemEditor.tsx
  msgid "ZIP or postal code"
  msgstr "ZIP or postal code"
@@ -229211,10 +229904,65 @@ index f59b6c5..369fe1c 100644
 +msgid "Fallback model, tap to remove"
 +msgstr "Fallback model, tap to remove"
 diff --git a/packages/i18n/locales/zh-CN/messages.po b/packages/i18n/locales/zh-CN/messages.po
-index 200b89a..e9a7b6c 100644
+index 200b89a..6224320 100644
 --- a/packages/i18n/locales/zh-CN/messages.po
 +++ b/packages/i18n/locales/zh-CN/messages.po
-@@ -14672,3 +14672,95 @@ msgstr "零数据保留"
+@@ -18,6 +18,54 @@ msgstr ""
+ msgid " (unread)"
+ msgstr "（未读）"
+ 
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Checking background task progress…"
++msgstr "正在查看后台任务进度…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Checking memory…"
++msgstr "正在查看记忆…"
++
++#: apps/mobile/lib/calls/call-session.ts
++msgid "Connected, go ahead."
++msgstr "已接通，请讲。"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Dispatching background task…"
++msgstr "正在安排后台任务…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Messaging another bot…"
++msgstr "正在联系另一个 Bot…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Running tool…"
++msgstr "正在执行工具…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Searching the web…"
++msgstr "正在搜索网页…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Sending details to chat…"
++msgstr "正在把细节发到聊天…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Stopping background task…"
++msgstr "正在停下后台任务…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Updating background task…"
++msgstr "正在给后台任务补充要求…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Updating reminder…"
++msgstr "正在更新提醒…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Wrapping up call…"
++msgstr "正在收尾通话…"
++
+ #. placeholder {0}: servers.length
+ #: apps/web/src/pages/plugins/manage-view.tsx
+ msgid "{0, plural, one {# connector} other {# connectors}}"
+@@ -14672,3 +14720,95 @@ msgstr "零数据保留"
  #: apps/web/src/components/vault/VaultItemEditor.tsx
  msgid "ZIP or postal code"
  msgstr "邮政编码"
@@ -229311,10 +230059,65 @@ index 200b89a..e9a7b6c 100644
 +msgid "Fallback model, tap to remove"
 +msgstr "备用模型，点按移除"
 diff --git a/packages/i18n/locales/zh-TW/messages.po b/packages/i18n/locales/zh-TW/messages.po
-index 55b0e69..26a959c 100644
+index 55b0e69..63263e0 100644
 --- a/packages/i18n/locales/zh-TW/messages.po
 +++ b/packages/i18n/locales/zh-TW/messages.po
-@@ -14673,3 +14673,95 @@ msgstr "零資料保留"
+@@ -19,6 +19,54 @@ msgstr ""
+ msgid " (unread)"
+ msgstr "（未讀）"
+ 
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Checking background task progress…"
++msgstr "正在查看後台任務進度…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Checking memory…"
++msgstr "正在查看記憶…"
++
++#: apps/mobile/lib/calls/call-session.ts
++msgid "Connected, go ahead."
++msgstr "已接通，請說。"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Dispatching background task…"
++msgstr "正在安排後台任務…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Messaging another bot…"
++msgstr "正在聯絡另一個 Bot…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Running tool…"
++msgstr "正在執行工具…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Searching the web…"
++msgstr "正在搜尋網頁…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Sending details to chat…"
++msgstr "正在把細節傳到聊天…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Stopping background task…"
++msgstr "正在停下後台任務…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Updating background task…"
++msgstr "正在為後台任務補充要求…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Updating reminder…"
++msgstr "正在更新提醒…"
++
++#: apps/mobile/components/calls/CallCard.tsx
++msgid "Wrapping up call…"
++msgstr "正在收尾通話…"
++
+ #. placeholder {0}: servers.length
+ #: apps/web/src/pages/plugins/manage-view.tsx
+ msgid "{0, plural, one {# connector} other {# connectors}}"
+@@ -14673,3 +14721,95 @@ msgstr "零資料保留"
  #: apps/web/src/components/vault/VaultItemEditor.tsx
  msgid "ZIP or postal code"
  msgstr "郵遞區號"

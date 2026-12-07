@@ -1,24 +1,45 @@
-# 客户端同步官方 main：阶段 8（2026-12-07 傍晚）
+# 客户端同步官方 main：阶段 9（2026-12-07 晚）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
 上线后对客户端的 7 项修复；阶段 4 是他装上阶段 3 后逐屏反馈的 6 处打磨；阶段 5 是头栏磨砂与
-小笔电；阶段 6 是 `up12` 服务端要手机配合的 6 件事；阶段 7 是装上阶段 6 后仍坏的 5 处（发出去
-还挂着「正在发送…」、长模型名盖住输入框提示、OpenAI 兼容默认值还停在旧模型、点进 Bot 没有静默
-预热、大文件仍受 300 MiB 硬顶）；**阶段 8（本提交）是对 `up16` 服务端的适配**：回复默认边写边显示、
-前台新给的三个助手工具在手机上认得、助手每推进一步都立刻出现在聊天的工作行和后台面板里。
-`build.sh` 只应用 `client-stage8-20261207.patch` 一个补丁（阶段 7 的补丁文件随之删除，内容已并入）。
+小笔电；阶段 6 是 `up12` 服务端要手机配合的 6 件事；阶段 7 是装上阶段 6 后仍坏的 5 处；阶段 8
+是对 `up16` 服务端的适配（回复默认边写边显示、三个新助手工具在手机上认得、助手推进一步立刻
+出现在工作行和后台面板里）；**阶段 9（本提交）把场景模型槽位补回手机**：服务端按消息
+把回合路由到 `scenario:fast`（快速解答）、`scenario:code`（代码与分析）、`scenario:heavy`
+（高难任务），每个场景有自己的模型与思考强度，阶段 3 因为当时的 114 服务端没有这组 RPC 把入口
+摘掉了；现在 114（`c6ad6f834`）提供 `models/scenarios` / `models/setScenario` /
+`models/scenarioCatalog`，模型设置页把这三个槽位按原有列表风格接回来。
+`build.sh` 只应用 `client-stage9-20261207.patch` 一个补丁（阶段 8 的补丁文件随之删除，内容已并入）。
 
-## 阶段 8 交付（本提交）
+## 阶段 9 交付（本提交）
 
 | 项 | 值 |
 |---|---|
-| 补丁 | `client-stage8-20261207.patch`（675 个文件，含二进制资源） |
-| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2–7 同一个基准） |
-| 对照服务端 | `feat/up16-async-frontdesk` @ `c6ad6f834`（只读 `git show` / `git diff`，未改 `server` 任何文件或分支） |
-| 类型检查 | `packages/contracts`、`packages/core` 各自 `tsc --noEmit -p` 全 0；`apps/mobile` 本次改动的 6 个文件及其依赖子图除仓库既有的 `ask-block.tsx` TS2783（未改动文件）外全 0（TypeScript 5.9 同配置） |
-| 测试 | 7 个文件 291 例全过：`events` 85、`thread-snapshot-events` 102、`ledger-tasks` 29（新增 4）、`activity-label` 21、`response-streaming` 4、`bot-avatar` 8、契约 `index` 42 |
-| 离线核对 | 补丁在干净 `23e38e36` 树上 `git apply --check --binary` 通过；打完补丁的树跑 `build.sh` 全部门禁（含阶段 8 新增 3 组）全过，两条反向门禁实测会拦 |
+| 补丁 | `client-stage9-20261207.patch`（678 个文件，含二进制资源；阶段 8 + 阶段 9 合并） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2–8 同一个基准） |
+| 对照服务端 | `/root/workspace-rakazo/server` @ `feat/up16-async-frontdesk` `c6ad6f834`（只读查看 `packages/contracts/src/models/scenario-models.ts`、`packages/db/src/models/scenario-slots.ts`、`apps/api/src/routes/models.ts`，未改 `server` 任何文件或分支） |
+| 类型检查 | `packages/contracts`、`packages/core` 各自 `tsc --noEmit -p` 全 0；`apps/mobile` 本次改动的 4 个文件（模型页、场景组件、两个 lib 文件）及其依赖子图 0（TypeScript 5.9.3 同配置） |
+| 测试 | 新增 `lib/models/scenario-slots` 4 例全过；模型页 UI 新增 1 例全过（三个场景渲染、思考档位、点「跟随主模型」写入 `models/setScenario`）；契约 `scenario-models` 5、契约 `model-backups` 28、core `model-role-settings` 11 全过。`model-settings.test.tsx` 43/49：其余 6 例是本期没碰过的既有失败（Ollama 预设、上下文窗口占位、模型搜索），把新增的场景段整段摘掉同样失败 |
+| 离线核对 | 补丁在干净 `23e38e36` 树上 `git apply --check --binary` 通过；打完补丁的树跑 `build.sh` 全部门禁（含阶段 9 新增 1 组）全过；新增反向门禁实测会拦（模型页去掉场景槽位、场景组件混入生图/生视频槽位） |
+
+三处改动（`build.sh` 里每条都有门禁）：
+
+1. **模型设置页重新有「三个场景」**：`apps/mobile/app/(settings)/models.tsx` 在主模型列表之后、
+   Bot 模型说明之前读一次 `models/scenarios`（`bestEffort`，老服务端没有这组 RPC 时整段不出现，
+   不影响页面其它部分），并把 `view` 交给新的 `ScenarioModelSlots`。顺序是主模型 → 快速解答 →
+   代码与分析 → 高难任务 → 审批模型 → 电脑操作模型 → 生图/生视频 → 连接。
+2. **每个槽位能看、能改、能清空**：`apps/mobile/components/models/scenario-model-slots.tsx` 给每个
+   场景一个 `SettingsGroup`（标题就是场景名，页脚是该场景的用途），首行显示当前模型与连接，点按
+   打开现有的模型选择页；列表第一项是「跟随主模型」，选中即 `primary: null`，并把该场景的备用
+   模型一并清掉；选择其它模型时写入 `provider` / `modelId` / `credentialId`（或
+   `creditOfferingId`），同一模型再选一次保留原来的思考强度。备用模型的增删、上下移与主模型
+   列表一致（长按菜单或点按移除，最多 `MAX_MODEL_BACKUPS` 个）。
+3. **思考强度跟着场景走**：首行下面多一行「思考」（`MenuPicker`），选项是「默认（场景自己的默认：
+   快速解答 最低、代码与分析 中、高难任务 高）」加该模型支持的档位（`modelThinkingLevels`，去掉
+   「关闭」）；选择「默认」写 `thinkingLevel: null`，由服务端按 `SCENARIO_DEFAULT_THINKING` 填。
+   不支持思考的模型不显示这一行。生图、生视频没有思考，继续留在上面的媒体模型行里，场景组件
+   只认 `fast` / `code` / `heavy` 三个槽位。
 
 三处改动（`build.sh` 里每条都有门禁）：
 
@@ -50,7 +71,18 @@ warmup 的组装与格式，入参/出参没变）、`984c0377f` 的「分发后
 周期，事件与消息形状不变）、`c6ad6f834`（只在 `run_subagent` 的 wire 参数里暴露 `lane`/`join_policy`
 两个 enum，手机不读工具 schema）。
 
-## 阶段 7（上一提交，保留供对照）
+## 阶段 8（上一提交，保留供对照）
+
+阶段 8 的补丁内容已经并入 `client-stage9-20261207.patch`，下表保留原记录以便对照。
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage8-20261207.patch`（675 个文件，含二进制资源，已并入阶段 9） |
+| 类型检查 | `packages/contracts`、`packages/core` 各自 `tsc --noEmit -p` 全 0；`apps/mobile` 6 个改动文件及其依赖子图除仓库既有的 `ask-block.tsx` TS2783 外全 0 |
+| 测试 | 7 个文件 291 例全过 |
+| 离线核对 | 干净 `23e38e36` 上 `git apply --check --binary` 通过；`build.sh` 含阶段 8 门禁全过 |
+
+## 阶段 7（更早提交，保留供对照）
 
 | 项 | 值 |
 |---|---|

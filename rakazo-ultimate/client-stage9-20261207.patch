@@ -5037,10 +5037,18 @@ index 1038fb3..100c13c 100644
                {serverCredentialsNote}
                <DisclosureRow
 diff --git a/apps/mobile/app/(settings)/models.tsx b/apps/mobile/app/(settings)/models.tsx
-index 908253e..fc41ab4 100644
+index 908253e..ebead0c 100644
 --- a/apps/mobile/app/(settings)/models.tsx
 +++ b/apps/mobile/app/(settings)/models.tsx
-@@ -61,17 +61,21 @@ export default function Models() {
+@@ -23,6 +23,7 @@ import type {
+   ModelConnectIntent,
+ } from "../../components/models/model-role-settings";
+ import { ModelRoleSettings } from "../../components/models/model-role-settings";
++import { ScenarioModelSlots } from "../../components/models/scenario-model-slots";
+ import { SpaceBotsModel } from "../../components/settings/space-bots-model";
+ import { LoadFailure } from "../../components/ui/load-failure";
+ import type { MobileBot, MobileModel, MobileModelCredential } from "../../lib/api/mobile-types";
+@@ -61,22 +62,30 @@ export default function Models() {
    const { t } = useLingui();
    const me =
      useQuery({ ...rpcQuery("me", undefined, spaceId), enabled: false }, queryClient).data ?? null;
@@ -5073,7 +5081,16 @@ index 908253e..fc41ab4 100644
    const bots =
      useQuery({ ...rpcQuery("bots/list", undefined, spaceId), enabled: false }, queryClient).data ??
      noBots;
-@@ -104,8 +108,9 @@ export default function Models() {
+   const mediaRead = rpcQuery("models/media", { scope: target.scope }, spaceId);
+   const media = useQuery({ ...mediaRead, enabled: false }, queryClient).data ?? null;
++  // The scenes a message can be routed to (快速解答, 代码与分析, 高难任务); a server without them
++  // simply has no such page section.
++  const scenariosRead = rpcQuery("models/scenarios", undefined, spaceId);
++  const scenarios = useQuery({ ...scenariosRead, enabled: false }, queryClient).data ?? null;
+   const [loadError, setLoadError] = useState<string | null>(null);
+   const openedRef = useRef(false);
+   const pickerRequestRef = useRef<string | null>(null);
+@@ -104,8 +113,9 @@ export default function Models() {
              reuse,
            }),
            // Without the bot list only the bot model notice is missing.
@@ -5085,7 +5102,18 @@ index 908253e..fc41ab4 100644
            ),
            // Without it only the image and video model rows are missing.
            bestEffort(
-@@ -269,11 +274,9 @@ export default function Models() {
+@@ -114,6 +124,10 @@ export default function Models() {
+               reuse,
+             }),
+           ),
++          bestEffort(
++            "read the scene models",
++            fetchFresh(queryClient, rpcQuery("models/scenarios", undefined, spaceId), { reuse }),
++          ),
+         ]);
+         setLoadError(null);
+       } catch (err) {
+@@ -269,11 +283,9 @@ export default function Models() {
      connectionChange.run({ action, failure });
    }
  
@@ -5100,7 +5128,25 @@ index 908253e..fc41ab4 100644
      return (
        <SafeAreaView edges={["bottom"]} style={[styles.screen, styles.centered]}>
          <ActivityIndicator color={native.secondaryLabel} />
-@@ -359,6 +362,7 @@ export default function Models() {
+@@ -327,6 +339,17 @@ export default function Models() {
+               defaultLabel={firstConnection ? t`Connect a model` : t`Choose a model`}
+               onChanged={() => void load()}
+             />
++            {firstConnection || !scenarios ? null : (
++              <ScenarioModelSlots
++                view={scenarios}
++                target={target}
++                scope={target.scope}
++                readKey={scenariosRead.queryKey}
++                catalog={catalog}
++                credentials={credentials}
++                openPicker={pushModelPicker}
++              />
++            )}
+             {me.needsModel ? null : (
+               <SpaceBotsModel bots={bots} spaceId={spaceId} onSwitched={() => load()} />
+             )}
+@@ -359,6 +382,7 @@ export default function Models() {
              {target.scope === "account" && !firstConnection ? (
                <ModelProviders
                  catalog={catalog}
@@ -163724,6 +163770,387 @@ index 8af36d9..5054c29 100644
            { id: "disconnect", title: t`Disconnect`, attributes: { destructive: true } },
          ];
          return (
+diff --git a/apps/mobile/components/models/scenario-model-slots.tsx b/apps/mobile/components/models/scenario-model-slots.tsx
+new file mode 100644
+index 0000000..4337061
+--- /dev/null
++++ b/apps/mobile/components/models/scenario-model-slots.tsx
+@@ -0,0 +1,375 @@
++import type { MenuAction } from "@expo/ui/community/menu";
++import { ph } from "@lingui/core/macro";
++import { useLingui } from "@lingui/react/macro";
++import type {
++  ConnectedBackupOption,
++  ModelCatalogEntry,
++  ModelCredential,
++  ModelRoleChoice,
++  ScenarioModelsView,
++  ScenarioSlotId,
++  ScenarioSlotView,
++  SettingsScope,
++  ThinkingLevel,
++} from "@rakazo/contracts";
++import {
++  connectedBackupOptions,
++  MAX_MODEL_BACKUPS,
++  modelRoleChoiceKey,
++  moveBackupChoice,
++  SCENARIO_DEFAULT_THINKING,
++  withConnectionName,
++} from "@rakazo/contracts";
++import { catalogEntryFor, connectionForModelChoice, modelThinkingLevels } from "@rakazo/core";
++import { localizeModelEntry } from "@rakazo/i18n/model-provider";
++import { thinkingLevelLabel } from "@rakazo/i18n/thinking-level";
++import type { DataTag, QueryKey } from "@tanstack/react-query";
++import { useMemo } from "react";
++import { StyleSheet, Text } from "react-native";
++import { errorText } from "../../lib/api/user-error";
++import type { ModelPickerRequest } from "../../lib/models/model-picker-selection";
++import {
++  scenarioChoiceOf,
++  scenarioChoices,
++  scenarioEffortChoices,
++} from "../../lib/models/scenario-slots";
++import { native, useThemedStyles } from "../../lib/native/native";
++import { queryClient, useSave } from "../../lib/query/query";
++import type { SettingsTarget } from "../../lib/query/settings-target";
++import { SettingsGroup, SettingsRow } from "../settings/settings-group";
++import { MenuPicker } from "../ui/menu-picker";
++import { RowMenu } from "./model-role-settings";
++
++const FOLLOW_KEY = "follow";
++const DEFAULT_KEY = "default";
++
++/**
++ * The three scenes a message can be routed to, beside 主模型: 快速解答, 代码与分析 and 高难任务.
++ * The server decides per message which scene answers, so this page only says which model each
++ * scene runs and how hard it thinks; a scene left empty follows 主模型. 生图模型 and 生视频模型 keep
++ * their own rows in the media settings above.
++ */
++export function ScenarioModelSlots({
++  view,
++  target,
++  scope,
++  readKey,
++  catalog,
++  credentials,
++  openPicker,
++}: {
++  view: ScenarioModelsView;
++  target: SettingsTarget;
++  scope: SettingsScope;
++  /** The screen's read of `view`, which a save answers with the new scene. */
++  readKey: DataTag<QueryKey, ScenarioModelsView, Error>;
++  catalog: ModelCatalogEntry[];
++  credentials: ModelCredential[];
++  openPicker: (request: ModelPickerRequest) => void;
++}) {
++  const { t } = useLingui();
++  const styles = useThemedStyles(createSlotStyles);
++  const saving = useSave({
++    target,
++    save: (
++      input: {
++        slot: ScenarioSlotId;
++        primary?: ModelRoleChoice | null;
++        backups?: ModelRoleChoice[];
++      },
++      send,
++    ) => send("models/setScenario", { ...input, scope }),
++    onSaved: (saved) =>
++      queryClient.setQueryData<ScenarioModelsView>(readKey, (current) =>
++        current
++          ? { slots: current.slots.map((entry) => (entry.slot === saved.slot ? saved : entry)) }
++          : current,
++      ),
++  });
++  const scenes = [
++    {
++      id: "fast",
++      title: t`Quick answers`,
++      hint: t`Instant replies, small talk and a new bot's introduction`,
++    },
++    {
++      id: "code",
++      title: t`Code and analysis`,
++      hint: t`Programming, troubleshooting and analysis`,
++    },
++    {
++      id: "heavy",
++      title: t`Hard tasks`,
++      hint: t`Long multi-step plans and complex tool use`,
++    },
++  ] as const;
++  const localized = useMemo(() => catalog.map(localizeModelEntry), [catalog]);
++  const options = useMemo(
++    () => connectedBackupOptions(localized, credentials),
++    [localized, credentials],
++  );
++  const optionByKey = useMemo(
++    () => new Map(options.map((option) => [modelRoleChoiceKey(option), option])),
++    [options],
++  );
++  const entryFor = (choice: ModelRoleChoice) =>
++    catalogEntryFor(localized, choice.provider, choice.modelId);
++  const optionFor = (choice: ModelRoleChoice) =>
++    optionByKey.get(modelRoleChoiceKey(choice)) ??
++    options.find(
++      (option) =>
++        option.modelId === choice.modelId &&
++        option.provider === choice.provider &&
++        !choice.credentialId &&
++        !choice.creditOfferingId,
++    );
++  const modelLabel = (choice: ModelRoleChoice) =>
++    entryFor(choice)?.label ?? optionFor(choice)?.label ?? choice.modelId;
++  const connectionName = (choice: ModelRoleChoice) =>
++    choice.creditOfferingId
++      ? t`Rakazo credits`
++      : (optionFor(choice)?.connectionName ?? entryFor(choice)?.providerName ?? choice.provider);
++  const optionConnectionLabel = (option: ConnectedBackupOption) =>
++    option.creditOfferingId ? t`Rakazo credits` : option.connectionName;
++  // A server answer without the list is no scenes rather than a crash.
++  const slots = useMemo(() => view.slots ?? [], [view]);
++  // 主模型: what a scene without a model of its own follows.
++  const daily = slots.find((slot) => slot.slot === "daily") ?? null;
++  const dailyModel = daily?.primary ?? null;
++  const dailyDetail = dailyModel
++    ? [modelLabel(dailyModel), connectionName(dailyModel)].join(" · ")
++    : null;
++
++  const slotOf = (slot: ScenarioSlotId): ScenarioSlotView | null =>
++    slots.find((entry) => entry.slot === slot) ?? null;
++
++  function save(update: {
++    slot: ScenarioSlotId;
++    primary?: ModelRoleChoice | null;
++    backups?: ModelRoleChoice[];
++  }) {
++    saving.run(update);
++  }
++
++  /** A picker list for one scene: the primary list offers 跟随主模型, a fallback does not. */
++  function pick(scene: (typeof scenes)[number], mode: "primary" | "add") {
++    if (saving.pending) return;
++    const entry = slotOf(scene.id);
++    const own = entry?.primary ?? null;
++    const backups = entry?.backups ?? [];
++    const rows = own ? [own, ...backups] : backups;
++    const pool = mode === "add" ? scenarioChoices(options, rows) : options;
++    openPicker({
++      title: mode === "add" ? t`Add fallback · ${scene.title}` : scene.title,
++      emptyMessage: t`No matching models`,
++      selectedKey: mode === "add" ? "" : own ? modelRoleChoiceKey(own) : FOLLOW_KEY,
++      choices: [
++        ...(mode === "primary"
++          ? [
++              {
++                key: FOLLOW_KEY,
++                label: t`Follow main model`,
++                modelLabel: t`Follow main model`,
++                ...(dailyDetail ? { detail: dailyDetail } : {}),
++              },
++            ]
++          : []),
++        ...pool.map((option) => ({
++          key: modelRoleChoiceKey(option),
++          providerLabel: optionConnectionLabel(option),
++          provider: option.provider,
++          modelId: option.modelId,
++          label: withConnectionName(option.label, optionConnectionLabel(option)),
++          modelLabel: option.label,
++        })),
++      ],
++      onSelect: (choice) => {
++        if (choice.key === FOLLOW_KEY) {
++          // Following 主模型 clears the scene's own rows, fallbacks included: they only make
++          // sense under a model the scene chose itself.
++          save({ slot: scene.id, primary: null, backups: [] });
++          return;
++        }
++        const option = optionByKey.get(choice.key);
++        if (!option) return;
++        const picked = scenarioChoiceOf(option);
++        if (mode === "add") {
++          save({ slot: scene.id, backups: [...backups, picked] });
++          return;
++        }
++        save({
++          slot: scene.id,
++          primary: {
++            ...picked,
++            // Choosing the same model again keeps the effort it was given; a new model starts
++            // on the scene's own default.
++            ...(own && modelRoleChoiceKey(own) === choice.key && own.thinkingLevel
++              ? { thinkingLevel: own.thinkingLevel }
++              : {}),
++          },
++          // The same model cannot be the scene and its own fallback.
++          backups: backups.filter((backup) => modelRoleChoiceKey(backup) !== choice.key),
++        });
++      },
++    });
++  }
++
++  function setEffort(scene: (typeof scenes)[number], own: ModelRoleChoice, key: string) {
++    save({
++      slot: scene.id,
++      primary: {
++        ...own,
++        // 默认 clears the effort, so the scene's own default applies again.
++        thinkingLevel: key === DEFAULT_KEY ? null : (key as ThinkingLevel),
++      },
++    });
++  }
++
++  function moveBackup(scene: (typeof scenes)[number], index: number, direction: -1 | 1) {
++    const backups = slotOf(scene.id)?.backups ?? [];
++    const next = moveBackupChoice(backups, index, direction);
++    if (next !== backups) save({ slot: scene.id, backups: next });
++  }
++
++  function removeBackup(scene: (typeof scenes)[number], index: number) {
++    const backups = slotOf(scene.id)?.backups ?? [];
++    if (index < 0 || index >= backups.length) return;
++    save({ slot: scene.id, backups: backups.filter((_, item) => item !== index) });
++  }
++
++  return (
++    <>
++      {scenes.map((scene) => {
++        const entry = slotOf(scene.id);
++        const own = entry?.primary ?? null;
++        const backups = entry?.backups ?? [];
++        const busy = saving.pending;
++        const connection = own ? connectionForModelChoice(credentials, own) : undefined;
++        const levels = own
++          ? modelThinkingLevels(connection, entryFor(own), own.modelId)
++          : ([] as ThinkingLevel[]);
++        const effortChoices = scenarioEffortChoices(levels);
++        // A saved effort the model no longer lists (关闭, or an older row) still reads and
++        // writes as itself instead of silently showing 默认.
++        const menuChoices =
++          own?.thinkingLevel && !effortChoices.some((choice) => choice.level === own.thinkingLevel)
++            ? [...effortChoices, { key: own.thinkingLevel, level: own.thinkingLevel }]
++            : effortChoices;
++        const effort = own
++          ? (own.thinkingLevel ?? SCENARIO_DEFAULT_THINKING[scene.id])
++          : null;
++        const defaultLevel = SCENARIO_DEFAULT_THINKING[scene.id];
++        const defaultLabel = defaultLevel
++          ? t`Default (${ph({ level: thinkingLevelLabel(defaultLevel) })})`
++          : t`Default`;
++        const failure =
++          saving.error && saving.input?.slot === scene.id
++            ? errorText(saving.error, t`Could not save model`)
++            : null;
++        // A scene with no model of its own runs 主模型's.
++        const detail = own
++          ? [
++              connectionName(own),
++              effort && effortChoices.length
++                ? t`Thinking: ${ph({ level: thinkingLevelLabel(effort) })}`
++                : null,
++            ]
++              .filter((part): part is string => Boolean(part))
++              .join(" · ")
++          : dailyModel
++            ? [t`Follow main model`, connectionName(dailyModel)].join(" · ")
++            : undefined;
++        return (
++          <SettingsGroup
++            key={scene.id}
++            accessibilityLabel={scene.title}
++            label={scene.title}
++            footer={failure ?? scene.hint}
++          >
++            <SettingsRow
++              accessibilityRole="button"
++              title={
++                own ? modelLabel(own) : dailyModel ? modelLabel(dailyModel) : t`Follow main model`
++              }
++              detail={detail}
++              disabled={busy}
++              onPress={() => pick(scene, "primary")}
++            />
++            {own && menuChoices.length ? (
++              <MenuPicker
++                label={t`Thinking`}
++                choices={menuChoices.map((choice) => ({
++                  key: choice.key,
++                  label: choice.level === null ? defaultLabel : thinkingLevelLabel(choice.level),
++                }))}
++                value={own.thinkingLevel ?? DEFAULT_KEY}
++                disabled={busy}
++                onChange={(key) => setEffort(scene, own, key)}
++              />
++            ) : null}
++            {backups.map((backup, index) => {
++              const name = modelLabel(backup);
++              const actions: MenuAction[] = [
++                ...(index > 0 ? [{ id: "moveUp", title: t`Move up` }] : []),
++                ...(index < backups.length - 1
++                  ? [{ id: "moveDown", title: t`Move down` }]
++                  : []),
++                { id: "remove", title: t`Remove`, attributes: { destructive: true } },
++              ];
++              return (
++                <RowMenu
++                  key={`${scene.id}:${modelRoleChoiceKey(backup)}`}
++                  title={name}
++                  actions={actions}
++                  onAction={(id) => {
++                    if (id === "moveUp") moveBackup(scene, index, -1);
++                    else if (id === "moveDown") moveBackup(scene, index, 1);
++                    else if (id === "remove") removeBackup(scene, index);
++                  }}
++                >
++                  <SettingsRow
++                    accessibilityRole="button"
++                    leading={
++                      own ? (
++                        <Text
++                          style={styles.number}
++                          accessibilityElementsHidden
++                          importantForAccessibility="no"
++                        >
++                          {index + 2}
++                        </Text>
++                      ) : undefined
++                    }
++                    title={name}
++                    detail={`${connectionName(backup)} · ${t`Fallback model, tap to remove`}`}
++                    disabled={busy}
++                    onPress={() => removeBackup(scene, index)}
++                  />
++                </RowMenu>
++              );
++            })}
++            {own && backups.length < MAX_MODEL_BACKUPS ? (
++              <SettingsRow
++                accessibilityRole="button"
++                title={t`Add fallback`}
++                disabled={busy}
++                onPress={() => pick(scene, "add")}
++              />
++            ) : null}
++          </SettingsGroup>
++        );
++      })}
++    </>
++  );
++}
++
++function createSlotStyles() {
++  return StyleSheet.create({
++    number: {
++      minWidth: 16,
++      color: native.secondaryLabel,
++      fontSize: 15,
++      fontVariant: ["tabular-nums"],
++    },
++  });
++}
 diff --git a/apps/mobile/components/native/glass-icon-button.tsx b/apps/mobile/components/native/glass-icon-button.tsx
 index 14d4ea0..34cc60b 100644
 --- a/apps/mobile/components/native/glass-icon-button.tsx
@@ -200543,10 +200970,76 @@ index 0000000..3db0773
 +  );
 +}
 diff --git a/apps/mobile/lib/models/model-settings.test.tsx b/apps/mobile/lib/models/model-settings.test.tsx
-index e953432..774adfb 100644
+index e953432..6011aeb 100644
 --- a/apps/mobile/lib/models/model-settings.test.tsx
 +++ b/apps/mobile/lib/models/model-settings.test.tsx
-@@ -805,7 +805,7 @@ it("saves a model's own limits and capabilities from its Manage model screen", a
+@@ -5,6 +5,7 @@ import type {
+   ModelCatalogEntry,
+   ModelCredential,
+   ModelRoleView,
++  ScenarioModelsView,
+ } from "@rakazo/contracts";
+ 
+ import { MAX_MODEL_CONTEXT_WINDOW, MAX_MODEL_MAX_TOKENS } from "@rakazo/contracts";
+@@ -73,6 +74,8 @@ const { push, back, replace, params, rpcCalls, saved, pinnedTo, focus } = vi.hoi
+       image: { options: [], selected: null },
+       video: { options: [], selected: null },
+     } as MediaModelsView,
++    // The scenes beside 主模型: none until a test asks for them, as an older server would answer.
++    scenarios: null as ScenarioModelsView | null,
+     // A failed save either keeps the bot's own model or finds it already cleared elsewhere.
+     failBotUpdates: {} as Record<string, "kept" | "changed elsewhere">,
+     needsModel: false,
+@@ -120,6 +123,40 @@ vi.mock("../api/api", () => ({
+       return { models: Array.from({ length: 11 }, (_, index) => `found-${index}`) };
+     if (procedure === "models/role") return saved.roleSettings;
+     if (procedure === "models/media") return saved.media;
++    if (procedure === "models/scenarios") return saved.scenarios ?? { slots: [] };
++    if (procedure === "models/setScenario") {
++      const update = input as {
++        slot: string;
++        primary?: {
++          provider: string;
++          modelId: string;
++          credentialId?: string;
++          creditOfferingId?: string;
++          thinkingLevel?: string | null;
++        } | null;
++        backups?: object[];
++        scope?: string;
++      };
++      const current = saved.scenarios?.slots.find((slot) => slot.slot === update.slot);
++      const primary = update.primary === undefined ? (current?.primary ?? null) : update.primary;
++      const savedSlot = {
++        slot: update.slot,
++        primary,
++        backups: (update.backups ?? current?.backups ?? []) as never,
++        source: primary ? "slot" : "daily",
++        thinkingLevel: primary?.thinkingLevel ?? null,
++        resolved: primary
++          ? { provider: primary.provider, modelId: primary.modelId }
++          : null,
++      } as ScenarioModelsView["slots"][number];
++      saved.scenarios = {
++        slots: [
++          ...(saved.scenarios?.slots ?? []).filter((slot) => slot.slot !== update.slot),
++          savedSlot,
++        ],
++      };
++      return savedSlot;
++    }
+     if (procedure === "models/setMedia") {
+       const { role, credentialId, modelId } = input as {
+         role: "image" | "video";
+@@ -412,6 +449,7 @@ beforeEach(async () => {
+   saved.organization = { connections: [], selectedId: null, canManage: false };
+   saved.overrides = [];
+   saved.media = { image: { options: [], selected: null }, video: { options: [], selected: null } };
++  saved.scenarios = null;
+   delete params.spaceId;
+   back.mockClear();
+   container = document.createElement("div");
+@@ -805,7 +843,7 @@ it("saves a model's own limits and capabilities from its Manage model screen", a
      });
      expect(field("Maximum output tokens")?.maxLength).toBe(String(MAX_MODEL_MAX_TOKENS).length);
      expect(field("Context limit")?.maxLength).toBe(String(MAX_MODEL_CONTEXT_WINDOW).length);
@@ -200555,7 +201048,7 @@ index e953432..774adfb 100644
      expect(field("Maximum images per request")).toBeNull();
      await act(async () => field("Supports images")!.click());
      expect(field("Maximum images per request")).not.toBeNull();
-@@ -1028,6 +1028,11 @@ it("keeps the optional API key collapsible for generic compatible servers", asyn
+@@ -1028,6 +1066,11 @@ it("keeps the optional API key collapsible for generic compatible servers", asyn
    const row = (name: string) =>
      [...container.querySelectorAll("button")].find((button) => button.textContent === name)!;
    expect(field("API key")).toBeNull();
@@ -200567,6 +201060,228 @@ index e953432..774adfb 100644
    await act(async () => row("API key").click());
    expect(field("API key")).not.toBeNull();
    await act(async () => row("API key").click());
+@@ -1136,6 +1179,81 @@ it("offers the image models the member's keys make and saves the one chosen", as
+   );
+ });
+ 
++it("shows the three scene slots and clears one back to the main model", async () => {
++  saved.scenarios = {
++    slots: [
++      {
++        slot: "daily",
++        primary: { provider: "anthropic", modelId: "claude-fixture" },
++        backups: [],
++        source: "slot",
++        thinkingLevel: null,
++        resolved: { provider: "anthropic", modelId: "claude-fixture" },
++      },
++      {
++        slot: "fast",
++        primary: {
++          provider: "anthropic",
++          modelId: "claude-fixture",
++          thinkingLevel: "minimal",
++        },
++        backups: [],
++        source: "slot",
++        thinkingLevel: "minimal",
++        resolved: { provider: "anthropic", modelId: "claude-fixture" },
++      },
++      {
++        slot: "code",
++        primary: null,
++        backups: [],
++        source: "daily",
++        thinkingLevel: null,
++        resolved: null,
++      },
++      {
++        slot: "heavy",
++        primary: null,
++        backups: [],
++        source: "daily",
++        thinkingLevel: null,
++        resolved: null,
++      },
++    ],
++  };
++  await remount(async () => {
++    await act(async () => root.render(createElement(Models)));
++  });
++  // The three scenes sit on the model page with the effort each scene's model runs at.
++  expect(container.textContent).toContain("Quick answers");
++  expect(container.textContent).toContain("Code and analysis");
++  expect(container.textContent).toContain("Hard tasks");
++  expect(container.textContent).toContain("Anthropic");
++  // The scene's own effort row shows the level its model was given.
++  expect(container.textContent).toContain("ThinkingMinimal");
++  // A scene with no model of its own says it follows 主模型.
++  const code = [...container.querySelectorAll("button")].find((button) =>
++    button.textContent?.includes("Follow main model"),
++  )!;
++  await act(async () => code.click());
++  const request = modelPickerRequest(
++    (push.mock.calls.at(-1)![0] as { params: { requestId: string } }).params.requestId,
++  )!;
++  expect(request.title).toBe("Code and analysis");
++  expect(request.choices[0]!.key).toBe("follow");
++  expect(request.choices[0]!.label).toBe("Follow main model");
++  // Picking 跟随主模型 clears the scene's own rows.
++  await act(async () => request.onSelect(request.choices[0]!));
++  expect(rpcCalls.find(([procedure]) => procedure === "models/setScenario")?.[1]).toEqual({
++    slot: "code",
++    primary: null,
++    backups: [],
++    scope: "account",
++  });
++  await vi.waitFor(() =>
++    expect(saved.scenarios?.slots.find((slot) => slot.slot === "code")?.primary).toBeNull(),
++  );
++});
++
+ it("offers a retry when the first load fails, then shows the model lists", async () => {
+   queryClient.clear();
+   saved.failMe = true;
+diff --git a/apps/mobile/lib/models/scenario-slots.test.ts b/apps/mobile/lib/models/scenario-slots.test.ts
+new file mode 100644
+index 0000000..9e79ec8
+--- /dev/null
++++ b/apps/mobile/lib/models/scenario-slots.test.ts
+@@ -0,0 +1,75 @@
++import type { ConnectedBackupOption, ModelRoleChoice } from "@rakazo/contracts";
++import { describe, expect, it } from "vitest";
++import {
++  SCENARIO_PHONE_SLOTS,
++  scenarioChoiceOf,
++  scenarioChoices,
++  scenarioEffortChoices,
++} from "./scenario-slots";
++
++const option = (
++  modelId: string,
++  credentialId: string | undefined,
++  overrides: Partial<ConnectedBackupOption> = {},
++): ConnectedBackupOption => ({
++  provider: "anthropic",
++  modelId,
++  label: modelId,
++  providerName: "Anthropic",
++  connectionName: "Anthropic",
++  ...(credentialId ? { credentialId } : {}),
++  ...overrides,
++});
++
++describe("scenario slots", () => {
++  it("shows the three scenes the phone configures beside 主模型", () => {
++    expect(SCENARIO_PHONE_SLOTS).toEqual(["fast", "code", "heavy"]);
++  });
++
++  it("writes a chosen model with the connection that runs it", () => {
++    expect(scenarioChoiceOf(option("claude-opus-4", "cred-1"))).toEqual({
++      provider: "anthropic",
++      modelId: "claude-opus-4",
++      credentialId: "cred-1",
++    });
++    // A deployment-paid model is funded by its credits, never by a connection of its own.
++    expect(
++      scenarioChoiceOf(option("kimi-k2", undefined, { creditOfferingId: "credit-1" })),
++    ).toEqual({ provider: "anthropic", modelId: "kimi-k2", creditOfferingId: "credit-1" });
++  });
++
++  it("offers a scene every model its list does not already hold", () => {
++    const rows: ModelRoleChoice[] = [
++      { provider: "anthropic", modelId: "claude-opus-4", credentialId: "cred-1" },
++      // A row without a connection runs on the provider's first one, so every connection of
++      // that model is taken too.
++      { provider: "openai", modelId: "gpt-5" },
++    ];
++    const choices = scenarioChoices(
++      [
++        option("claude-opus-4", "cred-1"),
++        option("claude-opus-4", "cred-2"),
++        option("claude-sonnet-4", "cred-1"),
++        option("gpt-5", "cred-9", { provider: "openai" }),
++        option("gpt-5-mini", "cred-9", { provider: "openai" }),
++      ],
++      rows,
++    );
++    expect(choices.map((choice) => [choice.modelId, choice.credentialId])).toEqual([
++      ["claude-opus-4", "cred-2"],
++      ["claude-sonnet-4", "cred-1"],
++      ["gpt-5-mini", "cred-9"],
++    ]);
++  });
++
++  it("offers 默认 and the levels the model thinks at, never 关闭", () => {
++    expect(scenarioEffortChoices(["off", "minimal", "low"])).toEqual([
++      { key: "default", level: null },
++      { key: "minimal", level: "minimal" },
++      { key: "low", level: "low" },
++    ]);
++    // A model that cannot think gets no effort row at all.
++    expect(scenarioEffortChoices(["off"])).toEqual([]);
++    expect(scenarioEffortChoices([])).toEqual([]);
++  });
++});
+diff --git a/apps/mobile/lib/models/scenario-slots.ts b/apps/mobile/lib/models/scenario-slots.ts
+new file mode 100644
+index 0000000..de2c3d9
+--- /dev/null
++++ b/apps/mobile/lib/models/scenario-slots.ts
+@@ -0,0 +1,53 @@
++import type {
++  ConnectedBackupOption,
++  ModelRoleChoice,
++  ScenarioSlotId,
++  ThinkingLevel,
++} from "@rakazo/contracts";
++import { backupChoiceKey, modelRoleChoiceKey } from "@rakazo/contracts";
++
++/** The scenes the phone shows on the model page; image and video keep their own media rows. */
++export const SCENARIO_PHONE_SLOTS: readonly ScenarioSlotId[] = ["fast", "code", "heavy"];
++
++/** One model a scene may run, as the picker writes it back into a scene's row. */
++export function scenarioChoiceOf(option: ConnectedBackupOption): ModelRoleChoice {
++  return {
++    provider: option.provider,
++    modelId: option.modelId,
++    ...(option.creditOfferingId ? { creditOfferingId: option.creditOfferingId } : {}),
++    ...(option.credentialId ? { credentialId: option.credentialId } : {}),
++  };
++}
++
++/**
++ * The models a scene may add: the connection's own row is taken, and so is every row of a model
++ * a row without a connection already runs (that row runs on this provider's first connection).
++ */
++export function scenarioChoices(
++  options: readonly ConnectedBackupOption[],
++  rows: readonly ModelRoleChoice[],
++): ConnectedBackupOption[] {
++  const taken = new Set<string>();
++  for (const row of rows) {
++    taken.add(modelRoleChoiceKey(row));
++    if (!row.credentialId && !row.creditOfferingId) taken.add(backupChoiceKey(row));
++  }
++  return options.filter(
++    (option) =>
++      !taken.has(modelRoleChoiceKey(option)) && !taken.has(backupChoiceKey(option)),
++  );
++}
++
++export type ScenarioEffortChoice = { key: string; level: ThinkingLevel | null };
++
++/**
++ * The effort a scene row offers: 默认 first (the scene's own default, such as 极简 for 快速解答), then
++ * every level the chosen model supports. A model that does not think at all has no effort row.
++ */
++export function scenarioEffortChoices(
++  supported: readonly ThinkingLevel[],
++): ScenarioEffortChoice[] {
++  const levels = supported.filter((level) => level !== "off");
++  if (levels.length === 0) return [];
++  return [{ key: "default", level: null }, ...levels.map((level) => ({ key: level, level }))];
++}
 diff --git a/apps/mobile/lib/native/haptics.ts b/apps/mobile/lib/native/haptics.ts
 index e6c557d..4fb4c5c 100644
 --- a/apps/mobile/lib/native/haptics.ts
@@ -205199,92 +205914,6 @@ index 0000000..4629412
 +/** Forgets one server and the headers kept for it. */
 +export function removeSavedServer(apiBase: string) {
 +  return change((current) => current.filter((entry) => entry.apiBase !== apiBase));
-+}
-diff --git a/apps/mobile/lib/scenario-models.ts b/apps/mobile/lib/scenario-models.ts
-new file mode 100644
-index 0000000..4259b39
---- /dev/null
-+++ b/apps/mobile/lib/scenario-models.ts
-@@ -0,0 +1,80 @@
-+import type {
-+  ScenarioModelsView,
-+  ScenarioSlot,
-+  ScenarioSlotUpdate,
-+  ScenarioSlotView,
-+} from "@rakazo/contracts";
-+import { rpc } from "./api/api";
-+
-+/**
-+ * The six scenes and the model each one runs, as the server holds them: 日常帮助 is the server's
-+ * `main` role and the other five are its own rows, so the app only reads and writes them here and
-+ * the server picks a scene per message. Nothing is kept on the device: two phones signed in to the
-+ * same account see the same six choices.
-+ */
-+let view: ScenarioModelsView | null = null;
-+let inflight: Promise<ScenarioModelsView | null> | null = null;
-+const listeners = new Set<() => void>();
-+
-+function publish(next: ScenarioModelsView | null): void {
-+  view = next;
-+  for (const listener of listeners) listener();
-+}
-+
-+export function getScenarioView(): ScenarioModelsView | null {
-+  return view;
-+}
-+
-+export function subscribeScenarios(listener: () => void): () => void {
-+  listeners.add(listener);
-+  return () => {
-+    listeners.delete(listener);
-+  };
-+}
-+
-+/** One scene out of a loaded view, or null before the first read. */
-+export function scenarioSlotView(
-+  current: ScenarioModelsView | null,
-+  slot: ScenarioSlot,
-+): ScenarioSlotView | null {
-+  // A response without the slots list is no scenes rather than a crash.
-+  return current?.slots?.find((entry) => entry.slot === slot) ?? null;
-+}
-+
-+/** Reads the six scenes once; `force` reads them again after a save from elsewhere. */
-+export async function loadScenarios(force = false): Promise<ScenarioModelsView | null> {
-+  if (!force && view) return view;
-+  if (!inflight) {
-+    inflight = rpc("models/scenarios", {})
-+      .then((next) => {
-+        publish(next);
-+        return view;
-+      })
-+      .catch(() => view)
-+      .finally(() => {
-+        inflight = null;
-+      });
-+  }
-+  return inflight;
-+}
-+
-+/** Writes one scene and keeps the loaded view in step with the answer. */
-+export async function setScenario(update: ScenarioSlotUpdate): Promise<ScenarioSlotView> {
-+  const saved = await rpc("models/setScenario", update);
-+  if (view) {
-+    publish({
-+      slots: view.slots.map((entry) => (entry.slot === saved.slot ? saved : entry)),
-+    });
-+  }
-+  return saved;
-+}
-+
-+/** A scene worth an effort control: pictures and video have nothing to think about. */
-+export function scenarioHasThinking(slot: ScenarioSlot): boolean {
-+  return slot === "fast" || slot === "code" || slot === "heavy";
-+}
-+
-+/** Signing out or switching server drops what the last session read. */
-+export function clearScenarioView(): void {
-+  publish(null);
 +}
 diff --git a/apps/mobile/lib/search/search-sheet.test.tsx b/apps/mobile/lib/search/search-sheet.test.tsx
 index 1c78c08..d1c5720 100644
@@ -228533,11 +229162,59 @@ index ebcb88c..7386933 100644
  
  /**
   * Recover a durable stream while its caller owns snapshot commits and UI effects.
+diff --git a/packages/i18n/locales/en/messages.po b/packages/i18n/locales/en/messages.po
+index f59b6c5..369fe1c 100644
+--- a/packages/i18n/locales/en/messages.po
++++ b/packages/i18n/locales/en/messages.po
+@@ -14672,3 +14672,43 @@ msgstr "Zero data retention"
+ #: apps/web/src/components/vault/VaultItemEditor.tsx
+ msgid "ZIP or postal code"
+ msgstr "ZIP or postal code"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Quick answers"
++msgstr "Quick answers"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Instant replies, small talk and a new bot's introduction"
++msgstr "Instant replies, small talk and a new bot's introduction"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Code and analysis"
++msgstr "Code and analysis"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Programming, troubleshooting and analysis"
++msgstr "Programming, troubleshooting and analysis"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Hard tasks"
++msgstr "Hard tasks"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Long multi-step plans and complex tool use"
++msgstr "Long multi-step plans and complex tool use"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Add fallback · {title}"
++msgstr "Add fallback · {title}"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Follow main model"
++msgstr "Follow main model"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Default ({level})"
++msgstr "Default ({level})"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Fallback model, tap to remove"
++msgstr "Fallback model, tap to remove"
 diff --git a/packages/i18n/locales/zh-CN/messages.po b/packages/i18n/locales/zh-CN/messages.po
-index 200b89a..df080fb 100644
+index 200b89a..e9a7b6c 100644
 --- a/packages/i18n/locales/zh-CN/messages.po
 +++ b/packages/i18n/locales/zh-CN/messages.po
-@@ -14672,3 +14672,55 @@ msgstr "零数据保留"
+@@ -14672,3 +14672,95 @@ msgstr "零数据保留"
  #: apps/web/src/components/vault/VaultItemEditor.tsx
  msgid "ZIP or postal code"
  msgstr "邮政编码"
@@ -228593,11 +229270,51 @@ index 200b89a..df080fb 100644
 +#: apps/mobile/app/bot-settings.tsx
 +msgid "Soul"
 +msgstr "灵魂"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Quick answers"
++msgstr "快速解答"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Instant replies, small talk and a new bot's introduction"
++msgstr "秒回接话、闲聊与新 Bot 的自我介绍"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Code and analysis"
++msgstr "代码与分析"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Programming, troubleshooting and analysis"
++msgstr "编程、排障与逻辑分析"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Hard tasks"
++msgstr "高难任务"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Long multi-step plans and complex tool use"
++msgstr "长链路规划与复杂工具执行"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Add fallback · {title}"
++msgstr "添加备用模型 · {title}"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Follow main model"
++msgstr "跟随主模型"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Default ({level})"
++msgstr "默认（{level}）"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Fallback model, tap to remove"
++msgstr "备用模型，点按移除"
 diff --git a/packages/i18n/locales/zh-TW/messages.po b/packages/i18n/locales/zh-TW/messages.po
-index 55b0e69..2137fe0 100644
+index 55b0e69..26a959c 100644
 --- a/packages/i18n/locales/zh-TW/messages.po
 +++ b/packages/i18n/locales/zh-TW/messages.po
-@@ -14673,3 +14673,55 @@ msgstr "零資料保留"
+@@ -14673,3 +14673,95 @@ msgstr "零資料保留"
  #: apps/web/src/components/vault/VaultItemEditor.tsx
  msgid "ZIP or postal code"
  msgstr "郵遞區號"
@@ -228653,6 +229370,46 @@ index 55b0e69..2137fe0 100644
 +#: apps/mobile/app/bot-settings.tsx
 +msgid "Soul"
 +msgstr "靈魂"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Quick answers"
++msgstr "快速解答"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Instant replies, small talk and a new bot's introduction"
++msgstr "秒回接話、閒聊與新 Bot 的自我介紹"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Code and analysis"
++msgstr "程式碼與分析"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Programming, troubleshooting and analysis"
++msgstr "程式設計、排錯與邏輯分析"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Hard tasks"
++msgstr "高難任務"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Long multi-step plans and complex tool use"
++msgstr "長鏈路規劃與複雜工具使用"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Add fallback · {title}"
++msgstr "新增備用模型 · {title}"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Follow main model"
++msgstr "跟隨主模型"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Default ({level})"
++msgstr "預設（{level}）"
++
++#: apps/mobile/components/models/scenario-model-slots.tsx
++msgid "Fallback model, tap to remove"
++msgstr "備用模型，點按移除"
 diff --git a/packages/i18n/src/activity.test.ts b/packages/i18n/src/activity.test.ts
 index 7335d1a..9142fa6 100644
 --- a/packages/i18n/src/activity.test.ts

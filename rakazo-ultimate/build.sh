@@ -18,11 +18,14 @@
 # blur, and 300 MiB files stream instead of Base64. Stage 7 made the phone behave against up13: a
 # send that no longer says "正在发送…" once the server has it, a long model name that stays inside
 # its chip, OpenAI-compatible defaults at the 1M window, a silent warm-up when a bot's chat opens,
-# and no 300 MiB ceiling (files stream in bounded chunks at any size). Stage 8 — this script — is
-# what up16 asks of the phone: replies stream as they are written unless turned off (the server now
-# streams by default), the helper controls the front desk gained are listed and named (steer_helper,
-# cancel_helper, helper_progress), and a helper's pushed step reaches the chat's working line and
-# ledger panel between snapshots instead of waiting for the next poll.
+# and no 300 MiB ceiling (files stream in bounded chunks at any size). Stage 8 made the phone obey
+# up16: replies stream as they are written unless turned off, the helper controls the front desk
+# gained are listed and named, and a helper's pushed step reaches the chat between snapshots.
+# Stage 9 — this script — is the scene slots the server has had since up13: 快速解答, 代码与分析 and
+# 高难任务 each run a model of their own (scenario:fast / scenario:code / scenario:heavy), with the
+# effort that scene thinks at, and a scene left empty follows 主模型. Stage 3 removed that block when
+# the 114 server had no such RPC; the server has it now (models/scenarios), so the page shows the
+# three slots again — in the official model page's own style, beside it, not instead of it.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -50,8 +53,8 @@ git log -1 --format='upstream %H %s'
 
 # The whole client: identity, the self-drawn chat header, every feature of the fork with the
 # stage-3 fixes, the stage-4 polish pass, the stage-5 corrections, the stage-6 up12 list, the
-# stage-7 up13 list and the stage-8 up16 list.
-git apply -v "$HERE/client-stage8-20261207.patch"
+# stage-7 up13 list, the stage-8 up16 list and the stage-9 scene slots.
+git apply -v "$HERE/client-stage9-20261207.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -118,16 +121,14 @@ grep -q 'ModelChip' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ComposerKeyboard' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'Model picker in chat' 'apps/mobile/app/(settings)/general.tsx'
 grep -q 'Send with Enter' 'apps/mobile/app/(settings)/general.tsx'
-# 4. The model settings page is the official one (main, bot, computer-use, image); the fork's
-#    scenario slots do not exist on the 114 server and must not come back.
+# 4. The model settings page is the official one (main, bot, computer-use, image). Stage 9 brings
+#    the scene slots back beside it, but never in place of the official lists; the fork's old
+#    component and its device-side store stay gone.
 grep -q 'modelRole="main"' 'apps/mobile/app/(settings)/models.tsx'
 grep -q 'modelRole="computer"' 'apps/mobile/app/(settings)/models.tsx'
 grep -q 'MediaModelSettings' 'apps/mobile/app/(settings)/models.tsx'
 test ! -f apps/mobile/components/scenario-model-slots.tsx
-if grep -q 'ScenarioModelSlots' 'apps/mobile/app/(settings)/models.tsx'; then
-  echo "::error::the model settings page uses the scenario slots again; the 114 server has no such RPC"
-  exit 1
-fi
+test ! -f apps/mobile/lib/scenario-models.ts
 # 5. The bot profile carries no front-desk tab block: its reads do not exist on the 114 server and
 #    the red 404 text was the first thing the page showed.
 test ! -f apps/mobile/components/bot-profile-tabs.tsx
@@ -297,6 +298,35 @@ if grep -q 'frontDeskActivity(serverTasks)' apps/mobile/components/thread/thread
   echo "::error::the working line ignores a pushed helper step until the next snapshot"
   exit 1
 fi
+
+# Stage 9: the three scenes beside 主模型. The server routes each message into 快速解答 / 代码与分析
+# / 高难任务 and stores each scene's own model, so the model page shows the three slots with the
+# effort each one runs at; a scene with no model of its own follows 主模型.
+test -f apps/mobile/components/models/scenario-model-slots.tsx
+grep -q 'ScenarioModelSlots' 'apps/mobile/app/(settings)/models.tsx'
+grep -q 'models/scenarios' 'apps/mobile/app/(settings)/models.tsx'
+grep -q 'models/setScenario' apps/mobile/components/models/scenario-model-slots.tsx
+# Exactly the three scenes the phone configures: 生图模型 and 生视频模型 keep their own media rows.
+grep -q '"fast"' apps/mobile/components/models/scenario-model-slots.tsx
+grep -q '"code"' apps/mobile/components/models/scenario-model-slots.tsx
+grep -q '"heavy"' apps/mobile/components/models/scenario-model-slots.tsx
+if grep -qE '"(image|video)"' apps/mobile/components/models/scenario-model-slots.tsx; then
+  echo "::error::the scene slots offer the image or video model; those stay in the media rows"
+  exit 1
+fi
+# The effort menu starts on the scene's own default (快速解答 极简, 代码与分析 中, 高难任务 高), and
+# choosing 跟随主模型 clears the scene's own rows rather than leaving orphans behind.
+grep -q 'SCENARIO_DEFAULT_THINKING' apps/mobile/components/models/scenario-model-slots.tsx
+grep -q 'primary: null, backups: \[\]' apps/mobile/components/models/scenario-model-slots.tsx
+grep -q 'scenarioEffortChoices' apps/mobile/components/models/scenario-model-slots.tsx
+grep -q 'export function scenarioChoices' apps/mobile/lib/models/scenario-slots.ts
+grep -q 'export function scenarioEffortChoices' apps/mobile/lib/models/scenario-slots.ts
+test -f apps/mobile/lib/models/scenario-slots.test.ts
+# The names the server's scenes carry, in the language the phone shows them in.
+grep -q 'msgid "Quick answers"' packages/i18n/locales/zh-CN/messages.po
+grep -q 'msgid "Code and analysis"' packages/i18n/locales/zh-CN/messages.po
+grep -q 'msgid "Hard tasks"' packages/i18n/locales/zh-CN/messages.po
+grep -q 'msgstr "跟随主模型"' packages/i18n/locales/zh-CN/messages.po
 
 # The native modules the client ships: one Swift module per feature, compiled by prebuild.
 for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-document-scanner \

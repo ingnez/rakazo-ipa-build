@@ -1,568 +1,132 @@
 #!/usr/bin/env bash
-# Builds the private "Bot" Rakazo iOS app: official upstream at the commit this patch set was made
-# against, then the patch set applied on top, then an unsigned .ipa.
+# Builds an unsigned .ipa of the open-source Pi Bot iOS client (github.com/w01fb0ss/PiBot),
+# following apps/mobile/docs/ios-build.zh-CN.md: the free-account switches stay off
+# (PIBOT_IOS_PUSH=0, PIBOT_IOS_SHARE_EXTENSION=0), expo prebuild regenerates ios/ from
+# app.config.ts, and a Release xcodebuild with signing disabled produces the .app whose JS
+# bundle is main.jsbundle. Payload/ becomes the .ipa.
 #
-# Branch feat/sync-upstream-20261205 is the sync of the client to upstream main (2026-12-05).
-# Stage 1 (earlier commit on this branch) carried only the app's identity and the self-drawn chat
-# header. Stage 2 carried the whole forked client on top of upstream 23e38e36. Stage 3 was that
-# client after the seven fixes the stage-3 audit left (Quick Look for Office/PDF artifacts,
-# background thinking in the bot settings, the official ModelChip and composer keyboard, the
-# official model settings page, the front-desk tabs and polls gone, the realtime voice contract
-# aligned with the 114 up4 server). Stage 4 was the polish pass the running app asked for: a
-# provider list that read "0 个模型", cramped bullet lists, the model chip off by default, a header
-# frost that blacked out the messages behind it, avatars without their round frame and laptop, and
-# unread chats nobody could see. Stage 5 was the two screens the master found
-# still wrong after installing 4: the header's frost was an even grey band that hid whatever
-# scrolled under it, and the little laptop looked like a box. Stage 6 — the up12 server's list — made
-# dictation keep its recording, history resume after a network change, one unread mark, a real
-# blur, and 300 MiB files stream instead of Base64. Stage 7 made the phone behave against up13: a
-# send that no longer says "正在发送…" once the server has it, a long model name that stays inside
-# its chip, OpenAI-compatible defaults at the 1M window, a silent warm-up when a bot's chat opens,
-# and no 300 MiB ceiling (files stream in bounded chunks at any size). Stage 8 made the phone obey
-# up16: replies stream as they are written unless turned off, the helper controls the front desk
-# gained are listed and named, and a helper's pushed step reaches the chat between snapshots.
-# Stage 9 was the scene slots the server has had since up13: 快速解答, 代码与分析 and 高难任务 each
-# run a model of their own (scenario:fast / scenario:code / scenario:heavy), with the effort that
-# scene thinks at, and a scene left empty follows 主模型. Stage 3 removed that block when the 114
-# server had no such RPC; the server has it now (models/scenarios), so the page shows the three
-# slots again — in the official model page's own style, beside it, not instead of it.
-# Stage 10 brought the realtime voice call up to the text chat's standard against the up19 server:
-# the waveform and the avatar move on the mic's own PCM16 envelope, the call card docks under the
-# self-drawn header instead of being clipped at a fixed 76 pt, the live caption keeps two lines with
-# a transcript drawer under it, thumb-height mute and hang-up sit in the composer while a call is
-# open, a message typed during a call goes into the live conversation instead of opening a new turn,
-# and the device calendar stays connected for the call.
-# Stage 11 merged the cartoon avatars onto stage 10: every bot gets a 4-pose 3D
-# cartoon character on a pure white circular backdrop (`idle`, `happy`, `think`, `work` with
-# headphones and a silver laptop) crossfading with breathing, a hop and tap-to-wave, a soft pastel
-# tint on the person's own bubbles, a fresh pack right after a bot is created, a "New look" /
-# 换个形象 button on the bot profile, the Option D Bot mark with its light and dark splash, and
-# Settings -> Model -> 头像生成设置 (models-avatar-generation-row) for the relay model.
-# Stage 12 — this script — merges the up27 conversational cadence onto stage 11: a bot's finished
-# casual reply of 2–4 short plain beats is drawn as up to three stacked rounded bubbles joined at
-# their inner corners (WeChat/Muse), while streaming text, long paragraphs, code, tables,
-# headings, blockquotes, lists and bold section headers stay in one bubble. Content from
-# upstream `feat/stage9-cartoon-avatars` 5829077; the splitter is a pure function so it is tested
-# on its own.
-# One patch carries everything, so the built app is exactly the tree that was type-checked clean
-# (`tsc --noEmit`) and tested; see SYNC.md.
+# The dispatcher only checks this branch out and calls this script, so a change here needs no
+# workflow edit (the repository owner's GitHub App cannot write workflow files).
 #
-# The workflow only checks this branch out and calls this script, so a change here needs no
-# workflow edit: push the branch and re-dispatch the run.
+# Output: $HERE/PiBot-unsigned.ipa (the deliverable) and $HERE/Rakazo-unsigned.ipa, a byte copy at
+# the path this branch's workflow uploads as the "rakazo-ultimate-ipa" artifact.
 set -euxo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# The upstream tree this patch set was made against.
-UPSTREAM="elie222/rakazo"
-BASE="23e38e36"
-
-# The server baked into the JS bundle (EXPO_PUBLIC_API_URL); the login screen can still point the
-# app at another server at runtime.
-export EXPO_PUBLIC_API_URL="${EXPO_PUBLIC_API_URL:-https://rakazo.163ll.com}"
-export EXPO_NO_TELEMETRY=1
+PIBOT_REPO="https://github.com/w01fb0ss/PiBot.git"
+PIBOT_COMMIT="ce74540083762a8ebbed4b1d8a7450fe6ec1ceab" # main, 2026-12-08T03:33:53Z, v0.2.0
 export CI=1
+export EXPO_NO_TELEMETRY=1
+export PIBOT_IOS_PUSH=0
+export PIBOT_IOS_SHARE_EXTENSION=0
+
+echo "host: $(uname -sm)  xcode: $(xcodebuild -version | tr '\n' ' ')"
+
+# Node 22.12+/24/26 per the repository's engines field and .nvmrc (26.11.1).
+need_node=1
+if command -v node >/dev/null 2>&1; then
+  if node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit((a===22&&b>=12)||a===24||a>=26?0:1)'; then
+    need_node=0
+    echo "node $(node --version) from PATH"
+  fi
+fi
+if [ "$need_node" = 1 ]; then
+  case "$(uname -m)" in
+    arm64) arch=darwin-arm64 ;;
+    *) arch=darwin-x64 ;;
+  esac
+  tarball=$(curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt |
+    grep -o "node-v[0-9.]*-${arch}\.tar\.gz" | head -1)
+  echo "installing $tarball (system node was missing or too old)"
+  curl -fsSL "https://nodejs.org/dist/latest-v24.x/${tarball}" -o /tmp/pibot-node.tar.gz
+  mkdir -p "$HOME/pibot-tools/node"
+  tar -xzf /tmp/pibot-node.tar.gz -C "$HOME/pibot-tools/node" --strip-components=1
+  export PATH="$HOME/pibot-tools/node/bin:$PATH"
+  node --version
+fi
+
+npm i -g pnpm@12.18.0
+pnpm --version
 
 cd "$HERE"
 rm -rf src
-git clone --filter=blob:none "https://github.com/${UPSTREAM}.git" src
+git clone --depth 1 "$PIBOT_REPO" src
 cd src
-git checkout "$BASE"
-git log -1 --format='upstream %H %s'
-
-# The whole client: identity, the self-drawn chat header, every feature of the fork with the
-# stage-3 fixes, the stage-4 polish pass, the stage-5 corrections, the stage-6 up12 list, the
-# stage-7 up13 list, the stage-8 up16 list, the stage-9 scene slots, the stage-10 up19 realtime
-# voice call, the stage-11 cartoon avatars and the stage-12 up27 multi-bubble cadence.
-git apply -v "$HERE/client-stage12-20261208.patch"
-
-# The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
-# self-hosted update channel, and the permission sentences the interface shows.
-test -f apps/mobile/assets/bot-icon.png
-test -f apps/mobile/assets/splash-icon.png
-test -f apps/mobile/assets/splash-icon-dark.png
-test -f apps/mobile/assets/notification-icon.png
-test -f apps/mobile/assets/monochrome-icon.png
-test -f apps/mobile/assets/fonts/xvf/XVF-Regular.ttf
-test -f apps/mobile/assets/fonts/xvf/XVF-Semibold.ttf
-node -e '
-const p = require("./apps/mobile/app.json").expo;
-const font = (p.plugins || []).find((x) => Array.isArray(x) && x[0] === "expo-font");
-if (p.version !== "1.0.24") throw new Error("version is not 1.0.24");
-if (p.icon !== "./assets/bot-icon.png") throw new Error("app icon is not the Bot mark");
-if (!font || !font[1].fonts.some((f) => f.endsWith("XVF-Regular.ttf"))) throw new Error("XVF is not in the build");
-if (p.updates.url !== "https://rakazo.163ll.com/ota/manifest") throw new Error("the update channel is not the self-hosted one");
-const ip = p.ios.infoPlist;
-if (ip.CFBundleDisplayName !== "Bot") throw new Error("display name is not Bot");
-if (!ip.CADisableMinimumFrameDurationOnPhone) throw new Error("120 Hz is off");
-if (!ip.NSAlarmKitUsageDescription || !ip.NSCalendarsFullAccessUsageDescription) throw new Error("connector permission sentences are gone");
-'
-
-# The chat header: the 64 pt avatar and its name pill in a bar the chat draws itself. The chat has
-# no native header at all, so no native view can sit over the avatar and swallow its touches.
-test -f packages/core/src/threads/chat-header-layout.ts
-grep -q 'export const CHAT_HEADER_AVATAR = 64;' packages/core/src/threads/chat-header-layout.ts
-grep -q 'export function chatHeaderLayout' packages/core/src/threads/chat-header-layout.ts
-test -f apps/mobile/components/thread/header/chat-header-hero.tsx
-test -f apps/mobile/components/thread/header/chat-header-bar.tsx
-test -f apps/mobile/components/thread/header/chat-header-frost.tsx
-# No platform variant: the wash is drawn by React, so iOS and Android fade alike. A returning
-# `.ios.tsx` is the SwiftUI material that read as a grey band over a dark page.
-test ! -f apps/mobile/components/thread/header/chat-header-frost.ios.tsx
-# The avatar and the pill must both take an intent: a press and a hold.
-grep -q 'onLongPress' apps/mobile/components/thread/header/chat-header-hero.tsx
-grep -q 'open();' apps/mobile/components/thread/header/chat-header-hero.tsx
-grep -q 'testID="chat-header-pill"' apps/mobile/components/thread/header/chat-header-hero.tsx
-# The fix for the touches the native bar swallowed: the chat route has no native header, and the
-# empty native title that used to overlay the avatar must not come back.
-grep -q 'headerShown: false' apps/mobile/components/thread/header/chat-route-header.tsx
-if grep -q 'headerTitle: () => null' apps/mobile/components/thread/header/chat-route-header.tsx \
-  || grep -q 'headerTitle: () => <ChatHeaderTitle' apps/mobile/components/thread/header/chat-route-header.tsx; then
-  echo "::error::the chat route carries a native header again; it would swallow touches on the avatar"
-  exit 1
+if [ "$(git rev-parse HEAD)" != "$PIBOT_COMMIT" ]; then
+  echo "main moved; fetching the pinned commit $PIBOT_COMMIT"
+  git fetch --depth 1 origin "$PIBOT_COMMIT"
+  git checkout --detach FETCH_HEAD
 fi
-grep -q 'ChatHeaderBar' apps/mobile/components/thread/thread-screen.tsx
-grep -q 'chatHeaderLayout({' apps/mobile/components/thread/thread-screen.tsx
-grep -q 'safeTop: insets.top' apps/mobile/components/thread/thread-screen.tsx
+git log -1 --format='pibot %H %ci %s'
 
-# Stage 3: the seven fixes the stage-3 audit left, each one a way the app used to be wrong against
-# the live 114 server (local-20261205up4). A build that loses any of them ships the old behaviour.
-# 1. A document opens in the phone's own viewer, not the share sheet; the share sheet is only the
-#    fallback when the viewer refuses the file or this build has no module.
-grep -q 'quickLookOpens(mimeType)' apps/mobile/lib/artifacts/artifact-open.ts
-grep -q 'await openInQuickLook(shared.uri)' apps/mobile/lib/artifacts/artifact-open.ts
-grep -q 'shareNamedFile(file, mimeType, name)' apps/mobile/lib/artifacts/artifact-open.ts
-# 2. Background thinking sits under thinking in the bot settings, and the contract carries it.
-grep -q 'backgroundThinkingLevel' apps/mobile/app/bot-settings.tsx
-grep -q 'backgroundThinkingLevel' packages/contracts/src/bots/bot.ts
-# 3. The official model chip is back at the right of the input row, with its keyboard and the two
-#    switches in general settings that turn them on; the voice button and send logic stay.
-grep -q 'ModelChip' apps/mobile/components/composer/thread-composer.tsx
-grep -q 'ComposerKeyboard' apps/mobile/components/composer/thread-composer.tsx
-grep -q 'Model picker in chat' 'apps/mobile/app/(settings)/general.tsx'
-grep -q 'Send with Enter' 'apps/mobile/app/(settings)/general.tsx'
-# 4. The model settings page is the official one (main, bot, computer-use, image). Stage 9 brings
-#    the scene slots back beside it, but never in place of the official lists; the fork's old
-#    component and its device-side store stay gone.
-grep -q 'modelRole="main"' 'apps/mobile/app/(settings)/models.tsx'
-grep -q 'modelRole="computer"' 'apps/mobile/app/(settings)/models.tsx'
-grep -q 'MediaModelSettings' 'apps/mobile/app/(settings)/models.tsx'
-test ! -f apps/mobile/components/scenario-model-slots.tsx
-test ! -f apps/mobile/lib/scenario-models.ts
-# 5. The bot profile carries no front-desk tab block: its reads do not exist on the 114 server and
-#    the red 404 text was the first thing the page showed.
-test ! -f apps/mobile/components/bot-profile-tabs.tsx
-if grep -q 'BotProfileTabs' apps/mobile/app/bot-profile.tsx; then
-  echo "::error::the bot profile mounts the front-desk tabs again"
-  exit 1
-fi
-# 6. The thread's work rows come from the server's snapshot ledger (stage 6, up12): `tasks` first,
-#    with the old `frontDeskTasks` only as a field name an older server may still send. Nothing
-#    polls the fork's removed front-desk RPC.
-grep -q 'snap?.tasks ?? snap?.frontDeskTasks' apps/mobile/components/thread/thread-screen.tsx
-if grep -qE 'frontDesk(Status|Poll|Refetch)\(' apps/mobile/lib/thread/thread-sync.ts apps/mobile/components/thread/thread-screen.tsx; then
-  echo "::error::the thread polls the fork's removed front desk again"
-  exit 1
-fi
-# 7. The realtime voice socket speaks the server's tool events; a client that drops them shows a
-#    call where the bot never answers.
-grep -q 'tool.call' apps/mobile/lib/realtime-protocol.ts
-grep -q 'tool.done' apps/mobile/lib/realtime-protocol.ts
+test -f apps/mobile/docs/ios-build.zh-CN.md
+test -f apps/mobile/app.config.ts
 
-# Stage 4: the polish pass the running app asked for. Each gate is a step back to a screen the
-# 主人 reported as wrong.
-# 1. The providers list counts every model a connection serves. It counted only the models with
-#    settings to edit, so Anthropic and OpenAI Codex read "0 个模型".
-grep -q 'export function servedModels' packages/core/src/models/model-settings-form.ts
-grep -q 'servedModels(credential, catalog).length' apps/mobile/components/models/model-providers.tsx
-# 2. Long bullet lists are set on the body's own line height and spaced between items.
-grep -q 'const LIST_ITEM_GAP' packages/chat-ui/src/native/native-markdown.tsx
-grep -q 'itemSpacing: LIST_ITEM_GAP' packages/chat-ui/src/native/native-markdown.tsx
-grep -q 'const PROSE_LINE_HEIGHT' packages/chat-ui/src/native/native-markdown.tsx
-# 3. The composer's model chip is on until someone turns it off in Settings -> General.
-grep -q 'COMPOSER_MODEL_PICKER_STORAGE_KEY, true' apps/mobile/lib/composer/composer-model-picker-preference.ts
-# 4. The chat header's frost lets the messages behind it read through: the page colour in a
-#    gradient that thins out downwards, instead of a material that draws an even band over them.
-grep -q 'export const CHAT_HEADER_FROST_STOPS' apps/mobile/components/thread/header/chat-header-frost.tsx
-grep -q 'stopOpacity={stop.alpha}' apps/mobile/components/thread/header/chat-header-frost.tsx
-grep -q 'stopColor={tokens.background}' apps/mobile/components/thread/header/chat-header-frost.tsx
-if grep -qE 'material:|ultraThin|"bar"' apps/mobile/components/thread/header/chat-header-frost.tsx; then
-  echo "::error::the header frost is a native material again; over a dark page it hides the messages"
-  exit 1
-fi
-# 5. Every bot body sits in a circular badge, and a working bot types on a little laptop: a silver
-#    MacBook seen from behind (bright bevelled top edge, shaded foot, slim deck, lit keys), not the
-#    dark-screen slab that read as a box.
-grep -q 'export const AVATAR_BADGE_INNER = 0.8' apps/mobile/components/bots/avatar-badge.ts
-test -f apps/mobile/components/bots/bot-laptop.tsx
-grep -q 'testID="avatar-badge"' apps/mobile/components/bots/bot-avatar.tsx
-grep -q 'testID="avatar-badge"' apps/mobile/components/animated-bot-avatar.tsx
-grep -q 'BotLaptop' apps/mobile/components/animated-bot-avatar.tsx
-grep -q 'testID="avatar-laptop"' apps/mobile/components/bots/bot-laptop.tsx
-grep -q 'rotate(-7' apps/mobile/components/bots/bot-laptop.tsx
-if grep -q '#1B2028' apps/mobile/components/bots/bot-laptop.tsx; then
-  echo "::error::the laptop is the blocky dark-screen slab again; it reads as a box on the bot"
-  exit 1
-fi
-# 5b. While the bot works, the header says what it is doing on a slim line under its name, and
-#     core's layout reserves that line only while it is there.
-grep -q 'export const CHAT_HEADER_STATUS_HEIGHT' packages/core/src/threads/chat-header-layout.ts
-grep -q 'status?: boolean' packages/core/src/threads/chat-header-layout.ts
-grep -q 'testID="chat-header-status"' apps/mobile/components/thread/header/chat-header-hero.tsx
-grep -q 'statusLabel={workingLabel}' apps/mobile/components/thread/thread-screen.tsx
-grep -q 'status: Boolean(workingLabel)' apps/mobile/components/thread/thread-screen.tsx
-# 6. Unread chats are visible at a glance: one red disc on the avatar, and the Unread section open
-#    by default. The pinned tile shows it on the avatar alone — the extra pill beside the name and
-#    the literal ", unread" on the tile are gone (stage 6, the product's one-mark rule).
-grep -q 'export const UNREAD_RED' apps/mobile/lib/inbox/unread-mark.ts
-grep -q 'avatarUnreadBadge' apps/mobile/components/inbox/inbox-rows.tsx
-grep -q 'unread={bot.unread}' apps/mobile/components/home-hero-body.tsx
-if grep -qE 'hero-unread-pill|hero-unread-badge|", unread"' apps/mobile/components/home-hero-body.tsx apps/mobile/components/inbox/inbox-rows.tsx; then
-  echo "::error::an unread mark besides the avatar dot came back"
-  exit 1
-fi
-grep -q 'unreadCount, true' apps/mobile/components/inbox/inbox-activity.tsx
-
-# Stage 7: what the phone still got wrong against up13. Each gate is a step back to a screen the
-# 主人 reported, or to a contract the up13 server holds.
-# 1. A send stops saying "正在发送…" the moment the server takes it: the accepted answer is its own
-#    state, not a longer "pending", and the bubble is the sent message until the transcript shows
-#    it back. A send that never answers is a stuck queue, so it has its own timeout.
-grep -q 'state: "queued" | "pending" | "accepted" | "failed" | "refused"' apps/mobile/lib/thread/send/thread-feedback.ts
-grep -q 'attempt.state = "accepted";' apps/mobile/lib/thread/send/thread-feedback.ts
-grep -q 'export function confirmAcceptedThrough' apps/mobile/lib/thread/send/thread-feedback.ts
-grep -q 'confirmAcceptedThrough(threadKey, latestSeq)' apps/mobile/lib/thread/send/thread-feedback.ts
-grep -q 'useThreadFeedback(threadKey, newClientId, echoed, latestTranscriptSeq)' apps/mobile/components/thread/thread-screen.tsx
-grep -q 'const SEND_TIMEOUT_MS' apps/mobile/lib/thread/send/thread-feedback.ts
-grep -q 'timeoutMs: SEND_TIMEOUT_MS' apps/mobile/lib/thread/send/thread-feedback.ts
-grep -q 'const accepted = state === "accepted";' apps/mobile/components/thread/failed-send-bubble.tsx
-if grep -q 'sending = state === "pending" || state === "accepted"' apps/mobile/components/thread/failed-send-bubble.tsx; then
-  echo "::error::an accepted send still reads as Sending…; the server already has it"
-  exit 1
-fi
-# 2. A long model name ends in an ellipsis inside its own ceiling, and the composer's placeholder
-#    is clipped to the field, so neither can draw under the other.
-grep -q 'export const MODEL_CHIP_MAX_WIDTH' apps/mobile/components/composer/composer-model-chip.tsx
-grep -q 'maxWidth: MODEL_CHIP_MAX_WIDTH' apps/mobile/components/composer/composer-model-chip.tsx
-grep -q 'testID="composer-model-chip"' apps/mobile/components/composer/composer-model-chip.tsx
-grep -q 'testID="composer-placeholder"' apps/mobile/components/composer/thread-composer.tsx
-grep -q 'overflow: "hidden"' apps/mobile/components/composer/thread-composer.tsx
-# 3. An OpenAI-compatible connection that reports no limits of its own gets the 1M window and the
-#    output budget that goes with it, not an older model's 131k/16k.
-grep -q 'DEFAULT_MODEL_MAX_TOKENS = 393_216' packages/contracts/src/models/model-connections.ts
-grep -q 'DEFAULT_MODEL_CONTEXT_WINDOW = 1_048_576' packages/contracts/src/models/model-connections.ts
-# 4. Entering a bot's chat silently warms that one bot, at most once per four minutes, and says
-#    nothing when the server predates up13 and has no such procedure.
-test -f apps/mobile/lib/thread/thread-warmup.ts
-grep -q 'THREAD_WARMUP_COOLDOWN_MS = 4 \* 60_000' apps/mobile/lib/thread/thread-warmup.ts
-grep -q 'rpc("threads/warmup", { botId })' apps/mobile/lib/thread/thread-warmup.ts
-grep -q 'useThreadWarmup({ botId, groupId, focused, foreground, readOnly })' apps/mobile/components/thread/thread-screen.tsx
-grep -q 'warmup: oc' packages/contracts/src/threads/threads-rpc.ts
-grep -q 'botId: Id,' packages/contracts/src/threads/threads-rpc.ts
-# 5. A file has no total-size ceiling: up13 streams it to storage in bounded chunks, so the phone
-#    reads it in slices and sends a chunked body instead of a 300 MiB Base64 or one huge request.
-grep -q 'ATTACHMENT_NO_LIMIT = Number.MAX_SAFE_INTEGER' packages/contracts/src/threads/attachments.ts
-grep -q 'export const CHUNKED_UPLOAD_THRESHOLD_BYTES' apps/mobile/lib/artifacts/artifact-stream.ts
-grep -q 'export async function uploadArtifactChunked' apps/mobile/lib/artifacts/artifact-stream.ts
-grep -q 'export async function uploadArtifactFile' apps/mobile/lib/artifacts/artifact-stream.ts
-grep -q 'duplex: "half"' apps/mobile/lib/artifacts/artifact-stream.ts
-grep -q 'UPLOAD_CHUNK_BYTES' apps/mobile/lib/artifacts/artifact-stream.ts
-grep -q 'uploadArtifactFile({' apps/mobile/lib/thread/send/unsent-sends.ts
-grep -q 'return uploadArtifactStream(input);' apps/mobile/lib/artifacts/artifact-stream.ts
-grep -q 'export const OUTBOX_COPY_MAX_BYTES' apps/mobile/lib/thread/send/outbox-disk.ts
-if grep -q 'Math.min(Math.floor(maxBytes), ATTACHMENT_HARD_MAX_BYTES)' packages/contracts/src/threads/attachments.ts; then
-  echo "::error::the 300 MiB ceiling is back; up13 streams files of any size"
-  exit 1
-fi
-
-# Stage 8: what up16 asks of the phone. Each gate is a step back to a screen the 主人 reported, or
-# to a contract the up16 server holds.
-# 1. A reply streams as it is written unless the person turned it off: up16 streams by default on
-#    every client, so a phone that still starts out waiting for the whole reply is the one that is
-#    wrong. Only an explicit "off" (or a saved off) stops the live text.
-grep -q 'return raw?.trim().toLowerCase() === "off" ? "off" : "on";' packages/core/src/messages/events.ts
-grep -q 'export function responseStreamingEnabled(preference: ResponseStreamingPreference = "on"): boolean {' packages/core/src/messages/events.ts
-grep -q 'return memoryPreference ?? "on";' apps/mobile/lib/preferences/response-streaming.ts
-grep -q 'memoryPreference = memoryPreference ?? "on";' apps/mobile/lib/preferences/response-streaming.ts
-if grep -q '=== "on" ? "on" : "off"' packages/core/src/messages/events.ts; then
-  echo "::error::an unknown streaming value still turns streaming off; up16 defaults it on"
-  exit 1
-fi
-# Both screens that read the preference draw it on before SecureStore answers, so the first frame
-# of a chat is already streaming instead of flipping once the saved choice loads.
-node -e '
-const fs = require("fs");
-for (const path of ["apps/mobile/lib/thread/thread-history.ts", "apps/mobile/app/(settings)/general.tsx"]) {
-  const src = fs.readFileSync(path, "utf8");
-  const match = /subscribeResponseStreaming,\s*getCachedResponseStreamingEnabled,\s*(\(\) => (?:true|false)),/.exec(src);
-  if (!match) throw new Error(`${path} does not read the streaming preference`);
-  if (match[1] !== "() => true") throw new Error(`${path} still draws streaming off before the saved choice loads`);
-}
-'
-
-# 2. The helper controls up16 gives the front desk are tools the phone knows: an approval rule can
-#    name them, and the working line says what they are doing rather than "Steer helper".
-grep -q '"cancel_helper",' packages/contracts/src/bots/builtin-tools.ts
-grep -q '"steer_helper",' packages/contracts/src/bots/builtin-tools.ts
-grep -q '"helper_progress",' packages/contracts/src/bots/builtin-tools.ts
-grep -q '"steer helper"' apps/mobile/lib/activity-label.ts
-grep -q '"cancel helper"' apps/mobile/lib/activity-label.ts
-grep -q '"helper progress"' apps/mobile/lib/activity-label.ts
-
-# 3. A running helper's step, which up16 pushes into its card as thread.message.updated (at most
-#    every 350 ms), reaches the chat: the ledger panel and the working line take the pushed step
-#    from the card instead of waiting up to four seconds for the next snapshot.
-grep -q 'export function withLiveHelperSteps' apps/mobile/lib/ledger-tasks.ts
-grep -q 'withLiveHelperSteps(serverTasks, snap?.messages)' apps/mobile/components/thread/thread-screen.tsx
-if grep -q 'frontDeskActivity(serverTasks)' apps/mobile/components/thread/thread-screen.tsx; then
-  echo "::error::the working line ignores a pushed helper step until the next snapshot"
-  exit 1
-fi
-
-# Stage 9: the three scenes beside 主模型. The server routes each message into 快速解答 / 代码与分析
-# / 高难任务 and stores each scene's own model, so the model page shows the three slots with the
-# effort each one runs at; a scene with no model of its own follows 主模型.
-test -f apps/mobile/components/models/scenario-model-slots.tsx
-grep -q 'ScenarioModelSlots' 'apps/mobile/app/(settings)/models.tsx'
-grep -q 'models/scenarios' 'apps/mobile/app/(settings)/models.tsx'
-grep -q 'models/setScenario' apps/mobile/components/models/scenario-model-slots.tsx
-# Exactly the three scenes the phone configures: 生图模型 and 生视频模型 keep their own media rows.
-grep -q '"fast"' apps/mobile/components/models/scenario-model-slots.tsx
-grep -q '"code"' apps/mobile/components/models/scenario-model-slots.tsx
-grep -q '"heavy"' apps/mobile/components/models/scenario-model-slots.tsx
-if grep -qE '"(image|video)"' apps/mobile/components/models/scenario-model-slots.tsx; then
-  echo "::error::the scene slots offer the image or video model; those stay in the media rows"
-  exit 1
-fi
-# The effort menu starts on the scene's own default (快速解答 极简, 代码与分析 中, 高难任务 高), and
-# choosing 跟随主模型 clears the scene's own rows rather than leaving orphans behind.
-grep -q 'SCENARIO_DEFAULT_THINKING' apps/mobile/components/models/scenario-model-slots.tsx
-grep -q 'primary: null, backups: \[\]' apps/mobile/components/models/scenario-model-slots.tsx
-grep -q 'scenarioEffortChoices' apps/mobile/components/models/scenario-model-slots.tsx
-grep -q 'export function scenarioChoices' apps/mobile/lib/models/scenario-slots.ts
-grep -q 'export function scenarioEffortChoices' apps/mobile/lib/models/scenario-slots.ts
-test -f apps/mobile/lib/models/scenario-slots.test.ts
-# The names the server's scenes carry, in the language the phone shows them in.
-grep -q 'msgid "Quick answers"' packages/i18n/locales/zh-CN/messages.po
-grep -q 'msgid "Code and analysis"' packages/i18n/locales/zh-CN/messages.po
-grep -q 'msgid "Hard tasks"' packages/i18n/locales/zh-CN/messages.po
-grep -q 'msgstr "跟随主模型"' packages/i18n/locales/zh-CN/messages.po
-
-# Stage 10: what up19 asks of the phone's realtime voice call. Each gate is a screen the 主人 called
-# worse than text chat, or a contract the up19 server holds.
-# 1. The waveform and the avatar follow the microphone's own PCM16 envelope, so a quiet room and a
-#    raised voice do not look the same; the call card's rest clearance is a named constant the
-#    header docking reads.
-test -f apps/mobile/lib/realtime-pcm-level.ts
-grep -q 'export function pcm16AudioLevel' apps/mobile/lib/realtime-pcm-level.ts
-grep -q 'export const CALL_CARD_REST_CLEARANCE' apps/mobile/lib/call-level.ts
-grep -q 'headerLayout.clearance + (call ? CALL_CARD_REST_CLEARANCE : 0)' apps/mobile/components/thread/thread-screen.tsx
-# 2. The call card carries a two-line live caption, a transcript drawer that opens from it, and the
-#    working line says what the bot's own tools are doing in the person's language.
-grep -q 'testID="call-live-subtitle"' apps/mobile/components/calls/CallCard.tsx
-grep -q 'testID="call-transcript-toggle"' apps/mobile/components/calls/CallCard.tsx
-grep -q 'testID="call-transcript-drawer"' apps/mobile/components/calls/CallCard.tsx
-grep -q 'export function realtimeToolKind' apps/mobile/lib/realtime-pcm-level.ts
-# 3. Mute and hang-up are within thumb reach in the composer's own control slot while a call is open.
-test -f apps/mobile/components/composer/composer-call-controls.tsx
-grep -q '<ComposerCallControls' apps/mobile/components/composer/thread-composer.tsx
-grep -q 'muted={callMuted}' apps/mobile/components/composer/thread-composer.tsx
-grep -q 'onHangUp={onHangUpCall}' apps/mobile/components/composer/thread-composer.tsx
-grep -q 'testID="composer-call-mute"' apps/mobile/components/composer/composer-call-controls.tsx
-grep -q 'testID="composer-call-hangup"' apps/mobile/components/composer/composer-call-controls.tsx
-# 4. A message typed during a call goes into the live conversation rather than opening a second turn
-#    beside it: the send path hands plain text to the call session first.
-grep -q 'export function sendRealtimeCallText' apps/mobile/lib/call-level.ts
-grep -q 'export function sendTextToActiveRealtimeCall' apps/mobile/lib/calls/call-session.ts
-grep -q 'sendRealtimeCallText(' apps/mobile/lib/thread/send/thread-send.ts
-# 5. The device calendar stays connected during a call: up19 serves calendar requests inside the
-#    live session too, and a phone that drops the bridge mid-call loses them.
-grep -q 'useDeviceCalendar(botId, focused && !readOnly && !inGroup);' apps/mobile/components/thread/thread-screen.tsx
-if grep -q 'useDeviceCalendar(botId, focused && !readOnly && !inGroup && !onCall)' apps/mobile/components/thread/thread-screen.tsx; then
-  echo "::error::the device calendar is dropped during a call again"
-  exit 1
-fi
-
-# 6. The call speaks the phone's language too: the line spoken when the call connects and the status
-#    the card shows while the bot runs a tool are in the catalogues, so a live call does not fall
-#    back to English halfway through the Chinese interface.
-grep -q 'msgstr "已接通，请讲。"' packages/i18n/locales/zh-CN/messages.po
-grep -q 'msgstr "正在搜索网页…"' packages/i18n/locales/zh-CN/messages.po
-grep -q 'msgstr "正在收尾通话…"' packages/i18n/locales/zh-CN/messages.po
-grep -q 'msgstr "已接通，請說。"' packages/i18n/locales/zh-TW/messages.po
-
-# Stage 11: the cartoon avatars (up25/up26), the Option D Bot mark and splash, and the avatar
-# relay settings page. Each gate is a screen the person asked for, or a mark the package must
-# carry.
-# 1. Every bot body is a 4-pose 3D cartoon character on a pure white circular frame, drawn from a
-#    pack kept on disk; the chat's own bubbles take the pack's pastel tint.
-test -f apps/mobile/lib/bots/avatar-packs.ts
-test -f apps/mobile/lib/bots/avatar-config.ts
-test -f apps/mobile/components/bots/character-avatar.tsx
-grep -q 'export function useAvatarPack(' apps/mobile/lib/bots/avatar-packs.ts
-grep -q 'export async function regenerateAvatarPack(' apps/mobile/lib/bots/avatar-packs.ts
-grep -q 'export function avatarPackUserBubble(' apps/mobile/lib/bots/avatar-packs.ts
-grep -q 'backgroundColor: "rgb(255, 255, 255)"' apps/mobile/components/bots/character-avatar.tsx
-grep -q 'CharacterAvatar' apps/mobile/components/bots/bot-avatar.tsx
-grep -q 'CharacterAvatar' apps/mobile/components/animated-bot-avatar.tsx
-grep -q 'avatarPackUserBubble(characterPack.background, darkAppearance)' apps/mobile/components/thread/thread-screen.tsx
-grep -q 'useAvatarPack(inGroup ? null : currentBot?.id)' apps/mobile/components/thread/thread-screen.tsx
-# 2. A new bot has its pack before its first message, and its profile can draw a new look.
-grep -q 'refreshAvatarPacks' apps/mobile/app/new-bot.tsx
-grep -q 'regenerateAvatarPack' apps/mobile/app/bot-profile.tsx
-# 3. Settings -> Model carries the avatar generation row, and the screen it opens configures the
-#    relay model: the page saves, and it can test the relay's models before saving.
-test -f 'apps/mobile/app/(settings)/avatar-generation.tsx'
-grep -q 'testID="models-avatar-generation-row"' 'apps/mobile/app/(settings)/models.tsx'
-grep -q 'name="avatar-generation"' 'apps/mobile/app/(settings)/_layout.tsx'
-# The relay read only fills that row's value, so it must not gate the page: a relay that is slow or
-# unreachable would otherwise leave the model page blank until its request gives up.
-node -e '
-const fs = require("fs");
-const src = fs.readFileSync("apps/mobile/app/(settings)/models.tsx", "utf8");
-const load = /const load = useCallback\(([\s\S]*?)\n  \);/.exec(src);
-if (!load) throw new Error("the model page no longer has its load callback");
-if (!/void bestEffort\(\s*"read bot avatar generation settings"/.test(load[1])) throw new Error("the avatar relay read gates the model page again");
-if (/bestEffort\(\s*"read bot avatar generation settings"/.test(load[1].replace(/void bestEffort\(\s*"read bot avatar generation settings"/, ""))) throw new Error("the avatar relay read is awaited inside the page load again");
-'
-grep -q 'export async function saveAvatarGenerationConfig(' apps/mobile/lib/bots/avatar-config.ts
-grep -q 'export async function probeAvatarRelayModels(' apps/mobile/lib/bots/avatar-config.ts
-# 4. Option D: the light splash is white, the dark one is near-black, and the package's mark is the
-#    Bot PNG the icon plugin compiles.
-grep -q '"backgroundColor": "#FFFFFF"' apps/mobile/app.json
-grep -q '"backgroundColor": "#0A0C10"' apps/mobile/app.json
-# 5. The avatar screens speak the phone's language.
-grep -q 'msgstr "换个形象"' packages/i18n/locales/zh-CN/messages.po
-grep -q 'msgstr "头像生成设置"' packages/i18n/locales/zh-CN/messages.po
-
-# Stage 12: the up27 conversational cadence. A finished casual bot reply of 2–4 short plain beats
-# is drawn as up to three stacked bubbles, joined at their inner corners; everything structured or
-# still streaming stays in one bubble. The split is a pure function, so it is gated on its own
-# rules and on the way the bubble card uses it.
-test -f apps/mobile/lib/messages/conversational-bubbles.ts
-test -f apps/mobile/lib/messages/conversational-bubbles.test.ts
-node -e '
-const fs = require("fs");
-const src = fs.readFileSync("apps/mobile/lib/messages/conversational-bubbles.ts", "utf8");
-const need = (re, why) => { if (!re.test(src)) throw new Error(why); };
-need(/export function splitConversationalBubbles\(/, "the splitter is gone");
-// Only short, plain prose splits: a long reply, or one with code, tables, headings, quotes,
-// lists or bold section headers, must come back whole.
-need(/return \[text\];/, "the splitter no longer has a single-bubble fallback");
-need(/hasStructuredMarkdown\(normalized\)/, "the splitter no longer refuses structured markdown");
-need(/MAX_TOTAL_CHARS/, "the splitter no longer caps the total reply length");
-need(/MAX_PARAGRAPH_CHARS/, "the splitter no longer caps a single paragraph");
-// Two beats at least (a single paragraph stays one bubble), and never more than three bubbles:
-// a fourth short beat folds into the third.
-need(/MAX_BUBBLES = 3/, "the bubble cap is not three");
-need(/MAX_RAW_PARAGRAPHS/, "the splitter no longer caps the number of raw paragraphs");
-need(/rawParagraphs\.length < 2/, "a single paragraph is split");
-need(/rawParagraphs\.slice\(MAX_BUBBLES - 1\)\.join\("\\n"\)/, "a fourth beat is no longer folded into the third bubble");
-const test = fs.readFileSync("apps/mobile/lib/messages/conversational-bubbles.test.ts", "utf8");
-if ((test.match(/\bit\(/g) || []).length < 4) throw new Error("the splitter tests are gone");
-'
-# The bubble card splits only a finished bot message: a reply still streaming must not jump between
-# bubbles as it grows, and the person\u2019s own message is never split.
-node -e '
-const fs = require("fs");
-const src = fs.readFileSync("apps/mobile/components/thread/message-bubble.tsx", "utf8");
-if (!/import \{ splitConversationalBubbles \} from "\.\.\/\.\.\/lib\/messages\/conversational-bubbles"/.test(src)) throw new Error("the bubble card no longer imports the splitter");
-if (!/!outgoing && message\.role === "bot" && !streaming/.test(src)) throw new Error("the bubble card splits messages that are outgoing, not a bot\u2019s, or still streaming");
-if (!/\? splitConversationalBubbles\(contentText\)\s*:\s*\[contentText\];/.test(src)) throw new Error("the bubble card has no single-bubble fallback");
-// The stacked bubbles are the same message: the first keeps its whole top-left corner and the last
-// its bottom-left one, the ones between are joined, and every bubble keeps the long-press menu and
-// the message\u2019s accessibility actions.
-if (!/borderTopLeftRadius: isFirst \? 20 : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the top corner");
-if (!/borderBottomLeftRadius: isLast \? 20 : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the bottom corner");
-if (!/\{isFirst && speaker \? \(/.test(src)) throw new Error("the speaker name is repeated on every bubble");
-const block = /if \(bubbleChunks\.length > 1\) \{([\s\S]*?)\n  \}\n  return \(/.exec(src);
-if (!block) throw new Error("the bubble card no longer draws one bubble per beat");
-if (!/\{\.\.\.actionProps\}/.test(block[1])) throw new Error("a stacked bubble lost the message\u2019s own actions");
-if (!/accessibilityActions=\{accessibilityActions\}/.test(block[1])) throw new Error("a stacked bubble lost the message\u2019s accessibility actions");
-if (!/backgroundColor: tokens\.muted/.test(block[1])) throw new Error("a stacked bubble is no longer the received bubble\u2019s colour");
-'
-
-# The native modules the client ships: one Swift module per feature, compiled by prebuild.
-for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-document-scanner \
-  rakazo-pdf-view rakazo-quick-look photo-picker message-image-actions rakazo-composer-keyboard \
-  rakazo-calendar rakazo-list-scroll rakazo-notifications rakazo-file-drop rakazo-fold-regions \
-  rakazo-install-source rakazo-network-cache rakazo-sheet-layout rakazo-app-icon rakazo-app-usage; do
-  test -f "apps/mobile/modules/${module}/expo-module.config.json" ||
-    { echo "::error::native module ${module} is missing from the tree"; exit 1; }
-done
-
-npm i -g pnpm@12.18.0
-# Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.
-if [ -n "${SKIP_NATIVE:-}" ]; then exit 0; fi
 pnpm install --frozen-lockfile
 
 cd apps/mobile
-# The config is dynamic, so a patch-level drift is reported rather than repaired.
-pnpm exec expo install --check ||
-  echo "::warning::expo patch-level version drift ignored (app.config.ts is dynamic, so --fix cannot write it)"
-pnpm exec expo prebuild --platform ios --no-install
+pnpm exec expo prebuild --platform ios --clean --no-install
 
-# Upstream ships an Icon Composer package of its own, and prebuild without --clean leaves it in
-# the project: actool would then compile it as the app icon and the app would show two marks on
-# launch. The Bot mark is one PNG, so drop both Icon Composer packages and fail loudly if the
-# project still names either of them.
-rm -rf ios/Rakazo/Rakazo.icon ios/Rakazo/Bot.icon
-if grep -Rqs -E 'Rakazo\.icon|Bot\.icon' ios/Rakazo.xcodeproj/project.pbxproj; then
-  echo "::error::the Xcode project still references an Icon Composer package after prebuild"
+# prebuild names the project after expo.name ("Pi Bot" -> PiBot); assert what we will build.
+test -d ios
+ls -la ios
+if [ ! -d ios/PiBot.xcodeproj ]; then
+  echo "::error::prebuild did not create ios/PiBot.xcodeproj"
+  find ios -maxdepth 1 -name '*.xcodeproj'
   exit 1
 fi
-
-# expo.name must remain Rakazo so prebuild still writes this folder and scheme.
-# The home-screen label is CFBundleDisplayName (Bot), not the project name.
-if [ -d ios/Bot ] && [ ! -d ios/Rakazo ]; then
-  echo "::error::prebuild created ios/Bot; expo.name must stay Rakazo so the Xcode project stays Rakazo"
+test -f ios/PiBot/Info.plist || { echo "::error::prebuild did not write ios/PiBot/Info.plist"; exit 1; }
+# The free-account build must not carry push or the share extension (both need a paid team).
+if grep -q 'aps-environment' ios/PiBot/PiBot.entitlements 2>/dev/null; then
+  echo "::error::push entitlement present; PIBOT_IOS_PUSH must stay 0"
   exit 1
 fi
-test -f ios/Rakazo/Info.plist || { echo "::error::prebuild did not write ios/Rakazo/Info.plist"; exit 1; }
-
-# The app checks the self-hosted update channel at launch. Prebuild writes that from app.json — a
-# build where it silently vanished would ship an app that can never be updated without a reinstall.
-if ! grep -Rqs 'EXUpdatesURL' ios/Rakazo/Info.plist ios/Rakazo/Supporting/Expo.plist; then
-  echo "::error::prebuild did not write EXUpdatesURL: the app would have no update channel"
-  exit 1
-fi
-grep -Rqs 'https://rakazo.163ll.com/ota/manifest' ios/Rakazo/Info.plist ios/Rakazo/Supporting/Expo.plist \
-  || { echo "::error::the update channel is not the self-hosted one"; exit 1; }
-
-# The typeface has to be in the built bundle, not merely in the source.
-/usr/libexec/PlistBuddy -c 'Print :UIAppFonts' ios/Rakazo/Info.plist | tee /dev/stderr | grep -q 'XVF-Regular.ttf'
 
 cd ios
-pod install --repo-update || pod install
-# A simulator-only check needs the prepared project, not the device build.
-if [ -n "${PREPARE_ONLY:-}" ]; then exit 0; fi
-# Expo's module scan has a hard 5 s timeout a loaded runner can miss ("Build again to retry the
-# scan"); the second build is incremental and repeats only that phase.
+pod install || pod install --repo-update
+
+WORKSPACE="$(ls -d ./*.xcworkspace | head -1)"
+echo "workspace: $WORKSPACE"
+xcodebuild -list -workspace "$WORKSPACE"
+
+# Expo's module scan has a hard timeout a loaded runner can miss; a retry is incremental.
 for attempt in 1 2 3; do
-  xcodebuild -workspace Rakazo.xcworkspace -scheme Rakazo -configuration Release \
+  xcodebuild -workspace "$WORKSPACE" -scheme PiBot -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath build \
-    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build \
-    | tee "$HERE/xcodebuild.log" && break
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+    build 2>&1 | tee "$HERE/xcodebuild.log" && break
   [ "$attempt" = 3 ] && exit 1
   echo "xcodebuild attempt $attempt failed; retrying"
 done
 
+APP="$(ls -d build/Build/Products/Release-iphoneos/*.app | head -1)"
+echo "app: $APP"
+test -d "$APP"
+test -f "$APP/Info.plist"
+test -f "$APP/main.jsbundle"
+
 rm -rf Payload && mkdir -p Payload
-cp -R build/Build/Products/Release-iphoneos/Rakazo.app Payload/
-zip -qry "$HERE/Rakazo-unsigned.ipa" Payload
+cp -R "$APP" Payload/
+zip -qry "$HERE/PiBot-unsigned.ipa" Payload
+cp "$HERE/PiBot-unsigned.ipa" "$HERE/Rakazo-unsigned.ipa"
 
 cd "$HERE"
-unzip -l Rakazo-unsigned.ipa | head -20
-ls -lh Rakazo-unsigned.ipa
-
-# What the delivered package must carry, checked on the artifact itself.
-IPA_PLIST="$(mktemp -d)"
-unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/Info.plist' -d "$IPA_PLIST"
-/usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Regular.ttf'
-/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx Bot
-/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 1.0.24
-unzip -l Rakazo-unsigned.ipa | grep -E 'XVF-Regular.ttf'
-
-# The app icon is compiled from the Bot PNG by actool (resized and masked), so it cannot be
-# compared byte for byte with the source; the package must at least carry a compiled icon set.
-unzip -l Rakazo-unsigned.ipa | grep -q 'Payload/Rakazo.app/AppIcon60x60@2x.png' ||
-  { echo "::error::the package carries no compiled app icon"; exit 1; }
+ls -lh PiBot-unsigned.ipa
+unzip -t PiBot-unsigned.ipa > /dev/null
+{
+  echo "=== Pi Bot unsigned iOS build ==="
+  echo "source: $PIBOT_REPO @ $(git -C "$HERE/src" rev-parse HEAD)"
+  echo "ipa: PiBot-unsigned.ipa  $(stat -f%z PiBot-unsigned.ipa) bytes"
+  echo "sha256: $(shasum -a 256 PiBot-unsigned.ipa | cut -d' ' -f1)"
+  echo "app binary: $(ls -lh "$APP/PiBot" | awk '{print $5}')"
+  echo "main.jsbundle: $(ls -lh "$APP/main.jsbundle" | awk '{print $5}')"
+  IPA_PLIST="$(mktemp -d)"
+  unzip -q -o PiBot-unsigned.ipa 'Payload/*.app/Info.plist' -d "$IPA_PLIST"
+  PLIST="$(ls "$IPA_PLIST"/Payload/*.app/Info.plist)"
+  for key in CFBundleIdentifier CFBundleName CFBundleDisplayName CFBundleShortVersionString \
+    CFBundleVersion MinimumOSVersion UIDeviceFamily; do
+    printf '%s = %s\n' "$key" "$(/usr/libexec/PlistBuddy -c "Print :$key" "$PLIST" 2>/dev/null || echo '(absent)')"
+  done
+  ls "$IPA_PLIST"/Payload/*.app/_CodeSignature 2>/dev/null || echo "signature: none (unsigned, as intended)"
+  echo "=== end ==="
+} | tee -a "$HERE/xcodebuild.log"

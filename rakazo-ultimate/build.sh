@@ -298,6 +298,10 @@ grep -q '"backgroundColor": "#FFFFFF"' apps/mobile/app.json
 grep -q '"backgroundColor": "#0A0C10"' apps/mobile/app.json
 grep -q 'msgstr "换个形象"' packages/i18n/locales/zh-CN/messages.po
 grep -q 'msgstr "头像生成设置"' packages/i18n/locales/zh-CN/messages.po
+# Stage 9.5 (up27 Pickle/Muse conversational multi-bubble cadence for casual bot prose):
+test -f apps/mobile/lib/messages/conversational-bubbles.ts
+grep -q 'export function splitConversationalBubbles(' apps/mobile/lib/messages/conversational-bubbles.ts
+grep -q 'splitConversationalBubbles' apps/mobile/components/thread/message-bubble.tsx
 
 # The native modules the client ships: one Swift module per feature, compiled by prebuild.
 for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-document-scanner \

@@ -1,4 +1,4 @@
-# 客户端同步官方 main：阶段 10（2026-12-08）
+# 客户端同步官方 main：阶段 11（2026-12-08）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
@@ -6,15 +6,68 @@
 小笔电；阶段 6 是 `up12` 服务端要手机配合的 6 件事；阶段 7 是装上阶段 6 后仍坏的 5 处；阶段 8
 是对 `up16` 服务端的适配（回复默认边写边显示、三个新助手工具在手机上认得、助手推进一步立刻
 出现在工作行和后台面板里）；阶段 9 把场景模型槽位补回模型页（`scenario:fast` 快速解答 /
-`scenario:code` 代码与分析 / `scenario:heavy` 高难任务，各带自己的思考强度）；**阶段 10（本提交）
-把实时语音通话拉到文字聊天同一水准**：波形与头像按麦克风自己的 PCM16 包络动，通话卡片按自绘
+`scenario:code` 代码与分析 / `scenario:heavy` 高难任务，各带自己的思考强度）；阶段 10
+把实时语音通话拉到文字聊天同一水准：波形与头像按麦克风自己的 PCM16 包络动，通话卡片按自绘
 头栏高度动态停靠、不再被 76 pt 固定高度裁掉，实时字幕固定两行、下面挂可展开滚动的通话记录抽屉，
 输入栏空着时拇指区就是静音/挂断，通话中打的纯文字直接注入实时会话而不另起一轮，设备日历在通话
-期间保持连着。本阶段的内容来自反重力在 114 上完成的分支 `feat/stage8-realtime-voice-ux`
+期间保持连着。阶段 10 的内容来自反重力在 114 上完成的分支 `feat/stage8-realtime-voice-ux`
 （`da884a7`，对齐服务端 `feat/up19-realtime-voice-ux`），与阶段 9 逐文件三方合并后并存。
-`build.sh` 只应用 `client-stage10-20261208.patch` 一个补丁（阶段 9 的补丁文件随之删除，内容已并入）。
+**阶段 11（本提交）把反重力的卡通头像合进来**：每个 Bot 是一个四态 3D 卡通小人（纯白圆框，
+`idle` / `happy` / `think` / `work`，`work` 戴耳机配银色笔电），会呼吸、跳一下、点一下挥手；用户
+自己的气泡沾一层头像包的柔和底色；新建 Bot 立刻有头像包，资料页的「换个形象」能当场重画；图标与
+启动页换成方案 D（浅色纯白、深色近黑）；设置 → 模型里多一行「头像生成设置」，用来配头像中转的
+地址与模型。内容来自反重力的 `feat/stage9-cartoon-avatars`（`6de7faf`，对齐服务端 `up25`/`up26`
+的卡通头像），与阶段 10 逐文件三方合并后并存。
+`build.sh` 只应用 `client-stage11-20261208.patch` 一个补丁（阶段 10 的补丁文件随之删除，内容已并入）。
 
-## 阶段 10 交付（本提交）
+## 阶段 11 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage11-20261208.patch`（690 个文件，含二进制资源；阶段 10 + 卡通头像合并） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2–10 同一个基准） |
+| 合并来源 | 反重力本地分支 `feat/stage9-cartoon-avatars` @ `6de7faf`（114 `/root/workspace-rakazo/ios`，父提交是语音线的 `da884a7`）；仍以阶段 7 的补丁树为共同祖先做逐文件三方合并 |
+| 配套服务端 | `up25` / `up26` 卡通头像（反重力记录；本阶段只改客户端） |
+| 类型检查 | `packages/contracts`、`packages/core`、`packages/i18n` 各 `tsc --noEmit -p` 全 0；`apps/mobile` 本次 11 个改动/新增文件及其依赖子图 0（TypeScript 6.0.3；本机 TypeScript 7 原生编译器在容器 256 线程上限下会崩，整包 `apps/mobile` 又会被内存上限打断，所以按改动文件子图检查，与阶段 9/10 同口径） |
+| 测试 | 头像 4 个文件 8 例全过（`avatar-packs` 4、`avatar-config` 2、`character-avatar` 2）；i18n 13 个文件 98 例全过；回归 28 个文件 333 例中 323 过、10 失败，失败与阶段 10 树逐条一致（本机 4 个文件 import `expo` 失败、`logo-avatar-clock` 4 例计时、`model-settings` 6 例既有） |
+| 离线核对 | 补丁在干净 `23e38e36` 树上 `git apply --check --binary` 与实际应用均通过，应用后的树与合并树逐字节一致（`git write-tree` 同为 `a47608ce`）；该树跑 `build.sh` 阶段 1–11 全部门禁通过；新增/加强的门禁反向实测都会拦（去掉头像生成行、头像白底改色、气泡底色断开、几何停靠删掉、头像中转读改回会挡住整页） |
+
+五处改动（`build.sh` 里每条都有门禁）：
+
+1. **四态 3D 卡通头像**：新增 `apps/mobile/lib/bots/avatar-packs.ts`（本地缓存一份 pack，
+   `idle`/`happy`/`think`/`work` 四张，`useAvatarPack` 读取、`regenerateAvatarPack` 重画、
+   `refreshAvatarPacks` 新建 Bot 后立刻拉一次，未生成完时轮询）与
+   `components/bots/character-avatar.tsx`（纯白 `rgb(255, 255, 255)` 圆框、四态交叉淡入、呼吸与
+   跳一下、点一下挥手）。`bot-avatar.tsx` 与 `animated-bot-avatar.tsx` 都改成画 `CharacterAvatar`，
+   顶栏、列表、卡片是同一张脸。
+2. **用户气泡随头像包染色**：`thread-screen.tsx` 用 `avatarPackUserBubble(characterPack.background, darkAppearance)`
+   给自己发的气泡加一层柔和底色（明暗两套），群聊里（没有单一 Bot 的脸色）保持原样。
+3. **新建即有、可重画**：`app/new-bot.tsx` 在 Bot 建好后 `refreshAvatarPacks`；`app/bot-profile.tsx`
+   加「换个形象」按钮，调 `regenerateAvatarPack` 排队重画并显示进度。
+4. **方案 D 图标与启动页**：`app.json` 浅色启动屏底改 `#FFFFFF`、深色改 `#0A0C10`，
+   `assets/` 下 `bot-icon` / `app-mark` / `splash-icon` / `splash-icon-dark` / `adaptive-icon` /
+   `monochrome-icon` / `notification-icon` / `favicon` / `app-icons/default` 一套换新，
+   iOS 工程里的 `Assets.xcassets/AppMark.imageset` 同步。
+5. **设置 → 模型 → 头像生成设置**：`app/(settings)/models.tsx` 在「Bot」分组加一行
+   `testID="models-avatar-generation-row"`（值显示当前头像模型或「未配置」），
+   `app/(settings)/avatar-generation.tsx` 是配置页：中转地址、密钥（只显示尾号）、生图模型、
+   描述模型，能「测试并拉取中转模型」，也能「恢复服务端默认」，写入 `/api/bot-avatars/config`
+   （`lib/bots/avatar-config.ts` 的 `fetch` / `save` / `probeAvatarRelayModels`）。
+
+两处本轮额外修掉的问题（合流时实测发现，都属于「东西在但没接上」）：
+
+1. **模型页不再被头像中转拖住**：反重力把 `/api/bot-avatars/config` 的读取放进了模型页
+   `Promise.all` 里 `await`，中转慢或打不通时整页（主模型、场景槽位、连接列表）会一起等它。
+   现在这条读改成 `void bestEffort(...)`，页面照常先画，值到了再填；
+   `build.sh` 新增一条门禁，把「读又变回会挡页面」拦下来。改完模型页 UI 测试从 41/49 回到
+   43/49（只余阶段 9 就记录的 6 例既有失败）。
+2. **中文界面不再把英文服务端句子原样显示**：`packages/i18n/src/user-error.test.ts` 早就编译不过
+   （`authErrorText`/`errorText` 重复 import、`afterEach` 没导入、还 import 了不存在的
+   `loadFailureKind`），所以里面那两条约定从没跑过；修好 import 后暴露出 `errorText` 没接上：
+   超时该说「请求超时」（`isClientTimeout` 写了却没人用），非英文界面该用调用方自己的文案
+   （`inUiLanguage` 只用在 `authErrorText` 上）。现在两处都接上，i18n 13 个文件 98 例全过。
+
+## 阶段 10（上一提交，保留供对照）
 
 | 项 | 值 |
 |---|---|
@@ -55,7 +108,7 @@
    `zh-TW` 的 `messages.po`（繁体按繁体用字），`lingui compile` 逐语言编译通过，`build.sh` 里
    有一条门禁盯着中文/繁体这两条最常出现的文案。
 
-## 阶段 9（上一提交，保留供对照）
+## 阶段 9（更早提交，保留供对照）
 
 阶段 9 的补丁内容已经并入 `client-stage10-20261208.patch`，下表保留原记录以便对照。
 

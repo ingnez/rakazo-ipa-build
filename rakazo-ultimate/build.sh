@@ -26,12 +26,18 @@
 # scene thinks at, and a scene left empty follows 主模型. Stage 3 removed that block when the 114
 # server had no such RPC; the server has it now (models/scenarios), so the page shows the three
 # slots again — in the official model page's own style, beside it, not instead of it.
-# Stage 10 — this script — brings the realtime voice call up to the text chat's standard against the
-# up19 server: the waveform and the avatar move on the mic's own PCM16 envelope, the call card docks
-# under the self-drawn header instead of being clipped at a fixed 76 pt, the live caption keeps two
-# lines with a transcript drawer under it, thumb-height mute and hang-up sit in the composer while a
-# call is open, a message typed during a call goes into the live conversation instead of opening a
-# new turn, and the device calendar stays connected for the call.
+# Stage 10 brought the realtime voice call up to the text chat's standard against the up19 server:
+# the waveform and the avatar move on the mic's own PCM16 envelope, the call card docks under the
+# self-drawn header instead of being clipped at a fixed 76 pt, the live caption keeps two lines with
+# a transcript drawer under it, thumb-height mute and hang-up sit in the composer while a call is
+# open, a message typed during a call goes into the live conversation instead of opening a new turn,
+# and the device calendar stays connected for the call.
+# Stage 11 — this script — merges the cartoon avatars onto stage 10: every bot gets a 4-pose 3D
+# cartoon character on a pure white circular backdrop (`idle`, `happy`, `think`, `work` with
+# headphones and a silver laptop) crossfading with breathing, a hop and tap-to-wave, a soft pastel
+# tint on the person's own bubbles, a fresh pack right after a bot is created, a "New look" /
+# 换个形象 button on the bot profile, the Option D Bot mark with its light and dark splash, and
+# Settings -> Model -> 头像生成设置 (models-avatar-generation-row) for the relay model.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -59,9 +65,9 @@ git log -1 --format='upstream %H %s'
 
 # The whole client: identity, the self-drawn chat header, every feature of the fork with the
 # stage-3 fixes, the stage-4 polish pass, the stage-5 corrections, the stage-6 up12 list, the
-# stage-7 up13 list, the stage-8 up16 list, the stage-9 scene slots and the stage-10 up19
-# realtime voice call.
-git apply -v "$HERE/client-stage10-20261208.patch"
+# stage-7 up13 list, the stage-8 up16 list, the stage-9 scene slots, the stage-10 up19 realtime
+# voice call and the stage-11 cartoon avatars.
+git apply -v "$HERE/client-stage11-20261208.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -343,7 +349,7 @@ grep -q 'msgstr "跟随主模型"' packages/i18n/locales/zh-CN/messages.po
 test -f apps/mobile/lib/realtime-pcm-level.ts
 grep -q 'export function pcm16AudioLevel' apps/mobile/lib/realtime-pcm-level.ts
 grep -q 'export const CALL_CARD_REST_CLEARANCE' apps/mobile/lib/call-level.ts
-grep -q 'CALL_CARD_REST_CLEARANCE' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'headerLayout.clearance + (call ? CALL_CARD_REST_CLEARANCE : 0)' apps/mobile/components/thread/thread-screen.tsx
 # 2. The call card carries a two-line live caption, a transcript drawer that opens from it, and the
 #    working line says what the bot's own tools are doing in the person's language.
 grep -q 'testID="call-live-subtitle"' apps/mobile/components/calls/CallCard.tsx
@@ -377,6 +383,50 @@ grep -q 'msgstr "已接通，请讲。"' packages/i18n/locales/zh-CN/messages.po
 grep -q 'msgstr "正在搜索网页…"' packages/i18n/locales/zh-CN/messages.po
 grep -q 'msgstr "正在收尾通话…"' packages/i18n/locales/zh-CN/messages.po
 grep -q 'msgstr "已接通，請說。"' packages/i18n/locales/zh-TW/messages.po
+
+# Stage 11: the cartoon avatars (up25/up26), the Option D Bot mark and splash, and the avatar
+# relay settings page. Each gate is a screen the person asked for, or a mark the package must
+# carry.
+# 1. Every bot body is a 4-pose 3D cartoon character on a pure white circular frame, drawn from a
+#    pack kept on disk; the chat's own bubbles take the pack's pastel tint.
+test -f apps/mobile/lib/bots/avatar-packs.ts
+test -f apps/mobile/lib/bots/avatar-config.ts
+test -f apps/mobile/components/bots/character-avatar.tsx
+grep -q 'export function useAvatarPack(' apps/mobile/lib/bots/avatar-packs.ts
+grep -q 'export async function regenerateAvatarPack(' apps/mobile/lib/bots/avatar-packs.ts
+grep -q 'export function avatarPackUserBubble(' apps/mobile/lib/bots/avatar-packs.ts
+grep -q 'backgroundColor: "rgb(255, 255, 255)"' apps/mobile/components/bots/character-avatar.tsx
+grep -q 'CharacterAvatar' apps/mobile/components/bots/bot-avatar.tsx
+grep -q 'CharacterAvatar' apps/mobile/components/animated-bot-avatar.tsx
+grep -q 'avatarPackUserBubble(characterPack.background, darkAppearance)' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'useAvatarPack(inGroup ? null : currentBot?.id)' apps/mobile/components/thread/thread-screen.tsx
+# 2. A new bot has its pack before its first message, and its profile can draw a new look.
+grep -q 'refreshAvatarPacks' apps/mobile/app/new-bot.tsx
+grep -q 'regenerateAvatarPack' apps/mobile/app/bot-profile.tsx
+# 3. Settings -> Model carries the avatar generation row, and the screen it opens configures the
+#    relay model: the page saves, and it can test the relay's models before saving.
+test -f 'apps/mobile/app/(settings)/avatar-generation.tsx'
+grep -q 'testID="models-avatar-generation-row"' 'apps/mobile/app/(settings)/models.tsx'
+grep -q 'name="avatar-generation"' 'apps/mobile/app/(settings)/_layout.tsx'
+# The relay read only fills that row's value, so it must not gate the page: a relay that is slow or
+# unreachable would otherwise leave the model page blank until its request gives up.
+node -e '
+const fs = require("fs");
+const src = fs.readFileSync("apps/mobile/app/(settings)/models.tsx", "utf8");
+const load = /const load = useCallback\(([\s\S]*?)\n  \);/.exec(src);
+if (!load) throw new Error("the model page no longer has its load callback");
+if (!/void bestEffort\(\s*"read bot avatar generation settings"/.test(load[1])) throw new Error("the avatar relay read gates the model page again");
+if (/bestEffort\(\s*"read bot avatar generation settings"/.test(load[1].replace(/void bestEffort\(\s*"read bot avatar generation settings"/, ""))) throw new Error("the avatar relay read is awaited inside the page load again");
+'
+grep -q 'export async function saveAvatarGenerationConfig(' apps/mobile/lib/bots/avatar-config.ts
+grep -q 'export async function probeAvatarRelayModels(' apps/mobile/lib/bots/avatar-config.ts
+# 4. Option D: the light splash is white, the dark one is near-black, and the package's mark is the
+#    Bot PNG the icon plugin compiles.
+grep -q '"backgroundColor": "#FFFFFF"' apps/mobile/app.json
+grep -q '"backgroundColor": "#0A0C10"' apps/mobile/app.json
+# 5. The avatar screens speak the phone's language.
+grep -q 'msgstr "换个形象"' packages/i18n/locales/zh-CN/messages.po
+grep -q 'msgstr "头像生成设置"' packages/i18n/locales/zh-CN/messages.po
 
 # The native modules the client ships: one Swift module per feature, compiled by prebuild.
 for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-document-scanner \

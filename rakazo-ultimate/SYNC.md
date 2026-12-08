@@ -1,4 +1,4 @@
-# 客户端同步官方 main：阶段 11（2026-12-08）
+# 客户端同步官方 main：阶段 12（2026-12-08）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
@@ -12,15 +12,46 @@
 输入栏空着时拇指区就是静音/挂断，通话中打的纯文字直接注入实时会话而不另起一轮，设备日历在通话
 期间保持连着。阶段 10 的内容来自反重力在 114 上完成的分支 `feat/stage8-realtime-voice-ux`
 （`da884a7`，对齐服务端 `feat/up19-realtime-voice-ux`），与阶段 9 逐文件三方合并后并存。
-**阶段 11（本提交）把反重力的卡通头像合进来**：每个 Bot 是一个四态 3D 卡通小人（纯白圆框，
+**阶段 11 把反重力的卡通头像合进来**：每个 Bot 是一个四态 3D 卡通小人（纯白圆框，
 `idle` / `happy` / `think` / `work`，`work` 戴耳机配银色笔电），会呼吸、跳一下、点一下挥手；用户
 自己的气泡沾一层头像包的柔和底色；新建 Bot 立刻有头像包，资料页的「换个形象」能当场重画；图标与
 启动页换成方案 D（浅色纯白、深色近黑）；设置 → 模型里多一行「头像生成设置」，用来配头像中转的
 地址与模型。内容来自反重力的 `feat/stage9-cartoon-avatars`（`6de7faf`，对齐服务端 `up25`/`up26`
 的卡通头像），与阶段 10 逐文件三方合并后并存。
-`build.sh` 只应用 `client-stage11-20261208.patch` 一个补丁（阶段 10 的补丁文件随之删除，内容已并入）。
+**阶段 12（本提交）把 up27 的多气泡对话节奏合进来**：Bot 一条已经写完的随口回复，如果由 2–4 段
+简短纯文本组成，就画成最多 3 个自然叠放的气泡（内角相接、外侧圆角，像微信里朋友连发几条）；
+长段正文、代码块、表格、标题、列表、引用、加粗小标题，以及还在流式输出的回复，仍然是一个气泡。
+内容来自反重力同一分支 `feat/stage9-cartoon-avatars` 的最新提交 `5829077`（对齐服务端 `up27` 的
+Pickle/Muse 对话节奏），与阶段 11 逐文件三方合并后并存。这一提交相对 `6de7faf` 在客户端只动了
+3 个文件（`message-bubble.tsx` 改、新增 `lib/messages/conversational-bubbles.ts` 与其测试），
+其余是它自己的 `SYNC.md`、`build.sh` 和那个全量补丁；没有新增 Lingui 文案（拆分是纯函数，不产生
+新句子），所以语言目录与阶段 11 完全一致。
+`build.sh` 只应用 `client-stage12-20261208.patch` 一个补丁（阶段 11 的补丁文件随之删除，内容已并入）。
 
-## 阶段 11 交付（本提交）
+## 阶段 12 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage12-20261208.patch`（692 个文件，含二进制资源；阶段 11 + 多气泡合并） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2–11 同一个基准） |
+| 合并来源 | 反重力 `feat/stage9-cartoon-avatars` @ `5829077`（114 `/root/workspace-rakazo/ios`，父提交 `6de7faf`）；以阶段 11 用的头像树（`23e38e36` + `6de7faf` 补丁 = `da71a36`）为共同祖先做三方合并。相对该祖先，`5829077` 只改 `apps/mobile/components/thread/message-bubble.tsx` 并新增 `apps/mobile/lib/messages/conversational-bubbles.ts` 与其测试；阶段 11 没碰过 `message-bubble.tsx`（两侧同一个 blob `9372495`），所以合并是精确的，没有取舍 |
+| 配套服务端 | `up27`（`feat/up27-pickle-soul-and-proactivity` @ `6433176cb`，反重力记录；本阶段只改客户端） |
+| 类型检查 | `packages/contracts`、`packages/core`、`packages/i18n` 各 `tsc --noEmit -p` 全 0；`apps/mobile` 本次 3 个改动/新增文件及其依赖子图 0（TypeScript 6.0.3；本机 TypeScript 7 原生编译器在容器 256 线程上限下会崩 `newosproc`，整包 `apps/mobile` 又会被内存上限打断，所以按改动文件子图检查，与阶段 9/10/11 同口径） |
+| 测试 | 多气泡 `conversational-bubbles` 4 例全过；头像 4 个文件 8 例仍全过（连同多气泡 4 文件 12 例）；i18n 13 个文件 98 例全过；回归 33 个文件 313 例中 **309 过、4 失败**（`logo-avatar-clock` 4 例计时），另有 8 个文件本机 `node_modules` 缺模块/语法不符而起不来（`expo`、`react-native-reanimated`、RN mock 的 `findNodeHandle`），其中 4 个线程组件测试已在阶段 11 树上单独复跑，**逐条同样失败**；模型页 UI `model-settings` 43/49，失败 6 例与阶段 9–11 记录的既有失败相同 |
+| 离线核对 | 补丁在干净 `23e38e36` 树上 `git apply --check --binary` 与实际应用均通过，应用后的树与合并树逐字节一致（`git write-tree` 同为 `d24e0465`）；该树跑 `build.sh` 阶段 1–12 全部门禁通过；本轮新增的 8 条反向实测都会拦（去掉结构化守卫、上限改成 4、单段也拆、流式也拆、用户消息也拆、内角相接删掉、叠放气泡丢动作） |
+
+唯一一处改动（`build.sh` 里每条都有门禁）：
+
+1. **多气泡拆分（纯函数）**：`apps/mobile/lib/messages/conversational-bubbles.ts` 的
+   `splitConversationalBubbles(text)`：先按空行切段并去掉全角首行缩进，只有「2–4 段、每段 ≤180 字、
+   全文 ≤420 字、且不含结构化 Markdown（代码围栏、表格、标题、引用、列表、分隔线、加粗小标题）」
+   才拆；超过 3 段时第 4 段起并入第 3 个气泡；其余情况原样返回单个气泡。
+2. **气泡卡接入**：`message-bubble.tsx` 的 `MessageTextCard` 只对「不是自己发的、Bot 的、已经写完
+   （`message.id` 不是 `progress:` 流式）」消息拆；拆出多个时逐个画成 `tokens.muted` 圆气泡，
+   `gap: 5` 竖排，首个保留左上圆角、末个保留左下圆角（`isFirst/isLast ? 20 : 8`），说话人名字只在
+   第一个气泡上；每个气泡都带整条消息的长按菜单与无障碍动作，长按复制、快捷操作、@ 打开 Bot 都还在。
+
+## 阶段 11（已并入阶段 12 补丁，保留供对照）
 
 | 项 | 值 |
 |---|---|

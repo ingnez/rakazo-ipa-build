@@ -32,12 +32,18 @@
 # a transcript drawer under it, thumb-height mute and hang-up sit in the composer while a call is
 # open, a message typed during a call goes into the live conversation instead of opening a new turn,
 # and the device calendar stays connected for the call.
-# Stage 11 — this script — merges the cartoon avatars onto stage 10: every bot gets a 4-pose 3D
+# Stage 11 merged the cartoon avatars onto stage 10: every bot gets a 4-pose 3D
 # cartoon character on a pure white circular backdrop (`idle`, `happy`, `think`, `work` with
 # headphones and a silver laptop) crossfading with breathing, a hop and tap-to-wave, a soft pastel
 # tint on the person's own bubbles, a fresh pack right after a bot is created, a "New look" /
 # 换个形象 button on the bot profile, the Option D Bot mark with its light and dark splash, and
 # Settings -> Model -> 头像生成设置 (models-avatar-generation-row) for the relay model.
+# Stage 12 — this script — merges the up27 conversational cadence onto stage 11: a bot's finished
+# casual reply of 2–4 short plain beats is drawn as up to three stacked rounded bubbles joined at
+# their inner corners (WeChat/Muse), while streaming text, long paragraphs, code, tables,
+# headings, blockquotes, lists and bold section headers stay in one bubble. Content from
+# upstream `feat/stage9-cartoon-avatars` 5829077; the splitter is a pure function so it is tested
+# on its own.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -66,8 +72,8 @@ git log -1 --format='upstream %H %s'
 # The whole client: identity, the self-drawn chat header, every feature of the fork with the
 # stage-3 fixes, the stage-4 polish pass, the stage-5 corrections, the stage-6 up12 list, the
 # stage-7 up13 list, the stage-8 up16 list, the stage-9 scene slots, the stage-10 up19 realtime
-# voice call and the stage-11 cartoon avatars.
-git apply -v "$HERE/client-stage11-20261208.patch"
+# voice call, the stage-11 cartoon avatars and the stage-12 up27 multi-bubble cadence.
+git apply -v "$HERE/client-stage12-20261208.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -427,6 +433,53 @@ grep -q '"backgroundColor": "#0A0C10"' apps/mobile/app.json
 # 5. The avatar screens speak the phone's language.
 grep -q 'msgstr "换个形象"' packages/i18n/locales/zh-CN/messages.po
 grep -q 'msgstr "头像生成设置"' packages/i18n/locales/zh-CN/messages.po
+
+# Stage 12: the up27 conversational cadence. A finished casual bot reply of 2–4 short plain beats
+# is drawn as up to three stacked bubbles, joined at their inner corners; everything structured or
+# still streaming stays in one bubble. The split is a pure function, so it is gated on its own
+# rules and on the way the bubble card uses it.
+test -f apps/mobile/lib/messages/conversational-bubbles.ts
+test -f apps/mobile/lib/messages/conversational-bubbles.test.ts
+node -e '
+const fs = require("fs");
+const src = fs.readFileSync("apps/mobile/lib/messages/conversational-bubbles.ts", "utf8");
+const need = (re, why) => { if (!re.test(src)) throw new Error(why); };
+need(/export function splitConversationalBubbles\(/, "the splitter is gone");
+// Only short, plain prose splits: a long reply, or one with code, tables, headings, quotes,
+// lists or bold section headers, must come back whole.
+need(/return \[text\];/, "the splitter no longer has a single-bubble fallback");
+need(/hasStructuredMarkdown\(normalized\)/, "the splitter no longer refuses structured markdown");
+need(/MAX_TOTAL_CHARS/, "the splitter no longer caps the total reply length");
+need(/MAX_PARAGRAPH_CHARS/, "the splitter no longer caps a single paragraph");
+// Two beats at least (a single paragraph stays one bubble), and never more than three bubbles:
+// a fourth short beat folds into the third.
+need(/MAX_BUBBLES = 3/, "the bubble cap is not three");
+need(/MAX_RAW_PARAGRAPHS/, "the splitter no longer caps the number of raw paragraphs");
+need(/rawParagraphs\.length < 2/, "a single paragraph is split");
+need(/rawParagraphs\.slice\(MAX_BUBBLES - 1\)\.join\("\\n"\)/, "a fourth beat is no longer folded into the third bubble");
+const test = fs.readFileSync("apps/mobile/lib/messages/conversational-bubbles.test.ts", "utf8");
+if ((test.match(/\bit\(/g) || []).length < 4) throw new Error("the splitter tests are gone");
+'
+# The bubble card splits only a finished bot message: a reply still streaming must not jump between
+# bubbles as it grows, and the person\u2019s own message is never split.
+node -e '
+const fs = require("fs");
+const src = fs.readFileSync("apps/mobile/components/thread/message-bubble.tsx", "utf8");
+if (!/import \{ splitConversationalBubbles \} from "\.\.\/\.\.\/lib\/messages\/conversational-bubbles"/.test(src)) throw new Error("the bubble card no longer imports the splitter");
+if (!/!outgoing && message\.role === "bot" && !streaming/.test(src)) throw new Error("the bubble card splits messages that are outgoing, not a bot\u2019s, or still streaming");
+if (!/\? splitConversationalBubbles\(contentText\)\s*:\s*\[contentText\];/.test(src)) throw new Error("the bubble card has no single-bubble fallback");
+// The stacked bubbles are the same message: the first keeps its whole top-left corner and the last
+// its bottom-left one, the ones between are joined, and every bubble keeps the long-press menu and
+// the message\u2019s accessibility actions.
+if (!/borderTopLeftRadius: isFirst \? 20 : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the top corner");
+if (!/borderBottomLeftRadius: isLast \? 20 : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the bottom corner");
+if (!/\{isFirst && speaker \? \(/.test(src)) throw new Error("the speaker name is repeated on every bubble");
+const block = /if \(bubbleChunks\.length > 1\) \{([\s\S]*?)\n  \}\n  return \(/.exec(src);
+if (!block) throw new Error("the bubble card no longer draws one bubble per beat");
+if (!/\{\.\.\.actionProps\}/.test(block[1])) throw new Error("a stacked bubble lost the message\u2019s own actions");
+if (!/accessibilityActions=\{accessibilityActions\}/.test(block[1])) throw new Error("a stacked bubble lost the message\u2019s accessibility actions");
+if (!/backgroundColor: tokens\.muted/.test(block[1])) throw new Error("a stacked bubble is no longer the received bubble\u2019s colour");
+'
 
 # The native modules the client ships: one Swift module per feature, compiled by prebuild.
 for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-document-scanner \

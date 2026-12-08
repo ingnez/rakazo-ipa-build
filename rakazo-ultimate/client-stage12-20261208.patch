@@ -102905,7 +102905,7 @@ index 0000000..74deed8
 +  return `${(bytes / 1024).toFixed(1)} KB`;
 +}
 diff --git a/apps/mobile/components/thread/message-bubble.tsx b/apps/mobile/components/thread/message-bubble.tsx
-index 3493c07..9372495 100644
+index 3493c07..8a0138c 100644
 --- a/apps/mobile/components/thread/message-bubble.tsx
 +++ b/apps/mobile/components/thread/message-bubble.tsx
 @@ -2,9 +2,10 @@ import { ph, t } from "@lingui/core/macro";
@@ -102920,7 +102920,7 @@ index 3493c07..9372495 100644
    isApprovalAskBlock,
    isQuestionAskBlock,
    messagingProviderLabel,
-@@ -12,20 +13,15 @@ import {
+@@ -12,20 +13,19 @@ import {
    selectedAskActionLabel,
  } from "@rakazo/core";
  import { fontWeight, typeScale } from "@rakazo/ui-tokens";
@@ -102931,9 +102931,9 @@ index 3493c07..9372495 100644
 +import { memo, useCallback, useContext, useMemo, useRef, useState } from "react";
 +import type { TextProps, ViewStyle } from "react-native";
  import { Alert, Pressable, Text, View } from "react-native";
--import type { MobileBot, MobileMessage, MobileSnapshot } from "../../lib/api/mobile-types";
--import { blockText } from "../../lib/api/mobile-types";
--import { errorText } from "../../lib/api/user-error";
+ import type { MobileBot, MobileMessage, MobileSnapshot } from "../../lib/api/mobile-types";
+ import { blockText } from "../../lib/api/mobile-types";
+ import { errorText } from "../../lib/api/user-error";
 -import { mobileTokens } from "../../lib/appearance/appearance";
  import type { MobileArtifactTarget } from "../../lib/artifacts/artifact-open";
  import { openMobileArtifact } from "../../lib/artifacts/artifact-open";
@@ -102941,11 +102941,12 @@ index 3493c07..9372495 100644
  import { plainAskTitle } from "../../lib/cards/ask-title";
 -import { attachmentGroups } from "../../lib/messages/attachment-groups";
 -import { isInlineImageBlock } from "../../lib/messages/inline-image";
++import { splitConversationalBubbles } from "../../lib/messages/conversational-bubbles";
 +import { inlineImageTargets, isInlineImageBlock } from "../../lib/messages/inline-image";
  import {
    mentionedBots,
    textWithMentions,
-@@ -33,42 +29,37 @@ import {
+@@ -33,15 +33,13 @@ import {
    userMentionTargets,
  } from "../../lib/messages/message-mentions";
  import {
@@ -102956,53 +102957,44 @@ index 3493c07..9372495 100644
 +  visibleThreadBlocks,
  } from "../../lib/messages/message-presentation";
 -import type { RoutineEventBlock } from "../../lib/messages/routine-event-label";
--import type { UserBubble } from "../../lib/messages/user-bubble";
+ import type { UserBubble } from "../../lib/messages/user-bubble";
 -import { withUserBubble } from "../../lib/messages/user-bubble";
 -import { useResolvedAppearance } from "../../lib/native/native";
--import { PageCard } from "../../lib/pages/page-card";
-+import type { MobileBot, MobileMessage, MobileSnapshot } from "../../lib/api/mobile-types";
-+import { blockText } from "../../lib/api/mobile-types";
-+import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
- import { botDisplayName, speakerColorFor } from "../../lib/thread/thread-message-text";
-+import type { UserBubble } from "../../lib/messages/user-bubble";
 +import { useUserBubbleTokens } from "../../lib/messages/user-bubble";
-+import { errorText } from "../../lib/api/user-error";
++import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+ import { PageCard } from "../../lib/pages/page-card";
+ import { botDisplayName, speakerColorFor } from "../../lib/thread/thread-message-text";
  import { AppConnectCard } from "../cards/AppConnectCard";
- import { AskActions } from "../cards/AskActions";
- import { AskReceiptView } from "../cards/ask-receipt";
-+import { AudioAttachment } from "../media/audio-attachment";
-+import { MessageMentions } from "../messages/bot-mention";
+@@ -50,25 +48,19 @@ import { AskReceiptView } from "../cards/ask-receipt";
  import { ChoiceCard } from "../cards/ChoiceCard";
  import { ComputerCard } from "../cards/ComputerCard";
  import { ChangeUndo, isUndoableChange } from "../cards/change-undo";
 -import { FeedbackReceiptCard } from "../cards/feedback-receipt-card";
  import { ImportSetupCard } from "../cards/ImportSetupCard";
-+import type { ImageArtifactPreviewTarget } from "../media/image-artifact-viewer";
-+import { MessageImageStack } from "../image-card-stack";
  import { McpApprovalCard } from "../cards/McpApprovalCard";
 -import { OutgoingDraftCard } from "../cards/OutgoingDraftCard";
 -import { RoutineApprovalDetail } from "../cards/routine-approval-detail";
 -import { ToolQuestionCard } from "../cards/ToolQuestionCard";
 -import { AttachmentFile } from "../media/attachment-file";
--import { AudioAttachment } from "../media/audio-attachment";
++import { MessageImageStack } from "../image-card-stack";
+ import { AudioAttachment } from "../media/audio-attachment";
 -import { ImageAttachmentDeck } from "../media/image-attachment-deck";
 -import { InlineImageAttachment } from "../media/inline-image-attachment";
--import { MessageMentions } from "../messages/bot-mention";
++import type { ImageArtifactPreviewTarget } from "../media/image-artifact-viewer";
+ import { MessageMentions } from "../messages/bot-mention";
  import { MessageCaption } from "../messages/message-caption";
  import { NativeSymbol } from "../native/native-symbol";
-+import { PageCard } from "../../lib/pages/page-card";
-+import { PeerReceiptLine } from "./peer-receipt-line";
  import { AskBlock } from "./ask-block";
 +import { FileAttachmentCard } from "./file-attachment-card";
  import { McpAppCard } from "./mcp-app-card";
  import type { MessageRowActions } from "./message-row";
--import { PeerReceiptLine } from "./peer-receipt-line";
+ import { PeerReceiptLine } from "./peer-receipt-line";
 -import { ProductsBlockView } from "./products-block";
 -import { RoutineEventRows } from "./routine-event-row";
  import { isSpecialMessageBlock, SpecialMessageCard } from "./special-message-card";
  
  type AskAction = NonNullable<Extract<MessageBlock, { kind: "ask" }>["actions"]>[number];
-@@ -103,11 +94,8 @@ export const MessageBubble = memo(function MessageBubble({
+@@ -103,11 +95,8 @@ export const MessageBubble = memo(function MessageBubble({
  }) {
    const { members, onOpenBot } = props;
    const userMentions = useMemo(
@@ -103016,7 +103008,7 @@ index 3493c07..9372495 100644
    );
    const body = (
      <MarkdownLongPressContext.Provider value={props.actionProps.onLongPress}>
-@@ -127,81 +115,79 @@ function MessageBubbleWithMentions({
+@@ -127,81 +116,79 @@ function MessageBubbleWithMentions({
  }: ComponentProps<typeof MessageBubbleContent> & {
    mentions?: readonly ChildBotBlock[];
  }) {
@@ -103149,7 +103141,7 @@ index 3493c07..9372495 100644
      if (first.kind === "app")
        return (
          <McpAppCard
-@@ -231,7 +217,6 @@ function MessageBubbleBody(props: ComponentProps<typeof MessageBubbleContent>) {
+@@ -231,7 +218,6 @@ function MessageBubbleBody(props: ComponentProps<typeof MessageBubbleContent>) {
        <MessageBubbleContent
          {...props}
          key={`content-${index}`}
@@ -103157,7 +103149,7 @@ index 3493c07..9372495 100644
          message={{ ...message, blocks }}
          onAnswer={(_, ...answer) => props.onAnswer(message, ...answer)}
        />
-@@ -248,7 +233,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -248,7 +234,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
    botId,
    authorName,
    botName,
@@ -103165,7 +103157,7 @@ index 3493c07..9372495 100644
    showBotSenderName,
    bots,
    groupId,
-@@ -262,19 +246,18 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -262,19 +247,18 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
    onChoiceDismissed,
    onPreviewFile,
    onPreviewImage,
@@ -103186,19 +103178,22 @@ index 3493c07..9372495 100644
    showBotSenderName: boolean;
    bots: MobileBot[];
    groupId?: string;
-@@ -295,8 +278,9 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -295,8 +279,12 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
    onChoiceDismissed?: (question: string) => void;
    /** Opens a file the app can show; other types go to the share sheet. */
    onPreviewFile: (artifactId: string) => void;
 -  onPreviewImage: MessageRowActions["previewImage"];
 -  imageStackMaxWidth?: number;
-+  onPreviewImage: (target: ImageArtifactPreviewTarget, gallery?: ImageArtifactPreviewTarget[]) => void;
++  onPreviewImage: (
++    target: ImageArtifactPreviewTarget,
++    gallery?: ImageArtifactPreviewTarget[],
++  ) => void;
 +  /** Wrap only the text bubble so a message menu cannot swallow the image stack's long-press. */
 +  renderTextBubble?: (content: ReactNode) => ReactNode;
    peerExchange?: PeerExchange;
    onOpenPeerChat: (peer: { peerBotId: string; peerBotName: string }) => void;
    actionProps: MessageActionProps;
-@@ -304,11 +288,10 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -304,11 +292,10 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
    userBubble?: UserBubble;
  }) {
    const colorScheme = useResolvedAppearance();
@@ -103211,7 +103206,7 @@ index 3493c07..9372495 100644
    const artifactTarget: MobileArtifactTarget = groupId ? { groupId } : { botId };
    const cardBotId = message.botId ?? botId;
    const computerBotId = message.botId ?? (groupId ? undefined : botId);
-@@ -356,7 +339,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -356,7 +343,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
              key={block.serverId}
              botId={cardBotId}
              threadId={message.threadId}
@@ -103219,7 +103214,7 @@ index 3493c07..9372495 100644
              block={block}
              accessibilityActions={actionProps.accessibilityActions}
              onAccessibilityAction={actionProps.onAccessibilityAction}
-@@ -428,14 +410,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -428,14 +414,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
        </Pressable>
      );
    }
@@ -103234,7 +103229,7 @@ index 3493c07..9372495 100644
    const inlineCardCount = appConnectBlocks.length + mcpApprovalBlocks.length;
    if (inlineCardCount > 0 && inlineCardCount === message.blocks.length) {
      return (
-@@ -456,7 +430,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -456,7 +434,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
              key={block.serverId}
              botId={cardBotId}
              threadId={message.threadId}
@@ -103242,7 +103237,7 @@ index 3493c07..9372495 100644
              block={block}
              accessibilityActions={actionProps.accessibilityActions}
              onAccessibilityAction={actionProps.onAccessibilityAction}
-@@ -482,20 +455,12 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -482,20 +459,12 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
              // No percentage width: the iOS menu host has no definite width to resolve it against.
              maxWidth: 576,
              borderRadius: 18,
@@ -103267,7 +103262,7 @@ index 3493c07..9372495 100644
              <ChangeUndo block={askBlock} />
            ) : (
              <>
-@@ -512,9 +477,7 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -512,9 +481,7 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
                      : plainAskTitle(askBlock.text)}
                  </Text>
                ) : null}
@@ -103278,7 +103273,7 @@ index 3493c07..9372495 100644
                  <AskReceiptView receipt={askBlock.receipt} />
                ) : askBlock.detail ? (
                  <Text
-@@ -538,7 +501,7 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -538,7 +505,7 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
                ) : null}
                {question && (answered || canAnswer) ? (
                  <AskActions
@@ -103287,7 +103282,7 @@ index 3493c07..9372495 100644
                    approval={false}
                    disabled={answered}
                    selectedAnswer={answered ? askBlock.answer : undefined}
-@@ -560,17 +523,15 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -560,17 +527,15 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
                      fontWeight: fontWeight.medium,
                    }}
                  >
@@ -103314,7 +103309,7 @@ index 3493c07..9372495 100644
                  </Text>
                ) : question && canAnswer ? null : canAnswer && onAnswer ? (
                  <AskActions
-@@ -578,7 +539,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -578,7 +543,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
                    site={askBlock.site}
                    approval={isApprovalAskBlock(askBlock)}
                    instructions={askBlock.instructionUpdate?.after}
@@ -103322,7 +103317,7 @@ index 3493c07..9372495 100644
                    accessibilityActions={actionProps.accessibilityActions}
                    onAccessibilityAction={actionProps.onAccessibilityAction}
                    onAnswer={(answer) => onAnswer(message, answer)}
-@@ -610,7 +570,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -610,7 +574,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
              key={block.serverId}
              botId={cardBotId}
              threadId={message.threadId}
@@ -103330,7 +103325,7 @@ index 3493c07..9372495 100644
              block={block}
              accessibilityActions={actionProps.accessibilityActions}
              onAccessibilityAction={actionProps.onAccessibilityAction}
-@@ -619,7 +578,9 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -619,7 +582,9 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
        </View>
      );
    }
@@ -103341,7 +103336,7 @@ index 3493c07..9372495 100644
    const caption = message.blocks
      .flatMap((block) => {
        if (block.kind === "channel_message" && block.text) {
-@@ -637,9 +598,7 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -637,9 +602,7 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
          : authorName;
      const speakerColor =
        message.role === "bot" ? speakerColorFor(bots, members, message.botId) : undefined;
@@ -103352,7 +103347,7 @@ index 3493c07..9372495 100644
      const bubbleStyle = {
        maxWidth: "100%",
        borderRadius: 20,
-@@ -648,112 +607,121 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -648,112 +611,124 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
        paddingVertical: 12,
        gap: 8,
      } as const;
@@ -103393,7 +103388,46 @@ index 3493c07..9372495 100644
 -              />
 -            ) : null}
 -          </View>
--        ) : null}
++      <View style={frame}>
++        {(() => {
++          const text =
++            ((showBotSenderName || authorName) && speaker) || caption ? (
++              // A caption over a file keeps its own bubble above the card, as an image's caption does;
++              // only a file on its own is drawn straight on the page.
++              <View style={hasInlineImages || (fileCards && !filesOnly) ? bubbleStyle : undefined}>
++                {(showBotSenderName || authorName) && speaker ? (
++                  <Text
++                    style={{ color: speakerColor ?? tokens.mutedForeground, ...typeScale.footnote }}
++                  >
++                    {speaker}
++                  </Text>
++                ) : null}
++                {caption ? (
++                  <MessageCaption
++                    role={message.role}
++                    received={!outgoing}
++                    text={caption}
++                    tokens={tokens}
++                    colorScheme={colorScheme}
++                    streaming={message.id.startsWith("progress:")}
++                  />
++                ) : null}
++              </View>
++            ) : null;
++          return renderTextBubble && text ? renderTextBubble(text) : text;
++        })()}
++        {hasInlineImages ? (
++          <MessageImageStack
++            items={inlineImageTargets(attachments, t`Image`)}
++            threadTarget={artifactTarget}
++            alignment={outgoing ? "trailing" : "leading"}
++            onOpen={(index) => {
++              const gallery = inlineImageTargets(attachments, t`Image`);
++              const tapped = gallery[index] ?? gallery[0];
++              if (tapped) onPreviewImage(tapped, gallery);
++            }}
++          />
+         ) : null}
 -        {attachments.map((group) =>
 -          group.kind === "pictures" ? (
 -            <ImageAttachmentDeck
@@ -103405,12 +103439,26 @@ index 3493c07..9372495 100644
 -              maxWidth={imageStackMaxWidth}
 -            />
 -          ) : (
--            <View
++        {attachments
++          .filter((attachment) => !isInlineImageBlock(attachment))
++          .map((attachment, index) => (
+             <View
 -              key={`${group.attachment.artifactId ?? group.attachment.name ?? group.attachment.kind}-${group.index}`}
--              style={
++              key={`${attachment.artifactId ?? attachment.name ?? attachment.kind}-${index}`}
+               style={
 -                hasInlineImages && !isInlineImageBlock(group.attachment) ? bubbleStyle : undefined
--              }
--            >
++                (attachment as MessageBlock).kind === "image" && !isInlineImageBlock(attachment)
++                  ? bubbleStyle
++                  : isFileCardAttachment(attachment)
++                    ? // The card is the message's own width: it fills the frame above instead of
++                      // stopping at its own 264 pt floor, and its edge meets a text bubble's.
++                      { width: "100%" }
++                    : isAudioAttachment(attachment)
++                      ? // A clip keeps its pill's own width, held to the same side as the bubble.
++                        { alignSelf: outgoing ? "flex-end" : "flex-start" }
++                      : undefined
+               }
+             >
 -              {group.attachment.kind === "image" ? (
 -                isInlineImageBlock(group.attachment) ? (
 -                  <InlineImageAttachment
@@ -103443,94 +103491,7 @@ index 3493c07..9372495 100644
 -                          )
 -                        : undefined
 -                    }
--                  >
--                    <Text
--                      style={{
--                        color: outgoing ? tokens.chatUserForeground : tokens.foreground,
--                        fontSize: 15,
--                      }}
--                    >
--                      🖼 {group.attachment.name ?? t`Image`}
--                    </Text>
--                  </Pressable>
--                )
--              ) : group.attachment.artifactId &&
--                isAttachmentAudioMimeType(group.attachment.mimeType ?? "") ? (
--                <AudioAttachment
--                  pressableProps={actionProps}
--                  target={artifactTarget}
--                  artifactId={group.attachment.artifactId}
--                  name={group.attachment.name ?? t`File`}
--                  mimeType={group.attachment.mimeType!}
--                  labelColor={outgoing ? tokens.chatUserForeground : undefined}
--                />
--              ) : (
--                <AttachmentFile
--                  attachment={group.attachment}
--                  target={artifactTarget}
--                  color={outgoing ? tokens.chatUserForeground : tokens.foreground}
--                  secondaryColor={outgoing ? tokens.chatUserForeground : tokens.mutedForeground}
--                  pressableProps={actionProps}
--                  onPreviewFile={onPreviewFile}
-+      <View style={frame}>
-+        {(() => {
-+          const text = ((showBotSenderName || authorName) && speaker) || caption ? (
-+            // A caption over a file keeps its own bubble above the card, as an image's caption does;
-+            // only a file on its own is drawn straight on the page.
-+            <View style={hasInlineImages || (fileCards && !filesOnly) ? bubbleStyle : undefined}>
-+              {(showBotSenderName || authorName) && speaker ? (
-+                <Text
-+                  style={{ color: speakerColor ?? tokens.mutedForeground, ...typeScale.footnote }}
-+                >
-+                  {speaker}
-+                </Text>
-+              ) : null}
-+              {caption ? (
-+                <MessageCaption
-+                  role={message.role}
-+                  received={!outgoing}
-+                  text={caption}
-+                  tokens={tokens}
-+                  colorScheme={colorScheme}
-+                  streaming={message.id.startsWith("progress:")}
-                 />
--              )}
-+              ) : null}
-             </View>
--          ),
--        )}
-+          ) : null;
-+          return renderTextBubble && text ? renderTextBubble(text) : text;
-+        })()}
-+        {hasInlineImages ? (
-+          <MessageImageStack
-+            items={inlineImageTargets(attachments, t`Image`)}
-+            threadTarget={artifactTarget}
-+            alignment={outgoing ? "trailing" : "leading"}
-+            onOpen={(index) => {
-+              const gallery = inlineImageTargets(attachments, t`Image`);
-+              const tapped = gallery[index] ?? gallery[0];
-+              if (tapped) onPreviewImage(tapped, gallery);
-+            }}
-+          />
-+        ) : null}
-+        {attachments.filter((attachment) => !isInlineImageBlock(attachment)).map((attachment, index) => (
-+          <View
-+            key={`${attachment.artifactId ?? attachment.name ?? attachment.kind}-${index}`}
-+            style={
-+              (attachment as MessageBlock).kind === "image" && !isInlineImageBlock(attachment)
-+                ? bubbleStyle
-+                : isFileCardAttachment(attachment)
-+                  ? // The card is the message's own width: it fills the frame above instead of
-+                    // stopping at its own 264 pt floor, and its edge meets a text bubble's.
-+                    { width: "100%" }
-+                  : isAudioAttachment(attachment)
-+                    ? // A clip keeps its pill's own width, held to the same side as the bubble.
-+                      { alignSelf: outgoing ? "flex-end" : "flex-start" }
-+                    : undefined
-+            }
-+          >
-+            {(attachment as MessageBlock).kind === "image" ? (
++              {(attachment as MessageBlock).kind === "image" ? (
 +                <Pressable
 +                  {...actionProps}
 +                  onPress={() =>
@@ -103551,33 +103512,55 @@ index 3493c07..9372495 100644
 +                      color: outgoing ? tokens.chatUserForeground : tokens.foreground,
 +                      fontSize: 15,
 +                    }}
-+                  >
+                   >
+-                    <Text
+-                      style={{
+-                        color: outgoing ? tokens.chatUserForeground : tokens.foreground,
+-                        fontSize: 15,
+-                      }}
+-                    >
+-                      🖼 {group.attachment.name ?? t`Image`}
+-                    </Text>
+-                  </Pressable>
+-                )
+-              ) : group.attachment.artifactId &&
+-                isAttachmentAudioMimeType(group.attachment.mimeType ?? "") ? (
 +                    🖼 {attachment.name ?? t`Image`}
 +                  </Text>
 +                </Pressable>
-+            ) : isAudioAttachment(attachment) ? (
-+              <AudioAttachment
-+                pressableProps={actionProps}
-+                target={artifactTarget}
-+                artifactId={attachment.artifactId}
-+                name={attachment.name ?? t`File`}
-+                mimeType={attachment.mimeType!}
-+                labelColor={outgoing ? tokens.chatUserForeground : undefined}
-+              />
-+            ) : (
-+              <MessageFileAttachment
-+                attachment={attachment}
-+                target={artifactTarget}
-+                onPreviewFile={onPreviewFile}
-+                actionProps={actionProps}
-+              />
-+            )}
-+          </View>
-+        ))}
++              ) : isAudioAttachment(attachment) ? (
+                 <AudioAttachment
+                   pressableProps={actionProps}
+                   target={artifactTarget}
+-                  artifactId={group.attachment.artifactId}
+-                  name={group.attachment.name ?? t`File`}
+-                  mimeType={group.attachment.mimeType!}
++                  artifactId={attachment.artifactId}
++                  name={attachment.name ?? t`File`}
++                  mimeType={attachment.mimeType!}
+                   labelColor={outgoing ? tokens.chatUserForeground : undefined}
+                 />
+               ) : (
+-                <AttachmentFile
+-                  attachment={group.attachment}
++                <MessageFileAttachment
++                  attachment={attachment}
+                   target={artifactTarget}
+-                  color={outgoing ? tokens.chatUserForeground : tokens.foreground}
+-                  secondaryColor={outgoing ? tokens.chatUserForeground : tokens.mutedForeground}
+-                  pressableProps={actionProps}
+                   onPreviewFile={onPreviewFile}
++                  actionProps={actionProps}
+                 />
+               )}
+             </View>
+-          ),
+-        )}
++          ))}
          {appConnectBlocks.map((block, index) => (
            <AppConnectCard
              key={`${block.provider}-${index}`}
-@@ -770,7 +738,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -770,7 +745,6 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
              key={block.serverId}
              botId={cardBotId}
              threadId={message.threadId}
@@ -103585,7 +103568,7 @@ index 3493c07..9372495 100644
              block={block}
              accessibilityActions={actionProps.accessibilityActions}
              onAccessibilityAction={actionProps.onAccessibilityAction}
-@@ -784,6 +751,7 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -784,6 +758,7 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
      message.role === "bot" ? (botDisplayName(members, bots, message.botId) ?? botName) : authorName;
    const speakerColor =
      message.role === "bot" ? speakerColorFor(bots, members, message.botId) : undefined;
@@ -103593,7 +103576,7 @@ index 3493c07..9372495 100644
    const firstContent = segments.findIndex((segment) => segment.kind === "content");
    const choiceBlocks = message.blocks.filter(
      (block): block is Extract<MessageBlock, { kind: "choice" }> => block.kind === "choice",
-@@ -813,6 +781,7 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+@@ -813,6 +788,7 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
          <ChoiceCard
            key={`choice-${index}`}
            botId={cardBotId}
@@ -103601,7 +103584,7 @@ index 3493c07..9372495 100644
            block={block}
            onDismissed={onChoiceDismissed ? () => onChoiceDismissed(block.question) : undefined}
            accessibilityActions={actionProps.accessibilityActions}
-@@ -877,7 +846,7 @@ function MessageTextCard({
+@@ -877,7 +853,7 @@ function MessageTextCard({
    userBubble?: UserBubble;
  }) {
    const colorScheme = useResolvedAppearance();
@@ -103610,7 +103593,88 @@ index 3493c07..9372495 100644
    const contentText = blockText(message);
    const { t } = useLingui();
    const userMentions = useContext(UserMentionsContext);
-@@ -958,7 +927,7 @@ function AgentEventLabel({
+@@ -897,8 +873,71 @@ function MessageTextCard({
+         })),
+       ]
+     : actionProps.accessibilityActions;
++  const streaming = message.id.startsWith("progress:");
++  const bubbleChunks =
++    !outgoing && message.role === "bot" && !streaming
++      ? splitConversationalBubbles(contentText)
++      : [contentText];
+   // The menu wrapper owns surface gestures; links and code controls remain responders.
+   const Surface = doubleTapSurface ? View : Pressable;
++  if (bubbleChunks.length > 1) {
++    return (
++      <View style={{ gap: 5, alignItems: "flex-start", maxWidth: "100%" }}>
++        {bubbleChunks.map((chunk, chunkIndex) => {
++          const isFirst = chunkIndex === 0;
++          const isLast = chunkIndex === bubbleChunks.length - 1;
++          return (
++            <Surface
++              key={`${message.id}-beat-${chunkIndex}`}
++              {...actionProps}
++              accessible
++              accessibilityActions={accessibilityActions}
++              onAccessibilityAction={(event) => {
++                const actionName = event.nativeEvent.actionName;
++                const bot = bots.find(
++                  (candidate) => `${OPEN_BOT_ACTION}${candidate.id}` === actionName,
++                );
++                if (bot) userMentions?.onOpenBot(bot.id, bot.name);
++                else actionProps.onAccessibilityAction?.(event);
++              }}
++              onLongPress={doubleTapSurface ? undefined : actionProps.onLongPress}
++              style={{
++                flexShrink: 1,
++                minWidth: 0,
++                maxWidth: "100%",
++                backgroundColor: tokens.muted,
++                paddingHorizontal: 14,
++                paddingVertical: 9,
++                borderRadius: 20,
++                borderTopLeftRadius: isFirst ? 20 : 8,
++                borderBottomLeftRadius: isLast ? 20 : 8,
++              }}
++            >
++              {isFirst && speaker ? (
++                <Text
++                  style={{
++                    color: speakerColor ?? tokens.mutedForeground,
++                    ...typeScale.footnote,
++                    marginBottom: 4,
++                  }}
++                >
++                  {speaker}
++                </Text>
++              ) : null}
++              <MessageCaption
++                role={message.role}
++                received
++                text={chunk}
++                tokens={tokens}
++                colorScheme={colorScheme}
++                streaming={false}
++              />
++            </Surface>
++          );
++        })}
++      </View>
++    );
++  }
+   return (
+     <Surface
+       {...actionProps}
+@@ -938,7 +977,7 @@ function MessageTextCard({
+         text={contentText}
+         tokens={tokens}
+         colorScheme={colorScheme}
+-        streaming={message.id.startsWith("progress:")}
++        streaming={streaming}
+       />
+     </Surface>
+   );
+@@ -958,7 +997,7 @@ function AgentEventLabel({
    actionProps: MessageActionProps;
  }) {
    const colorScheme = useResolvedAppearance();
@@ -103619,7 +103683,7 @@ index 3493c07..9372495 100644
    const { t } = useLingui();
    return (
      <Pressable
-@@ -998,3 +967,82 @@ function AgentEventLabel({
+@@ -998,3 +1037,82 @@ function AgentEventLabel({
      </Pressable>
    );
  }
@@ -133484,6 +133548,145 @@ index 2840e27..e64dc09 100644
    useThemedStyles: <T,>(factory: () => T) => factory(),
  }));
  vi.mock("../navigation/screen-header", () => ({ useScreenHeader: () => undefined }));
+diff --git a/apps/mobile/lib/messages/conversational-bubbles.test.ts b/apps/mobile/lib/messages/conversational-bubbles.test.ts
+new file mode 100644
+index 0000000..14e0ef4
+--- /dev/null
++++ b/apps/mobile/lib/messages/conversational-bubbles.test.ts
+@@ -0,0 +1,58 @@
++import { describe, expect, it } from "vitest";
++import { splitConversationalBubbles } from "./conversational-bubbles";
++
++describe("splitConversationalBubbles", () => {
++  it("splits short 2–3 beat casual Chinese chat replies into natural stacked bubbles", () => {
++    const reply = [
++      "哈哈这波确实稳，榜单前十里《神通者》还在第 8。",
++      "我看它近三天追读曲线稍微有点平，但还没掉出安全区。",
++      "要不要我每周一早上帮你盯一次？没变化就不打扰你。",
++    ].join("\n\n");
++
++    expect(splitConversationalBubbles(reply)).toEqual([
++      "哈哈这波确实稳，榜单前十里《神通者》还在第 8。",
++      "我看它近三天追读曲线稍微有点平，但还没掉出安全区。",
++      "要不要我每周一早上帮你盯一次？没变化就不打扰你。",
++    ]);
++  });
++
++  it("strips leading full-width Chinese indents cleanly when splitting into separate bubbles", () => {
++    const reply =
++      "　　刚才翻了下这章，节奏比上版利落多了。\n\n　　就是结尾转折稍微有点急，要不要补两句铺垫？";
++    expect(splitConversationalBubbles(reply)).toEqual([
++      "刚才翻了下这章，节奏比上版利落多了。",
++      "就是结尾转折稍微有点急，要不要补两句铺垫？",
++    ]);
++  });
++
++  it("caps 4 short beats cleanly at 3 bubbles", () => {
++    const reply = ["第一句", "第二句", "第三句", "第四句"].join("\n\n");
++    expect(splitConversationalBubbles(reply)).toEqual(["第一句", "第二句", "第三句\n第四句"]);
++  });
++
++  it("keeps single-paragraph, long, and structured markdown replies in a single bubble", () => {
++    const single = "就这一句话，不拆。";
++    expect(splitConversationalBubbles(single)).toEqual([single]);
++
++    const withCode = "刚修好了，跑下这个：\n\n```bash\npnpm test\n```";
++    expect(splitConversationalBubbles(withCode)).toEqual([withCode]);
++
++    const withList = "有两件事要确认：\n\n- 证书到期时间\n- 旧镜像要不要清";
++    expect(splitConversationalBubbles(withList)).toEqual([withList]);
++
++    const withNumberedList = "先看结论：\n\n1. 端口正常\n2. 磁盘还剩 26G";
++    expect(splitConversationalBubbles(withNumberedList)).toEqual([withNumberedList]);
++
++    const withHeading = "## 核查结果\n\n服务状态正常。";
++    expect(splitConversationalBubbles(withHeading)).toEqual([withHeading]);
++
++    const withBoldSection = "**结论**\n\n今天没有异常邮件。";
++    expect(splitConversationalBubbles(withBoldSection)).toEqual([withBoldSection]);
++
++    const withTable = "实测结果如下：\n\n| 模型 | 耗时 |\n| --- | --- |\n| Sonnet | 1.2s |";
++    expect(splitConversationalBubbles(withTable)).toEqual([withTable]);
++
++    const longEssay = `${"很长的一段正文内容。".repeat(22)}\n\n${"第二段也很长。".repeat(22)}`;
++    expect(splitConversationalBubbles(longEssay)).toEqual([longEssay]);
++  });
++});
+diff --git a/apps/mobile/lib/messages/conversational-bubbles.ts b/apps/mobile/lib/messages/conversational-bubbles.ts
+new file mode 100644
+index 0000000..659b5bb
+--- /dev/null
++++ b/apps/mobile/lib/messages/conversational-bubbles.ts
+@@ -0,0 +1,69 @@
++/**
++ * WeChat / Muse-style conversational multi-bubble splitting for incoming bot prose.
++ *
++ * Casual 2–3 beat replies (short plain paragraphs separated by blank lines) render as stacked
++ * rounded bubbles so chats breathe like a friend sending two or three quick messages, while
++ * structured content (code, tables, headings, lists, blockquotes, bold section headers, long
++ * reports, or streaming text) always stays intact in a single bubble.
++ */
++
++const MAX_TOTAL_CHARS = 420;
++const MAX_PARAGRAPH_CHARS = 180;
++const MAX_RAW_PARAGRAPHS = 4;
++const MAX_BUBBLES = 3;
++
++const STRUCTURED_LINE_RE =
++  /^(?:\s*(?:```|~~~|#{1,6}\s|>\s?|[-*+•·]\s|\d+[.)、]\s?|-{3,}$|\*{3,}$|_{3,}$|\*\*[^*\n]+\*\*[：:]?\s*$))/;
++
++const TABLE_SEPARATOR_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
++
++function hasStructuredMarkdown(text: string): boolean {
++  if (text.includes("```") || text.includes("~~~")) return true;
++  const lines = text.split("\n");
++  let pipeLines = 0;
++  for (const line of lines) {
++    if (STRUCTURED_LINE_RE.test(line)) return true;
++    if (TABLE_SEPARATOR_RE.test(line)) return true;
++    if ((line.match(/\|/g)?.length ?? 0) >= 2) {
++      pipeLines += 1;
++      if (pipeLines >= 2) return true;
++    }
++  }
++  return false;
++}
++
++function cleanBubbleParagraph(paragraph: string): string {
++  return paragraph
++    .split("\n")
++    .map((line) => line.replace(/^[\u3000]+/, "").trimEnd())
++    .join("\n")
++    .trim();
++}
++
++export function splitConversationalBubbles(text: string): string[] {
++  const normalized = text.replace(/\r\n?/g, "\n").trim();
++  if (!normalized || normalized.length > MAX_TOTAL_CHARS) return [text];
++  if (hasStructuredMarkdown(normalized)) return [text];
++
++  const rawParagraphs = normalized
++    .split(/\n[ \t\u3000]*\n+/)
++    .map(cleanBubbleParagraph)
++    .filter(Boolean);
++
++  if (rawParagraphs.length < 2 || rawParagraphs.length > MAX_RAW_PARAGRAPHS) {
++    return [text];
++  }
++  if (rawParagraphs.some((paragraph) => paragraph.length > MAX_PARAGRAPH_CHARS)) {
++    return [text];
++  }
++
++  if (rawParagraphs.length <= MAX_BUBBLES) {
++    return rawParagraphs;
++  }
++
++  // Cap at 3 stacked bubbles by folding the 4th short beat into the 3rd bubble.
++  return [
++    ...rawParagraphs.slice(0, MAX_BUBBLES - 1),
++    rawParagraphs.slice(MAX_BUBBLES - 1).join("\n"),
++  ];
++}
 diff --git a/apps/mobile/lib/messages/double-tap.ts b/apps/mobile/lib/messages/double-tap.ts
 index 9085f80..086159b 100644
 --- a/apps/mobile/lib/messages/double-tap.ts

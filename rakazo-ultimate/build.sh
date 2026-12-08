@@ -17,10 +17,12 @@
 # dictation keep its recording, history resume after a network change, one unread mark, a real
 # blur, and 300 MiB files stream instead of Base64. Stage 7 fixed up13 client issues (send status
 # tracking, long model name overlapping placeholder, OpenAI-compatible defaults, silent bot warmup,
-# and removing the 300 MiB hard ceiling). Stage 8 — this script — pairs with `up19-realtime-voice-ux`
-# so real-time voice matches text chat UX: live PCM waveform levels, dynamic docking under the
-# self-drawn chat header, 2-line live caption + scrollable transcript drawer, thumb-level composer
-# mute/hang-up controls, pure text messages routed into the live call, and device calendar kept enabled.
+# and removing the 300 MiB hard ceiling). Stage 8 paired with `up19-realtime-voice-ux` so real-time
+# voice matches text chat UX. Stage 9 — this script — pairs with `up25-cartoon-avatars`: every bot
+# gets a 4-pose 3D cartoon character on a pure white circular backdrop (`idle`, `happy`, `think`,
+# `work` with headphones + silver laptop) crossfading smoothly with gentle breathing/hop/tap-to-wave,
+# soft Muse-style user bubble tint, immediate avatar-pack refresh after creating a new bot, and a
+# "New look" / "换个形象" regenerate button on bot profile.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsrs --noEmit` / `tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -48,8 +50,8 @@ git log -1 --format='upstream %H %s'
 
 # The whole client: identity, the self-drawn chat header, every feature of the fork with the
 # stage-3 fixes, stage-4 polish pass, stage-5 corrections, stage-6 up12 list, stage-7 up13 list,
-# and stage-8 realtime-voice UX parity.
-git apply -v "$HERE/client-stage8-20261208.patch"
+# stage-8 realtime-voice UX parity, and stage-9 3D cartoon white-background animated avatars.
+git apply -v "$HERE/client-stage9-20261208.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -269,6 +271,33 @@ if grep -q 'useDeviceCalendar(botId, focused && !readOnly && !inGroup && !onCall
   echo "::error::device calendar is disabled during calls again"
   exit 1
 fi
+
+# Stage 9 (up25/up26 cartoon avatars, Option D icon/splash, and avatar relay settings):
+# animated 4-pose 3D cartoon avatars on pure white circular frames, disk-cached pack store with
+# pending polling, Muse-style pastel user bubbles, auto-refresh on new bot creation, in-profile
+# regenerate action, Option D white/blue Bot icon + light/dark splash, and Settings -> Models ->
+# Avatar generation relay/model configuration with zh-CN/zh-TW translations.
+test -f apps/mobile/lib/bots/avatar-packs.ts
+test -f apps/mobile/lib/bots/avatar-config.ts
+test -f apps/mobile/components/bots/character-avatar.tsx
+test -f 'apps/mobile/app/(settings)/avatar-generation.tsx'
+grep -q 'export function useAvatarPack(' apps/mobile/lib/bots/avatar-packs.ts
+grep -q 'export async function regenerateAvatarPack(' apps/mobile/lib/bots/avatar-packs.ts
+grep -q 'export function avatarPackUserBubble(' apps/mobile/lib/bots/avatar-packs.ts
+grep -q 'export async function saveAvatarGenerationConfig(' apps/mobile/lib/bots/avatar-config.ts
+grep -q 'export async function probeAvatarRelayModels(' apps/mobile/lib/bots/avatar-config.ts
+grep -q 'backgroundColor: "rgb(255, 255, 255)"' apps/mobile/components/bots/character-avatar.tsx
+grep -q 'CharacterAvatar' apps/mobile/components/bots/bot-avatar.tsx
+grep -q 'CharacterAvatar' apps/mobile/components/animated-bot-avatar.tsx
+grep -q 'avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'refreshAvatarPacks' apps/mobile/app/new-bot.tsx
+grep -q 'regenerateAvatarPack' apps/mobile/app/bot-profile.tsx
+grep -q 'testID="models-avatar-generation-row"' 'apps/mobile/app/(settings)/models.tsx'
+grep -q 'name="avatar-generation"' 'apps/mobile/app/(settings)/_layout.tsx'
+grep -q '"backgroundColor": "#FFFFFF"' apps/mobile/app.json
+grep -q '"backgroundColor": "#0A0C10"' apps/mobile/app.json
+grep -q 'msgstr "换个形象"' packages/i18n/locales/zh-CN/messages.po
+grep -q 'msgstr "头像生成设置"' packages/i18n/locales/zh-CN/messages.po
 
 # The native modules the client ships: one Swift module per feature, compiled by prebuild.
 for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-document-scanner \

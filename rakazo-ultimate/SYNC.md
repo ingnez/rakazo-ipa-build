@@ -1,8 +1,29 @@
-# 客户端同步官方 main：阶段 8（2026-12-08）
+# 客户端同步官方 main：阶段 9（2026-12-08）
+
+本分支 `feat/stage9-cartoon-avatars` 在阶段 8 的基础上配套服务端 `feat/up25-cartoon-avatars` 与 `feat/up26-avatar-relay-settings`，全面升级客户端视觉、Bot 头像与品牌图标体系：
+1. **纯白底 3D 卡通四态角色头像**：所有 Bot 引入纯白圆底 3D 卡通四态头像（`idle` / `happy` / `think` / `work` 戴耳机敲银色笔记本电脑），在列表、头栏与资料页以 Reanimated 平滑淡入淡出、呼吸微动、切换轻跳、干活打字轻点及点按挥手呈现；聊天页用户气泡自动按角色柔和强调色做 Muse 风淡彩着色（纯白底自动回落到柔和天蓝 `#CFE2FF`）；新建 Bot 后立即刷新并轮询等待服务端自动生成专属四态角色；资料页支持点击「换个形象」输入描述重新生成。
+2. **全新 Muse 极简风 Bot 品牌图标与浅/深色启动页（方案 D）**：桌面图标（`bot-icon.png`）、浅色启动页（`#FFFFFF` + `splash-icon.png`）、深色启动页（`#0A0C10` + 无白边 `splash-icon-dark.png`）、通知/单色图标、设置页 `app-mark.png`、小组件 `AppMark` 与 `favicon.png` 全套同步更新为纯白底电光蓝飘带 `B` 徽标。
+3. **客户端可配置头像生成中转与模型**：在 `设置 -> 模型 -> 头像生成设置`（`avatar-generation.tsx`）新增原生配置页，可直接填写中转 Base URL、API Key（服务端加密存储、留空保留原 Key）、生图模型（如 `muse/flux`）和角色描述文字模型，并支持一键「测试并拉取中转模型列表」点选模型及恢复服务端默认配置。
+
+`build.sh` 只应用 `client-stage9-20261208.patch` 一个全量补丁（阶段 8 补丁随之移除，内容已并入）。
+
+## 阶段 9 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage9-20261208.patch`（680 个文件，含二进制资源） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2–8 同一个基准） |
+| 配套服务端 | `feat/up26-avatar-relay-settings`（`25d8118f2`，包含 `up25` 全部改动） |
+| 代码风格 | `Biome check` 检查全部 11 个阶段 9 新增/改动核心文件 0 报错 |
+| 类型检查 | `apps/mobile` 全部阶段 9 改动文件 `tsc --noEmit` 0 报错（仅 2 个阶段 7 遗留单测 `bot-profile.test.tsx`、`thread-feedback.test.tsx` 存在既有报错） |
+| 测试 | 7 个文件 181 例全过：`avatar-config` 2、`avatar-packs` 4、`character-avatar` 2、`chat-header-hero` 2、`inbox-render` 34、`thread-composer` 93、`i18n` 44 |
+| 离线核对 | 补丁在干净 `23e38e36` 树上 `git apply --check --binary` 与实际应用通过；打完补丁的树通过 `build.sh` 阶段 1–9 全部静态门禁 |
+
+## 阶段 8（2026-12-08，已并入本补丁）
 
 本分支 `feat/stage8-realtime-voice-ux` 在阶段 7 的基础上继续对齐服务端 `feat/up19-realtime-voice-ux`，重点补齐实时语音通话与文字聊天之间的体验落差：`PCM16` 真实音量包络驱动头像与声波动画、`CallCard` 随自绘头栏高度动态停靠并移除 76px 裁切、固定 2 行实时字幕与后台工具状态提示、可展开滚动的通话记录抽屉、输入栏空草稿时的拇指区静音/挂断控制、通话中纯文字消息直接注入实时会话，以及保持通话中设备日历上下文不断开。`build.sh` 只应用 `client-stage8-20261208.patch` 一个全量补丁（阶段 7 补丁随之移除，内容已并入）。
 
-## 阶段 8 交付（本提交）
+### 阶段 8 交付记录
 
 | 项 | 值 |
 |---|---|

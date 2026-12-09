@@ -1,4 +1,4 @@
-# 客户端同步官方 main：阶段 14（2026-12-09）
+# 客户端同步官方 main：阶段 15（2026-12-09）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
@@ -29,12 +29,21 @@ Pickle/Muse 对话节奏），与阶段 11 逐文件三方合并后并存。
 经过 `prepareImageAttachment`——再按文件上传，大视频留在磁盘上分片流式发送。Live Photo 仍按照片
 发（它同时注册了图片和配对视频，界面显示的一直是那张图）。旧二进制（经 OTA 拿到新 JS）没有
 `pickMedia`，会自动退回只选照片，不会报错。
-**阶段 14（本提交）把 iOS 系统分享菜单（任意文件分享 + 顶部常用 Bot 推荐）彻底打通，并适配个人证书重签与和 Grok Bot 并存**：
-定位出 4 个独立根因并一次性修齐：① 阶段 2 起 `app/share.tsx` 丢掉了 `chooseIncomingShareThread(bot.id)`，导致选完 Bot 后附件必然被吞掉；② 重签证书带的是证书自己的 App Group ID，而扩展和主 App 之前都写死读 `group.com.rakazo.app`，重签后共享容器直接为 `nil`；③ `Bot` 与 `Grok Bot` 共用 `rakazo://` scheme，从扩展跳回主 App 会串到另一边；④ 分享扩展缺安全作用域权限、任意 `UTType.data/item` 兜底、`loadFileRepresentation` 兜底、`IntentsSupported = [INSendMessageIntent]` 声明，且主 App 此前从未捐赠 `INSendMessageIntent`。
-本提交补回选人绑定；在主 App 原生桥（`RakazoShareBridge.swift`）和扩展（`with-share-extension.js` prebuild 补丁）里均改成运行时按代码签名权限与 `embedded.mobileprovision` 自动识别当前重签证书的 App Group ID；切到独立 `rakazobot://` scheme 与 `Grok Bot` 隔离；扩展侧补齐安全作用域读写、任意格式文件兜底、`loadFileRepresentation` 兜底、异步 `openURL` 回调再关闭，主 App `Info.plist` 同时加 `CFBundleDocumentTypes`（`public.item` / `public.data` / `public.content`）作为「用 Bot 打开」兜底；主 App 进入 1:1 Bot 聊天或发送消息时向系统捐赠带 3D 本地头像的 `INSendMessageIntent`，点顶部推荐 Bot 会直达该 Bot 聊天并自动带上共享附件。
-`build.sh` 只应用 `client-stage14-20261209.patch` 一个补丁（阶段 13 的补丁文件随之删除，内容已并入）。
+**阶段 14 把 iOS 系统分享菜单（任意文件分享 + 顶部常用 Bot 推荐）接通到客户端**。
+**阶段 15（本提交）根治阶段 14 在自签 IPA 上实测「分享没反应」的致命缺陷并加固全链路**：
+真机排查发现 5 个硬伤并全部修齐：① **致命根因**：`expo-file-system` 的 `Paths.appleSharedContainers` 只遍历编译期固化的 `appCodeSignEntitlements.appGroups`（`group.com.rakazo.app`），任何个人证书重签 IPA 上它恒为 `{}`，导致阶段 14 的 `incoming-share.ts` `supported()` 恒返回 `false`，一进主 App 就静默丢弃全部共享内容；现改为由 `RakazoShareBridge.swift` 直接从运行中 Mach-O 二进制的 `LC_CODE_SIGNATURE`（`0xfade7171`）和 `embedded.mobileprovision` 实时解析当前签名 App Group，直接暴露 `getResolvedShareContainerUri()`，并在原生侧把共享文件（及外部 `file://`）拷贝暂存到主 App 自有 `Caches/rakazo-incoming-share/`，彻底绕开编译期容器白名单；② 分享扩展 `NSExtensionActivationRule` 从受限字典改为通用 `public.item` `SUBQUERY` 谓词，Safari 网页/微信卡片/多链接/图片/视频/文档/压缩包/任意格式全都能拉出 `Bot`；③ 扩展 `ShareIntoViewController.swift` 改为 `viewDidAppear` 启动（确保 `UIApplication` 已接入 responder chain），补齐 `extensionContext?.open` 兜底、无 App Group 时的 `?text=` 内联兜底、以及 Safari/微信的 `Data`/`String`/`NSAttributedString`/失败自动回退 `loadFileRepresentation`；④ `_layout.tsx` 增加前台自动捡取（即使 iOS 18 限制了扩展 `openURL`，手动切回 `Bot` 也能立刻弹出分享）；⑤ `thread-attachments.ts` 订阅 `subscribeIncomingShare`，即使已停留在目标 Bot 聊天里也能即时导入。
+`build.sh` 只应用 `client-stage15-20261209.patch` 一个补丁（阶段 14 的补丁文件随之删除，内容已并入）。
 
-## 阶段 14 交付（本提交）
+## 阶段 15 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage15-20261209.patch`（701 个文件，含二进制资源；阶段 14 + 自签分享全链路根治） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36` |
+| 改动文件 | 10 个：`RakazoShareBridge.swift`、`RakazoIncomingCalls.swift`、`with-share-extension.js`、`with-share-extension.test.js`、`incoming-share.ts`、`incoming-share.test.ts`、`+native-intent.tsx`、`_layout.tsx`、`thread-attachments.ts`、`settings-sheet.test.ts` |
+| 检查与测试 | 11 个 JS/TS 文件 `biome check` 0 报错；5 个测试集 **66/66 全过**（新增实测 `Paths.appleSharedContainers = {}` 的重签场景、前台自动捡取、2 分钟冷启动保护、无 App Group 内联 `?text=` 兜底与 `file://` 原生暂存）；干净 `23e38e36` 树应用补丁逐字节一致（`9c2e980c`），`build.sh` 阶段 1–15 全部静态门禁通过 |
+
+## 阶段 14（已并入阶段 15 补丁，保留供对照）
 
 | 项 | 值 |
 |---|---|

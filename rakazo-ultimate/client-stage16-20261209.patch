@@ -6773,10 +6773,10 @@ index 9d2e8e0..687a436 100644
 +  return "/share";
  }
 diff --git a/apps/mobile/app/_layout.tsx b/apps/mobile/app/_layout.tsx
-index c36f726..94e36e4 100644
+index c36f726..fe87c7e 100644
 --- a/apps/mobile/app/_layout.tsx
 +++ b/apps/mobile/app/_layout.tsx
-@@ -17,130 +17,144 @@ import {
+@@ -17,130 +17,149 @@ import {
    useGlobalSearchParams,
    usePathname,
    useRouter,
@@ -6787,7 +6787,7 @@ index c36f726..94e36e4 100644
  import type { ReactNode } from "react";
  import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 -import { I18nManager, Platform, ScrollView, StyleSheet, View } from "react-native";
-+import { Platform, ScrollView, StyleSheet, View } from "react-native";
++import { Linking, Platform, ScrollView, StyleSheet, View } from "react-native";
  import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 -import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 +import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -6847,7 +6847,12 @@ index c36f726..94e36e4 100644
 -import { loadComposerModelPickerPreference } from "../lib/composer/composer-model-picker-preference";
 -import { useDeviceRuntime } from "../lib/devices/device-runtime";
 +import { installClientUpdates, watchForegroundUpdates } from "../lib/api/client-update";
-+import { pickupPendingNativeShare } from "../lib/composer/incoming-share";
++import {
++  handleIncomingSystemUrl,
++  hasUnassignedIncomingShare,
++  pickupPendingNativeShare,
++  subscribeNativeIncomingShare,
++} from "../lib/composer/incoming-share";
 +import { loadHapticsPreference } from "../lib/native/haptics";
 +import { closeSettingsSheet } from "../lib/settings/settings-sheet";
 +// The catalogs and the active locale have to exist before the first render draws a word: with
@@ -6980,7 +6985,7 @@ index c36f726..94e36e4 100644
    const router = useRouter();
    const params = useGlobalSearchParams();
    const routeKey = JSON.stringify([pathname, params]);
-@@ -151,10 +165,11 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -151,10 +170,11 @@ function SplitFrame({ children }: { children: ReactNode }) {
    }, [routeKey]);
    const { split, inboxShown, inboxWidth, foldGap, foldActive, windowWidth } = useSplitView();
    const tokens = useMobileTokens();
@@ -6996,7 +7001,7 @@ index c36f726..94e36e4 100644
    // Dragging resizes the list natively; the width is kept when the finger lifts.
    const paneWidth = useSharedValue(inboxWidth);
    const dragStart = useRef(inboxWidth);
-@@ -169,12 +184,7 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -169,12 +189,7 @@ function SplitFrame({ children }: { children: ReactNode }) {
        dragStart.current = paneWidth.value;
      })
      .onUpdate((event) => {
@@ -7010,7 +7015,7 @@ index c36f726..94e36e4 100644
      })
      .onEnd((_event, success) => {
        if (success) chooseInboxWidth(paneWidth.value);
-@@ -184,7 +194,12 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -184,7 +199,12 @@ function SplitFrame({ children }: { children: ReactNode }) {
    return (
      <View style={{ flex: 1, flexDirection: "row" }}>
        {showsInbox ? (
@@ -7024,7 +7029,7 @@ index c36f726..94e36e4 100644
            <InboxPane
              onSelectSpace={(spaceId) => {
                if (closesSplitPane(pathname, paneSpace.current, spaceId)) {
-@@ -200,8 +215,7 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -200,8 +220,7 @@ function SplitFrame({ children }: { children: ReactNode }) {
        </View>
        {showsInbox && !foldActive ? (
          <GestureDetector gesture={resize}>
@@ -7034,7 +7039,7 @@ index c36f726..94e36e4 100644
            <Animated.View
              accessible={false}
              collapsable={false}
-@@ -212,13 +226,20 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -212,13 +231,20 @@ function SplitFrame({ children }: { children: ReactNode }) {
                  bottom: 0,
                  width: DIVIDER_GRAB_WIDTH,
                  alignItems: "center",
@@ -7056,7 +7061,7 @@ index c36f726..94e36e4 100644
              />
            </Animated.View>
          </GestureDetector>
-@@ -227,6 +248,20 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -227,6 +253,20 @@ function SplitFrame({ children }: { children: ReactNode }) {
    );
  }
  
@@ -7077,7 +7082,7 @@ index c36f726..94e36e4 100644
  function LinkGlobe() {
    const tokens = useMobileTokens();
    return (
-@@ -286,40 +321,15 @@ export const unstable_settings = { anchor: "index" };
+@@ -286,40 +326,15 @@ export const unstable_settings = { anchor: "index" };
  
  function LayoutContent() {
    const call = useCallActive();
@@ -7119,7 +7124,7 @@ index c36f726..94e36e4 100644
    const callSession = useSyncExternalStore(
      subscribeSessionGeneration,
      currentReadySessionGeneration,
-@@ -348,13 +358,13 @@ function LayoutContent() {
+@@ -348,13 +363,13 @@ function LayoutContent() {
    }, [ready, screen]);
    const [appearanceReady, setAppearanceReady] = useState(false);
    const resolved = useResolvedAppearance();
@@ -7134,7 +7139,7 @@ index c36f726..94e36e4 100644
      return {
        ...DarkTheme,
        dark: resolved === "dark",
-@@ -368,7 +378,7 @@ function LayoutContent() {
+@@ -368,7 +383,7 @@ function LayoutContent() {
          notification: tokens.foreground,
        },
      };
@@ -7143,7 +7148,7 @@ index c36f726..94e36e4 100644
  
    useEffect(() => {
      if (appearanceReady && ready)
-@@ -394,44 +404,87 @@ function LayoutContent() {
+@@ -394,44 +409,121 @@ function LayoutContent() {
      return startWorkActivities();
    }, [ready]);
  
@@ -7161,18 +7166,51 @@ index c36f726..94e36e4 100644
 -        if (state === "active") void refreshDeviceDateFormat();
 -      }),
 -    [],
--  );
++  const pathnameRef = useRef(pathname);
++  pathnameRef.current = pathname;
++
 +  useEffect(() => watchForegroundUpdates(), []);
++  const openShareRoute = useCallback(
++    (shareRoute: string | null) => {
++      if (!ready || !shareRoute) return;
++      if (shareRoute === "/share" && pathnameRef.current === "/share") return;
++      closeSettingsSheet();
++      router.push(shareRoute as never);
++    },
++    [ready, router],
+   );
 +  const checkPendingShare = useCallback(() => {
 +    if (!ready || Platform.OS !== "ios") return;
 +    const shareRoute = pickupPendingNativeShare();
-+    if (!shareRoute) return;
-+    closeSettingsSheet();
-+    router.push(shareRoute as never);
-+  }, [ready, router]);
++    if (shareRoute) {
++      openShareRoute(shareRoute);
++      return;
++    }
++    if (
++      hasUnassignedIncomingShare() &&
++      pathnameRef.current !== "/share" &&
++      pathnameRef.current !== "/sign-in"
++    ) {
++      openShareRoute("/share");
++    }
++  }, [ready, openShareRoute]);
 +  useEffect(() => {
++    if (!ready) return;
 +    checkPendingShare();
-+  }, [checkPendingShare]);
++    void Linking.getInitialURL()
++      .then((initialUrl) => {
++        openShareRoute(handleIncomingSystemUrl(initialUrl));
++      })
++      .catch(() => undefined);
++    const urlSub = Linking.addEventListener("url", ({ url }) => {
++      openShareRoute(handleIncomingSystemUrl(url));
++    });
++    const nativeSub = subscribeNativeIncomingShare(checkPendingShare);
++    return () => {
++      urlSub.remove();
++      nativeSub();
++    };
++  }, [ready, checkPendingShare, openShareRoute]);
 +  useAppResume(() => {
 +    void refreshDeviceDateFormat();
 +    checkPendingShare();
@@ -7261,7 +7299,7 @@ index c36f726..94e36e4 100644
    }, []);
  
    return (
-@@ -442,7 +495,7 @@ function LayoutContent() {
+@@ -442,7 +534,7 @@ function LayoutContent() {
              <ThemeProvider value={navigationTheme}>
                <StatusBar style={resolved === "light" ? "dark" : "light"} />
                <CallKeyboardContext.Provider value={call}>
@@ -7270,7 +7308,7 @@ index c36f726..94e36e4 100644
                    <SplitFrame>
                      <Stack
                        screenLayout={({ navigation, options, children }) => (
-@@ -468,20 +521,24 @@ function LayoutContent() {
+@@ -468,20 +560,24 @@ function LayoutContent() {
                          headerShadowVisible: false,
                          headerBackButtonDisplayMode: "minimal",
                          contentStyle: { backgroundColor: String(native.page) },
@@ -7303,7 +7341,7 @@ index c36f726..94e36e4 100644
                          }}
                        />
                        <Stack.Screen name="share" options={{ headerShown: false }} />
-@@ -498,12 +555,13 @@ function LayoutContent() {
+@@ -498,12 +594,13 @@ function LayoutContent() {
                          name="(settings)"
                          options={{
                            headerShown: false,
@@ -7323,7 +7361,7 @@ index c36f726..94e36e4 100644
                            contentStyle: { backgroundColor: native.groupedPage },
                          }}
                        />
-@@ -530,7 +588,11 @@ function LayoutContent() {
+@@ -530,7 +627,11 @@ function LayoutContent() {
                          name="new-bot"
                          options={{
                            title: t`New bot`,
@@ -7336,7 +7374,7 @@ index c36f726..94e36e4 100644
                            gestureEnabled: true,
                            headerBackVisible: false,
                          }}
-@@ -574,23 +636,23 @@ function LayoutContent() {
+@@ -574,23 +675,23 @@ function LayoutContent() {
                        <Stack.Screen name="artifacts" options={glassHeaderOptions(t`Artifacts`)} />
                        <Stack.Screen name="artifact" options={{ title: t`Artifact` }} />
                        <Stack.Screen name="pages" options={glassHeaderOptions(t`Pages`)} />
@@ -7367,7 +7405,7 @@ index c36f726..94e36e4 100644
                            presentation: "formSheet",
                            sheetAllowedDetents: [0.6, 1],
                            sheetGrabberVisible: true,
-@@ -602,12 +664,7 @@ function LayoutContent() {
+@@ -602,12 +703,7 @@ function LayoutContent() {
                          options={({ route }) => ({
                            title: t`Group`,
                            animation: chatAnimation,
@@ -7381,7 +7419,7 @@ index c36f726..94e36e4 100644
                          })}
                        />
                        <Stack.Screen
-@@ -615,40 +672,17 @@ function LayoutContent() {
+@@ -615,40 +711,17 @@ function LayoutContent() {
                          options={glassHeaderOptions(t`Group settings`)}
                        />
                        <Stack.Screen name="bot-profile" options={glassHeaderOptions(t`Profile`)} />
@@ -7423,7 +7461,7 @@ index c36f726..94e36e4 100644
                          })}
                        />
                        <Stack.Screen name="routines" options={glassHeaderOptions(t`Routines`)} />
-@@ -670,19 +704,24 @@ function LayoutContent() {
+@@ -670,19 +743,24 @@ function LayoutContent() {
                        />
                      </Stack>
                    </SplitFrame>
@@ -7459,7 +7497,7 @@ index c36f726..94e36e4 100644
              </ThemeProvider>
            </ChatContentProviders>
          ) : (
-@@ -693,11 +732,14 @@ function LayoutContent() {
+@@ -693,11 +771,14 @@ function LayoutContent() {
    );
  }
  
@@ -122555,10 +122593,10 @@ index d3fd6f8..0962a3d 100644
    };
  }
 diff --git a/apps/mobile/lib/composer/incoming-share.test.ts b/apps/mobile/lib/composer/incoming-share.test.ts
-index 38e57b9..9ebe55b 100644
+index 38e57b9..fea22cb 100644
 --- a/apps/mobile/lib/composer/incoming-share.test.ts
 +++ b/apps/mobile/lib/composer/incoming-share.test.ts
-@@ -3,7 +3,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+@@ -3,7 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  const state = vi.hoisted(() => ({
    os: "android",
    payloads: [] as Array<{ value: string; shareType: string; mimeType?: string }>,
@@ -122571,6 +122609,7 @@ index 38e57b9..9ebe55b 100644
 +  signedAppGroup: null as string | null,
 +  signedContainerUri: null as string | null,
 +  signedTargetBotId: null as string | null,
++  hasPendingDirect: false,
 +  hasPendingSigned: false,
 +  hasRecentSigned: false,
 +  stagedExternalFile: null as { uri: string; name?: string } | null,
@@ -122579,7 +122618,7 @@ index 38e57b9..9ebe55b 100644
    copy: vi.fn(),
    size: 3 as number | undefined,
    remove: vi.fn(),
-@@ -35,6 +48,27 @@ vi.mock("expo-sharing", () => ({
+@@ -35,6 +49,29 @@ vi.mock("expo-sharing", () => ({
      state.payloads = [];
    },
  }));
@@ -122589,6 +122628,7 @@ index 38e57b9..9ebe55b 100644
 +      ? {
 +          getResolvedShareAppGroupId: () => state.signedAppGroup,
 +          getResolvedShareContainerUri: () => state.signedContainerUri,
++          hasPendingDirectShare: () => state.hasPendingDirect,
 +          hasPendingSignedShare: () => state.hasPendingSigned,
 +          hasRecentSignedShare: () => state.hasRecentSigned,
 +          stageExternalShareFile: () => state.stagedExternalFile,
@@ -122598,6 +122638,7 @@ index 38e57b9..9ebe55b 100644
 +            state.clearSigned();
 +            state.signedPayloads = null;
 +            state.signedTargetBotId = null;
++            state.hasPendingDirect = false;
 +            state.hasPendingSigned = false;
 +            state.hasRecentSigned = false;
 +          },
@@ -122607,18 +122648,20 @@ index 38e57b9..9ebe55b 100644
  vi.mock("expo-file-system", () => {
    class File {
      uri: string;
-@@ -75,7 +109,10 @@ vi.mock("expo-file-system", () => {
+@@ -75,7 +112,12 @@ vi.mock("expo-file-system", () => {
  });
  const {
    chooseIncomingShareThread,
 +  getIncomingShare,
++  handleIncomingSystemUrl,
++  hasUnassignedIncomingShare,
    isIncomingShareCurrent,
 +  pickupPendingNativeShare,
 +  receiveIncomingFileUrl,
    receiveIncomingShare,
    takeIncomingShare,
    cancelIncomingShare,
-@@ -91,6 +128,13 @@ beforeEach(() => {
+@@ -91,6 +133,14 @@ beforeEach(() => {
    state.container = null;
    state.containerGroup = "group.com.rakazo.app";
    state.iosAppGroup = undefined;
@@ -122626,13 +122669,14 @@ index 38e57b9..9ebe55b 100644
 +  state.signedAppGroup = null;
 +  state.signedContainerUri = null;
 +  state.signedTargetBotId = null;
++  state.hasPendingDirect = false;
 +  state.hasPendingSigned = false;
 +  state.hasRecentSigned = false;
 +  state.stagedExternalFile = null;
    cancelIncomingShare();
    state.payloads = [];
    vi.clearAllMocks();
-@@ -301,4 +345,102 @@ describe("incoming share on iOS", () => {
+@@ -301,4 +351,132 @@ describe("incoming share on iOS", () => {
      expect(state.remove.mock.calls).toEqual([[`${GROUP}old.png`]]);
      expect(take()?.files.map((file) => file.name)).toEqual(["new.png"]);
    });
@@ -122728,15 +122772,45 @@ index 38e57b9..9ebe55b 100644
 +    const stagedUri = "file:///cache/rakazo-incoming-share/uuid-2/%E8%83%B8%E9%83%A8CT.dcm";
 +    state.stagedExternalFile = { uri: stagedUri, name: "胸部CT.dcm" };
 +    expect(receiveIncomingFileUrl(inboxUri)).toBe(true);
++    expect(hasUnassignedIncomingShare()).toBe(true);
 +    chooseIncomingShareThread("bot-img");
++    expect(hasUnassignedIncomingShare()).toBe(false);
 +    const claimed = takeIncomingShare("bot-img");
 +    expect(claimed?.files).toEqual([{ uri: stagedUri, name: "胸部CT.dcm", mimeType: null }]);
 +    releaseIncomingShareFiles(claimed!.files);
 +    expect(state.remove).toHaveBeenCalledWith(stagedUri);
 +  });
++  it("picks up native AppDelegate/Documents-Inbox direct files with ZERO App Group and handles Linking URLs", () => {
++    state.container = null;
++    state.signedAppGroup = null;
++    state.signedContainerUri = null;
++    state.hasPendingDirect = true;
++    const stagedUri = "file:///cache/rakazo-incoming-share/uuid-3/report.pdf";
++    state.signedPayloads = [
++      {
++        value: stagedUri,
++        shareType: "file",
++        mimeType: "application/pdf",
++        originalName: "report.pdf",
++      },
++    ];
++    expect(pickupPendingNativeShare()).toBe("/share");
++    expect(getIncomingShare()?.files).toEqual([
++      { uri: stagedUri, name: "report.pdf", mimeType: "application/pdf" },
++    ]);
++    chooseIncomingShareThread("bot-1");
++    expect(takeIncomingShare("bot-1")?.files[0]?.name).toBe("report.pdf");
++    // Direct Linking file:// listener works and dedupes repeated deliveries.
++    expect(handleIncomingSystemUrl("file:///Documents/Inbox/notes.txt")).toBe("/share");
++    expect(getIncomingShare()?.files[0]?.name).toBe("notes.txt");
++    expect(handleIncomingSystemUrl("file:///Documents/Inbox/notes.txt")).toBe("/share");
++    // Direct Linking rakazobot:// inline text fallback works with zero App Group.
++    expect(handleIncomingSystemUrl("rakazobot://expo-sharing?text=hello%20bot")).toBe("/share");
++    expect(getIncomingShare()?.text).toBe("hello bot");
++  });
  });
 diff --git a/apps/mobile/lib/composer/incoming-share.ts b/apps/mobile/lib/composer/incoming-share.ts
-index 71f1ed9..960eb67 100644
+index 71f1ed9..db1ff00 100644
 --- a/apps/mobile/lib/composer/incoming-share.ts
 +++ b/apps/mobile/lib/composer/incoming-share.ts
 @@ -1,6 +1,7 @@
@@ -122747,11 +122821,11 @@ index 71f1ed9..960eb67 100644
  import type { SharePayload } from "expo-sharing";
  import { clearSharedPayloads, getSharedPayloads } from "expo-sharing";
  import { Platform } from "react-native";
-@@ -10,6 +11,26 @@ export type IncomingShare = {
+@@ -10,19 +11,52 @@ export type IncomingShare = {
    files: Array<{ uri: string; name: string; mimeType: string | null }>;
    arrivedAt: number;
    generation: number;
-+  /** True when the share bypassed App Group storage (direct `file://` Open-In or inline URL text). */
++  /** True when the share bypassed App Group storage (direct `file://` Open-In, Inbox, or inline URL text). */
 +  directFile?: boolean;
 +};
 +
@@ -122765,16 +122839,26 @@ index 71f1ed9..960eb67 100644
 +type NativeShareBridge = {
 +  getResolvedShareAppGroupId?: () => string | null;
 +  getResolvedShareContainerUri?: () => string | null;
++  hasPendingDirectShare?: () => boolean;
 +  hasPendingSignedShare?: () => boolean;
 +  hasRecentSignedShare?: () => boolean;
 +  stageExternalShareFile?: (uri: string) => { uri: string; name?: string } | null;
 +  getSignedSharedPayloads?: () => NativeSharePayload[];
 +  getSignedShareTargetBotId?: () => string | null;
 +  clearSignedSharedPayloads?: () => void;
++  addListener?: (eventName: string, listener: () => void) => { remove: () => void };
  };
  
  const MAX_AGE_MS = 5 * 60 * 1000;
-@@ -23,6 +44,15 @@ const listeners = new Set<() => void>();
++const URL_DEDUPE_MS = 5_000;
+ let generation = 0;
+ let copyId = 0;
+ let pending: IncomingShare | null = null;
+ // The chat the picker opened for a share. A newer share or a cancel changes the generation.
+ let chosen: { generation: number; threadKey: string } | null = null;
+ let expiry: ReturnType<typeof setTimeout> | undefined;
++let lastHandledUrl: { url: string; at: number } | null = null;
+ const listeners = new Set<() => void>();
  
  const DEFAULT_IOS_SHARE_APP_GROUP = "group.com.rakazo.app";
  
@@ -122790,7 +122874,7 @@ index 71f1ed9..960eb67 100644
  /** The app group where the iOS share extension copies shared files: app.json's, or the
   * self-signed build's own (app.config.ts sets extra.iosAppGroup for RAKAZO_IOS_BUNDLE_ID). */
  function iosShareAppGroup(): string {
-@@ -32,29 +62,108 @@ function iosShareAppGroup(): string {
+@@ -32,29 +66,118 @@ function iosShareAppGroup(): string {
      : DEFAULT_IOS_SHARE_APP_GROUP;
  }
  
@@ -122828,10 +122912,20 @@ index 71f1ed9..960eb67 100644
 +  return iosShareContainer()?.uri ?? null;
 +}
 +
++function hasPendingDirectNativeShare(): boolean {
++  if (Platform.OS !== "ios") return false;
++  try {
++    return Boolean(nativeShareBridge()?.hasPendingDirectShare?.());
++  } catch {
++    return false;
++  }
++}
++
  function supported() {
 -  return Platform.OS === "android" || iosShareContainer() !== null;
 +  if (Platform.OS === "android") return true;
 +  if (Platform.OS !== "ios") return false;
++  if (hasPendingDirectNativeShare()) return true;
 +  if (iosShareContainerUri() !== null) return true;
 +  try {
 +    return Boolean(nativeShareBridge()?.getResolvedShareAppGroupId?.());
@@ -122905,9 +122999,40 @@ index 71f1ed9..960eb67 100644
      try {
        const file = new File(uri);
        if (file.exists) file.delete();
-@@ -106,50 +215,141 @@ export function hasIncomingShare() {
+@@ -97,6 +220,24 @@ export function subscribeIncomingShare(listener: () => void) {
+   };
  }
  
++/** Subscribes to native `onIncomingShareReady` events emitted by `RakazoCallsSubscriber`. */
++export function subscribeNativeIncomingShare(onReady: () => void): () => void {
++  const bridge = nativeShareBridge();
++  if (!bridge?.addListener) return () => {};
++  try {
++    const sub = bridge.addListener("onIncomingShareReady", onReady);
++    return () => {
++      try {
++        sub.remove();
++      } catch {
++        // Ignore teardown errors on hot reload.
++      }
++    };
++  } catch {
++    return () => {};
++  }
++}
++
+ export function getIncomingShare() {
+   return pending;
+ }
+@@ -105,51 +246,202 @@ export function hasIncomingShare() {
+   return pending !== null;
+ }
+ 
++/** True when a share is waiting for the user to pick a bot (not already bound to a thread). */
++export function hasUnassignedIncomingShare() {
++  return pending !== null && chosen?.generation !== pending.generation;
++}
++
  export function cancelIncomingShare() {
 -  if (!supported()) return;
    const dropped = pending;
@@ -122915,6 +123040,7 @@ index 71f1ed9..960eb67 100644
 +  if (!canClearNative && !dropped?.directFile) return;
    generation += 1;
 -  clearSharedPayloads();
++  lastHandledUrl = null;
 +  if (canClearNative) clearNativePayloads();
    publish(null);
    if (dropped) releaseIncomingShareFiles(dropped.files);
@@ -122927,6 +123053,12 @@ index 71f1ed9..960eb67 100644
 +export function receiveIncomingFileUrl(fileUrl: string): boolean {
 +  const rawUri = fileUrl.trim();
 +  if (!rawUri.toLowerCase().startsWith("file://")) return false;
++  // If RakazoCallsSubscriber already staged this file natively while UIKit's security-scoped
++  // token was still live (or drained Documents/Inbox), consume that exact native payload.
++  if (hasPendingDirectNativeShare()) {
++    receiveIncomingShare(true, false);
++    if (hasIncomingShare()) return true;
++  }
 +  let uri = rawUri;
 +  let name = "file";
 +  try {
@@ -122959,7 +123091,8 @@ index 71f1ed9..960eb67 100644
 +}
 +
 +/**
-+ * Called by native-intent (or foreground recovery) to consume a share saved by the OS extension.
++ * Called by native-intent (or foreground recovery) to consume a share saved by the OS extension
++ * or captured natively by `RakazoCallsSubscriber` / `Documents/Inbox`.
 + * Returns the resolved `targetBotId` when the user tapped a specific bot suggestion in the iOS
 + * Share Sheet top row so navigation can jump straight to that chat.
 + */
@@ -122974,13 +123107,15 @@ index 71f1ed9..960eb67 100644
      if (initial) {
 -      cancelIncomingShare();
 -      sweepIosShareContainer([]);
-+      // If the Share Extension just wrote a fresh share (< 2 min) and iOS throttled openURL so
-+      // the user tapped Bot manually, preserve it for foreground pickup instead of wiping it.
-+      let recentShare = false;
-+      try {
-+        recentShare = Boolean(nativeShareBridge()?.hasRecentSignedShare?.());
-+      } catch {
-+        recentShare = false;
++      // Preserve fresh shares (< 2 min) or direct `file://` / `Documents/Inbox` shares for
++      // foreground pickup instead of wiping them during cold launch.
++      let recentShare = hasPendingDirectNativeShare();
++      if (!recentShare) {
++        try {
++          recentShare = Boolean(nativeShareBridge()?.hasRecentSignedShare?.());
++        } catch {
++          recentShare = false;
++        }
 +      }
 +      if (!recentShare) {
 +        cancelIncomingShare();
@@ -123003,10 +123138,10 @@ index 71f1ed9..960eb67 100644
 -      .map((payload) => {
 -        let name = "file";
 +
-+  const hasGroupSupport = supported();
-+  if (!hasGroupSupport && !trimmedInlineText) return null;
++  const hasNativeSupport = supported();
++  if (!hasNativeSupport && !trimmedInlineText) return null;
 +
-+  const payloads = hasGroupSupport ? readRawPayloads() : [];
++  const payloads = hasNativeSupport ? readRawPayloads() : [];
 +  const isText = (payload: Pick<SharePayload, "shareType"> | NativeSharePayload) =>
 +    ["text", "url"].includes(payload.shareType);
 +  const payloadText = payloads
@@ -123036,7 +123171,7 @@ index 71f1ed9..960eb67 100644
 +    files,
      arrivedAt: Date.now(),
      generation: ++generation,
-+    ...(hasGroupSupport ? {} : { directFile: true }),
++    ...(iosShareContainerUri() === null ? { directFile: true } : {}),
    };
 +  const resolvedTargetBotId =
 +    hintedBotId?.trim() || nativeShareBridge()?.getSignedShareTargetBotId?.()?.trim() || null;
@@ -123046,7 +123181,7 @@ index 71f1ed9..960eb67 100644
 +  publish(nextShare);
    if (replaced) releaseIncomingShareFiles(replaced.files);
 -  if (initial) sweepIosShareContainer(share.files);
-+  if (initial && hasGroupSupport) sweepIosShareContainer(share.files);
++  if (initial && hasNativeSupport) sweepIosShareContainer(share.files);
 +  if (nextShare && resolvedTargetBotId) {
 +    chooseIncomingShareThread(resolvedTargetBotId);
 +    return resolvedTargetBotId;
@@ -123055,24 +123190,69 @@ index 71f1ed9..960eb67 100644
 +}
 +
 +/**
-+ * Foreground fallback for iOS 18+: if the Share Extension wrote payloads to the App Group
-+ * container but iOS prevented `openURL` from auto-switching to Bot, pick them up as soon as Bot
-+ * launches or returns to the foreground.
++ * Foreground & startup fallback: picks up direct `file://` shares, `<Sandbox>/Documents/Inbox/`
++ * files, pasteboard fallback files, AND App Group extension payloads (even when iOS prevented
++ * `openURL` or `expo-router` dropped a link during boot).
 + */
 +export function pickupPendingNativeShare(): string | null {
-+  if (Platform.OS !== "ios" || hasIncomingShare()) return null;
-+  try {
-+    if (!nativeShareBridge()?.hasPendingSignedShare?.()) return null;
-+  } catch {
++  if (Platform.OS !== "ios") return null;
++  const hasDirect = hasPendingDirectNativeShare();
++  let hasGroup = false;
++  if (!hasDirect) {
++    try {
++      hasGroup = Boolean(nativeShareBridge()?.hasPendingSignedShare?.());
++    } catch {
++      hasGroup = false;
++    }
++  }
++  if (!hasDirect && !hasGroup) {
++    // If a share was already published by +native-intent before ready=true, still tell _layout
++    // if needed; otherwise nothing pending.
 +    return null;
 +  }
++  if (hasIncomingShare() && !hasDirect) return null;
 +  const targetBotId = receiveIncomingShare(true, false);
++  if (!hasIncomingShare()) return null;
++  return targetBotId ? `/thread?botId=${encodeURIComponent(targetBotId)}` : "/share";
++}
++
++/**
++ * Direct `Linking` listener entry point in `_layout.tsx` (after `ready === true`): handles
++ * `file://` ("Open In / Copy to Bot") and `rakazobot://expo-sharing` / `rakazo://expo-sharing`
++ * even if `expo-router` ignored or dropped the event before `<Stack>` mounted.
++ */
++export function handleIncomingSystemUrl(url: string | null | undefined): string | null {
++  const trimmed = url?.trim();
++  if (!trimmed) return null;
++  const now = Date.now();
++  if (lastHandledUrl && lastHandledUrl.url === trimmed && now - lastHandledUrl.at < URL_DEDUPE_MS) {
++    return hasIncomingShare() ? "/share" : null;
++  }
++  if (trimmed.toLowerCase().startsWith("file://")) {
++    lastHandledUrl = { url: trimmed, at: now };
++    return receiveIncomingFileUrl(trimmed) ? "/share" : null;
++  }
++  const match = /^(?:rakazobot|rakazo):\/\/\/?expo-sharing(?:\?(.*))?$/i.exec(trimmed);
++  if (!match) return null;
++  lastHandledUrl = { url: trimmed, at: now };
++  let botId: string | null = null;
++  let inlineText: string | null = null;
++  if (match[1]) {
++    try {
++      const params = new URLSearchParams(match[1]);
++      botId = params.get("botId")?.trim() || null;
++      inlineText = params.get("text")?.trim() || null;
++    } catch {
++      // Ignore malformed query string and still check native store.
++    }
++  }
++  const targetBotId = receiveIncomingShare(true, false, botId, inlineText);
 +  if (!hasIncomingShare()) return null;
 +  return targetBotId ? `/thread?botId=${encodeURIComponent(targetBotId)}` : "/share";
  }
  
  /** Binds the share to one chat and lets the picker undo that choice if opening it stalls. */
-@@ -164,11 +364,11 @@ export function chooseIncomingShareThread(threadKey: string): (() => void) | und
+@@ -164,11 +456,11 @@ export function chooseIncomingShareThread(threadKey: string): (() => void) | und
  
  /** Claim synchronously: a second chat/effect cannot take the same share. */
  export function takeIncomingShare(threadKey: string): IncomingShare | null {
@@ -123084,11 +123264,11 @@ index 71f1ed9..960eb67 100644
 +  if (!share) return null;
 +  if (!share.directFile && !supported()) return null;
 +  if (chosen?.generation !== share.generation || chosen.threadKey !== threadKey) return null;
-+  if (supported()) clearNativePayloads();
++  if (supported() || share.directFile) clearNativePayloads();
    publish(null);
    if (Date.now() - share.arrivedAt < MAX_AGE_MS) return share;
    releaseIncomingShareFiles(share.files);
-@@ -192,7 +392,7 @@ export async function readIncomingShareFile<T>(
+@@ -192,7 +484,7 @@ export async function readIncomingShareFile<T>(
    read: (file: File, name: string, mimeType: string) => Promise<T>,
  ): Promise<T | null> {
    const source = new File(uri);
@@ -151176,10 +151356,56 @@ index e3e5321..cb25c1a 100644
 +  }
 +}
 diff --git a/apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift b/apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
-index d305c4e..01e7167 100644
+index d305c4e..faa45b6 100644
 --- a/apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
 +++ b/apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
-@@ -271,6 +271,42 @@ public class RakazoNotificationsModule: Module {
+@@ -9,8 +9,18 @@ public class RakazoCallsSubscriber: ExpoAppDelegateSubscriber {
+   public func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+     _ = IncomingCalls.shared
+     if #available(iOS 18.0, *) { WorkActivities.shared.observe() }
++    RakazoShareBridge.drainDocumentsInbox()
+     return true
+   }
++
++  public func application(
++    _ app: UIApplication,
++    open url: URL,
++    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
++  ) -> Bool {
++    RakazoShareBridge.handleNativeOpenURL(url)
++    return false
++  }
+ }
+ 
+ final class IncomingCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate, URLSessionTaskDelegate {
+@@ -243,9 +253,10 @@ final class IncomingCalls: NSObject, PKPushRegistryDelegate, CXProviderDelegate,
+ 
+ public class RakazoNotificationsModule: Module {
+   private var observer: NSObjectProtocol?
++  private var shareObserver: NSObjectProtocol?
+   public func definition() -> ModuleDefinition {
+     Name("RakazoNotifications")
+-    Events("onIncomingCallChanged", "onWorkActivityToken", "onWorkActivityStartToken")
++    Events("onIncomingCallChanged", "onWorkActivityToken", "onWorkActivityStartToken", "onIncomingShareReady")
+     OnCreate {
+       if #available(iOS 18.0, *) {
+         WorkActivities.shared.onToken = { [weak self] token, request in
+@@ -261,16 +272,60 @@ public class RakazoNotificationsModule: Module {
+       self.observer = NotificationCenter.default.addObserver(forName: IncomingCalls.changed, object: nil, queue: .main) { [weak self] _ in
+         self?.sendEvent("onIncomingCallChanged", [:])
+       }
++      self.shareObserver = NotificationCenter.default.addObserver(forName: RakazoShareBridge.didReceiveShareNotification, object: nil, queue: .main) { [weak self] _ in
++        self?.sendEvent("onIncomingShareReady", [:])
++      }
+     }
+     OnStopObserving {
+       if let observer = self.observer { NotificationCenter.default.removeObserver(observer) }
+       self.observer = nil
++      if let shareObserver = self.shareObserver { NotificationCenter.default.removeObserver(shareObserver) }
++      self.shareObserver = nil
+     }
+     Function("invalidateWatchChat") { (kind: String, spaceId: String?) in
+       NotificationCenter.default.post(
          name: Notification.Name("RakazoWatchChatChanged"), object: kind,
          userInfo: spaceId.map { ["spaceId": $0] })
      }
@@ -151190,6 +151416,9 @@ index d305c4e..01e7167 100644
 +    Function("getResolvedShareContainerUri") { () -> String? in
 +      RakazoShareBridge.resolveContainerUri(
 +        entitlementGroups: self.appContext?.appCodeSignEntitlements.appGroups)
++    }
++    Function("hasPendingDirectShare") { () -> Bool in
++      RakazoShareBridge.hasPendingDirectShare()
 +    }
 +    Function("hasPendingSignedShare") { () -> Bool in
 +      RakazoShareBridge.hasPendingShare(
@@ -151222,7 +151451,7 @@ index d305c4e..01e7167 100644
      AsyncFunction("configureIncomingSession") { (base: String, headers: [String: String]) in IncomingCalls.shared.configure(base, headers: headers) }.runOnQueue(.main)
      AsyncFunction("incomingState") { () -> [String: Any] in IncomingCalls.shared.state() }.runOnQueue(.main)
      AsyncFunction("reportIncomingCall") { (call: [String: String]) in IncomingCalls.shared.report(call) }.runOnQueue(.main)
-@@ -289,6 +325,21 @@ public class RakazoNotificationsModule: Module {
+@@ -289,6 +344,21 @@ public class RakazoNotificationsModule: Module {
            status: .working, title: name, line: "", spaceId: spaceId, botId: botId, groupId: groupId))
        }
      }.runOnQueue(.main)
@@ -151245,7 +151474,7 @@ index d305c4e..01e7167 100644
        if #available(iOS 18.0, *) {
          WorkActivities.shared.refreshStartToken()
 diff --git a/apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec b/apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
-index b23d35f..25dcf75 100644
+index b23d35f..e1dbbe2 100644
 --- a/apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
 +++ b/apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
 @@ -8,7 +8,7 @@ Pod::Spec.new do |s|
@@ -151253,28 +151482,37 @@ index b23d35f..25dcf75 100644
    s.static_framework = true
    s.dependency 'ExpoModulesCore'
 -  s.frameworks = 'ActivityKit', 'CallKit', 'PushKit', 'AVFAudio', 'Security'
-+  s.frameworks = 'ActivityKit', 'CallKit', 'PushKit', 'AVFAudio', 'Security', 'Intents', 'UIKit'
++  s.frameworks = 'ActivityKit', 'CallKit', 'PushKit', 'AVFAudio', 'Security', 'Intents', 'UIKit', 'UniformTypeIdentifiers'
    s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
    s.source_files = '**/*.swift'
  end
 diff --git a/apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift b/apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
 new file mode 100644
-index 0000000..03ea887
+index 0000000..129312d
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
-@@ -0,0 +1,369 @@
+@@ -0,0 +1,566 @@
 +import Foundation
 +import Intents
 +import UIKit
++import UniformTypeIdentifiers
 +
-+/// Bridges iOS Share Extension payloads across re-signed App Group IDs, stages shared files into
-+/// the main app's own Caches directory (avoiding build-time App Group container allowlists), and
-+/// donates `INSendMessageIntent` interactions so frequently used bots appear in the Share Sheet.
++/// Bridges iOS Share Extension payloads across re-signed App Group IDs, captures direct
++/// `file://` ("Open In / Copy to Bot") and `rakazobot://expo-sharing` URLs natively in
++/// `ExpoAppDelegateSubscriber` before UIKit's security-scoped token is lost, drains
++/// `<Sandbox>/Documents/Inbox/` as a zero-router fallback, stages all files into the main app's
++/// own `Caches/rakazo-incoming-share/` directory, and donates `INSendMessageIntent` interactions.
 +enum RakazoShareBridge {
 +  static let payloadsKey = "expo-sharing"
 +  static let targetBotKey = "rakazo-share-target-bot-id"
 +  static let savedAtKey = "rakazo-share-saved-at"
++  static let directQueueKey = "rakazo-direct-incoming-shares"
++  static let directTargetBotKey = "rakazo-direct-target-bot-id"
++  static let pasteboardFileType = "com.rakazo.bot.shared-file"
 +  static let stagingFolderName = "rakazo-incoming-share"
++  static let didReceiveShareNotification = Notification.Name("RakazoIncomingShareReady")
++
++  private static let directLock = NSLock()
 +
 +  private static func readUInt32LE(_ data: Data, at offset: Int) -> UInt32? {
 +    guard offset >= 0, offset + 4 <= data.count else { return nil }
@@ -151301,7 +151539,6 @@ index 0000000..03ea887
 +
 +    var sliceOffset: UInt64 = 0
 +    if let firstBE = readUInt32BE(head, at: 0), firstBE == 0xcafebabe {
-+      // Universal / fat binary: inspect the first 64-bit ARM slice or fall back to slice 0.
 +      guard let nfat = readUInt32BE(head, at: 4), nfat > 0 else { return [] }
 +      let count = Int(min(nfat, 16))
 +      var fallbackOffset: UInt64?
@@ -151310,7 +151547,6 @@ index 0000000..03ea887
 +        guard let cputype = readUInt32BE(head, at: entry),
 +              let off = readUInt32BE(head, at: entry + 8) else { break }
 +        if fallbackOffset == nil { fallbackOffset = UInt64(off) }
-+        // CPU_TYPE_ARM64 = 0x0100000c
 +        if cputype == 0x0100000c {
 +          sliceOffset = UInt64(off)
 +          break
@@ -151323,7 +151559,7 @@ index 0000000..03ea887
 +          let headerData = try? handle.read(upToCount: 32),
 +          headerData.count == 32,
 +          let magic = readUInt32LE(headerData, at: 0),
-+          magic == 0xfeedfacf, // MH_MAGIC_64
++          magic == 0xfeedfacf,
 +          let ncmds = readUInt32LE(headerData, at: 16),
 +          let sizeofcmds = readUInt32LE(headerData, at: 20),
 +          sizeofcmds > 0,
@@ -151340,7 +151576,7 @@ index 0000000..03ea887
 +            let cmdsize = readUInt32LE(cmdsData, at: cursor + 4),
 +            cmdsize >= 8,
 +            cursor + Int(cmdsize) <= cmdsData.count else { break }
-+      if cmd == 0x1d, cmdsize >= 16 { // LC_CODE_SIGNATURE
++      if cmd == 0x1d, cmdsize >= 16 {
 +        sigOffset = readUInt32LE(cmdsData, at: cursor + 8) ?? 0
 +        sigSize = readUInt32LE(cmdsData, at: cursor + 12) ?? 0
 +        break
@@ -151353,7 +151589,7 @@ index 0000000..03ea887
 +    guard (try? handle.seek(toOffset: sliceOffset + UInt64(sigOffset))) != nil,
 +          let sigData = try? handle.read(upToCount: cappedSize),
 +          sigData.count >= 12,
-+          readUInt32BE(sigData, at: 0) == 0xfade0cc0, // CSMAGIC_EMBEDDED_SIGNATURE
++          readUInt32BE(sigData, at: 0) == 0xfade0cc0,
 +          let blobCount = readUInt32BE(sigData, at: 8) else {
 +      return []
 +    }
@@ -151364,7 +151600,7 @@ index 0000000..03ea887
 +      let off = Int(blobOff)
 +      guard let blobMagic = readUInt32BE(sigData, at: off),
 +            let blobLen = readUInt32BE(sigData, at: off + 4),
-+            blobMagic == 0xfade7171, // CSMAGIC_EMBEDDED_ENTITLEMENTS
++            blobMagic == 0xfade7171,
 +            blobLen > 8,
 +            off + Int(blobLen) <= sigData.count else { continue }
 +      let xmlData = sigData.subdata(in: (off + 8)..<(off + Int(blobLen)))
@@ -151431,23 +151667,6 @@ index 0000000..03ea887
 +    return url.standardizedFileURL.absoluteString
 +  }
 +
-+  static func hasPendingShare(entitlementGroups: [String]?, maxAgeSeconds: TimeInterval? = nil) -> Bool {
-+    guard let groupId = resolveAppGroupId(entitlementGroups: entitlementGroups),
-+          let defaults = UserDefaults(suiteName: groupId),
-+          let data = defaults.data(forKey: payloadsKey),
-+          let decoded = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-+          !decoded.isEmpty else {
-+      return false
-+    }
-+    if let maxAgeSeconds {
-+      let savedAt = defaults.double(forKey: savedAtKey)
-+      guard savedAt > 0, (Date().timeIntervalSince1970 - savedAt) <= maxAgeSeconds else {
-+        return false
-+      }
-+    }
-+    return true
-+  }
-+
 +  private static func sanitizeFileName(_ raw: String?) -> String {
 +    let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 +    let cleaned = trimmed
@@ -151458,6 +151677,14 @@ index 0000000..03ea887
 +      return "file"
 +    }
 +    return cleaned
++  }
++
++  private static func inferMimeType(forFileName name: String) -> String {
++    let ext = (name as NSString).pathExtension
++    if !ext.isEmpty, let mime = UTType(filenameExtension: ext)?.preferredMIMEType {
++      return mime
++    }
++    return "application/octet-stream"
 +  }
 +
 +  private static func stagingRootURL() -> URL? {
@@ -151503,6 +151730,193 @@ index 0000000..03ea887
 +    }
 +  }
 +
++  private static func stageDataIntoCaches(_ data: Data, preferredName: String?) -> URL? {
++    guard let root = stagingRootURL() else { return nil }
++    let fm = FileManager.default
++    let fileName = sanitizeFileName(preferredName)
++    let dir = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
++    let dest = dir.appendingPathComponent(fileName, isDirectory: false)
++    do {
++      try fm.createDirectory(at: dir, withIntermediateDirectories: true)
++      sweepStaleStagedFiles(in: root)
++      try data.write(to: dest, options: .atomic)
++      return dest
++    } catch {
++      try? fm.removeItem(at: dir)
++      return nil
++    }
++  }
++
++  private static func appendDirectPayloads(_ items: [[String: Any]], targetBotId: String? = nil) {
++    guard !items.isEmpty else { return }
++    directLock.lock()
++    var existing = loadDirectPayloadsUnlocked()
++    existing.append(contentsOf: items)
++    if let data = try? JSONSerialization.data(withJSONObject: existing) {
++      UserDefaults.standard.set(data, forKey: directQueueKey)
++    }
++    if let targetBotId = targetBotId?.trimmingCharacters(in: .whitespacesAndNewlines), !targetBotId.isEmpty {
++      UserDefaults.standard.set(targetBotId, forKey: directTargetBotKey)
++    }
++    UserDefaults.standard.synchronize()
++    directLock.unlock()
++  }
++
++  private static func loadDirectPayloadsUnlocked() -> [[String: Any]] {
++    guard let data = UserDefaults.standard.data(forKey: directQueueKey),
++          let decoded = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
++      return []
++    }
++    return decoded
++  }
++
++  /// Moves any file iOS placed into `<Sandbox>/Documents/Inbox/` ("Open In / Copy to Bot") into
++  /// our own Caches staging queue, guaranteeing pickup even if URL routing events were dropped.
++  static func drainDocumentsInbox() {
++    guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
++      return
++    }
++    let inbox = docs.appendingPathComponent("Inbox", isDirectory: true)
++    let fm = FileManager.default
++    guard let entries = try? fm.contentsOfDirectory(
++      at: inbox,
++      includingPropertiesForKeys: [.isRegularFileKey],
++      options: [.skipsHiddenFiles]
++    ), !entries.isEmpty else {
++      return
++    }
++    var added: [[String: Any]] = []
++    for entry in entries {
++      let values = try? entry.resourceValues(forKeys: [.isRegularFileKey])
++      guard values?.isRegularFile == true else { continue }
++      let rawName = entry.lastPathComponent.removingPercentEncoding ?? entry.lastPathComponent
++      let safeName = sanitizeFileName(rawName)
++      if let staged = stageFileIntoCaches(from: entry, preferredName: safeName) {
++        try? fm.removeItem(at: entry)
++        added.append([
++          "value": staged.standardizedFileURL.absoluteString,
++          "shareType": "file",
++          "mimeType": inferMimeType(forFileName: safeName),
++          "originalName": safeName,
++        ])
++      }
++    }
++    if !added.isEmpty {
++      appendDirectPayloads(added)
++    }
++  }
++
++  /// Captures `file://` ("Open In / Copy to Bot") and `rakazobot://expo-sharing` directly from
++  /// `ExpoAppDelegateSubscriber.application(_:open:options:)` while UIKit's original `NSURL` still
++  /// carries its kernel security-scoped access token.
++  static func handleNativeOpenURL(_ url: URL) {
++    if url.isFileURL {
++      let rawName = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
++      let safeName = sanitizeFileName(rawName)
++      if let staged = stageFileIntoCaches(from: url, preferredName: safeName) {
++        if url.path.contains("/Documents/Inbox/") {
++          try? FileManager.default.removeItem(at: url)
++        }
++        appendDirectPayloads([[
++          "value": staged.standardizedFileURL.absoluteString,
++          "shareType": "file",
++          "mimeType": inferMimeType(forFileName: safeName),
++          "originalName": safeName,
++        ]])
++        NotificationCenter.default.post(name: didReceiveShareNotification, object: nil)
++      }
++      return
++    }
++
++    let scheme = url.scheme?.lowercased() ?? ""
++    guard scheme == "rakazobot" || scheme == "rakazo" else { return }
++    let host = url.host?.lowercased() ?? ""
++    let trimmedPath = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
++    guard host == "expo-sharing" || trimmedPath == "expo-sharing" else { return }
++
++    let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
++    let queryItems = components?.queryItems ?? []
++    let botId = queryItems.first(where: { $0.name == "botId" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
++    let inlineText = queryItems.first(where: { $0.name == "text" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
++    let usePasteboard = queryItems.first(where: { $0.name == "pasteboard" })?.value == "1"
++    let pasteName = queryItems.first(where: { $0.name == "name" })?.value
++    let pasteMime = queryItems.first(where: { $0.name == "mime" })?.value
++
++    var added: [[String: Any]] = []
++    if usePasteboard, let data = UIPasteboard.general.data(forPasteboardType: pasteboardFileType), !data.isEmpty {
++      let safeName = sanitizeFileName(pasteName)
++      if let staged = stageDataIntoCaches(data, preferredName: safeName) {
++        UIPasteboard.general.setData(Data(), forPasteboardType: pasteboardFileType)
++        added.append([
++          "value": staged.standardizedFileURL.absoluteString,
++          "shareType": "file",
++          "mimeType": (pasteMime?.isEmpty == false ? pasteMime! : inferMimeType(forFileName: safeName)),
++          "originalName": safeName,
++        ])
++      }
++    }
++    if let inlineText, !inlineText.isEmpty {
++      added.append([
++        "value": inlineText,
++        "shareType": "text",
++        "mimeType": "text/plain",
++      ])
++    }
++    if !added.isEmpty {
++      appendDirectPayloads(added, targetBotId: botId)
++    } else if let botId, !botId.isEmpty {
++      directLock.lock()
++      UserDefaults.standard.set(botId, forKey: directTargetBotKey)
++      UserDefaults.standard.synchronize()
++      directLock.unlock()
++    }
++    NotificationCenter.default.post(name: didReceiveShareNotification, object: nil)
++  }
++
++  static func hasPendingDirectShare() -> Bool {
++    drainDocumentsInbox()
++    directLock.lock()
++    let hasItems = !loadDirectPayloadsUnlocked().isEmpty
++    directLock.unlock()
++    return hasItems
++  }
++
++  static func directPayloads() -> [[String: Any]] {
++    drainDocumentsInbox()
++    directLock.lock()
++    let items = loadDirectPayloadsUnlocked()
++    directLock.unlock()
++    return items
++  }
++
++  static func clearDirectPayloads() {
++    directLock.lock()
++    UserDefaults.standard.removeObject(forKey: directQueueKey)
++    UserDefaults.standard.removeObject(forKey: directTargetBotKey)
++    UserDefaults.standard.synchronize()
++    directLock.unlock()
++  }
++
++  static func hasPendingShare(entitlementGroups: [String]?, maxAgeSeconds: TimeInterval? = nil) -> Bool {
++    if hasPendingDirectShare() {
++      return true
++    }
++    guard let groupId = resolveAppGroupId(entitlementGroups: entitlementGroups),
++          let defaults = UserDefaults(suiteName: groupId),
++          let data = defaults.data(forKey: payloadsKey),
++          let decoded = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
++          !decoded.isEmpty else {
++      return false
++    }
++    if let maxAgeSeconds {
++      let savedAt = defaults.double(forKey: savedAtKey)
++      guard savedAt > 0, (Date().timeIntervalSince1970 - savedAt) <= maxAgeSeconds else {
++        return false
++      }
++    }
++    return true
++  }
++
 +  static func stageExternalFile(uri: String) -> [String: String]? {
 +    let trimmed = uri.trimmingCharacters(in: .whitespacesAndNewlines)
 +    guard !trimmed.isEmpty else { return nil }
@@ -151518,6 +151932,9 @@ index 0000000..03ea887
 +    guard let staged = stageFileIntoCaches(from: sourceURL, preferredName: preferredName) else {
 +      return nil
 +    }
++    if sourceURL.path.contains("/Documents/Inbox/") {
++      try? FileManager.default.removeItem(at: sourceURL)
++    }
 +    return [
 +      "uri": staged.standardizedFileURL.absoluteString,
 +      "name": sanitizeFileName(preferredName),
@@ -151525,35 +151942,43 @@ index 0000000..03ea887
 +  }
 +
 +  static func sharedPayloads(entitlementGroups: [String]?) -> [[String: Any]] {
-+    guard let groupId = resolveAppGroupId(entitlementGroups: entitlementGroups),
-+          let defaults = UserDefaults(suiteName: groupId),
-+          let data = defaults.data(forKey: payloadsKey),
-+          let decoded = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-+      return []
-+    }
-+    return decoded.compactMap { item in
-+      guard var value = item["value"] as? String else { return nil }
-+      let shareType = (item["type"] as? String) ?? (item["shareType"] as? String) ?? "file"
-+      let mimeType = (item["mimeType"] as? String) ?? "application/octet-stream"
-+      let originalName = (item["metadata"] as? [String: Any])?["originalName"] as? String
-+      if shareType != "text", shareType != "url",
-+         let fileURL = URL(string: value), fileURL.isFileURL,
-+         let staged = stageFileIntoCaches(from: fileURL, preferredName: originalName) {
-+        value = staged.standardizedFileURL.absoluteString
++    var combined = directPayloads()
++    if let groupId = resolveAppGroupId(entitlementGroups: entitlementGroups),
++       let defaults = UserDefaults(suiteName: groupId),
++       let data = defaults.data(forKey: payloadsKey),
++       let decoded = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
++      let groupItems: [[String: Any]] = decoded.compactMap { item in
++        guard var value = item["value"] as? String else { return nil }
++        let shareType = (item["type"] as? String) ?? (item["shareType"] as? String) ?? "file"
++        let mimeType = (item["mimeType"] as? String) ?? "application/octet-stream"
++        let originalName = (item["metadata"] as? [String: Any])?["originalName"] as? String
++        if shareType != "text", shareType != "url",
++           let fileURL = URL(string: value), fileURL.isFileURL,
++           let staged = stageFileIntoCaches(from: fileURL, preferredName: originalName) {
++          value = staged.standardizedFileURL.absoluteString
++        }
++        var dict: [String: Any] = [
++          "value": value,
++          "shareType": shareType,
++          "mimeType": mimeType,
++        ]
++        if let originalName, !originalName.isEmpty {
++          dict["originalName"] = originalName
++        }
++        return dict
 +      }
-+      var dict: [String: Any] = [
-+        "value": value,
-+        "shareType": shareType,
-+        "mimeType": mimeType,
-+      ]
-+      if let originalName, !originalName.isEmpty {
-+        dict["originalName"] = originalName
-+      }
-+      return dict
++      combined.append(contentsOf: groupItems)
 +    }
++    return combined
 +  }
 +
 +  static func sharedTargetBotId(entitlementGroups: [String]?) -> String? {
++    directLock.lock()
++    let directBot = UserDefaults.standard.string(forKey: directTargetBotKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
++    directLock.unlock()
++    if let directBot, !directBot.isEmpty {
++      return directBot
++    }
 +    guard let groupId = resolveAppGroupId(entitlementGroups: entitlementGroups),
 +          let defaults = UserDefaults(suiteName: groupId),
 +          let botId = defaults.string(forKey: targetBotKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -151564,6 +151989,7 @@ index 0000000..03ea887
 +  }
 +
 +  static func clearSharedPayloads(entitlementGroups: [String]?) {
++    clearDirectPayloads()
 +    guard let groupId = resolveAppGroupId(entitlementGroups: entitlementGroups),
 +          let defaults = UserDefaults(suiteName: groupId) else {
 +      return
@@ -152961,10 +153387,10 @@ index dc9efa0..13ad504 100644
    );
    for (const file of [SHARED, "WatchRelay.swift", "WatchThread.swift"]) {
 diff --git a/apps/mobile/plugins/with-share-extension.js b/apps/mobile/plugins/with-share-extension.js
-index b44df02..bb552bc 100644
+index b44df02..1b530bb 100644
 --- a/apps/mobile/plugins/with-share-extension.js
 +++ b/apps/mobile/plugins/with-share-extension.js
-@@ -1,18 +1,591 @@
+@@ -1,18 +1,691 @@
  const fs = require("node:fs");
  const path = require("node:path");
 -const { withFinalizedMod, withXcodeProject } = require("expo/config-plugins");
@@ -153378,7 +153804,16 @@ index b44df02..bb552bc 100644
 +    }
 +  }`;
 +
-+const OPEN_APP_BLOCK = `  private func resolvedTargetBotId() -> String? {
++const OPEN_APP_BLOCK = `  private var didClose = false
++
++  @MainActor
++  private func closeOnce() {
++    guard !didClose else { return }
++    didClose = true
++    self.close()
++  }
++
++  private func resolvedTargetBotId() -> String? {
 +    guard let intent = extensionContext?.intent as? INSendMessageIntent else { return nil }
 +    let candidates = [
 +      intent.recipients?.first?.customIdentifier,
@@ -153403,6 +153838,15 @@ index b44df02..bb552bc 100644
 +      queryItems.append(URLQueryItem(name: "botId", value: targetBotId))
 +    }
 +    if !savedToGroup {
++      if let pasteItem = payload.first(where: { $0.value == "rakazo-pasteboard://file" }) {
++        queryItems.append(URLQueryItem(name: "pasteboard", value: "1"))
++        if let name = pasteItem.metadata?.originalName, !name.isEmpty {
++          queryItems.append(URLQueryItem(name: "name", value: name))
++        }
++        if !pasteItem.mimeType.isEmpty {
++          queryItems.append(URLQueryItem(name: "mime", value: pasteItem.mimeType))
++        }
++      }
 +      let inlineText = payload
 +        .filter { $0.type == .text || $0.type == .url }
 +        .map { $0.value.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -153416,23 +153860,26 @@ index b44df02..bb552bc 100644
 +      components.queryItems = queryItems
 +    }
 +    guard let url = components.url ?? URL(string: "\\(hostAppScheme)://expo-sharing") else {
-+      self.close()
++      self.closeOnce()
 +      return
 +    }
 +    openURL(url)
 +  }
 +
 +  private func openURL(_ url: URL) {
++    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
++      self.closeOnce()
++    }
 +    var responder: UIResponder? = self
 +    while responder != nil {
 +      if let application = responder as? UIApplication {
 +        application.open(url, options: [:]) { success in
 +          DispatchQueue.main.async {
 +            if success {
-+              self.close()
++              self.closeOnce()
 +            } else {
 +              self.extensionContext?.open(url) { _ in
-+                DispatchQueue.main.async { self.close() }
++                DispatchQueue.main.async { self.closeOnce() }
 +              }
 +            }
 +          }
@@ -153442,8 +153889,77 @@ index b44df02..bb552bc 100644
 +      responder = responder?.next
 +    }
 +    self.extensionContext?.open(url) { _ in
-+      DispatchQueue.main.async { self.close() }
++      DispatchQueue.main.async { self.closeOnce() }
 +    }
++  }`;
++
++const FILE_MANAGEMENT_BLOCK = `  private func stageToPasteboardFallback(data: Data, fileName: String, type: ShareType, mimeType: String) -> SharePayload? {
++    guard !data.isEmpty, data.count <= 35 * 1024 * 1024 else { return nil }
++    UIPasteboard.general.setData(data, forPasteboardType: "com.rakazo.bot.shared-file")
++    return SharePayload(
++      type: type,
++      value: "rakazo-pasteboard://file",
++      mimeType: mimeType,
++      metadata: ShareMetadata(originalName: fileName, size: data.count)
++    )
++  }
++
++  private func copyAndProcessFile(url: URL, type: ShareType) -> SharePayload? {
++    let accessing = url.startAccessingSecurityScopedResource()
++    defer { if accessing { url.stopAccessingSecurityScopedResource() } }
++    let fileName = safeShareFileName(url.lastPathComponent, fallback: UUID().uuidString)
++    let fileExt = (fileName as NSString).pathExtension
++    let mimeType = UTType(filenameExtension: fileExt)?.preferredMIMEType ?? "application/octet-stream"
++    guard !appGroupId.isEmpty,
++          let destinationURL = try? ShareIntoFileStore(appGroupId: appGroupId)?.makeDestination(fileName: fileName) else {
++      if let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
++        return stageToPasteboardFallback(data: data, fileName: fileName, type: type, mimeType: mimeType)
++      }
++      return nil
++    }
++
++    do {
++      try FileManager.default.copyItem(at: url, to: destinationURL)
++    } catch {
++      print("Error copying file: \\(error)")
++      try? FileManager.default.removeItem(at: destinationURL.deletingLastPathComponent())
++      return nil
++    }
++
++    let size = try? FileManager.default.attributesOfItem(atPath: destinationURL.path)[.size] as? Int
++    let metadata = ShareMetadata(
++      originalName: fileName,
++      size: size
++    )
++
++    return SharePayload(
++      type: type,
++      value: destinationURL.absoluteString,
++      mimeType: mimeType,
++      metadata: metadata
++    )
++  }
++
++  private func saveDataToAppGroup(data: Data, fileName: String, type: ShareType, mimeType: String?) -> SharePayload? {
++    let resolvedMime = mimeType ?? "application/octet-stream"
++    guard !appGroupId.isEmpty,
++          let destinationURL = try? ShareIntoFileStore(appGroupId: appGroupId)?.makeDestination(fileName: fileName) else {
++      return stageToPasteboardFallback(data: data, fileName: fileName, type: type, mimeType: resolvedMime)
++    }
++
++    do {
++      try data.write(to: destinationURL)
++    } catch {
++      try? FileManager.default.removeItem(at: destinationURL.deletingLastPathComponent())
++      return nil
++    }
++
++    return SharePayload(
++      type: type,
++      value: destinationURL.absoluteString,
++      mimeType: resolvedMime,
++      metadata: ShareMetadata(originalName: fileName, size: data.count)
++    )
 +  }`;
 +
 +/**
@@ -153495,16 +154011,13 @@ index b44df02..bb552bc 100644
 +    }
 +    out = out.replace(handlersBlock, HANDLERS_BLOCK);
 +  }
-+  if (!out.includes("startAccessingSecurityScopedResource")) {
-+    const copyAnchor =
-+      "  private func copyAndProcessFile(url: URL, type: ShareType) -> SharePayload? {";
-+    if (!out.includes(copyAnchor)) {
-+      throw new Error("ShareIntoViewController.swift copyAndProcessFile anchor missing");
++  if (!out.includes("stageToPasteboardFallback(")) {
++    const fileManagementBlock =
++      / {2}private func copyAndProcessFile\(url: URL, type: ShareType\) -> SharePayload\? \{[\s\S]*?private func saveDataToAppGroup\(data: Data, fileName: String, type: ShareType, mimeType: String\?\) -> SharePayload\? \{[\s\S]*?\n {2}\}/;
++    if (!fileManagementBlock.test(out)) {
++      throw new Error("ShareIntoViewController.swift file management block missing");
 +    }
-+    out = out.replace(
-+      copyAnchor,
-+      `${copyAnchor}\n    let accessing = url.startAccessingSecurityScopedResource()\n    defer { if accessing { url.stopAccessingSecurityScopedResource() } }`,
-+    );
++    out = out.replace(fileManagementBlock, FILE_MANAGEMENT_BLOCK);
 +  }
 +  if (!out.includes("func openParentApp(payload:")) {
 +    const openBlock =
@@ -153546,8 +154059,21 @@ index b44df02..bb552bc 100644
 +  if (!hasAnyFile) {
 +    docTypes.push({
 +      CFBundleTypeName: "All Files",
++      CFBundleTypeRole: "Viewer",
 +      LSHandlerRank: "Alternate",
-+      LSItemContentTypes: ["public.item", "public.data", "public.content"],
++      LSItemContentTypes: [
++        "public.item",
++        "public.data",
++        "public.content",
++        "public.text",
++        "public.plain-text",
++        "public.image",
++        "public.movie",
++        "public.audio",
++        "com.adobe.pdf",
++        "public.archive",
++        "public.zip-archive",
++      ],
 +    });
 +  }
 +  infoPlist.CFBundleDocumentTypes = docTypes;
@@ -153558,7 +154084,7 @@ index b44df02..bb552bc 100644
  /** expo-sharing's group reuses another extension's `Info.plist` reference, which Xcode rejects. */
  function separateShareExtensionFiles(project) {
    const groups = project.hash.project.objects.PBXGroup;
-@@ -24,11 +597,15 @@ function separateShareExtensionFiles(project) {
+@@ -24,11 +697,15 @@ function separateShareExtensionFiles(project) {
  }
  
  /**
@@ -153575,7 +154101,7 @@ index b44df02..bb552bc 100644
    config = withXcodeProject(config, (config) => {
      separateShareExtensionFiles(config.modResults);
      return config;
-@@ -36,14 +613,36 @@ function withShareExtension(config) {
+@@ -36,14 +713,36 @@ function withShareExtension(config) {
    return withFinalizedMod(config, [
      "ios",
      (config) => {
@@ -153616,7 +154142,7 @@ index b44df02..bb552bc 100644
 +module.exports.addShareUrlSchemeAndDocumentTypes = addShareUrlSchemeAndDocumentTypes;
  module.exports.separateShareExtensionFiles = separateShareExtensionFiles;
 diff --git a/apps/mobile/plugins/with-share-extension.test.js b/apps/mobile/plugins/with-share-extension.test.js
-index 333fe1c..a2f438b 100644
+index 333fe1c..545956a 100644
 --- a/apps/mobile/plugins/with-share-extension.test.js
 +++ b/apps/mobile/plugins/with-share-extension.test.js
 @@ -5,7 +5,15 @@ import { tmpdir } from "node:os";
@@ -153636,7 +154162,7 @@ index 333fe1c..a2f438b 100644
  
  const require = createRequire(import.meta.url);
  const plugins = require.resolve("expo/config-plugins");
-@@ -102,3 +110,65 @@ it("keeps the share extension's Info.plist out of the other extensions' groups",
+@@ -102,3 +110,81 @@ it("keeps the share extension's Info.plist out of the other extensions' groups",
      expect(() => xcode.project(file).parseSync()).not.toThrow();
    });
  });
@@ -153680,8 +154206,11 @@ index 333fe1c..a2f438b 100644
 +  expect(patched).toContain("intent.sender?.customIdentifier");
 +  expect(patched).toContain("rakazo-share-target-bot-id");
 +  expect(patched).toContain("rakazo-share-saved-at");
++  expect(patched).toContain("stageToPasteboardFallback(");
++  expect(patched).toContain('URLQueryItem(name: "pasteboard"');
 +  expect(patched).toContain('URLQueryItem(name: "botId"');
 +  expect(patched).toContain('URLQueryItem(name: "text"');
++  expect(patched).toContain("self.closeOnce()");
 +  expect(patched).toContain("self.extensionContext?.open(url)");
 +  // Idempotent when applied twice.
 +  expect(patchShareExtensionController(patched)).toBe(patched);
@@ -153696,8 +154225,21 @@ index 333fe1c..a2f438b 100644
 +  expect(infoPlist.CFBundleDocumentTypes).toEqual([
 +    {
 +      CFBundleTypeName: "All Files",
++      CFBundleTypeRole: "Viewer",
 +      LSHandlerRank: "Alternate",
-+      LSItemContentTypes: ["public.item", "public.data", "public.content"],
++      LSItemContentTypes: [
++        "public.item",
++        "public.data",
++        "public.content",
++        "public.text",
++        "public.plain-text",
++        "public.image",
++        "public.movie",
++        "public.audio",
++        "com.adobe.pdf",
++        "public.archive",
++        "public.zip-archive",
++      ],
 +    },
 +  ]);
 +  expect(infoPlist.LSSupportsOpeningDocumentsInPlace).toBe(false);

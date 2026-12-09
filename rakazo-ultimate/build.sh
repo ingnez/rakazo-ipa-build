@@ -48,15 +48,16 @@
 # re-encoded as a picture. A large video stays on disk and streams; the chat's file limit is the
 # server's own.
 # Stage 14 wired iOS Share Sheet support and frequent-bot suggestions into the client.
-# Stage 15 — this script — fixes why Stage 14 shares were silently dropped on re-signed IPAs and
-# hardens every iOS 18/26 share path: bypasses expo-file-system's build-time-only
-# Paths.appleSharedContainers (always `{}` on re-signed certs) via RakazoShareBridge's live Mach-O
-# LC_CODE_SIGNATURE + embedded.mobileprovision App Group resolver and Caches/rakazo-incoming-share
-# staging, widens NSExtensionActivationRule to the universal `public.item` SUBQUERY predicate so
-# every app/format shows Bot, runs ShareIntoViewController in viewDidAppear with
-# extensionContext?.open + inline ?text= fallback and broad URL/text/Data/loadFileRepresentation
-# handlers, adds foreground pickup in _layout.tsx for throttled openURL, and subscribes
-# useIncomingShareImport to subscribeIncomingShare for already-open chats.
+# Stage 15 bypassed build-time-only appleSharedContainers via live Mach-O App Group detection and
+# universal SUBQUERY share activation.
+# Stage 16 — this script — makes single-Bundle-ID self-signed sharing 100% bulletproof even without
+# `.appex` or App Group: intercepts `file://` ("Open In / Copy to Bot") and `rakazobot://expo-sharing`
+# natively inside `RakazoCallsSubscriber.application(_:open:options:)` while UIKit's security-scoped
+# `NSURL` token is live, drains `<Sandbox>/Documents/Inbox/` automatically on launch/resume, wires
+# `Linking.getInitialURL()` + `Linking.addEventListener("url", ...)` + native `onIncomingShareReady`
+# in `_layout.tsx` after `ready === true` with `hasUnassignedIncomingShare` dedupe, widens
+# `CFBundleDocumentTypes` (`CFBundleTypeRole: Viewer` + explicit UTIs), and adds a `UIPasteboard`
+# file fallback + 1.5 s close safety in `ShareIntoViewController.swift` when `.appex` lacks an App Group.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -86,8 +87,8 @@ git log -1 --format='upstream %H %s'
 # stage-3 fixes, the stage-4 polish pass, the stage-5 corrections, the stage-6 up12 list, the
 # stage-7 up13 list, the stage-8 up16 list, the stage-9 scene slots, the stage-10 up19 realtime
 # voice call, the stage-11 cartoon avatars, the stage-12 up27 multi-bubble cadence, the
-# stage-13 album videos, stage-14 iOS share sheet + suggestions and stage-15 re-signed share fix.
-git apply -v "$HERE/client-stage15-20261209.patch"
+# stage-13 album videos, stage-14/15/16 iOS share sheet + single-cert Open-In & Inbox capture.
+git apply -v "$HERE/client-stage16-20261209.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -533,13 +534,18 @@ if (/previewUri/.test(branch[1])) throw new Error("a video candidate still carri
 grep -q '照片或视频没能读出来' apps/mobile/lib/thread/send/thread-attachments.ts
 grep -q '相册没有返回照片或视频' apps/mobile/lib/thread/send/thread-attachments.ts
 
-# Stage 14 & 15: iOS Share Sheet accepts arbitrary content on self-signed installs (even when
-# Paths.appleSharedContainers is `{}` and alongside Grok Bot) and surfaces frequent bots via Intents.
+# Stage 14/15/16: iOS Share Sheet & Open-In works on both wildcard and single-Bundle-ID certs.
 test -f apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
 test -f apps/mobile/lib/composer/share-suggestions.ts
 grep -q "'Intents'" apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
+grep -q "'UniformTypeIdentifiers'" apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
 grep -q 'extractCodeSignAppGroups' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'handleNativeOpenURL' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'drainDocumentsInbox' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
 grep -q 'stageFileIntoCaches' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'handleNativeOpenURL(url)' apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
+grep -q 'onIncomingShareReady' apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
+grep -q 'hasPendingDirectShare' apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
 grep -q 'getResolvedShareContainerUri' apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
 grep -q 'hasPendingSignedShare' apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
 grep -q 'stageExternalShareFile' apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
@@ -548,7 +554,11 @@ grep -q 'getSignedSharedPayloads' apps/mobile/modules/rakazo-notifications/ios/R
 grep -q 'chooseIncomingShareThread(bot.id)' apps/mobile/app/share.tsx
 grep -q 'getResolvedShareContainerUri' apps/mobile/lib/composer/incoming-share.ts
 grep -q 'pickupPendingNativeShare' apps/mobile/lib/composer/incoming-share.ts
-grep -q 'pickupPendingNativeShare' apps/mobile/app/_layout.tsx
+grep -q 'handleIncomingSystemUrl' apps/mobile/lib/composer/incoming-share.ts
+grep -q 'subscribeNativeIncomingShare' apps/mobile/lib/composer/incoming-share.ts
+grep -q 'Linking.getInitialURL()' apps/mobile/app/_layout.tsx
+grep -q 'Linking.addEventListener("url"' apps/mobile/app/_layout.tsx
+grep -q 'subscribeNativeIncomingShare' apps/mobile/app/_layout.tsx
 grep -q 'subscribeIncomingShare' apps/mobile/lib/thread/send/thread-attachments.ts
 grep -q 'receiveIncomingFileUrl' apps/mobile/lib/composer/incoming-share.ts
 grep -q 'receiveIncomingFileUrl' apps/mobile/app/+native-intent.tsx
@@ -572,11 +582,14 @@ for (const token of [
   "provisioningAppGroups(at:",
   "override func viewDidAppear(_ animated: Bool)",
   "startAccessingSecurityScopedResource",
+  "stageToPasteboardFallback(",
+  "closeOnce()",
   "UTType.item.identifier",
   "private func loadFileViaRepresentation(",
   "rakazo-share-target-bot-id",
   "rakazo-share-saved-at",
   "CFBundleDocumentTypes",
+  "CFBundleTypeRole",
   "public.item",
 ]) {
   if (!pluginSrc.includes(token)) throw new Error("with-share-extension.js missing: " + token);

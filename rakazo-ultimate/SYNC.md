@@ -1,4 +1,4 @@
-# 客户端同步官方 main：阶段 15（2026-12-09）
+# 客户端同步官方 main：阶段 16（2026-12-09）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
@@ -30,11 +30,21 @@ Pickle/Muse 对话节奏），与阶段 11 逐文件三方合并后并存。
 发（它同时注册了图片和配对视频，界面显示的一直是那张图）。旧二进制（经 OTA 拿到新 JS）没有
 `pickMedia`，会自动退回只选照片，不会报错。
 **阶段 14 把 iOS 系统分享菜单（任意文件分享 + 顶部常用 Bot 推荐）接通到客户端**。
-**阶段 15（本提交）根治阶段 14 在自签 IPA 上实测「分享没反应」的致命缺陷并加固全链路**：
-真机排查发现 5 个硬伤并全部修齐：① **致命根因**：`expo-file-system` 的 `Paths.appleSharedContainers` 只遍历编译期固化的 `appCodeSignEntitlements.appGroups`（`group.com.rakazo.app`），任何个人证书重签 IPA 上它恒为 `{}`，导致阶段 14 的 `incoming-share.ts` `supported()` 恒返回 `false`，一进主 App 就静默丢弃全部共享内容；现改为由 `RakazoShareBridge.swift` 直接从运行中 Mach-O 二进制的 `LC_CODE_SIGNATURE`（`0xfade7171`）和 `embedded.mobileprovision` 实时解析当前签名 App Group，直接暴露 `getResolvedShareContainerUri()`，并在原生侧把共享文件（及外部 `file://`）拷贝暂存到主 App 自有 `Caches/rakazo-incoming-share/`，彻底绕开编译期容器白名单；② 分享扩展 `NSExtensionActivationRule` 从受限字典改为通用 `public.item` `SUBQUERY` 谓词，Safari 网页/微信卡片/多链接/图片/视频/文档/压缩包/任意格式全都能拉出 `Bot`；③ 扩展 `ShareIntoViewController.swift` 改为 `viewDidAppear` 启动（确保 `UIApplication` 已接入 responder chain），补齐 `extensionContext?.open` 兜底、无 App Group 时的 `?text=` 内联兜底、以及 Safari/微信的 `Data`/`String`/`NSAttributedString`/失败自动回退 `loadFileRepresentation`；④ `_layout.tsx` 增加前台自动捡取（即使 iOS 18 限制了扩展 `openURL`，手动切回 `Bot` 也能立刻弹出分享）；⑤ `thread-attachments.ts` 订阅 `subscribeIncomingShare`，即使已停留在目标 Bot 聊天里也能即时导入。
-`build.sh` 只应用 `client-stage15-20261209.patch` 一个补丁（阶段 14 的补丁文件随之删除，内容已并入）。
+**阶段 15 绕开编译期 `Paths.appleSharedContainers` 并放开全类型 `SUBQUERY` 分享激活规则**。
+**阶段 16（本提交）把单包名证书无 `.appex` / 无 App Group 的「用 Bot 打开（`file://`）」与扩展双通道彻底焊死**：
+① **原生 `AppDelegateSubscriber` 零延迟拦截**：`RakazoCallsSubscriber` 实现 `application(_:open:options:)`，在 UIKit 原始 `NSURL` 仍持有内核安全作用域权限时就立刻把 `file://` 拷进主 App 自有 `Caches/rakazo-incoming-share/`（并清理 `Documents/Inbox/` 副本），写入无需 App Group 的 `UserDefaults.standard` 队列，并推送原生事件 `onIncomingShareReady`；② **自动扫描 `Documents/Inbox/` 兜底**：`RakazoShareBridge.drainDocumentsInbox()` 在每次冷启动与切回前台时自动把 iOS 放进 `Documents/Inbox/` 的文件收进暂存队列，哪怕整个 URL 路由链路全被吞掉也能 100% 接住；③ **`_layout.tsx` 四重接管**：等 `ready === true`（`<Stack>` 已挂载）后同时挂载 `Linking.getInitialURL()` + `Linking.addEventListener("url", ...)` + `subscribeNativeIncomingShare` + `useAppResume` 捡取，并用 `hasUnassignedIncomingShare` 与 URL 去重避免重复弹层；④ **`CFBundleDocumentTypes` 补齐 `CFBundleTypeRole: Viewer` 与常见显式 UTI**；⑤ **扩展无 App Group 文件兜底**：如果 `.appex` 存在但无可用 App Group 容器，`ShareIntoViewController` 自动走 `UIPasteboard.general`（≤35 MB）+ `?pasteboard=1` 回传主 App，并加 1.5 s `closeOnce()` 防止扩展卡住。
+`build.sh` 只应用 `client-stage16-20261209.patch` 一个补丁（阶段 15 的补丁文件随之删除，内容已并入）。
 
-## 阶段 15 交付（本提交）
+## 阶段 16 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage16-20261209.patch`（701 个文件，含二进制资源；阶段 15 + 原生 `openURL` / `Documents/Inbox` 扫描 / `Linking` 监听 / 无 App Group 剪贴板兜底） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36` |
+| 改动文件 | 8 个：`RakazoShareBridge.swift`、`RakazoIncomingCalls.swift`、`RakazoNotifications.podspec`、`with-share-extension.js`、`with-share-extension.test.js`、`incoming-share.ts`、`incoming-share.test.ts`、`_layout.tsx` |
+| 检查与测试 | 11 个 JS/TS 文件 `biome check` 0 报错；5 个测试集 **67/67 全过**；干净 `23e38e36` 树应用补丁逐字节一致（`ddd6f12f`），`build.sh` 阶段 1–16 全部静态门禁通过 |
+
+## 阶段 15（已并入阶段 16 补丁，保留供对照）
 
 | 项 | 值 |
 |---|---|

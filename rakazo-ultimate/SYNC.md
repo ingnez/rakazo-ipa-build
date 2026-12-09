@@ -1,4 +1,4 @@
-# 客户端同步官方 main：阶段 18（2026-12-09）
+# 客户端同步官方 main：阶段 19（2026-12-10）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
@@ -37,9 +37,32 @@ Pickle/Muse 对话节奏），与阶段 11 逐文件三方合并后并存。
 ① **前后台模型与思考度双端统一**：Bot 设置页（`bot-settings.tsx` + `bot-model.tsx`）与聊天输入框模型弹窗（`chat-model.tsx`）现在都支持直接设置**前台模型 + 前台思考度**与**后台模型 + 后台思考度**（聊天框弹窗顶部新增 `前台对话 | 后台任务` 分段切换；Bot 设置页与聊天框弹窗统一展示明确的默认值文案 `默认（中）` 而不是含糊的 `默认`，后台模型选「自动（跟随全局场景）」时回退全局场景路由，显式指定后由服务端 `up31` 严格按该模型/连接/思考度运行，保存后立即同步并失效 React Query `bots/get` 缓存，两处显示与生效完全一致）；
 ② **输入框占位符与模型芯片防重叠**：`thread-composer.tsx` 外层容器补 `minWidth: 0, overflow: "hidden"`、无已选技能时输入框 `minWidth: 0`、`composer-placeholder` 补 `end: 4`、`MODEL_CHIP_MAX_WIDTH` 收紧至 `168`，根治 `给 影像大` 与模型图标重叠；
 ③ **iOS 系统分享顶部常用 Bot 头像推荐修复**：根因是 3D 卡通头像为 `.webp`，原生 `UIImage(contentsOfFile:)` 在 iOS 上返回 `nil`（无通讯录条目且 `INImage == nil` 时 iOS 会静默丢弃顶部推荐），且单聊 `INSendMessageIntent` 误带了 `speakableGroupName`。现改用 `ImageIO`（`CGImageSourceCreateWithURL` + `CGImageSourceCreateThumbnailAtIndex`）原生解码 `.webp` 并合成 128×128 白底 PNG（带非空首字圆形兜底），单聊改为 `speakableGroupName: nil` + `forParameterNamed: \.recipients` + `isMe: false` + `groupIdentifier`，并在 `/share` 选人及 `ShareIntoViewController` 扩展侧双向 `donate`。
-`build.sh` 只应用 `client-stage18-20261209.patch` 一个补丁（阶段 17 的补丁文件随之删除，内容已并入）。
+**阶段 19（本提交）让分享菜单顶部常用 Bot 在主人的重签真机上「看得见原因」**：主人实测 Safari 能分享网页给 Bot（扩展在且能用），
+系统顶部也有抖音群等其他 App 的推荐，Bot 的 Siri 设置全开，但 Bot 的 Siri 页没有「共享时显示」开关、顶部从不出现 Bot——说明 iOS
+从未收下我们的登记。代码与 CI 产物逐项核对无误（`IntentsSupported`、`NSUserActivityTypes`、原生与 JS 捐赠代码都在、OTA 返回 204
+不覆盖），剩下的只能在真机上看 iOS 的回答，因此：
+① 登记改用苹果文档《Supporting suggestions in your app's share extension》的会话写法：`speakableGroupName` 用 Bot 名、3D 头像绑定
+`\.speakableGroupName`，Bot 同时作为收件人（`serviceName: nil`）；
+② 每次登记的结果与 iOS 返回的确切错误（`domain code: 描述`）写进 `UserDefaults`（最近 30 条）；
+③ 分享扩展 `Info.plist` 也声明 `NSUserActivityTypes = [INSendMessageIntent]`（扩展点开推荐时的二次登记要求）；
+④ `/share` 选人页登记时带上 Bot 的 3D 头像（阶段 18 会把头像覆盖成蓝底首字母）；
+⑤ 新增 设置 → 通用 → **分享推荐（顶部常用 Bot）**：逐项显示分享扩展、扩展 `IntentsSupported`、App `NSUserActivityTypes`、
+登记结果四个条件，列出主 App 与各扩展**实际被重签工具写入的签名权限**、描述文件（名称/团队/到期/权限）与登记日志，一键「立即登记
+全部 Bot」（逐个带 3D 头像登记并回报 iOS 的回答）与「复制诊断信息」；
+⑥ `ios.buildNumber` 5 → 6，便于在诊断页确认装的是新包。
+`build.sh` 只应用 `client-stage19-20261210.patch` 一个补丁（阶段 18 的补丁文件随之删除，内容已并入）。
 
-## 阶段 18 交付（本提交）
+## 阶段 19 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage19-20261210.patch`（阶段 18 全部内容 + 分享推荐诊断与登记修正） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36` |
+| 配套服务端 | 无需改动（`up33` 照常） |
+| 改动文件 | 14 个（含 1 个新增）：`apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift`、`apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift`、`apps/mobile/plugins/with-share-extension.js`、`apps/mobile/plugins/with-share-extension.test.js`、`apps/mobile/lib/composer/share-suggestions.ts`、`apps/mobile/lib/composer/share-suggestions.test.ts`、`apps/mobile/lib/bots/avatar-packs.ts`、`apps/mobile/app/share.tsx`、`apps/mobile/lib/navigation/share-route.test.tsx`、`apps/mobile/app/(settings)/share-suggestions.tsx`（新增）、`apps/mobile/app/(settings)/_layout.tsx`、`apps/mobile/app/(settings)/general.tsx`、`apps/mobile/lib/settings/settings-sheet.ts`、`apps/mobile/app.json` |
+| 检查与测试 | 8 个测试集 **96/96 全过**（`share-suggestions.test.ts` 8/8、`share-route.test.tsx` 9/9、`settings-sheet.test.ts` 15/15、`with-share-extension.test.js` 9/9、`incoming-share.test.ts` 31/31、`incoming-share-import.test.tsx` 3/3、`thread-attachments.test.tsx` 11/11、`app-config.test.ts` 10/10）；11 个改动 JS/TS 文件 `biome check` 0 错误；`@rakazo/mobile` `tsrs --noEmit` 本期改动文件 0 错误（仅余 6 处既有测试文件错误，与本期无关）；干净 `23e38e36` 树应用补丁后 `git write-tree` 与源树一致（`35a4f25f`）；`build.sh` 阶段 1–19 全部静态门禁通过 |
+
+## 阶段 18（已并入阶段 19 补丁，保留供对照）
 
 | 项 | 值 |
 |---|---|

@@ -63,6 +63,13 @@
 # (`CGImageSourceCreateWithURL` / `CGImageSourceCreateThumbnailAtIndex` + guaranteed PNG fallback),
 # fixing 1-on-1 `INSendMessageIntent` (`speakableGroupName: nil`, `\.recipients`, `groupIdentifier`),
 # and donating interactions from both `/share` and `ShareIntoViewController`.
+# Stage 19 — this script — makes the Share Sheet top row debuggable on the owner's re-signed phone:
+# donations follow Apple's documented conversation form (`speakableGroupName` named after the bot,
+# its 3D picture bound to `\.speakableGroupName`, the bot also as recipient), every donation and the
+# exact error iOS answers is logged, the share extension declares `NSUserActivityTypes` too, the
+# `/share` picker donates with the bot's 3D face instead of the letter badge, and 设置 → 通用 →
+# 分享推荐 shows the extension, intents, the entitlements the re-signer applied, the provisioning
+# profile and the donation log, with one tap to donate every bot at once.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -94,8 +101,8 @@ git log -1 --format='upstream %H %s'
 # voice call, the stage-11 cartoon avatars, the stage-12 up27 multi-bubble cadence, the
 # stage-13 album videos, stage-14/15/16/17 iOS share sheet/Open-In/import fix, and stage-18
 # unified per-bot foreground/background model+thinking controls, placeholder overlap fix, and
-# WebP ImageIO Share Sheet suggestion fix.
-git apply -v "$HERE/client-stage18-20261209.patch"
+# WebP ImageIO Share Sheet suggestion fix, and stage-19 Share Sheet suggestion diagnostics.
+git apply -v "$HERE/client-stage19-20261210.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -596,8 +603,20 @@ grep -q 'minWidth: 0,' apps/mobile/components/composer/thread-composer.tsx
 grep -q "'ImageIO'" apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
 grep -q 'import ImageIO' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
 grep -q 'CGImageSourceCreateWithURL' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
-grep -q 'forParameterNamed: \\\.recipients' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
-grep -q 'speakableGroupName: nil' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+# Stage 19 replaced stage 18's recipients-only form with Apple's documented conversation form.
+grep -q 'speakableGroupName: INSpeakableString(spokenPhrase: trimmedName)' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'forParameterNamed: \\\.speakableGroupName' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'static func shareSuggestionDiagnostics()' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'static func extractCodeSignEntitlements(' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'rakazo-share-donation-log' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'getShareSuggestionDiagnostics' apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
+grep -q 'promise: Promise) in' apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
+grep -q 'donateBotsForShareSheetNow' "apps/mobile/app/(settings)/share-suggestions.tsx"
+grep -q '"share-suggestions"' apps/mobile/lib/settings/settings-sheet.ts
+grep -q 'name="share-suggestions"' "apps/mobile/app/(settings)/_layout.tsx"
+grep -q '/share-suggestions' "apps/mobile/app/(settings)/general.tsx"
+grep -q 'avatarPackFor(bot.id)' apps/mobile/app/share.tsx
+grep -q '<key>NSUserActivityTypes</key>' apps/mobile/plugins/with-share-extension.js
 grep -q 'donateBotForShareSheet' apps/mobile/app/share.tsx
 grep -q 'INInteraction(intent: intent, response: nil)' apps/mobile/plugins/with-share-extension.js
 grep -q 'receiveIncomingFileUrl' apps/mobile/lib/composer/incoming-share.ts
@@ -692,6 +711,7 @@ grep -q 'public.item' ios/Rakazo/Info.plist || { echo "::error::prebuild did not
 grep -q 'INSendMessageIntent' ios/expo-sharing-extension/Info.plist || { echo "::error::share extension Info.plist missing IntentsSupported"; exit 1; }
 grep -q 'SUBQUERY' ios/expo-sharing-extension/Info.plist || { echo "::error::share extension Info.plist missing universal SUBQUERY activation rule"; exit 1; }
 grep -q 'rakazobot' ios/expo-sharing-extension/Info.plist || { echo "::error::share extension Info.plist missing rakazobot MainTargetUrlScheme"; exit 1; }
+grep -q 'NSUserActivityTypes' ios/expo-sharing-extension/Info.plist || { echo "::error::share extension Info.plist missing NSUserActivityTypes (stage 19)"; exit 1; }
 grep -q 'codeSignAppGroups(at:' ios/expo-sharing-extension/ShareIntoViewController.swift || { echo "::error::ShareIntoViewController.swift missing live Mach-O App Group resolver"; exit 1; }
 grep -q 'override func viewDidAppear(_ animated: Bool)' ios/expo-sharing-extension/ShareIntoViewController.swift || { echo "::error::ShareIntoViewController.swift missing viewDidAppear trigger"; exit 1; }
 grep -q 'private func loadFileViaRepresentation(' ios/expo-sharing-extension/ShareIntoViewController.swift || { echo "::error::ShareIntoViewController.swift missing loadFileViaRepresentation fallback"; exit 1; }

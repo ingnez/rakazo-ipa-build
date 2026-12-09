@@ -7683,6 +7683,89 @@ index 97ca894..50d0f7a 100644
                <Text style={styles.rowBotName} numberOfLines={1}>
                  {bot.name}
                </Text>
+diff --git a/apps/mobile/app/bot-model.tsx b/apps/mobile/app/bot-model.tsx
+index c84c337..24475dc 100644
+--- a/apps/mobile/app/bot-model.tsx
++++ b/apps/mobile/app/bot-model.tsx
+@@ -1,5 +1,5 @@
+ import { useLingui } from "@lingui/react/macro";
+-import { botModelState } from "@rakazo/core";
++import { botBackgroundModelState, botModelState } from "@rakazo/core";
+ import { localizeModelEntry } from "@rakazo/i18n/model-provider";
+ import { useLocalSearchParams, useRouter } from "expo-router";
+ import { ModelPickerList } from "../components/models/model-picker-list";
+@@ -10,22 +10,48 @@ import { useScreenQuery } from "../lib/query/screen-query";
+ export default function BotModelScreen() {
+   const { t } = useLingui();
+   const router = useRouter();
+-  const { botId, value = "" } = useLocalSearchParams<{ botId: string; value?: string }>();
++  const {
++    botId,
++    value = "",
++    target = "foreground",
++    foregroundModel = "",
++  } = useLocalSearchParams<{
++    botId: string;
++    value?: string;
++    target?: "foreground" | "background";
++    foregroundModel?: string;
++  }>();
++  const isBackground = target === "background";
+   // A model missing from the connections is named from the selected Space's default.
+   const me = useScreenQuery(rpcQuery("me"));
+   const catalog = useScreenQuery(rpcQuery("models/list"));
+   const credentials = useScreenQuery(rpcQuery("models/credentials"));
+   // Read each render, so model names follow a change of language.
+-  const state =
+-    me.data && catalog.data && credentials.data
++  const localizedCatalog = catalog.data?.map(localizeModelEntry);
++  const foregroundState =
++    !isBackground && me.data && localizedCatalog && credentials.data
+       ? botModelState({
+           credentials: credentials.data,
+-          catalog: catalog.data.map(localizeModelEntry),
++          catalog: localizedCatalog,
+           me: me.data,
+           modelKey: value,
+         })
+       : null;
+-  const choices = state?.choices ?? null;
++  const backgroundState =
++    isBackground && me.data && localizedCatalog && credentials.data
++      ? botBackgroundModelState({
++          credentials: credentials.data,
++          catalog: localizedCatalog,
++          me: me.data,
++          foregroundModelKey: foregroundModel,
++          backgroundModelKey: value,
++          autoLabel: "自动（跟随全局场景）",
++          autoDetail: "按代码/高难/快速场景自动分配",
++        })
++      : null;
++  const choices = (isBackground ? backgroundState?.choices : foregroundState?.choices) ?? null;
++  const selectedKey =
++    (isBackground ? backgroundState?.shownKey : foregroundState?.shownKey) ?? value;
+   const failure = me.error ?? catalog.error ?? credentials.error;
+   const error = failure && !choices ? errorText(failure, t`Could not load model settings`) : null;
+ 
+@@ -34,10 +60,15 @@ export default function BotModelScreen() {
+       latestOnly
+       choices={choices}
+       // A bot that follows the Space default shows the default's model checked.
+-      selectedKey={state?.shownKey ?? value}
++      selectedKey={selectedKey}
+       error={error}
+       onSelect={(item) =>
+-        router.dismissTo({ pathname: "/bot-settings", params: { botId, model: item.key } })
++        router.dismissTo({
++          pathname: "/bot-settings",
++          params: isBackground
++            ? { botId, backgroundModel: item.key }
++            : { botId, model: foregroundState?.savedModelKey(item.key) ?? item.key },
++        })
+       }
+     />
+   );
 diff --git a/apps/mobile/app/bot-profile.tsx b/apps/mobile/app/bot-profile.tsx
 index adfac5b..d8435be 100644
 --- a/apps/mobile/app/bot-profile.tsx
@@ -7798,10 +7881,10 @@ index adfac5b..d8435be 100644
      name: { color: native.label, fontSize: 22, fontWeight: "600", textAlign: "center" },
    });
 diff --git a/apps/mobile/app/bot-settings.tsx b/apps/mobile/app/bot-settings.tsx
-index 69e4a6f..b23fd49 100644
+index 69e4a6f..6036005 100644
 --- a/apps/mobile/app/bot-settings.tsx
 +++ b/apps/mobile/app/bot-settings.tsx
-@@ -1,37 +1,39 @@
+@@ -1,37 +1,37 @@
  import { ph } from "@lingui/core/macro";
  import { useLingui } from "@lingui/react/macro";
 -import type { Bot, BotAvatarSet, ComputerMode, ThinkingLevel } from "@rakazo/contracts";
@@ -7811,23 +7894,19 @@ index 69e4a6f..b23fd49 100644
    BOT_INSTRUCTIONS_MAX_LENGTH,
    BOT_NAME_MAX_LENGTH,
 -  hasLab,
-+  canonicalPiProviderId,
    resolveBotAvatarSet,
  } from "@rakazo/contracts";
  import {
 -  botLookState,
++  botBackgroundModelKey,
++  botBackgroundModelState,
    botModelKey,
--  botModelState,
+   botModelState,
 +  clampCatalogThinkingLevel,
-+  credentialForModel,
    DEFAULT_BOT_AVATAR_COLOR,
    MODEL_SEARCH_THRESHOLD,
-+  modelOptionKey,
-+  modelThinkingLevels,
-+  parseModelOptionKey,
-+  resolveSelectableModelId,
  } from "@rakazo/core";
--import { localizeModelEntry } from "@rakazo/i18n/model-provider";
+ import { localizeModelEntry } from "@rakazo/i18n/model-provider";
  import { thinkingLevelLabel } from "@rakazo/i18n/thinking-level";
  import { typeScale } from "@rakazo/ui-tokens";
 -import type { NativeStackNavigationProp } from "expo-router";
@@ -7853,7 +7932,7 @@ index 69e4a6f..b23fd49 100644
  import { glassHeaderOptions } from "../components/native/glass-title";
  import { NativeActionButton } from "../components/native/native-action-button";
  import { NativeSymbol } from "../components/native/native-symbol";
-@@ -45,47 +47,44 @@ import { GrowingTextInput } from "../components/ui/growing-text-input";
+@@ -45,193 +45,349 @@ import { GrowingTextInput } from "../components/ui/growing-text-input";
  import type { MenuPickerChoice } from "../components/ui/menu-picker";
  import { MenuPicker, MenuPickerMenu } from "../components/ui/menu-picker";
  import { Chevron } from "../components/ui/row-accessories";
@@ -7870,11 +7949,11 @@ index 69e4a6f..b23fd49 100644
 +import { dateLocaleForUi } from "../lib/i18n/i18n";
  import { useSideInsets } from "../lib/layout/side-insets";
 +import { parseLumenLook } from "../lib/lumen/lumen-avatar";
-+import { chatModelPickerChoices } from "../lib/models/chat-model-picker";
  import { native, useMobileTokens } from "../lib/native/native";
 -import { formRead, rpcQuery, useSave } from "../lib/query/query";
 -import { useScreenQuery } from "../lib/query/screen-query";
 +import { afterChatNotifyChange } from "../lib/notifications/live-notifications";
++import { queryClient, rpcQuery } from "../lib/query/query";
 +import { createQueuedSave } from "../lib/query/queued-save";
  import { notifyConversationCleared } from "../lib/thread/conversation-cleared";
  import { deviceVoices, setVoiceForBot, voiceForBot, voiceLabel } from "../lib/voice/bot-voices";
@@ -7903,8 +7982,14 @@ index 69e4a6f..b23fd49 100644
 +  const {
 +    botId,
 +    model: pickedModel,
++    backgroundModel: pickedBackgroundModel,
 +    focus,
-+  } = useLocalSearchParams<{ botId: string; model?: string; focus?: string }>();
++  } = useLocalSearchParams<{
++    botId: string;
++    model?: string;
++    backgroundModel?: string;
++    focus?: string;
++  }>();
    const scrollRef = useRef<ScrollViewInstance>(null);
    const modelY = useRef(0);
 -  const botQuery = useScreenQuery(formRead(rpcQuery("bots/get", { botId })), {
@@ -7920,10 +8005,15 @@ index 69e4a6f..b23fd49 100644
    const [instructions, setInstructions] = useState("");
    const [color, setColor] = useState<string>(DEFAULT_BOT_AVATAR_COLOR);
    const [computerMode, setComputerMode] = useState<ComputerMode>("team");
-@@ -94,144 +93,273 @@ function BotSettings() {
-   const [advancedOpen, setAdvancedOpen] = useState(focus === "model" || pickedModel !== undefined);
+   const [avatarSet, setAvatarSet] = useState<BotAvatarSet>("organic");
+   const [avatarOpen, setAvatarOpen] = useState(false);
+-  const [advancedOpen, setAdvancedOpen] = useState(focus === "model" || pickedModel !== undefined);
++  const [advancedOpen, setAdvancedOpen] = useState(
++    focus === "model" || pickedModel !== undefined || pickedBackgroundModel !== undefined,
++  );
    const [modelKey, setModelKey] = useState("");
    const [thinkingLevel, setThinkingLevel] = useState("");
++  const [backgroundModelKey, setBackgroundModelKey] = useState("");
 +  const [backgroundThinkingLevel, setBackgroundThinkingLevel] = useState("");
 +  const [notifyOnFinish, setNotifyOnFinish] = useState(true);
    const [autoSpeak, setAutoSpeak] = useState(false);
@@ -8164,6 +8254,7 @@ index 69e4a6f..b23fd49 100644
 +        setComputerMode(next.computerMode);
 +        setModelKey(botModelKey(next));
 +        setThinkingLevel(next.thinkingLevel ?? "");
++        setBackgroundModelKey(botBackgroundModelKey(next));
 +        setBackgroundThinkingLevel(next.backgroundThinkingLevel ?? "");
 +        setAutoSpeak(next.autoSpeak);
 +        setNotifyOnFinish(next.notifyOnFinish ?? true);
@@ -8189,11 +8280,7 @@ index 69e4a6f..b23fd49 100644
 +    notifySave,
 +    nameSave,
 +  ]);
- 
--  const thinkingChoices: MenuPickerChoice[] = thinkingOptions.map((level) => ({
--    key: level,
--    label: thinkingLevelLabel(level),
--  }));
++
 +  useEffect(() => {
 +    void Promise.all([rpc("me"), rpc("models/list"), rpc("models/credentials")])
 +      .then(([nextMe, nextCatalog, nextCredentials]) => {
@@ -8209,71 +8296,80 @@ index 69e4a6f..b23fd49 100644
 +      });
 +  }, [t]);
 +
-+  const storedModel = modelKey ? parseModelOptionKey(modelKey) : null;
-+  const selectedModel = storedModel
-+    ? {
-+        provider: storedModel.provider,
-+        modelId: resolveSelectableModelId(catalog, storedModel.provider, storedModel.modelId),
-+        credentialId: storedModel.credentialId ?? null,
-+      }
-+    : null;
-+  const selectedModelKey = selectedModel
-+    ? modelOptionKey(selectedModel.provider, selectedModel.modelId, selectedModel.credentialId)
-+    : "";
-+
-+  const effectiveProvider = selectedModel?.provider ?? me?.defaultProvider ?? null;
-+  const effectiveModelId = selectedModel?.modelId ?? me?.defaultModel ?? null;
-+  const effectiveEntry =
-+    effectiveProvider && effectiveModelId
-+      ? catalog.find(
-+          (entry) =>
-+            canonicalPiProviderId(entry.provider) === canonicalPiProviderId(effectiveProvider) &&
-+            resolveSelectableModelId(catalog, entry.provider, entry.id) === effectiveModelId,
-+        )
-+      : undefined;
-+  const effectiveCredential =
-+    (selectedModel?.credentialId
-+      ? credentials.find((credential) => credential.id === selectedModel.credentialId)
-+      : undefined) ?? credentialForModel(credentials, effectiveProvider, effectiveModelId);
-+  const thinkingOptions = modelThinkingLevels(
-+    effectiveCredential,
-+    effectiveEntry,
-+    effectiveModelId,
-+  ).filter((level) => level !== "off");
++  const localizedCatalog = useMemo(() => catalog.map(localizeModelEntry), [catalog]);
++  const foregroundModelState = useMemo(
++    () =>
++      botModelState({
++        credentials,
++        catalog: localizedCatalog,
++        me,
++        modelKey,
++      }),
++    [credentials, localizedCatalog, me, modelKey],
++  );
++  const backgroundModelState = useMemo(
++    () =>
++      botBackgroundModelState({
++        credentials,
++        catalog: localizedCatalog,
++        me,
++        foregroundModelKey: foregroundModelState.selectedModelKey,
++        backgroundModelKey,
++        autoLabel: "自动（跟随全局场景）",
++        autoDetail: "按代码/高难/快速场景自动分配",
++      }),
++    [credentials, localizedCatalog, me, foregroundModelState.selectedModelKey, backgroundModelKey],
++  );
++  const selectedModel = foregroundModelState.selectedModel;
++  const selectedModelKey = foregroundModelState.selectedModelKey;
++  const selectedBackgroundModel = backgroundModelState.selectedModel;
++  const selectedBackgroundModelKey = backgroundModelState.selectedModelKey;
++  const thinkingOptions = foregroundModelState.thinkingLevels;
++  const backgroundThinkingOptions = backgroundModelState.thinkingLevels;
 +  const displayedThinkingLevel =
 +    thinkingLevel && modelMetaReady
 +      ? (clampCatalogThinkingLevel(thinkingLevel, thinkingOptions) ?? "")
 +      : thinkingLevel;
 +  const displayedBackgroundThinkingLevel =
 +    backgroundThinkingLevel && modelMetaReady
-+      ? (clampCatalogThinkingLevel(backgroundThinkingLevel, thinkingOptions) ?? "")
++      ? (clampCatalogThinkingLevel(backgroundThinkingLevel, backgroundThinkingOptions) ?? "")
 +      : backgroundThinkingLevel;
+ 
+-  const thinkingChoices: MenuPickerChoice[] = thinkingOptions.map((level) => ({
+-    key: level,
+-    label: thinkingLevelLabel(level),
+-  }));
++  const modelChoices = foregroundModelState.choices;
++  const backgroundModelChoices = backgroundModelState.choices;
 +
-+  const modelChoices = useMemo(
-+    () => chatModelPickerChoices(me, catalog, credentials, selectedModelKey),
-+    [catalog, credentials, me, selectedModelKey, t],
-+  );
-+
++  const fgDefaultThinkingLabel = foregroundModelState.defaultThinkingLevel
++    ? `默认（${thinkingLevelLabel(foregroundModelState.defaultThinkingLevel)}）`
++    : t`Default`;
 +  const thinkingChoices: MenuPickerChoice[] = useMemo(
 +    () => [
-+      { key: "", label: t`Default` },
++      { key: "", label: fgDefaultThinkingLabel },
 +      ...thinkingOptions.map((level) => ({
 +        key: level,
 +        label: thinkingLevelLabel(level),
 +      })),
 +    ],
-+    [t, thinkingOptions],
++    [fgDefaultThinkingLabel, thinkingOptions],
 +  );
 +
++  const bgAutoThinkingLabel = selectedBackgroundModelKey
++    ? backgroundModelState.defaultThinkingLevel
++      ? `默认（${thinkingLevelLabel(backgroundModelState.defaultThinkingLevel)}）`
++      : t`Default`
++    : "跟随前台 / 场景";
 +  const backgroundThinkingChoices: MenuPickerChoice[] = useMemo(
 +    () => [
-+      { key: "", label: t`Follow foreground` },
-+      ...thinkingOptions.map((level) => ({
++      { key: "", label: bgAutoThinkingLabel },
++      ...backgroundThinkingOptions.map((level) => ({
 +        key: level,
 +        label: thinkingLevelLabel(level),
 +      })),
 +    ],
-+    [t, thinkingOptions],
++    [bgAutoThinkingLabel, backgroundThinkingOptions],
 +  );
  
    useEffect(() => {
@@ -8282,28 +8378,42 @@ index 69e4a6f..b23fd49 100644
  
    function selectModel(key: string) {
 -    const saved = savedModelKey(key);
--    if (saved === selectedModelKey) return;
--    setModelKey(saved);
-+    if (key === selectedModelKey) return;
-+    setModelKey(key);
++    const saved = foregroundModelState.savedModelKey(key);
+     if (saved === selectedModelKey) return;
+     setModelKey(saved);
      setThinkingLevel("");
-+    setBackgroundThinkingLevel("");
    }
  
 -  // Clear the pick on this screen's route, which can mount before the root router is ready.
++  function selectBackgroundModel(key: string) {
++    if (key === selectedBackgroundModelKey) return;
++    setBackgroundModelKey(key);
++    setBackgroundThinkingLevel("");
++  }
++
 +  // The searchable model list hands its pick back as a one-shot route param.
    useEffect(() => {
      if (pickedModel === undefined) return;
 -    navigation.setParams({ model: undefined });
 +    router.setParams({ model: undefined });
-     setAdvancedOpen(true);
-     selectModel(pickedModel);
--  }, [navigation, pickedModel]);
++    setAdvancedOpen(true);
++    setModelKey(pickedModel);
++    setThinkingLevel("");
 +  }, [pickedModel]);
++
++  useEffect(() => {
++    if (pickedBackgroundModel === undefined) return;
++    router.setParams({ backgroundModel: undefined });
+     setAdvancedOpen(true);
+-    selectModel(pickedModel);
+-  }, [navigation, pickedModel]);
++    setBackgroundModelKey(pickedBackgroundModel);
++    setBackgroundThinkingLevel("");
++  }, [pickedBackgroundModel]);
  
    function applyVoices(available: Voice[], assigned: string | undefined) {
      setVoices(available);
-@@ -301,7 +429,7 @@ function BotSettings() {
+@@ -301,7 +457,7 @@ function BotSettings() {
        if (choice !== voiceChoice.current) return;
        await Speech.stop();
        if (choice !== voiceChoice.current) return;
@@ -8312,7 +8422,7 @@ index 69e4a6f..b23fd49 100644
        Speech.speak(
          sampleName ? t`Hi, I'm ${ph({ name: sampleName })}.` : t`Hi, this is how I'll sound.`,
          { voice: voice.identifier },
-@@ -324,100 +452,103 @@ function BotSettings() {
+@@ -324,100 +480,121 @@ function BotSettings() {
      }
    }
  
@@ -8336,6 +8446,7 @@ index 69e4a6f..b23fd49 100644
 +      const profile = { description: description.trim() };
        const selected = selectedModel;
 -      const update: {
++      const selectedBg = selectedBackgroundModel;
 +      const input: {
          botId: string;
          description?: string;
@@ -8348,6 +8459,9 @@ index 69e4a6f..b23fd49 100644
          modelId?: string | null;
          modelCredentialId?: string | null;
          thinkingLevel?: ThinkingLevel | null;
++        backgroundModelProvider?: string | null;
++        backgroundModelId?: string | null;
++        backgroundModelCredentialId?: string | null;
 +        backgroundThinkingLevel?: ThinkingLevel | null;
          autoSpeak?: boolean;
        } = { botId };
@@ -8373,6 +8487,10 @@ index 69e4a6f..b23fd49 100644
          (selected?.credentialId ?? null) !== (bot.modelCredentialId ?? null);
 -      const thinkingChanged = (thinkingLevel || null) !== (bot.thinkingLevel ?? null);
 +      const thinkingChanged = (displayedThinkingLevel || null) !== (bot.thinkingLevel ?? null);
++      const backgroundModelChanged =
++        (selectedBg?.provider ?? null) !== (bot.backgroundModelProvider ?? null) ||
++        (selectedBg?.modelId ?? null) !== (bot.backgroundModelId ?? null) ||
++        (selectedBg?.credentialId ?? null) !== (bot.backgroundModelCredentialId ?? null);
 +      const backgroundThinkingChanged =
 +        (displayedBackgroundThinkingLevel || null) !== (bot.backgroundThinkingLevel ?? null);
        if (modelChanged) {
@@ -8391,9 +8509,14 @@ index 69e4a6f..b23fd49 100644
            : null;
        }
 -      if (autoSpeak !== bot.autoSpeak) update.autoSpeak = autoSpeak;
-+      // A background run's effort is its own setting: empty means it follows the chat's level.
-+      if (modelMetaReady && (modelChanged || backgroundThinkingChanged)) {
-+        input.backgroundThinkingLevel = thinkingOptions.length
++      if (backgroundModelChanged) {
++        input.backgroundModelProvider = selectedBg?.provider ?? null;
++        input.backgroundModelId = selectedBg?.modelId ?? null;
++        input.backgroundModelCredentialId = selectedBg?.credentialId ?? null;
++      }
++      // A background run's effort is its own setting: empty follows foreground / global scene.
++      if (modelMetaReady && (backgroundModelChanged || backgroundThinkingChanged)) {
++        input.backgroundThinkingLevel = backgroundThinkingOptions.length
 +          ? ((displayedBackgroundThinkingLevel || null) as ThinkingLevel | null)
 +          : null;
 +      }
@@ -8419,7 +8542,12 @@ index 69e4a6f..b23fd49 100644
 +        // Saved edits and their history become the baseline, so a retry after a failed switch write
 +        // does not resend them.
 +        const { botId: _botId, expectedInstructions: _expected, ...saved } = input;
-+        setBot((prev) => (prev ? { ...prev, ...saved, ...updated } : prev));
++        const merged = { ...bot, ...saved, ...updated };
++        setBot(merged);
++        // Immediately sync React Query's bots/get cache so the chat composer chip reflects edits.
++        const botKey = rpcQuery("bots/get", { botId }).queryKey;
++        queryClient.setQueryData(botKey, merged);
++        void queryClient.invalidateQueries({ queryKey: botKey });
 +        // A server from before this field answers without it; the field keeps what was typed.
 +        if (updated.soul !== undefined) setSoul(soulOf(updated));
        }
@@ -8473,17 +8601,21 @@ index 69e4a6f..b23fd49 100644
        instructions !== (bot.instructions ?? "") ||
        color !== bot.color ||
        avatarSet !== resolveBotAvatarSet(bot.avatarSet) ||
-@@ -426,7 +557,8 @@ function BotSettings() {
+@@ -426,7 +603,12 @@ function BotSettings() {
        (selectedModel?.provider ?? null) !== (bot.modelProvider ?? null) ||
        (selectedModel?.modelId ?? null) !== (bot.modelId ?? null) ||
        (selectedModel?.credentialId ?? null) !== (bot.modelCredentialId ?? null) ||
 -      (thinkingLevel || null) !== (bot.thinkingLevel ?? null));
 +      (displayedThinkingLevel || null) !== (bot.thinkingLevel ?? null) ||
++      (selectedBackgroundModel?.provider ?? null) !== (bot.backgroundModelProvider ?? null) ||
++      (selectedBackgroundModel?.modelId ?? null) !== (bot.backgroundModelId ?? null) ||
++      (selectedBackgroundModel?.credentialId ?? null) !==
++        (bot.backgroundModelCredentialId ?? null) ||
 +      (displayedBackgroundThinkingLevel || null) !== (bot.backgroundThinkingLevel ?? null));
  
    const hasVoiceMenu = !voiceError && voices.length > 1;
    const voiceRowContent = (
-@@ -516,11 +648,11 @@ function BotSettings() {
+@@ -516,11 +698,11 @@ function BotSettings() {
            <ProfileEditDialog
              label={t`Name`}
              editLabel={t`Edit name`}
@@ -8497,7 +8629,7 @@ index 69e4a6f..b23fd49 100644
              }}
            />
          </View>
-@@ -528,13 +660,12 @@ function BotSettings() {
+@@ -528,13 +710,12 @@ function BotSettings() {
            <SettingsGroup label={t`Notifications`}>
              <SettingsSwitch
                label={t`When it finishes or needs input`}
@@ -8514,51 +8646,80 @@ index 69e4a6f..b23fd49 100644
          <Pressable
            accessibilityRole="button"
            accessibilityLabel={t`Advanced`}
-@@ -562,9 +693,6 @@ function BotSettings() {
+@@ -562,115 +743,151 @@ function BotSettings() {
                  scrollRef.current?.scrollTo({ y: modelY.current, animated: true });
              }}
            >
 -            {botId ? (
 -              <BotContextCards key={`${botId}-memory`} botId={botId} section="memory" />
 -            ) : null}
-             <SettingsGroup label={t`Model`} footer={modelMetaError ?? undefined}>
+-            <SettingsGroup label={t`Model`} footer={modelMetaError ?? undefined}>
++            <SettingsGroup
++              label={t`Model`}
++              footer={
++                modelMetaError ??
++                "手动指定前台/后台模型与思考度后严格按此处运行；后台模型选「自动」时按全局场景分配。"
++              }
++            >
                <MenuPicker
                  choices={modelChoices}
-@@ -576,101 +704,115 @@ function BotSettings() {
+-                label={t`Model`}
+-                showLabel={false}
++                label="前台模型"
+                 onChange={selectModel}
+                 onPress={
+                   modelChoices.length > MODEL_SEARCH_THRESHOLD
                      ? () =>
                          router.push({
                            pathname: "/bot-model",
 -                          params: { botId, value: shownKey },
-+                          params: { botId, value: selectedModelKey },
++                          params: { botId, value: selectedModelKey, target: "foreground" },
                          })
                      : undefined
                  }
 -                value={shownKey}
-+                value={selectedModelKey}
++                value={foregroundModelState.shownKey}
                />
                {thinkingOptions.length ? (
--                <MenuPicker
--                  choices={thinkingChoices}
+                 <MenuPicker
+                   choices={thinkingChoices}
 -                  label={t`Thinking`}
 -                  onChange={(level) =>
 -                    setThinkingLevel(savedThinkingLevel(level as ThinkingLevel) ?? "")
 -                  }
 -                  value={thinkingLevel || defaultThinkingLevel}
--                />
-+                <>
-+                  <MenuPicker
-+                    choices={thinkingChoices}
-+                    label={t`Thinking`}
-+                    onChange={setThinkingLevel}
-+                    value={displayedThinkingLevel}
-+                  />
-+                  <MenuPicker
-+                    choices={backgroundThinkingChoices}
-+                    label={t`Background thinking`}
-+                    onChange={setBackgroundThinkingLevel}
-+                    value={displayedBackgroundThinkingLevel}
-+                  />
-+                </>
++                  label="前台思考"
++                  onChange={setThinkingLevel}
++                  value={displayedThinkingLevel}
++                />
++              ) : null}
++              <MenuPicker
++                choices={backgroundModelChoices}
++                label="后台模型"
++                onChange={selectBackgroundModel}
++                onPress={
++                  backgroundModelChoices.length > MODEL_SEARCH_THRESHOLD
++                    ? () =>
++                        router.push({
++                          pathname: "/bot-model",
++                          params: {
++                            botId,
++                            value: selectedBackgroundModelKey,
++                            target: "background",
++                            foregroundModel: selectedModelKey,
++                          },
++                        })
++                    : undefined
++                }
++                value={backgroundModelState.shownKey}
++              />
++              {backgroundThinkingOptions.length ? (
++                <MenuPicker
++                  choices={backgroundThinkingChoices}
++                  label="后台思考"
++                  onChange={setBackgroundThinkingLevel}
++                  value={displayedBackgroundThinkingLevel}
+                 />
                ) : null}
              </SettingsGroup>
 -            <SettingsGroup>
@@ -8719,7 +8880,7 @@ index 69e4a6f..b23fd49 100644
              <View style={{ gap: 7 }}>
                <View
                  style={{
-@@ -688,10 +830,10 @@ function BotSettings() {
+@@ -688,10 +905,10 @@ function BotSettings() {
                        value=""
                        choices={bot.instructionHistory.map((version) => ({
                          key: version.id,
@@ -8732,7 +8893,7 @@ index 69e4a6f..b23fd49 100644
                          const version = bot.instructionHistory?.find(
                            (item) => item.id === versionId,
                          );
-@@ -701,12 +843,24 @@ function BotSettings() {
+@@ -701,12 +918,24 @@ function BotSettings() {
                              {
                                text: t`Restore`,
                                onPress: () => {
@@ -8761,7 +8922,7 @@ index 69e4a6f..b23fd49 100644
                                },
                              },
                            ]);
-@@ -766,7 +920,11 @@ function BotSettings() {
+@@ -766,7 +995,11 @@ function BotSettings() {
                      color={native.tertiaryLabel}
                    />
                  }
@@ -8774,7 +8935,7 @@ index 69e4a6f..b23fd49 100644
                />
                <SettingsRow
                  accessibilityRole="button"
-@@ -778,7 +936,12 @@ function BotSettings() {
+@@ -778,7 +1011,12 @@ function BotSettings() {
                      {
                        text: t`Clear conversation`,
                        style: "destructive",
@@ -8788,7 +8949,7 @@ index 69e4a6f..b23fd49 100644
                      },
                    ])
                  }
-@@ -786,14 +949,12 @@ function BotSettings() {
+@@ -786,14 +1024,12 @@ function BotSettings() {
              </SettingsGroup>
            </View>
          ) : null}
@@ -8806,7 +8967,7 @@ index 69e4a6f..b23fd49 100644
              style={{ marginTop: 24 }}
            />
          ) : null}
-@@ -805,53 +966,107 @@ function BotSettings() {
+@@ -805,53 +1041,107 @@ function BotSettings() {
            presentationStyle="pageSheet"
            onRequestClose={() => setAvatarOpen(false)}
          >
@@ -8952,14 +9113,17 @@ index 69e4a6f..b23fd49 100644
 +  appearanceFooter: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 20 },
  });
 diff --git a/apps/mobile/app/chat-model.tsx b/apps/mobile/app/chat-model.tsx
-index 4ac982a..d01d369 100644
+index 4ac982a..5a176b8 100644
 --- a/apps/mobile/app/chat-model.tsx
 +++ b/apps/mobile/app/chat-model.tsx
-@@ -1,6 +1,11 @@
+@@ -1,105 +1,222 @@
  import { useLingui } from "@lingui/react/macro";
  import type { ThinkingLevel } from "@rakazo/contracts";
 -import { botModelKey, botModelPick, botModelState } from "@rakazo/core";
 +import {
++  botBackgroundModelKey,
++  botBackgroundModelPick,
++  botBackgroundModelState,
 +  botModelKey,
 +  botModelPick,
 +  botModelState,
@@ -8968,23 +9132,272 @@ index 4ac982a..d01d369 100644
  import { localizeModelEntry } from "@rakazo/i18n/model-provider";
  import { thinkingLevelLabel } from "@rakazo/i18n/thinking-level";
  import { useLocalSearchParams, useRouter } from "expo-router";
-@@ -48,10 +53,13 @@ export default function ChatModelScreen() {
-       })
-     : null;
-   const choices = state?.choices ?? null;
+-import { Alert, View } from "react-native";
++import { useState } from "react";
++import { Alert, Text, View } from "react-native";
+ import { ModelPickerList } from "../components/models/model-picker-list";
++import { NativeSegmentedControl } from "../components/native/native-segmented-control";
+ import { SettingsGroup, SettingsRow } from "../components/settings/settings-group";
++import type { MenuPickerChoice } from "../components/ui/menu-picker";
+ import { MenuPicker } from "../components/ui/menu-picker";
+ import { errorText } from "../lib/api/user-error";
++import { native } from "../lib/native/native";
+ import { rpcQuery, useSave } from "../lib/query/query";
+ import { useScreenQuery } from "../lib/query/screen-query";
+ 
+-/** A chat's model and thinking, opened from the composer; each change saves at once. */
++type ModelLaneTab = "foreground" | "background";
++
++type ChatModelPatch =
++  | { lane: "foreground"; modelKey?: string; thinkingLevel: ThinkingLevel | null }
++  | { lane: "background"; modelKey?: string; backgroundThinkingLevel: ThinkingLevel | null };
++
++/** A chat's foreground & background model and thinking, opened from the composer; each change saves at once. */
+ export default function ChatModelScreen() {
+   const { t } = useLingui();
+   const router = useRouter();
+   const { botId } = useLocalSearchParams<{ botId: string }>();
++  const [lane, setLane] = useState<ModelLaneTab>("foreground");
+   const botRead = rpcQuery("bots/get", { botId });
+   const bot = useScreenQuery(botRead);
+   const me = useScreenQuery(rpcQuery("me"));
+   const catalog = useScreenQuery(rpcQuery("models/list"));
+   const credentials = useScreenQuery(rpcQuery("models/credentials"));
+   const save = useSave({
+-    // A model pick also resets thinking; a thinking pick sends only the level.
+-    save: (patch: { modelKey?: string; thinkingLevel: ThinkingLevel | null }, send) =>
+-      send("bots/update", {
++    save: (patch: ChatModelPatch, send) => {
++      if (patch.lane === "background") {
++        return send("bots/update", {
++          botId,
++          ...(patch.modelKey === undefined
++            ? { backgroundThinkingLevel: patch.backgroundThinkingLevel }
++            : botBackgroundModelPick(patch.modelKey)),
++        });
++      }
++      return send("bots/update", {
+         botId,
+         ...(patch.modelKey === undefined
+           ? { thinkingLevel: patch.thinkingLevel }
+           : botModelPick(patch.modelKey)),
+-      }),
++      });
++    },
+     // The chat's chip and the bot's settings read the bot again.
+     stale: [botRead.queryKey],
+     onFailed: (error) => Alert.alert(errorText(error, t`Could not change the model`)),
+   });
+ 
+   const ready = bot.data && me.data && catalog.data && credentials.data;
+-  const savedKey = bot.data ? botModelKey(bot.data) : "";
+-  const pendingKey = save.pending ? save.input?.modelKey : undefined;
+-  const state = ready
+-    ? botModelState({
+-        credentials: credentials.data,
+-        catalog: catalog.data.map(localizeModelEntry),
+-        me: me.data,
+-        modelKey: pendingKey ?? savedKey,
+-      })
+-    : null;
+-  const choices = state?.choices ?? null;
 -  // The level in use: the saved one, or the model's default while none is saved.
-+  // The level in use: the saved one clamped to what the active model supports, else its default.
-+  const rawThinking = save.pending ? save.input?.thinkingLevel : bot.data?.thinkingLevel;
-+  const clampedThinking = state
-+    ? clampCatalogThinkingLevel(rawThinking, state.thinkingLevels)
-+    : rawThinking;
-   const thinking =
+-  const thinking =
 -    (save.pending ? save.input?.thinkingLevel : bot.data?.thinkingLevel) ??
 -    state?.defaultThinkingLevel;
-+    (clampedThinking as ThinkingLevel | null | undefined) ?? state?.defaultThinkingLevel;
++  const localizedCatalog = catalog.data?.map(localizeModelEntry);
++  const savedFgKey = bot.data ? botModelKey(bot.data) : "";
++  const pendingFgKey =
++    save.pending && save.input?.lane === "foreground" ? save.input.modelKey : undefined;
++  const fgState =
++    ready && localizedCatalog
++      ? botModelState({
++          credentials: credentials.data,
++          catalog: localizedCatalog,
++          me: me.data,
++          modelKey: pendingFgKey ?? savedFgKey,
++        })
++      : null;
++
++  const savedBgKey = bot.data ? botBackgroundModelKey(bot.data) : "";
++  const pendingBgKey =
++    save.pending && save.input?.lane === "background" ? save.input.modelKey : undefined;
++  const bgState =
++    ready && localizedCatalog
++      ? botBackgroundModelState({
++          credentials: credentials.data,
++          catalog: localizedCatalog,
++          me: me.data,
++          foregroundModelKey: pendingFgKey ?? savedFgKey,
++          backgroundModelKey: pendingBgKey ?? savedBgKey,
++          autoLabel: "自动（跟随全局场景）",
++          autoDetail: "按代码/高难/快速场景自动分配",
++        })
++      : null;
++
++  const isBackground = lane === "background";
++  const choices = (isBackground ? bgState?.choices : fgState?.choices) ?? null;
++  const selectedKey = (isBackground ? bgState?.shownKey : fgState?.shownKey) ?? "";
++
++  // Foreground thinking: "" means model default (shown explicitly as 默认（中）), concrete level saves directly.
++  const rawFgThinking =
++    save.pending && save.input?.lane === "foreground"
++      ? save.input.thinkingLevel
++      : (bot.data?.thinkingLevel ?? null);
++  const clampedFgThinking = fgState
++    ? (clampCatalogThinkingLevel(rawFgThinking, fgState.thinkingLevels) ?? "")
++    : (rawFgThinking ?? "");
++  const fgDefaultLabel = fgState?.defaultThinkingLevel
++    ? `默认（${thinkingLevelLabel(fgState.defaultThinkingLevel)}）`
++    : t`Default`;
++  const fgThinkingChoices: MenuPickerChoice[] = fgState?.thinkingLevels.length
++    ? [
++        { key: "", label: fgDefaultLabel },
++        ...fgState.thinkingLevels.map((level) => ({
++          key: level,
++          label: thinkingLevelLabel(level),
++        })),
++      ]
++    : [];
++
++  // Background thinking: "" follows foreground / scenario, concrete level pins background depth.
++  const rawBgThinking =
++    save.pending && save.input?.lane === "background"
++      ? save.input.backgroundThinkingLevel
++      : (bot.data?.backgroundThinkingLevel ?? null);
++  const clampedBgThinking = bgState
++    ? (clampCatalogThinkingLevel(rawBgThinking, bgState.thinkingLevels) ?? "")
++    : (rawBgThinking ?? "");
++  const bgAutoThinkingLabel = bgState?.selectedModelKey
++    ? bgState.defaultThinkingLevel
++      ? `默认（${thinkingLevelLabel(bgState.defaultThinkingLevel)}）`
++      : t`Default`
++    : "跟随前台 / 场景";
++  const bgThinkingChoices: MenuPickerChoice[] = bgState?.thinkingLevels.length
++    ? [
++        { key: "", label: bgAutoThinkingLabel },
++        ...bgState.thinkingLevels.map((level) => ({
++          key: level,
++          label: thinkingLevelLabel(level),
++        })),
++      ]
++    : [];
++
++  const activeThinkingChoices = isBackground ? bgThinkingChoices : fgThinkingChoices;
++  const activeThinkingValue = isBackground ? clampedBgThinking : clampedFgThinking;
    const failure = bot.error ?? me.error ?? catalog.error ?? credentials.error;
-   // With no provider connected there is nothing to switch to, so the sheet offers a connection.
-   const connectable = Boolean(state?.nothingConnected);
+-  // With no provider connected there is nothing to switch to, so the sheet offers a connection.
+-  const connectable = Boolean(state?.nothingConnected);
++  const connectable = Boolean(isBackground ? bgState?.nothingConnected : fgState?.nothingConnected);
+ 
+   return (
+     <ModelPickerList
+       latestOnly
+       choices={choices}
+-      selectedKey={state?.shownKey ?? ""}
++      selectedKey={selectedKey}
+       error={failure && !choices ? errorText(failure, t`Could not load model settings`) : null}
+       onSelect={(choice) => {
+-        const modelKey = state?.savedModelKey(choice.key);
+-        if (!state || modelKey === state.selectedModelKey) return;
+-        // A new model starts on its own default thinking, as it does from the bot's settings.
+-        save.run({ modelKey, thinkingLevel: null });
++        if (isBackground) {
++          if (!bgState || choice.key === bgState.selectedModelKey) return;
++          save.run({ lane: "background", modelKey: choice.key, backgroundThinkingLevel: null });
++          return;
++        }
++        const modelKey = fgState?.savedModelKey(choice.key);
++        if (!fgState || modelKey === fgState.selectedModelKey) return;
++        save.run({ lane: "foreground", modelKey, thinkingLevel: null });
+       }}
+       header={
+-        state?.thinkingLevels.length || connectable ? (
+-          <View style={{ marginBottom: 20, gap: 20 }}>
+-            {state?.thinkingLevels.length ? (
+-              <SettingsGroup label={t`Thinking`}>
+-                <MenuPicker
+-                  label={t`Thinking`}
+-                  showLabel={false}
+-                  disabled={save.pending}
+-                  choices={state.thinkingLevels.map((level) => ({
+-                    key: level,
+-                    label: thinkingLevelLabel(level),
+-                  }))}
+-                  value={thinking ?? ""}
+-                  onChange={(level) =>
+-                    save.run({ thinkingLevel: state.savedThinkingLevel(level as ThinkingLevel) })
++        <View style={{ marginBottom: 20, gap: 16 }}>
++          <NativeSegmentedControl
++            accessibilityLabel="模型通道"
++            disabled={save.pending}
++            value={lane}
++            onChange={setLane}
++            options={[
++              { value: "foreground", label: "前台对话" },
++              { value: "background", label: "后台任务" },
++            ]}
++          />
++          <Text
++            style={{
++              fontSize: 13,
++              lineHeight: 18,
++              color: native.secondaryLabel,
++              paddingHorizontal: 4,
++            }}
++          >
++            {isBackground
++              ? "指定后台模型和思考度后，此 Bot 的后台助手与定时任务将严格按此处运行；选「自动」则按全局场景分配。"
++              : "控制你与这个 Bot 直接对话时的模型与思考度；手动选定档位后会严格按所选深度思考。"}
++          </Text>
++          {activeThinkingChoices.length ? (
++            <SettingsGroup label={isBackground ? "后台思考深度" : "前台思考深度"}>
++              <MenuPicker
++                label={isBackground ? "后台思考深度" : "前台思考深度"}
++                showLabel={false}
++                disabled={save.pending}
++                choices={activeThinkingChoices}
++                value={activeThinkingValue}
++                onChange={(level) => {
++                  const next = (level || null) as ThinkingLevel | null;
++                  if (isBackground) {
++                    save.run({ lane: "background", backgroundThinkingLevel: next });
++                  } else {
++                    save.run({ lane: "foreground", thinkingLevel: next });
+                   }
+-                />
+-              </SettingsGroup>
+-            ) : null}
+-            {connectable ? (
+-              <SettingsGroup>
+-                <SettingsRow
+-                  accessibilityRole="button"
+-                  chevron="right"
+-                  onPress={() => router.push("/models")}
+-                  title={t`Connect a model`}
+-                />
+-              </SettingsGroup>
+-            ) : null}
+-          </View>
+-        ) : undefined
++                }}
++              />
++            </SettingsGroup>
++          ) : null}
++          {connectable ? (
++            <SettingsGroup>
++              <SettingsRow
++                accessibilityRole="button"
++                chevron="right"
++                onPress={() => router.push("/models")}
++                title={t`Connect a model`}
++              />
++            </SettingsGroup>
++          ) : null}
++        </View>
+       }
+     />
+   );
 diff --git a/apps/mobile/app/computer.tsx b/apps/mobile/app/computer.tsx
 index c653dd3..3ba77df 100644
 --- a/apps/mobile/app/computer.tsx
@@ -11558,6 +11971,26 @@ index 4140b88..859cf9a 100644
            <SettingsGroup label={t`Recent servers`}>
              {saved
                .filter((entry) => entry.apiBase !== current)
+diff --git a/apps/mobile/app/share.tsx b/apps/mobile/app/share.tsx
+index bac35a8..6226c87 100644
+--- a/apps/mobile/app/share.tsx
++++ b/apps/mobile/app/share.tsx
+@@ -16,6 +16,7 @@ import {
+   subscribeIncomingShare,
+ } from "../lib/composer/incoming-share";
+ import { sharePreview } from "../lib/composer/share-preview";
++import { donateBotForShareSheet } from "../lib/composer/share-suggestions";
+ import { useMobileTokens } from "../lib/native/native";
+ import { recordMobileShareAction, reportMobileError } from "../lib/platform/monitoring";
+ import { HomeSession } from "./index";
+@@ -97,6 +98,7 @@ export default function ShareRoute() {
+     if (leaving.current) return;
+     const releaseChoice = chooseIncomingShareThread(bot.id);
+     if (!releaseChoice) return;
++    donateBotForShareSheet({ botId: bot.id, botName: bot.name, force: true });
+     leave({
+       action: "select",
+       releaseChoice,
 diff --git a/apps/mobile/app/sign-in.tsx b/apps/mobile/app/sign-in.tsx
 index b055478..729a683 100644
 --- a/apps/mobile/app/sign-in.tsx
@@ -87866,7 +88299,7 @@ index 0000000..ca2cca0
 +  );
 +}
 diff --git a/apps/mobile/components/composer/composer-model-chip.tsx b/apps/mobile/components/composer/composer-model-chip.tsx
-index 88a1804..bf7bf73 100644
+index 88a1804..67861f6 100644
 --- a/apps/mobile/components/composer/composer-model-chip.tsx
 +++ b/apps/mobile/components/composer/composer-model-chip.tsx
 @@ -26,6 +26,13 @@ export function TrailingControls({ stacked, children }: { stacked: boolean; chil
@@ -87878,7 +88311,7 @@ index 88a1804..bf7bf73 100644
 + * and thinking level run long (`deepseek-v4.1-flash-1017-3 低`) must give the field its room and
 + * end in an ellipsis instead of pushing the field's placeholder out from under it.
 + */
-+export const MODEL_CHIP_MAX_WIDTH = 196;
++export const MODEL_CHIP_MAX_WIDTH = 168;
 +
  /** The chat's model in the message box; tapping it opens the model sheet. */
  export function ModelChip({
@@ -88494,7 +88927,7 @@ index f11228d..bfb8430 100644
 +  });
  });
 diff --git a/apps/mobile/components/composer/thread-composer.tsx b/apps/mobile/components/composer/thread-composer.tsx
-index cc7ca76..183bf79 100644
+index cc7ca76..efb7583 100644
 --- a/apps/mobile/components/composer/thread-composer.tsx
 +++ b/apps/mobile/components/composer/thread-composer.tsx
 @@ -2,7 +2,6 @@ import type { MenuAction } from "@expo/ui/community/menu";
@@ -89245,7 +89678,7 @@ index cc7ca76..183bf79 100644
                style={{
                  flexDirection: "row",
                  alignItems: "center",
-@@ -642,323 +804,452 @@ export function ThreadComposer({
+@@ -642,323 +804,454 @@ export function ThreadComposer({
            ))}
          </ScrollView>
        ) : null}
@@ -89451,6 +89884,8 @@ index cc7ca76..183bf79 100644
 +                flexWrap: "wrap",
 +                alignItems: "center",
 +                gap: 6,
++                minWidth: 0,
++                overflow: "hidden",
                }}
              >
 -              {!draft && !selectedSkill ? (
@@ -89605,7 +90040,7 @@ index cc7ca76..183bf79 100644
 -                  writingDirection: "auto",
 +                  flexGrow: 1,
 +                  flexShrink: 1,
-+                  minWidth: 96,
++                  minWidth: selectedSkill ? 72 : 0,
 +                  // Keep the inset outside the scrolling native input: iOS can scroll its
 +                  // padding out of view, leaving a partially visible line at the edge.
 +                  paddingVertical: COMPOSER_TEXT_INSET,
@@ -89632,7 +90067,7 @@ index cc7ca76..183bf79 100644
 +                      position: "absolute",
 +                      top: COMPOSER_TEXT_INSET,
 +                      start: 0,
-+                      end: 0,
++                      end: 4,
 +                      overflow: "hidden",
 +                    }}
                    >
@@ -136965,6 +137400,20 @@ index 9458ed5..c5ebcca 100644
  }
  
  function headerMenuOptions(
+diff --git a/apps/mobile/lib/navigation/share-route.test.tsx b/apps/mobile/lib/navigation/share-route.test.tsx
+index 380172b..0808192 100644
+--- a/apps/mobile/lib/navigation/share-route.test.tsx
++++ b/apps/mobile/lib/navigation/share-route.test.tsx
+@@ -121,6 +121,9 @@ vi.mock("../composer/incoming-share", () => ({
+   cancelIncomingShare: state.cancel,
+   chooseIncomingShareThread: state.choose,
+ }));
++vi.mock("../composer/share-suggestions", () => ({
++  donateBotForShareSheet: vi.fn(),
++}));
+ vi.mock("../native/native", () => ({ useMobileTokens: () => ({}) }));
+ vi.mock("../platform/monitoring", () => ({
+   recordMobileShareAction: state.breadcrumb,
 diff --git a/apps/mobile/lib/no-removed-rn-apis.test.ts b/apps/mobile/lib/no-removed-rn-apis.test.ts
 new file mode 100644
 index 0000000..c7e4b17
@@ -151851,7 +152300,7 @@ index d305c4e..faa45b6 100644
        if #available(iOS 18.0, *) {
          WorkActivities.shared.refreshStartToken()
 diff --git a/apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec b/apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
-index b23d35f..e1dbbe2 100644
+index b23d35f..2b1fc79 100644
 --- a/apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
 +++ b/apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
 @@ -8,7 +8,7 @@ Pod::Spec.new do |s|
@@ -151859,17 +152308,18 @@ index b23d35f..e1dbbe2 100644
    s.static_framework = true
    s.dependency 'ExpoModulesCore'
 -  s.frameworks = 'ActivityKit', 'CallKit', 'PushKit', 'AVFAudio', 'Security'
-+  s.frameworks = 'ActivityKit', 'CallKit', 'PushKit', 'AVFAudio', 'Security', 'Intents', 'UIKit', 'UniformTypeIdentifiers'
++  s.frameworks = 'ActivityKit', 'CallKit', 'PushKit', 'AVFAudio', 'Security', 'Intents', 'ImageIO', 'UIKit', 'UniformTypeIdentifiers'
    s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
    s.source_files = '**/*.swift'
  end
 diff --git a/apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift b/apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
 new file mode 100644
-index 0000000..129312d
+index 0000000..7e29c17
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
-@@ -0,0 +1,566 @@
+@@ -0,0 +1,607 @@
 +import Foundation
++import ImageIO
 +import Intents
 +import UIKit
 +import UniformTypeIdentifiers
@@ -152377,26 +152827,58 @@ index 0000000..129312d
 +    defaults.synchronize()
 +  }
 +
-+  private static func loadAvatarINImage(avatarFileUri: String?) -> INImage? {
-+    guard let raw = avatarFileUri?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-+      return nil
-+    }
-+    let path: String
-+    if let url = URL(string: raw), url.isFileURL {
-+      path = url.path
-+    } else {
-+      path = raw
-+    }
-+    guard let source = UIImage(contentsOfFile: path) else { return nil }
++  /// Decodes local avatar files (including `.webp`, `.png`, `.jpg`, `.heic`) via ImageIO because
++  /// `UIImage(contentsOfFile:)` returns nil for WebP on iOS. Always falls back to a crisp circular
++  /// initial badge PNG so `INImage` is never nil (iOS silently drops Share Sheet suggestions whose
++  /// `INImage` is nil and whose person is not in Contacts).
++  private static func loadAvatarINImage(avatarFileUri: String?, fallbackName: String) -> INImage? {
 +    let side: CGFloat = 128
++    var decoded: UIImage?
++    if let raw = avatarFileUri?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
++      let fileURL: URL
++      if let parsed = URL(string: raw), parsed.isFileURL {
++        fileURL = parsed
++      } else {
++        fileURL = URL(fileURLWithPath: raw)
++      }
++      if let source = CGImageSourceCreateWithURL(fileURL as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) {
++        let thumbOptions: [CFString: Any] = [
++          kCGImageSourceCreateThumbnailFromImageAlways: true,
++          kCGImageSourceShouldCacheImmediately: true,
++          kCGImageSourceCreateThumbnailWithTransform: true,
++          kCGImageSourceThumbnailMaxPixelSize: 256,
++        ]
++        if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary)
++          ?? CGImageSourceCreateImageAtIndex(source, 0, nil) {
++          decoded = UIImage(cgImage: cgImage)
++        }
++      }
++      if decoded == nil {
++        decoded = UIImage(contentsOfFile: fileURL.path)
++      }
++    }
++
 +    let format = UIGraphicsImageRendererFormat()
 +    format.scale = 1
 +    format.opaque = true
 +    let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
 +    let rendered = renderer.image { ctx in
-+      UIColor.white.setFill()
-+      ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
-+      source.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
++      if let source = decoded {
++        UIColor.white.setFill()
++        ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
++        source.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
++      } else {
++        UIColor(red: 0.145, green: 0.388, blue: 0.922, alpha: 1.0).setFill()
++        ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
++        let initial = String(fallbackName.prefix(1)).uppercased()
++        let attrs: [NSAttributedString.Key: Any] = [
++          .font: UIFont.systemFont(ofSize: 56, weight: .bold),
++          .foregroundColor: UIColor.white,
++        ]
++        let size = (initial as NSString).size(withAttributes: attrs)
++        let origin = CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2)
++        (initial as NSString).draw(at: origin, withAttributes: attrs)
++      }
 +    }
 +    guard let pngData = rendered.pngData(), !pngData.isEmpty else { return nil }
 +    return INImage(imageData: pngData)
@@ -152407,7 +152889,7 @@ index 0000000..129312d
 +    let trimmedName = botName.trimmingCharacters(in: .whitespacesAndNewlines)
 +    guard !trimmedId.isEmpty, !trimmedName.isEmpty else { return }
 +
-+    let avatarImage = loadAvatarINImage(avatarFileUri: avatarFileUri)
++    let avatarImage = loadAvatarINImage(avatarFileUri: avatarFileUri, fallbackName: trimmedName)
 +    let handle = INPersonHandle(value: trimmedId, type: .unknown)
 +    let recipient = INPerson(
 +      personHandle: handle,
@@ -152415,24 +152897,32 @@ index 0000000..129312d
 +      displayName: trimmedName,
 +      image: avatarImage,
 +      contactIdentifier: nil,
-+      customIdentifier: trimmedId
++      customIdentifier: trimmedId,
++      isMe: false
 +    )
++    // 1-on-1 Share Sheet suggestion: pass single recipient, keep speakableGroupName nil,
++    // bind INImage to `\.recipients`, and set groupIdentifier for consistent CoreDuet ranking.
 +    let intent = INSendMessageIntent(
 +      recipients: [recipient],
 +      outgoingMessageType: .outgoingMessageText,
 +      content: nil,
-+      speakableGroupName: INSpeakableString(spokenPhrase: trimmedName),
++      speakableGroupName: nil,
 +      conversationIdentifier: trimmedId,
-+      serviceName: nil,
++      serviceName: "Bot",
 +      sender: nil,
 +      attachments: nil
 +    )
 +    if let avatarImage {
-+      intent.setImage(avatarImage, forParameterNamed: \.speakableGroupName)
++      intent.setImage(avatarImage, forParameterNamed: \.recipients)
 +    }
 +    let interaction = INInteraction(intent: intent, response: nil)
 +    interaction.direction = .outgoing
-+    interaction.donate(completion: nil)
++    interaction.groupIdentifier = trimmedId
++    interaction.donate { error in
++      if let error {
++        NSLog("[RakazoShareBridge] INInteraction.donate failed for %@: %@", trimmedId, error.localizedDescription)
++      }
++    }
 +  }
 +}
 diff --git a/apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift b/apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift
@@ -153764,10 +154254,10 @@ index dc9efa0..13ad504 100644
    );
    for (const file of [SHARED, "WatchRelay.swift", "WatchThread.swift"]) {
 diff --git a/apps/mobile/plugins/with-share-extension.js b/apps/mobile/plugins/with-share-extension.js
-index b44df02..1b530bb 100644
+index b44df02..35643af 100644
 --- a/apps/mobile/plugins/with-share-extension.js
 +++ b/apps/mobile/plugins/with-share-extension.js
-@@ -1,18 +1,691 @@
+@@ -1,18 +1,697 @@
  const fs = require("node:fs");
  const path = require("node:path");
 -const { withFinalizedMod, withXcodeProject } = require("expo/config-plugins");
@@ -154207,6 +154697,12 @@ index b44df02..1b530bb 100644
 +
 +  @MainActor
 +  func openParentApp(payload: [SharePayload], savedToGroup: Bool) {
++    if let intent = extensionContext?.intent as? INSendMessageIntent {
++      let interaction = INInteraction(intent: intent, response: nil)
++      interaction.direction = .outgoing
++      interaction.groupIdentifier = intent.conversationIdentifier
++      interaction.donate(completion: nil)
++    }
 +    var components = URLComponents()
 +    components.scheme = hostAppScheme
 +    components.host = "expo-sharing"
@@ -154461,7 +154957,7 @@ index b44df02..1b530bb 100644
  /** expo-sharing's group reuses another extension's `Info.plist` reference, which Xcode rejects. */
  function separateShareExtensionFiles(project) {
    const groups = project.hash.project.objects.PBXGroup;
-@@ -24,11 +697,15 @@ function separateShareExtensionFiles(project) {
+@@ -24,11 +703,15 @@ function separateShareExtensionFiles(project) {
  }
  
  /**
@@ -154478,7 +154974,7 @@ index b44df02..1b530bb 100644
    config = withXcodeProject(config, (config) => {
      separateShareExtensionFiles(config.modResults);
      return config;
-@@ -36,14 +713,36 @@ function withShareExtension(config) {
+@@ -36,14 +719,36 @@ function withShareExtension(config) {
    return withFinalizedMod(config, [
      "ios",
      (config) => {
@@ -154519,7 +155015,7 @@ index b44df02..1b530bb 100644
 +module.exports.addShareUrlSchemeAndDocumentTypes = addShareUrlSchemeAndDocumentTypes;
  module.exports.separateShareExtensionFiles = separateShareExtensionFiles;
 diff --git a/apps/mobile/plugins/with-share-extension.test.js b/apps/mobile/plugins/with-share-extension.test.js
-index 333fe1c..545956a 100644
+index 333fe1c..592a9a9 100644
 --- a/apps/mobile/plugins/with-share-extension.test.js
 +++ b/apps/mobile/plugins/with-share-extension.test.js
 @@ -5,7 +5,15 @@ import { tmpdir } from "node:os";
@@ -154539,7 +155035,7 @@ index 333fe1c..545956a 100644
  
  const require = createRequire(import.meta.url);
  const plugins = require.resolve("expo/config-plugins");
-@@ -102,3 +110,81 @@ it("keeps the share extension's Info.plist out of the other extensions' groups",
+@@ -102,3 +110,82 @@ it("keeps the share extension's Info.plist out of the other extensions' groups",
      expect(() => xcode.project(file).parseSync()).not.toThrow();
    });
  });
@@ -154581,6 +155077,7 @@ index 333fe1c..545956a 100644
 +  expect(patched).toContain("UTType.item.identifier");
 +  expect(patched).toContain("private func loadFileViaRepresentation(");
 +  expect(patched).toContain("intent.sender?.customIdentifier");
++  expect(patched).toContain("INInteraction(intent: intent, response: nil)");
 +  expect(patched).toContain("rakazo-share-target-bot-id");
 +  expect(patched).toContain("rakazo-share-saved-at");
 +  expect(patched).toContain("stageToPasteboardFallback(");
@@ -156098,7 +156595,7 @@ index 0000000..244758e
 +  });
 +});
 diff --git a/packages/contracts/src/bots/bot.ts b/packages/contracts/src/bots/bot.ts
-index 3e74dc1..0b28fd5 100644
+index 3e74dc1..4c67c09 100644
 --- a/packages/contracts/src/bots/bot.ts
 +++ b/packages/contracts/src/bots/bot.ts
 @@ -40,6 +40,11 @@ export const BotSchema = z.object({
@@ -156131,16 +156628,20 @@ index 3e74dc1..0b28fd5 100644
    memoryScope: MemoryScopeSchema.nullable(),
    threadId: Id,
    preview: z.string(),
-@@ -67,6 +83,8 @@ export const BotSchema = z.object({
+@@ -67,6 +83,12 @@ export const BotSchema = z.object({
    /** The connection the model runs on, when its owner picked one. */
    modelCredentialId: Id.nullable().optional(),
    thinkingLevel: ThinkingLevelSchema.nullable(),
++  /** Optional explicit model for the bot's own background work; null lets helpers follow global scenarios. */
++  backgroundModelProvider: z.string().nullable().optional(),
++  backgroundModelId: z.string().nullable().optional(),
++  backgroundModelCredentialId: Id.nullable().optional(),
 +  /** The effort a background run uses, when it differs from the chat's own thinking level. */
 +  backgroundThinkingLevel: ThinkingLevelSchema.nullable().optional(),
    teamChatAmbientEnabled: z.boolean(),
    teamChatRules: z.string(),
    crossSpaceCommunication: z.boolean().optional(),
-@@ -128,6 +146,8 @@ export type BotSection = z.infer<typeof BotSectionSchema>;
+@@ -128,6 +150,8 @@ export type BotSection = z.infer<typeof BotSectionSchema>;
  export const BOT_NAME_MAX_LENGTH = 80;
  export const BOT_DESCRIPTION_MAX_LENGTH = 4000;
  export const BOT_INSTRUCTIONS_MAX_LENGTH = 20000;
@@ -156149,7 +156650,7 @@ index 3e74dc1..0b28fd5 100644
  
  export const CreateBotInput = z.object({
    /** Optional reserved identity so a creation preview uses the final bot seed. */
-@@ -138,6 +158,7 @@ export const CreateBotInput = z.object({
+@@ -138,6 +162,7 @@ export const CreateBotInput = z.object({
    name: z.string().trim().min(1).max(BOT_NAME_MAX_LENGTH),
    description: z.string().max(BOT_DESCRIPTION_MAX_LENGTH).default(""),
    instructions: z.string().max(BOT_INSTRUCTIONS_MAX_LENGTH).default(""),
@@ -156157,7 +156658,7 @@ index 3e74dc1..0b28fd5 100644
    notifyOnFinish: z.boolean().default(true),
    dailyCheckIns: z.boolean().optional(),
    fleetManagement: z.boolean().optional(),
-@@ -160,6 +181,8 @@ export const UpdateBotInput = z
+@@ -160,6 +185,8 @@ export const UpdateBotInput = z
      description: z.string().trim().max(BOT_DESCRIPTION_MAX_LENGTH).optional(),
      instructions: z.string().trim().max(BOT_INSTRUCTIONS_MAX_LENGTH).optional(),
      expectedInstructions: z.string().max(BOT_INSTRUCTIONS_MAX_LENGTH).optional(),
@@ -156166,7 +156667,7 @@ index 3e74dc1..0b28fd5 100644
      /** Ignored; installed mobile apps may still send it. */
      selfUpdateInstructions: z.boolean().optional(),
      notifyOnFinish: z.boolean().optional(),
-@@ -168,6 +191,8 @@ export const UpdateBotInput = z
+@@ -168,6 +195,8 @@ export const UpdateBotInput = z
      pinned: z.boolean().optional(),
      memoryScope: MemoryScopeSchema.nullable().optional(),
      sectionId: Id.nullable().optional(),
@@ -156175,15 +156676,105 @@ index 3e74dc1..0b28fd5 100644
      voiceId: z.string().max(120).nullable().optional(),
      autoSpeak: z.boolean().optional(),
      modelProvider: z.string().trim().min(1).max(80).nullable().optional(),
-@@ -175,6 +200,8 @@ export const UpdateBotInput = z
+@@ -175,6 +204,12 @@ export const UpdateBotInput = z
      /** The connection to run the model on; a model change without it clears the pin. */
      modelCredentialId: Id.nullable().optional(),
      thinkingLevel: ThinkingLevelSchema.nullable().optional(),
++    /** Optional explicit model for the bot's background work (helpers, routines, check-ins). */
++    backgroundModelProvider: z.string().trim().min(1).max(80).nullable().optional(),
++    backgroundModelId: z.string().trim().min(1).max(200).nullable().optional(),
++    backgroundModelCredentialId: Id.nullable().optional(),
 +    /** The effort a background run uses; null follows the chat's own thinking level. */
 +    backgroundThinkingLevel: ThinkingLevelSchema.nullable().optional(),
      teamChatAmbientEnabled: z.boolean().optional(),
      teamChatRules: z.string().max(TEAM_CHAT_RULES_MAX_LENGTH).optional(),
      crossSpaceCommunication: z.boolean().optional(),
+@@ -188,35 +223,55 @@ export const UpdateBotInput = z
+     expectedSettings: BotSettingsValuesSchema.optional(),
+   })
+   .superRefine((value, ctx) => {
+-    const providerProvided = value.modelProvider !== undefined;
+-    const modelProvided = value.modelId !== undefined;
+-    if (value.modelCredentialId && !value.modelProvider) {
+-      ctx.addIssue({
+-        code: "custom",
+-        message: "A model connection needs its model",
+-        path: ["modelCredentialId"],
+-      });
+-      return;
+-    }
+-    if (!providerProvided && !modelProvided) return;
+-    // Reject partial shapes like `{ modelId: null }` (provider omitted) so a
+-    // clear cannot succeed without updating both persisted fields.
+-    if (providerProvided !== modelProvided) {
+-      ctx.addIssue({
+-        code: "custom",
+-        message: "Model provider and model id must both be set or both cleared",
+-        path: ["modelId"],
+-      });
+-      return;
+-    }
+-    const bothNull = value.modelProvider === null && value.modelId === null;
+-    const bothSet = Boolean(value.modelProvider) && Boolean(value.modelId);
+-    if (!bothNull && !bothSet) {
+-      ctx.addIssue({
+-        code: "custom",
+-        message: "Model provider and model id must both be set or both cleared",
+-        path: ["modelId"],
+-      });
+-    }
++    const validatePair = (
++      provider: string | null | undefined,
++      model: string | null | undefined,
++      credentialId: string | null | undefined,
++      paths: { modelId: string; credentialId: string },
++    ) => {
++      const providerProvided = provider !== undefined;
++      const modelProvided = model !== undefined;
++      if (credentialId && !provider) {
++        ctx.addIssue({
++          code: "custom",
++          message: "A model connection needs its model",
++          path: [paths.credentialId],
++        });
++        return;
++      }
++      if (!providerProvided && !modelProvided) return;
++      // Reject partial shapes like `{ modelId: null }` (provider omitted) so a
++      // clear cannot succeed without updating both persisted fields.
++      if (providerProvided !== modelProvided) {
++        ctx.addIssue({
++          code: "custom",
++          message: "Model provider and model id must both be set or both cleared",
++          path: [paths.modelId],
++        });
++        return;
++      }
++      const bothNull = provider === null && model === null;
++      const bothSet = Boolean(provider) && Boolean(model);
++      if (!bothNull && !bothSet) {
++        ctx.addIssue({
++          code: "custom",
++          message: "Model provider and model id must both be set or both cleared",
++          path: [paths.modelId],
++        });
++      }
++    };
++    validatePair(value.modelProvider, value.modelId, value.modelCredentialId, {
++      modelId: "modelId",
++      credentialId: "modelCredentialId",
++    });
++    validatePair(
++      value.backgroundModelProvider,
++      value.backgroundModelId,
++      value.backgroundModelCredentialId,
++      {
++        modelId: "backgroundModelId",
++        credentialId: "backgroundModelCredentialId",
++      },
++    );
+   });
+ export type UpdateBotInput = z.infer<typeof UpdateBotInput>;
 diff --git a/packages/contracts/src/bots/bots-rpc.ts b/packages/contracts/src/bots/bots-rpc.ts
 index cbfe4fb..a50c00c 100644
 --- a/packages/contracts/src/bots/bots-rpc.ts
@@ -162962,8 +163553,92 @@ index 807e724..f7b0716 100644
  }
  
  /** The identity the creation preview draws for the account's avatar set. */
+diff --git a/packages/core/src/bots/bot-model.test.ts b/packages/core/src/bots/bot-model.test.ts
+index cf97749..fb693d4 100644
+--- a/packages/core/src/bots/bot-model.test.ts
++++ b/packages/core/src/bots/bot-model.test.ts
+@@ -1,6 +1,12 @@
+ import type { ModelCatalogEntry, ModelCredential } from "@rakazo/contracts";
+ import { describe, expect, it } from "vitest";
+-import { botModelPick, botModelState } from "./bot-model.js";
++import {
++  botBackgroundModelKey,
++  botBackgroundModelPick,
++  botBackgroundModelState,
++  botModelPick,
++  botModelState,
++} from "./bot-model.js";
+ 
+ const credentials = [{ provider: "acme", label: "Acme" }] as unknown as ModelCredential[];
+ const catalog = [
+@@ -224,4 +230,65 @@ describe("botModelState", () => {
+     expect(state.choices.map((choice) => choice.key)).toEqual(["gone::old-model", "acme::fast"]);
+     expect(state.nothingConnected).toBe(true);
+   });
++
++  it("reads, writes, and formats per-bot background model selections", () => {
++    expect(
++      botBackgroundModelKey({
++        backgroundModelProvider: "acme",
++        backgroundModelId: "plain",
++        backgroundModelCredentialId: "sub",
++      }),
++    ).toBe("acme@sub::plain");
++    expect(botBackgroundModelKey({ backgroundModelProvider: null, backgroundModelId: null })).toBe(
++      "",
++    );
++    expect(botBackgroundModelPick("acme@sub::plain")).toEqual({
++      backgroundModelProvider: "acme",
++      backgroundModelId: "plain",
++      backgroundModelCredentialId: "sub",
++      backgroundThinkingLevel: null,
++    });
++    expect(botBackgroundModelPick("")).toEqual({
++      backgroundModelProvider: null,
++      backgroundModelId: null,
++      backgroundModelCredentialId: null,
++      backgroundThinkingLevel: null,
++    });
++
++    const autoState = botBackgroundModelState({
++      credentials,
++      catalog,
++      me,
++      foregroundModelKey: "",
++      backgroundModelKey: "",
++      autoLabel: "自动（跟随全局场景）",
++      autoDetail: "按场景路由",
++    });
++    expect(autoState.selectedModel).toBeNull();
++    expect(autoState.shownKey).toBe("");
++    expect(autoState.shownLabel).toBe("自动（跟随全局场景）");
++    expect(autoState.choices[0]).toMatchObject({
++      key: "",
++      title: "自动（跟随全局场景）",
++      detail: "按场景路由",
++    });
++    expect(autoState.thinkingLevels).toEqual(["low", "high"]);
++
++    const explicitState = botBackgroundModelState({
++      credentials,
++      catalog,
++      me,
++      foregroundModelKey: "",
++      backgroundModelKey: "acme::plain",
++      autoLabel: "自动（跟随全局场景）",
++    });
++    expect(explicitState.selectedModel).toEqual({
++      provider: "acme",
++      modelId: "plain",
++      credentialId: null,
++    });
++    expect(explicitState.shownKey).toBe("acme::plain");
++    expect(explicitState.shownLabel).toBe("Plain (acme)");
++    expect(explicitState.thinkingLevels).toEqual([]);
++  });
+ });
 diff --git a/packages/core/src/bots/bot-model.ts b/packages/core/src/bots/bot-model.ts
-index e426e82..6100f9f 100644
+index e426e82..40e13af 100644
 --- a/packages/core/src/bots/bot-model.ts
 +++ b/packages/core/src/bots/bot-model.ts
 @@ -1,4 +1,5 @@
@@ -162972,7 +163647,29 @@ index e426e82..6100f9f 100644
  import { modelMark } from "../models/model-marks.js";
  import type { ConnectedModelChoice } from "../models/model-providers.js";
  import {
-@@ -115,7 +116,7 @@ export function botModelState({
+@@ -23,6 +24,21 @@ export function botModelKey(bot: {
+     : "";
+ }
+ 
++/** The picker key of a bot's own background model, or "" when it follows automatic/global routing. */
++export function botBackgroundModelKey(bot: {
++  backgroundModelProvider?: string | null;
++  backgroundModelId?: string | null;
++  backgroundModelCredentialId?: string | null;
++}) {
++  return bot.backgroundModelProvider && bot.backgroundModelId
++    ? modelOptionKey(
++        bot.backgroundModelProvider,
++        bot.backgroundModelId,
++        bot.backgroundModelCredentialId,
++      )
++    : "";
++}
++
+ type SpaceDefault = {
+   defaultProvider: string | null;
+   defaultModel: string | null;
+@@ -115,7 +131,7 @@ export function botModelState({
      provider && modelId
        ? catalog.find(
            (item) =>
@@ -162981,7 +163678,7 @@ index e426e82..6100f9f 100644
              resolveSelectableModelId(catalog, item.provider, item.id) === modelId,
          )
        : undefined;
-@@ -171,8 +172,11 @@ function connectionRowKey(
+@@ -171,8 +187,11 @@ function connectionRowKey(
    if (connected.some((choice) => choice.key === served)) return served;
    // The connection that would run it does not list it, so show it on one that does.
    return (
@@ -162995,7 +163692,7 @@ index e426e82..6100f9f 100644
    );
  }
  
-@@ -182,7 +186,10 @@ function catalogEntry(
+@@ -182,7 +201,10 @@ function catalogEntry(
    modelId: string,
  ) {
    if (!provider) return undefined;
@@ -163007,6 +163704,114 @@ index e426e82..6100f9f 100644
  }
  
  /** A catalog label without its "Vendor: " prefix, as the model lists title their rows. */
+@@ -203,3 +225,107 @@ export function botModelPick(key: string) {
+     thinkingLevel: null,
+   };
+ }
++
++/** The bot update for picking a dedicated background model (`key` "" clears back to automatic). */
++export function botBackgroundModelPick(key: string) {
++  const model = key ? parseModelOptionKey(key) : null;
++  return {
++    backgroundModelProvider: model?.provider ?? null,
++    backgroundModelId: model?.modelId ?? null,
++    backgroundModelCredentialId: model?.credentialId ?? null,
++    backgroundThinkingLevel: null,
++  };
++}
++
++/**
++ * A bot's background model state for pickers: "" represents automatic/global scenario routing,
++ * while any concrete key pins background helpers and routines to that exact model & connection.
++ */
++export function botBackgroundModelState({
++  credentials,
++  catalog,
++  me,
++  foregroundModelKey,
++  backgroundModelKey,
++  autoLabel,
++  autoDetail,
++}: {
++  credentials: readonly ModelCredential[];
++  catalog: readonly ModelCatalogEntry[];
++  me: SpaceDefault | null;
++  foregroundModelKey: string;
++  backgroundModelKey: string;
++  autoLabel: string;
++  autoDetail?: string;
++}) {
++  const connected = connectedModelChoices(credentials, catalog, { byConnection: true });
++  const stored = backgroundModelKey ? parseModelOptionKey(backgroundModelKey) : null;
++  const selectedModel = stored
++    ? {
++        provider: stored.provider,
++        modelId: resolveSelectableModelId(catalog, stored.provider, stored.modelId),
++        credentialId: stored.credentialId ?? null,
++      }
++    : null;
++  const selectedModelKey = selectedModel
++    ? modelOptionKey(selectedModel.provider, selectedModel.modelId, selectedModel.credentialId)
++    : "";
++  const shownKey = selectedModel
++    ? connectionRowKey(
++        connected,
++        credentials,
++        selectedModel.provider,
++        selectedModel.modelId,
++        stored?.credentialId,
++      )
++    : "";
++  const choices = [
++    {
++      key: "",
++      label: autoLabel,
++      title: autoLabel,
++      ...(autoDetail ? { detail: autoDetail } : {}),
++    },
++    ...chatModelChoices(connected, shownKey),
++  ];
++  const fgStored = foregroundModelKey ? parseModelOptionKey(foregroundModelKey) : null;
++  const effectiveProvider =
++    selectedModel?.provider ?? fgStored?.provider ?? me?.defaultProvider ?? null;
++  const effectiveModelId =
++    selectedModel?.modelId ??
++    (fgStored
++      ? resolveSelectableModelId(catalog, fgStored.provider, fgStored.modelId)
++      : (me?.defaultModel ?? null));
++  const entry =
++    effectiveProvider && effectiveModelId
++      ? catalog.find(
++          (item) =>
++            canonicalPiProviderId(item.provider) === canonicalPiProviderId(effectiveProvider) &&
++            resolveSelectableModelId(catalog, item.provider, item.id) === effectiveModelId,
++        )
++      : undefined;
++  const pinnedCredId = selectedModel
++    ? parseModelOptionKey(shownKey)?.credentialId
++    : fgStored?.credentialId;
++  const credential = pinnedCredId
++    ? credentials.find((item) => item.id === pinnedCredId)
++    : credentialForModel(credentials, effectiveProvider, effectiveModelId);
++  const onLevels = modelThinkingLevels(credential, entry, effectiveModelId).filter(
++    (level) => level !== "off",
++  );
++  const defaultThinkingLevel = modelDefaultThinkingLevel(credential, effectiveModelId, onLevels);
++  const thinkingLevels: ThinkingLevel[] =
++    onLevels.length && defaultThinkingLevel === "off" ? ["off", ...onLevels] : onLevels;
++  const shown = choices.find((choice) => choice.key === shownKey);
++
++  return {
++    selectedModel,
++    selectedModelKey,
++    shownKey,
++    shownLabel: shown?.label ?? autoLabel,
++    choices,
++    nothingConnected: connected.length === 0,
++    thinkingLevels,
++    defaultThinkingLevel,
++  };
++}
 diff --git a/packages/core/src/index.ts b/packages/core/src/index.ts
 index 90e12a2..710c0b8 100644
 --- a/packages/core/src/index.ts

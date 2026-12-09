@@ -1,4 +1,4 @@
-# 客户端同步官方 main：阶段 17（2026-12-09）
+# 客户端同步官方 main：阶段 18（2026-12-09）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
@@ -32,11 +32,24 @@ Pickle/Muse 对话节奏），与阶段 11 逐文件三方合并后并存。
 **阶段 14 把 iOS 系统分享菜单（任意文件分享 + 顶部常用 Bot 推荐）接通到客户端**。
 **阶段 15 绕开编译期 `Paths.appleSharedContainers` 并放开全类型 `SUBQUERY` 分享激活规则**。
 **阶段 16**把单包名证书无 `.appex` / 无 App Group 的「用 Bot 打开（`file://`）」与扩展双通道焊死（原生 `AppDelegateSubscriber` 拦截 + `Documents/Inbox` 扫描 + `_layout.tsx` `Linking` 监听 + 剪贴板兜底），实机已可稳定进入 `/share` 选人页。
-**阶段 17（本提交）根治了「选人页能进、但附件/文字没有附进输入框」的最后 1 个 Bug**：
-① **修复 `useIncomingShareImport` 自取消死循环**：阶段 15 在 `thread-attachments.ts` 的 `useEffect` 依赖数组里加入了 `useSyncExternalStore` 派生的 `incomingShareGeneration`。当选人页跳进聊天页后，`takeIncomingShare(threadKey)` 同步调用 `publish(null)` 清空待取分享，立刻触发 `incomingShareGeneration` 从 `N → 0`，React 当场执行 `useEffect` cleanup 将 `active = false`，导致正在异步运行的 `await readSharedFiles(...)` 完成后命中 `if (!active)` 提前退出并回退重放，永远到达不了 `setPendingAttachments` 和 `composerRef.current?.insert`！现改为事件驱动的 `incomingTick`：仅在 `getIncomingShare() && !importingShare.current` 时递增唤醒，永远不响应 `publish(null)`；② **稳定上传上限依赖**：`useEffect` 依赖拆成原始值 `hasUploadConfig` / `maxBytes` / `maxCount`，避免后台 `me` 刷新返回新对象引用时打断大文件导入；③ **`incoming-share.ts` 竞态加固**：命中顶部推荐 Bot 时在 `publish()` 前先绑定 `chosen`、`chooseIncomingShareThread` 通知订阅者唤醒已挂载聊天页、`pickupPendingNativeShare` 通过 `sameStagedShare` 跳过同一暂存文件的重复捡取避免冲掉已选中的 `chosen`；④ **补齐真实 Store React Hook 集成测试**：新增 `incoming-share-import.test.tsx`，直接驱动真实 `incoming-share.ts` + `useIncomingShareImport`，验证选人后一次即附进输入框且不自取消。
-`build.sh` 只应用 `client-stage17-20261209.patch` 一个补丁（阶段 16 的补丁文件随之删除，内容已并入）。
+**阶段 17**根治了「选人页能进、但附件/文字没有附进输入框」的最后 1 个 Bug（`useIncomingShareImport` 自取消死循环 + 上传上限依赖稳定 + `incoming-share.ts` 竞态加固），真机实测通过。
+**阶段 18（本提交，对齐服务端 `up31`）一次解决三件事**：
+① **前后台模型与思考度双端统一**：Bot 设置页（`bot-settings.tsx` + `bot-model.tsx`）与聊天输入框模型弹窗（`chat-model.tsx`）现在都支持直接设置**前台模型 + 前台思考度**与**后台模型 + 后台思考度**（聊天框弹窗顶部新增 `前台对话 | 后台任务` 分段切换；Bot 设置页与聊天框弹窗统一展示明确的默认值文案 `默认（中）` 而不是含糊的 `默认`，后台模型选「自动（跟随全局场景）」时回退全局场景路由，显式指定后由服务端 `up31` 严格按该模型/连接/思考度运行，保存后立即同步并失效 React Query `bots/get` 缓存，两处显示与生效完全一致）；
+② **输入框占位符与模型芯片防重叠**：`thread-composer.tsx` 外层容器补 `minWidth: 0, overflow: "hidden"`、无已选技能时输入框 `minWidth: 0`、`composer-placeholder` 补 `end: 4`、`MODEL_CHIP_MAX_WIDTH` 收紧至 `168`，根治 `给 影像大` 与模型图标重叠；
+③ **iOS 系统分享顶部常用 Bot 头像推荐修复**：根因是 3D 卡通头像为 `.webp`，原生 `UIImage(contentsOfFile:)` 在 iOS 上返回 `nil`（无通讯录条目且 `INImage == nil` 时 iOS 会静默丢弃顶部推荐），且单聊 `INSendMessageIntent` 误带了 `speakableGroupName`。现改用 `ImageIO`（`CGImageSourceCreateWithURL` + `CGImageSourceCreateThumbnailAtIndex`）原生解码 `.webp` 并合成 128×128 白底 PNG（带非空首字圆形兜底），单聊改为 `speakableGroupName: nil` + `forParameterNamed: \.recipients` + `isMe: false` + `groupIdentifier`，并在 `/share` 选人及 `ShareIntoViewController` 扩展侧双向 `donate`。
+`build.sh` 只应用 `client-stage18-20261209.patch` 一个补丁（阶段 17 的补丁文件随之删除，内容已并入）。
 
-## 阶段 17 交付（本提交）
+## 阶段 18 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage18-20261209.patch`（702 个文件，含二进制资源；阶段 17 + 前后台模型/思考度双端统一 + 输入框防重叠 + WebP ImageIO 顶部推荐修复） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36` |
+| 配套服务端 | `up31`（`feat/up31-bot-background-model` @ `77dfbc7dc`，新增 `bots.backgroundModelProvider/Id/CredentialId` 并严格尊重显式前后台模型与思考度） |
+| 改动文件 | 14 个：`packages/contracts/src/bots/bot.ts`、`packages/core/src/bots/bot-model.ts`、`packages/core/src/bots/bot-model.test.ts`、`apps/mobile/app/bot-model.tsx`、`apps/mobile/app/bot-settings.tsx`、`apps/mobile/app/chat-model.tsx`、`apps/mobile/app/share.tsx`、`apps/mobile/components/composer/composer-model-chip.tsx`、`apps/mobile/components/composer/thread-composer.tsx`、`apps/mobile/lib/navigation/share-route.test.tsx`、`apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec`、`apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift`、`apps/mobile/plugins/with-share-extension.js`、`apps/mobile/plugins/with-share-extension.test.js` |
+| 检查与测试 | 11 个 JS/TS 文件 `biome check` 0 报错；`@rakazo/contracts` & `@rakazo/core` `tsc --noEmit` 0 报错；`@rakazo/mobile` `tsrs --noEmit` 对本期全部改动文件 0 报错；9 个测试集 **100/100 全过**（`bot-model.test.ts` 14/14、`composer-model.test.ts` 5/5、`incoming-share-import.test.tsx` 3/3、`thread-attachments.test.tsx` 11/11、`incoming-share.test.ts` 31/31、`share-suggestions.test.ts` 3/3、`share-route.test.tsx` 9/9、`settings-sheet.test.ts` 15/15、`with-share-extension.test.js` 9/9）；干净 `23e38e36` 树应用补丁与源树逐文件零差异，`build.sh` 阶段 1–18 全部静态门禁通过 |
+
+## 阶段 17（已并入阶段 18 补丁，保留供对照）
 
 | 项 | 值 |
 |---|---|

@@ -52,13 +52,17 @@
 # universal SUBQUERY share activation.
 # Stage 16 made single-Bundle-ID self-signed sharing bulletproof via native AppDelegate openURL
 # capture, Documents/Inbox draining, _layout.tsx Linking listeners, and UIPasteboard fallback.
-# Stage 17 — this script — fixes the self-cancelling `useIncomingShareImport` `useEffect` loop
-# introduced in Stage 15 (where `takeIncomingShare` synchronously calling `publish(null)` changed
-# `incomingShareGeneration` in the effect deps and tripped cleanup `active = false` before
-# `readSharedFiles` could commit attachments/text into the composer), stabilizes primitive upload
-# limit deps (`hasUploadConfig`, `maxBytes`, `maxCount`), binds `chosen` before `publish` for
-# suggested bots, deduplicates repeated direct-file pickups via `sameStagedShare`, and adds a
-# real-store React hook test (`incoming-share-import.test.tsx`).
+# Stage 17 fixed the self-cancelling `useIncomingShareImport` `useEffect` loop and stabilized share
+# import dependencies.
+# Stage 18 — this script — unifies per-bot foreground + background model & thinking controls in
+# both Bot Settings (`bot-settings.tsx` + `bot-model.tsx`) and the chat composer model sheet
+# (`chat-model.tsx` with `前台对话 | 后台任务` segmented switch, syncing React Query cache on save
+# and displaying explicit `默认（中）` labels matching server `up31`), fixes composer placeholder
+# overlap beside `ModelChip` (`minWidth: 0, overflow: "hidden"`), and fixes iOS Share Sheet
+# top-row frequent-bot suggestions by decoding `.webp` 3D avatars via `ImageIO`
+# (`CGImageSourceCreateWithURL` / `CGImageSourceCreateThumbnailAtIndex` + guaranteed PNG fallback),
+# fixing 1-on-1 `INSendMessageIntent` (`speakableGroupName: nil`, `\.recipients`, `groupIdentifier`),
+# and donating interactions from both `/share` and `ShareIntoViewController`.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -88,8 +92,10 @@ git log -1 --format='upstream %H %s'
 # stage-3 fixes, the stage-4 polish pass, the stage-5 corrections, the stage-6 up12 list, the
 # stage-7 up13 list, the stage-8 up16 list, the stage-9 scene slots, the stage-10 up19 realtime
 # voice call, the stage-11 cartoon avatars, the stage-12 up27 multi-bubble cadence, the
-# stage-13 album videos, stage-14/15/16/17 iOS share sheet, Open-In capture, and import fix.
-git apply -v "$HERE/client-stage17-20261209.patch"
+# stage-13 album videos, stage-14/15/16/17 iOS share sheet/Open-In/import fix, and stage-18
+# unified per-bot foreground/background model+thinking controls, placeholder overlap fix, and
+# WebP ImageIO Share Sheet suggestion fix.
+git apply -v "$HERE/client-stage18-20261209.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -570,6 +576,30 @@ if grep -qE 'incomingShareGeneration|useSyncExternalStore' apps/mobile/lib/threa
   echo "::error::useIncomingShareImport subscribes via useSyncExternalStore again; publish(null) from takeIncomingShare will cancel readSharedFiles"
   exit 1
 fi
+
+# Stage 18: unified per-bot foreground + background model & thinking controls (aligned with up31),
+# composer placeholder overlap fix, and ImageIO WebP + 1-on-1 INSendMessageIntent share suggestions.
+grep -q 'backgroundModelProvider' packages/contracts/src/bots/bot.ts
+grep -q 'backgroundModelId' packages/contracts/src/bots/bot.ts
+grep -q 'backgroundModelCredentialId' packages/contracts/src/bots/bot.ts
+grep -q 'export function botBackgroundModelState(' packages/core/src/bots/bot-model.ts
+grep -q 'export function botBackgroundModelPick(' packages/core/src/bots/bot-model.ts
+grep -q 'botBackgroundModelState' apps/mobile/app/bot-settings.tsx
+grep -q 'botBackgroundModelState' apps/mobile/app/chat-model.tsx
+grep -q 'botBackgroundModelState' apps/mobile/app/bot-model.tsx
+grep -q 'NativeSegmentedControl' apps/mobile/app/chat-model.tsx
+grep -q '前台对话' apps/mobile/app/chat-model.tsx
+grep -q '后台任务' apps/mobile/app/chat-model.tsx
+grep -q 'rpcQuery("bots/get"' apps/mobile/app/bot-settings.tsx
+grep -q 'MODEL_CHIP_MAX_WIDTH = 168' apps/mobile/components/composer/composer-model-chip.tsx
+grep -q 'minWidth: 0,' apps/mobile/components/composer/thread-composer.tsx
+grep -q "'ImageIO'" apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
+grep -q 'import ImageIO' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'CGImageSourceCreateWithURL' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'forParameterNamed: \\\.recipients' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'speakableGroupName: nil' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'donateBotForShareSheet' apps/mobile/app/share.tsx
+grep -q 'INInteraction(intent: intent, response: nil)' apps/mobile/plugins/with-share-extension.js
 grep -q 'receiveIncomingFileUrl' apps/mobile/lib/composer/incoming-share.ts
 grep -q 'receiveIncomingFileUrl' apps/mobile/app/+native-intent.tsx
 grep -q 'rakazobot' apps/mobile/app/+native-intent.tsx

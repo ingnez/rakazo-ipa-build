@@ -70,6 +70,12 @@
 # `/share` picker donates with the bot's 3D face instead of the letter badge, and 设置 → 通用 →
 # 分享推荐 shows the extension, intents, the entitlements the re-signer applied, the provisioning
 # profile and the donation log, with one tap to donate every bot at once.
+# Stage 20 — this script — upgrades client responsiveness, animation & reliability against up34:
+# error retry parity (visibleRetry), send->working haptic dedup (1.8s), calmer 5s activity pacing
+# & focus-gated Live Activity with 30m staleDate + 20m resume cleanup, queued offline bubble styling,
+# immediate botId avatar-pack lookup (zero first-frame bubble flash), richer 3D avatar poses & 2.4s
+# background done hold, subtle fade/slide multi-bubble beat reveal, live working Inbox preview,
+# and ios.buildNumber 7.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -101,8 +107,9 @@ git log -1 --format='upstream %H %s'
 # voice call, the stage-11 cartoon avatars, the stage-12 up27 multi-bubble cadence, the
 # stage-13 album videos, stage-14/15/16/17 iOS share sheet/Open-In/import fix, and stage-18
 # unified per-bot foreground/background model+thinking controls, placeholder overlap fix, and
-# WebP ImageIO Share Sheet suggestion fix, and stage-19 Share Sheet suggestion diagnostics.
-git apply -v "$HERE/client-stage19-20261210.patch"
+# WebP ImageIO Share Sheet suggestion fix, stage-19 Share Sheet suggestion diagnostics, and
+# stage-20 client polish & Live Activity reliability.
+git apply -v "$HERE/client-stage20-20261210.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -434,7 +441,7 @@ grep -q 'backgroundColor: "rgb(255, 255, 255)"' apps/mobile/components/bots/char
 grep -q 'CharacterAvatar' apps/mobile/components/bots/bot-avatar.tsx
 grep -q 'CharacterAvatar' apps/mobile/components/animated-bot-avatar.tsx
 grep -q 'avatarPackUserBubble(characterPack.background, darkAppearance)' apps/mobile/components/thread/thread-screen.tsx
-grep -q 'useAvatarPack(inGroup ? null : currentBot?.id)' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'useAvatarPack(inGroup ? null : (botId ?? currentBot?.id))' apps/mobile/components/thread/thread-screen.tsx
 # 2. A new bot has its pack before its first message, and its profile can draw a new look.
 grep -q 'refreshAvatarPacks' apps/mobile/app/new-bot.tsx
 grep -q 'regenerateAvatarPack' apps/mobile/app/bot-profile.tsx
@@ -663,6 +670,25 @@ for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-d
   test -f "apps/mobile/modules/${module}/expo-module.config.json" ||
     { echo "::error::native module ${module} is missing from the tree"; exit 1; }
 done
+
+# Stage 20 checks: buildNumber 7, retry parity, haptic dedup, 5s pacing, queued UI, instant
+# character pack lookup, richer poses + backgroundOnly hold, staggered beat reveal, live inbox
+# status preview, and Live Activity staleDate + stale resume cleanup.
+node -e '
+const fs = require("fs");
+const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
+if (String(appJson.ios?.buildNumber) !== "7") throw new Error("ios.buildNumber is not 7");
+'
+grep -q 'StaggeredBeat' apps/mobile/components/thread/message-bubble.tsx
+grep -q 'endStaleLocalWorkActivityOnResume' apps/mobile/lib/notifications/work-activity.ts
+grep -q 'endStaleLocalWorkActivityOnResume' apps/mobile/app/_layout.tsx
+grep -q 'staleDate' apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift
+grep -q 'liveBotActivityPreview' apps/mobile/components/inbox/inbox-rows.tsx
+grep -q 'backgroundOnly' apps/mobile/lib/bots/avatar-packs.ts
+grep -q 'backgroundOnly' apps/mobile/lib/avatar-stage.ts
+grep -q 'visibleRetry' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
+grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/failed-send-bubble.tsx
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.

@@ -1,4 +1,4 @@
-# 客户端同步官方 main：阶段 19（2026-12-10）
+# 客户端同步官方 main：阶段 20（2026-12-10）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
@@ -50,9 +50,24 @@ Pickle/Muse 对话节奏），与阶段 11 逐文件三方合并后并存。
 登记结果四个条件，列出主 App 与各扩展**实际被重签工具写入的签名权限**、描述文件（名称/团队/到期/权限）与登记日志，一键「立即登记
 全部 Bot」（逐个带 3D 头像登记并回报 iOS 的回答）与「复制诊断信息」；
 ⑥ `ios.buildNumber` 5 → 6，便于在诊断页确认装的是新包。
-`build.sh` 只应用 `client-stage19-20261210.patch` 一个补丁（阶段 18 的补丁文件随之删除，内容已并入）。
+**阶段 20（本提交，配套服务端 `up34`）打磨聊天交互质感、3D 头像细节与后台可靠性**：
+① **报错卡片重试一致性与发送体验**：报错详情弹窗按 `visibleRetry` 与通知条对齐（可重试报错不再漏按钮）；用户点击发送后 1.8 秒内抑制冗余的“开始思考”二次触感反馈；离线待发队列消息显示温和的`等待网络，恢复后自动发送`状态而非刺眼红字；
+② **首帧零闪烁与稳态头栏**：`useAvatarPack` 优先按路由 `botId ?? currentBot?.id` 即刻读取 3D 头像包与用户气泡柔色；`headerLayout` 按布尔工作态依赖记忆，消除状态文案切换时的冗余重算，动态计时刷新由 1s 放宽至 5s；
+③ **更丰富的 3D 头像表情与多气泡入场动效**：`avatarPoseForStage` 区分对话与后台运行态（`thinking` 后台用 `work`、前台用 `think`，`listening`/`speaking`/`done` 展示 `happy`，失败保留专注神情，`backgroundOnly` 完成状态保持 2.4s）；实时多气泡连发（`6s` 内、第 2 条起）增加轻量 `180ms` 渐显微上浮节奏；
+④ **收件箱实时进度与锁屏灵动岛防残留**：`Inbox` 列表订阅 `mobileLogoAvatarActivity`，后台活跃任务实时显示 `正在思考…` / `正在查资料…` / `正在回复…` / `正在操作电脑…`；`RakazoWorkActivities` 为本地灵动岛卡片写入 30 分钟 `staleDate`，`useWorkActivityCard` 增加 `focused` 护栏并恢复 `endUnfollowedWorkActivity` 防旧请求误关，App 回到前台自动清理超过 20 分钟的残留本地卡片；`ios.buildNumber` 6 → 7。
+`build.sh` 只应用 `client-stage20-20261210.patch` 一个补丁（阶段 19 的补丁文件随之删除，内容已并入）。
 
-## 阶段 19 交付（本提交）
+## 阶段 20 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage20-20261210.patch`（8.4 MB；阶段 19 全部内容 + 阶段 20 交互打磨与灵动岛/收件箱增强） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36` |
+| 配套服务端 | `up34`（`feat/up34-smarter-humane` @ `9243f04f0`：人格语音锚点、时间/记忆自然化、FrontDesk 单次快搜、模型冷却故障切换、个人专线回退主备、后台心跳保活） |
+| 改动文件 | 18 个（相对 stage 19）：`apps/mobile/app.json`、`apps/mobile/app/_layout.tsx`、`apps/mobile/components/animated-bot-avatar.tsx`、`apps/mobile/components/inbox/inbox-rows.tsx`、`apps/mobile/components/inbox/inbox-render.test.tsx`、`apps/mobile/components/thread/failed-send-bubble.tsx`、`apps/mobile/components/thread/header/chat-header-bar.tsx`、`apps/mobile/components/thread/header/chat-header-hero.tsx`、`apps/mobile/components/thread/message-bubble.tsx`、`apps/mobile/components/thread/thread-screen.tsx`、`apps/mobile/lib/activity-pacing.ts`、`apps/mobile/lib/avatar-stage.ts`、`apps/mobile/lib/avatar-stage.test.tsx`、`apps/mobile/lib/bots/avatar-packs.ts`、`apps/mobile/lib/bots/avatar-packs.test.ts`、`apps/mobile/lib/notifications/work-activity.ts`、`apps/mobile/lib/notifications/work-activity.test.ts`、`apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift` |
+| 检查与测试 | 10 个核心测试集 **92/92 全过**（`conversational-bubbles.test.ts` 4/4、`share-suggestions.test.ts` 8/8、`avatar-packs.test.ts` 4/4、`activity-pacing.test.ts` 10/10、`avatar-stage.test.tsx` 4/4、`incoming-share-import.test.tsx` 3/3、`work-activity.test.ts` 11/11 含恢复 `endUnfollowedWorkActivity`、`thread-attachments.test.tsx` 11/11、`chat-header-hero.test.tsx` 2/2、`inbox-render.test.tsx` 35/35）；9 个纯逻辑/新单测文件 `biome check` 0 错误、`@rakazo/mobile` `tsrs --noEmit` 本期改动文件 0 新增错误（仅余 6 处既有测试错误）；干净 `23e38e36` 树应用补丁后 `git write-tree` 与源树完全一致；`build.sh` 阶段 1–20 全部静态门禁通过 |
+
+## 阶段 19（已并入阶段 20 补丁，保留供对照）
 
 | 项 | 值 |
 |---|---|

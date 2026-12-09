@@ -1,4 +1,4 @@
-# 客户端同步官方 main：阶段 12（2026-12-08）
+# 客户端同步官方 main：阶段 13（2026-12-09）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
@@ -18,17 +18,33 @@
 启动页换成方案 D（浅色纯白、深色近黑）；设置 → 模型里多一行「头像生成设置」，用来配头像中转的
 地址与模型。内容来自反重力的 `feat/stage9-cartoon-avatars`（`6de7faf`，对齐服务端 `up25`/`up26`
 的卡通头像），与阶段 10 逐文件三方合并后并存。
-**阶段 12（本提交）把 up27 的多气泡对话节奏合进来**：Bot 一条已经写完的随口回复，如果由 2–4 段
+**阶段 12 把 up27 的多气泡对话节奏合进来**：Bot 一条已经写完的随口回复，如果由 2–4 段
 简短纯文本组成，就画成最多 3 个自然叠放的气泡（内角相接、外侧圆角，像微信里朋友连发几条）；
 长段正文、代码块、表格、标题、列表、引用、加粗小标题，以及还在流式输出的回复，仍然是一个气泡。
 内容来自反重力同一分支 `feat/stage9-cartoon-avatars` 的最新提交 `5829077`（对齐服务端 `up27` 的
-Pickle/Muse 对话节奏），与阶段 11 逐文件三方合并后并存。这一提交相对 `6de7faf` 在客户端只动了
-3 个文件（`message-bubble.tsx` 改、新增 `lib/messages/conversational-bubbles.ts` 与其测试），
-其余是它自己的 `SYNC.md`、`build.sh` 和那个全量补丁；没有新增 Lingui 文案（拆分是纯函数，不产生
-新句子），所以语言目录与阶段 11 完全一致。
-`build.sh` 只应用 `client-stage12-20261208.patch` 一个补丁（阶段 11 的补丁文件随之删除，内容已并入）。
+Pickle/Muse 对话节奏），与阶段 11 逐文件三方合并后并存。
+**阶段 13（本提交）开放相册里的视频**：主人拍板「必须」能直接从系统相册选视频发给 Bot 分析。
+「相册」这一项现在同时列出照片与视频（`PHPickerFilter.any(of: [.images, .videos])`）；选中的视频
+由原生模块把 provider 的文件原样拷出来——相机写的 HEVC `.mov` 仍是 `.mov`，不转码、不解码、不
+经过 `prepareImageAttachment`——再按文件上传，大视频留在磁盘上分片流式发送。Live Photo 仍按照片
+发（它同时注册了图片和配对视频，界面显示的一直是那张图）。旧二进制（经 OTA 拿到新 JS）没有
+`pickMedia`，会自动退回只选照片，不会报错。
+`build.sh` 只应用 `client-stage13-20261209.patch` 一个补丁（阶段 12 的补丁文件随之删除，内容已并入）。
 
-## 阶段 12 交付（本提交）
+## 阶段 13 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage13-20261209.patch`（692 个文件，含二进制资源；阶段 12 + 相册视频） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2–12 同一个基准） |
+| 改动文件 | 客户端 5 个：`apps/mobile/modules/photo-picker/ios/PhotoPickerModule.swift`、`apps/mobile/lib/photo-picker.ts`、`apps/mobile/lib/composer/pick-attachments.ts`、`apps/mobile/lib/composer/pick-attachments-image.test.ts`、`apps/mobile/lib/thread/send/thread-attachments.ts` |
+| 配套服务端 | `up28`（`418850935`，槽 B；本阶段只改客户端）。服务端对 `video/mp4`、`video/quicktime` 不拦截：两者都在 `ATTACHMENT_FILE_MIME_TYPES` 里，`validateAttachmentMimeType` 放行；单文件上限取 `MAX_UPLOAD_SIZE_MB`，114 未设置（空）时是硬上限 300 MiB，客户端从 `me/bootstrap` 拿到的就是它；单条附件数默认 4（移动端） |
+| 类型检查 | `packages/contracts`、`packages/core`、`packages/i18n` 各 `tsc --noEmit -p` 全 0；`apps/mobile` 本次 3 个改动源码文件及其依赖子图 0（TypeScript 6.0.3，与阶段 9–12 同口径） |
+| 测试 | `pick-attachments-image.test.ts` **54/54 全过**（含新增视频 7 例：视频跳过图片准备、60 MiB 视频留盘流式、无文件名按 MIME 命名、app picker 请求视频、旧二进制退回照片、系统相册请求视频；同时修好该文件原有的 6 个陈旧断言：文件名回退按 MIME、keep-original 的 mock 路径、HEIC 转换失败仍保留原文件）；`pick-attachments`、`pick-attachments-drop`、`pick-attachments-native`、`shared-files`、`share-preview`、`thread-attachments` 6 个相关文件 **13 例失败与阶段 12 基线逐条相同**（基线树同样 13 例，本机 `node_modules` 环境既有问题，非本期回归） |
+| 门禁 | `build.sh` 阶段 1–13 全部门禁在干净 `23e38e36` + 本补丁的树上通过；新增 8 条视频门禁（`pickMedia`、`.any(of: [.images, .videos])`、`readVideoFile`/`landVideo`/`videoFileTimeout`、`pickPhotos(…, true)`、`mediaTypes: ["images", "videos"]`、`videoExportPreset: Passthrough`、视频分支不调 `prepareImageAttachment`、中文提示含「照片或视频」），7 条反向实测都会拦 |
+| 离线核对 | 补丁在干净 `23e38e36` 树上 `git apply --check --binary` 与实际应用均通过，应用后的树与合并树 `git write-tree` 同为 `ca67b645` |
+
+## 阶段 12（已并入阶段 13 补丁，保留供对照）
 
 | 项 | 值 |
 |---|---|

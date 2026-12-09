@@ -38,12 +38,15 @@
 # tint on the person's own bubbles, a fresh pack right after a bot is created, a "New look" /
 # 换个形象 button on the bot profile, the Option D Bot mark with its light and dark splash, and
 # Settings -> Model -> 头像生成设置 (models-avatar-generation-row) for the relay model.
-# Stage 12 — this script — merges the up27 conversational cadence onto stage 11: a bot's finished
-# casual reply of 2–4 short plain beats is drawn as up to three stacked rounded bubbles joined at
-# their inner corners (WeChat/Muse), while streaming text, long paragraphs, code, tables,
-# headings, blockquotes, lists and bold section headers stay in one bubble. Content from
-# upstream `feat/stage9-cartoon-avatars` 5829077; the splitter is a pure function so it is tested
-# on its own.
+# Stage 12 merged the up27 conversational cadence onto stage 11: a bot's finished casual reply
+# of 2–4 short plain beats is drawn as up to three stacked rounded bubbles joined at their inner
+# corners (WeChat/Muse), while streaming text, long paragraphs, code, tables, headings,
+# blockquotes, lists and bold section headers stay in one bubble.
+# Stage 13 — this script — opens the album's videos beside its photos: the photo-library sheet
+# filters for images and videos, and a picked video is copied out as the file the camera wrote it
+# (QuickTime `.mov` with HEVC included, or MP4) and uploaded as that file, never decoded or
+# re-encoded as a picture. A large video stays on disk and streams; the chat's file limit is the
+# server's own.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -72,8 +75,9 @@ git log -1 --format='upstream %H %s'
 # The whole client: identity, the self-drawn chat header, every feature of the fork with the
 # stage-3 fixes, the stage-4 polish pass, the stage-5 corrections, the stage-6 up12 list, the
 # stage-7 up13 list, the stage-8 up16 list, the stage-9 scene slots, the stage-10 up19 realtime
-# voice call, the stage-11 cartoon avatars and the stage-12 up27 multi-bubble cadence.
-git apply -v "$HERE/client-stage12-20261208.patch"
+# voice call, the stage-11 cartoon avatars, the stage-12 up27 multi-bubble cadence and the
+# stage-13 album videos.
+git apply -v "$HERE/client-stage13-20261209.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -480,6 +484,44 @@ if (!/\{\.\.\.actionProps\}/.test(block[1])) throw new Error("a stacked bubble l
 if (!/accessibilityActions=\{accessibilityActions\}/.test(block[1])) throw new Error("a stacked bubble lost the message\u2019s accessibility actions");
 if (!/backgroundColor: tokens\.muted/.test(block[1])) throw new Error("a stacked bubble is no longer the received bubble\u2019s colour");
 '
+
+# Stage 13: the photo library offers the album's videos beside its photos. The sheet filters for
+# both, a video is copied out as the file the camera wrote (HEVC .mov included) with no decode and
+# no transcode, and the JavaScript reads that file instead of preparing a picture.
+SWIFT=apps/mobile/modules/photo-picker/ios/PhotoPickerModule.swift
+grep -q 'AsyncFunction("pickMedia")' "$SWIFT"
+grep -q 'configuration.filter = videos ? .any(of: \[.images, .videos\]) : .images' "$SWIFT"
+grep -q 'private static func preferredVideoType' "$SWIFT"
+grep -q 'private static func readVideoFile' "$SWIFT"
+grep -q 'private static func landVideo' "$SWIFT"
+grep -q 'private static let videoFileTimeout' "$SWIFT"
+# A video's file is copied as it is: the copy is the route, not an image encoder and not a JPEG.
+grep -q 'loadFileRepresentation(forTypeIdentifier: type)' "$SWIFT"
+grep -q 'guard let file = landVideo(' "$SWIFT"
+# The picker the JavaScript asks for videos by name, and the answer says which items are videos.
+grep -q 'export function canPickVideos' apps/mobile/lib/photo-picker.ts
+grep -q 'pickMedia?(limit: number, videos: boolean)' apps/mobile/lib/photo-picker.ts
+node -e '
+const fs = require("fs");
+const src = fs.readFileSync("apps/mobile/lib/composer/pick-attachments.ts", "utf8");
+const need = (re, why) => { if (!re.test(src)) throw new Error(why); };
+// Both pickers ask for videos: the app sheet and the system album behind it.
+need(/pickPhotos\(Math\.max\(1, maxCount - existingCount\), true\)/, "the app picker no longer asks for videos");
+need(/mediaTypes: \["images", "videos"\]/, "the system album no longer offers videos");
+need(/videoExportPreset: ImagePicker\.VideoExportPreset\.Passthrough/, "a video is exported again instead of passed through");
+need(/export function isVideoPick\(/, "nothing tells a picked video apart from a photo");
+// A video takes its own path and does not enter the image preparation, whose decode and JPEG save
+// a movie cannot survive.
+const branch = /if \(video\) \{([\s\S]*?)\n        \} else \{/.exec(src);
+if (!branch) throw new Error("the picked-item reader no longer branches on a video");
+if (!/readUriForAttachment\(photo\.uri, maxBytes\)/.test(branch[1])) throw new Error("a video is no longer read from its own file");
+if (/prepareImageAttachment\(/.test(branch[1])) throw new Error("a video is prepared as an image again");
+// The tray has no picture for a video, so a video candidate carries no preview to draw.
+if (/previewUri/.test(branch[1])) throw new Error("a video candidate still carries a picture preview");
+'
+# The composer says a failed album pick for what it is now: photos or videos.
+grep -q '照片或视频没能读出来' apps/mobile/lib/thread/send/thread-attachments.ts
+grep -q '相册没有返回照片或视频' apps/mobile/lib/thread/send/thread-attachments.ts
 
 # The native modules the client ships: one Swift module per feature, compiled by prebuild.
 for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-document-scanner \

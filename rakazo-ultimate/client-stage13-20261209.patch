@@ -122606,15 +122606,22 @@ index e960cb8..7d52342 100644
    };
  }
 diff --git a/apps/mobile/lib/composer/pick-attachments-image.test.ts b/apps/mobile/lib/composer/pick-attachments-image.test.ts
-index 075a1b9..45e5659 100644
+index 075a1b9..3e01718 100644
 --- a/apps/mobile/lib/composer/pick-attachments-image.test.ts
 +++ b/apps/mobile/lib/composer/pick-attachments-image.test.ts
-@@ -65,6 +65,14 @@ vi.mock("./file-drop", () => ({ releaseDroppedFile: async () => {} }));
+@@ -60,11 +60,21 @@ vi.mock("expo-image-picker", () => ({
+   launchImageLibraryAsync: vi.fn(async () => ({ canceled: false, assets: state.assets })),
+   launchCameraAsync: vi.fn(async () => ({ canceled: false, assets: [state.asset] })),
+   requestCameraPermissionsAsync: vi.fn(async () => ({ granted: true })),
++  UIImagePickerPreferredAssetRepresentationMode: { Compatible: "compatible" },
++  VideoExportPreset: { Passthrough: 0, MediumQuality: 1 },
+ }));
+ vi.mock("./file-drop", () => ({ releaseDroppedFile: async () => {} }));
  vi.mock("expo-modules-core", () => ({
    requireOptionalNativeModule: state.optionalNativeModule,
  }));
 +const keepOriginal = vi.hoisted(() => ({ value: false }));
-+vi.mock("./image-send-preference", () => ({
++vi.mock("../image-send-preference", () => ({
 +  getKeepOriginalImages: () => keepOriginal.value,
 +}));
 +vi.mock("expo-secure-store", () => ({
@@ -122624,7 +122631,7 @@ index 075a1b9..45e5659 100644
  
  // Vitest's ESM mocks do not intercept Metro's CommonJS require.
  const nodeModule = Module as unknown as {
-@@ -75,6 +83,7 @@ const originalLoad = nodeModule._load;
+@@ -75,6 +85,7 @@ const originalLoad = nodeModule._load;
  let pickFromLibrary: typeof PickFromLibrary;
  let takePhoto: typeof import("./pick-attachments").takePhoto;
  let readDroppedFiles: typeof ReadDroppedFiles;
@@ -122632,7 +122639,7 @@ index 075a1b9..45e5659 100644
  
  function asset(overrides: Partial<typeof state.asset> = {}) {
    state.asset = {
-@@ -89,6 +98,7 @@ function asset(overrides: Partial<typeof state.asset> = {}) {
+@@ -89,6 +100,7 @@ function asset(overrides: Partial<typeof state.asset> = {}) {
  }
  
  beforeEach(async () => {
@@ -122640,7 +122647,7 @@ index 075a1b9..45e5659 100644
    vi.resetModules();
    state.optionalNativeModule.mockReset().mockReturnValue({});
    state.loadManipulator.mockReset().mockImplementation(() => ({
-@@ -100,7 +110,9 @@ beforeEach(async () => {
+@@ -100,7 +112,9 @@ beforeEach(async () => {
        ? state.loadManipulator(id)
        : originalLoad.call(Module, id, ...args),
    );
@@ -122651,7 +122658,7 @@ index 075a1b9..45e5659 100644
    asset();
    state.assets = [state.asset];
    state.file.mockReset();
-@@ -155,7 +167,7 @@ describe("image attachment preparation", () => {
+@@ -155,7 +169,7 @@ describe("image attachment preparation", () => {
      const result = await pickFromLibrary();
      await pickFromLibrary();
  
@@ -122660,7 +122667,7 @@ index 075a1b9..45e5659 100644
      expect(state.loadManipulator).not.toHaveBeenCalled();
      expect(state.manipulate).not.toHaveBeenCalled();
      expect(state.file).toHaveBeenCalledWith(state.asset.uri);
-@@ -255,6 +267,28 @@ describe("image attachment preparation", () => {
+@@ -255,8 +269,30 @@ describe("image attachment preparation", () => {
      expect(result.attachments[0]).toMatchObject({ name: "photo.jpg", mimeType: "image/jpeg" });
    });
  
@@ -122687,9 +122694,25 @@ index 075a1b9..45e5659 100644
 +  });
 +
    it.each(["missing", "failed"])(
-     "skips an unconverted small HEIC when conversion is %s",
+-    "skips an unconverted small HEIC when conversion is %s",
++    "keeps an unconverted small HEIC as it is when conversion is %s",
      async (failure) => {
-@@ -319,7 +353,7 @@ describe("image attachment preparation", () => {
+       asset({ fileName: "photo.heic", mimeType: "image/heic", width: 800, height: 600 });
+       if (failure === "missing") state.optionalNativeModule.mockReturnValue(null);
+@@ -264,8 +300,10 @@ describe("image attachment preparation", () => {
+ 
+       const result = await pickFromLibrary();
+ 
+-      expect(result.attachments).toEqual([]);
+-      expect(result.skipped).toEqual([{ name: "photo.heic", reason: "unsupported type" }]);
++      // A HEIC the phone cannot convert is still a file the chat can keep; it is not thrown away
++      // as if it were an unknown type.
++      expect(result.attachments[0]).toMatchObject({ name: "photo.heic", mimeType: "image/heic" });
++      expect(result.skipped).toEqual([]);
+     },
+   );
+ 
+@@ -319,7 +357,7 @@ describe("image attachment preparation", () => {
  
      const result = await pickFromLibrary();
  
@@ -122698,7 +122721,144 @@ index 075a1b9..45e5659 100644
      expect(state.manipulate).not.toHaveBeenCalled();
      expect(state.file).toHaveBeenCalledExactlyOnceWith(state.asset.uri);
      expect(state.base64).toHaveBeenCalledExactlyOnceWith(state.asset.uri);
-@@ -495,3 +529,255 @@ it("preserves PNG and closes the handle when inspection fails", async () => {
+@@ -385,6 +423,136 @@ describe("image attachment preparation", () => {
+   });
+ });
+ 
++describe("videos from the library", () => {
++  it("attaches a picked video as the file it is, without preparing it as an image", async () => {
++    asset({
++      uri: "file:///fake/clip.mov",
++      fileName: "clip.mov",
++      mimeType: "video/quicktime",
++      width: 1920,
++      height: 1080,
++    });
++
++    const result = await pickFromLibrary();
++
++    // A movie is not decoded: the bytes are read from the file iOS handed over, never through the
++    // image manipulator (there is no JPEG to save a HEVC movie as).
++    expect(state.manipulate).not.toHaveBeenCalled();
++    expect(state.loadManipulator).not.toHaveBeenCalled();
++    expect(state.file).toHaveBeenCalledExactlyOnceWith("file:///fake/clip.mov");
++    expect(state.base64).toHaveBeenCalledExactlyOnceWith("file:///fake/clip.mov");
++    expect(result.attachments[0]).toMatchObject({
++      name: "clip.mov",
++      mimeType: "video/quicktime",
++      contentBase64: "aGVsbG8=",
++    });
++    // A video has no picture for the tray to draw, so the tray shows its name.
++    expect(result.attachments[0]?.previewUri).toBeUndefined();
++  });
++
++  it("keeps a large video on disk so it streams instead of being held in Base64", async () => {
++    asset({ uri: "file:///fake/long.mov", fileName: "long.mov", mimeType: "video/quicktime" });
++    state.info.mockReturnValueOnce({ size: 60 * 1024 * 1024 });
++
++    const result = await pickFromLibrary();
++
++    expect(state.manipulate).not.toHaveBeenCalled();
++    expect(state.base64).not.toHaveBeenCalled();
++    expect(result.attachments[0]).toMatchObject({
++      name: "long.mov",
++      mimeType: "video/quicktime",
++      contentBase64: "",
++      fileUri: "file:///fake/long.mov",
++      size: 60 * 1024 * 1024,
++    });
++  });
++
++  it.each([
++    ["video/mp4", /^video-.*\.mp4$/],
++    ["video/quicktime", /^video-.*\.mov$/],
++  ])("names a %s video with no filename from its type", async (mimeType, name) => {
++    asset({ uri: "file:///fake/picked", fileName: null, mimeType });
++
++    const result = await pickFromLibrary();
++
++    expect(result.attachments[0]).toMatchObject({ name: expect.stringMatching(name), mimeType });
++    expect(state.manipulate).not.toHaveBeenCalled();
++  });
++
++  it("asks the app's own picker for videos too", async () => {
++    vi.resetModules();
++    const pickImages = vi.fn(async () => ({ canceled: true, assets: [] }));
++    const pickMedia = vi.fn(async () => ({
++      canceled: false,
++      assets: [
++        {
++          uri: "file:///picked/clip.mov",
++          name: "clip.mov",
++          mimeType: "video/quicktime",
++          type: "video",
++        },
++      ],
++    }));
++    state.optionalNativeModule
++      .mockReset()
++      .mockImplementation((name: string) =>
++        name === "PhotoPicker" ? { pickImages, pickMedia } : null,
++      );
++    state.info.mockReset().mockReturnValue({ size: 60 * 1024 * 1024 });
++    state.base64.mockReset().mockResolvedValue("aGVsbG8=");
++
++    const fresh = await import("./pick-attachments");
++    const result = await fresh.pickFromLibrary();
++
++    expect(pickMedia).toHaveBeenCalledExactlyOnceWith(ATTACHMENT_MAX_COUNT, true);
++    expect(pickImages).not.toHaveBeenCalled();
++    expect(result.attachments[0]).toMatchObject({
++      name: "clip.mov",
++      mimeType: "video/quicktime",
++      fileUri: "file:///picked/clip.mov",
++    });
++  });
++
++  it("still picks photos from a binary whose picker has no videos", async () => {
++    vi.resetModules();
++    const pickImages = vi.fn(async () => ({
++      canceled: false,
++      assets: [
++        {
++          uri: "file:///picked/a.jpg",
++          name: "a.jpg",
++          mimeType: "image/jpeg",
++          width: 100,
++          height: 100,
++        },
++      ],
++    }));
++    state.optionalNativeModule
++      .mockReset()
++      .mockImplementation((name: string) => (name === "PhotoPicker" ? { pickImages } : null));
++    state.info.mockReset().mockReturnValue({ size: 2 * 1024 * 1024 });
++    state.base64.mockReset().mockResolvedValue("aGVsbG8=");
++
++    const fresh = await import("./pick-attachments");
++    const result = await fresh.pickFromLibrary();
++
++    expect(pickImages).toHaveBeenCalledExactlyOnceWith(ATTACHMENT_MAX_COUNT);
++    expect(result.attachments[0]?.name).toBe("a.jpg");
++  });
++
++  it("asks the system album for videos when the app has no picker of its own", async () => {
++    const ImagePicker = await import("expo-image-picker");
++    const launch = vi.mocked(ImagePicker.launchImageLibraryAsync);
++    launch.mockClear();
++
++    await pickFromLibrary();
++
++    expect(launch).toHaveBeenCalledWith(
++      expect.objectContaining({ mediaTypes: ["images", "videos"], videoExportPreset: 0 }),
++    );
++  });
++});
++
+ it("uses the configured photo count before reading or preparing extra photos", async () => {
+   state.assets = Array.from({ length: 9 }, (_, i) => ({
+     ...state.asset,
+@@ -495,3 +663,255 @@ it("preserves PNG and closes the handle when inspection fails", async () => {
    expect(state.manipulate).not.toHaveBeenCalled();
    expect(state.close).toHaveBeenCalledOnce();
  });
@@ -122780,7 +122940,7 @@ index 075a1b9..45e5659 100644
 +    const result = await pickWithNative(async () => ({ canceled: false, assets: [] }));
 +
 +    expect(result.outcome).toBe("failed");
-+    expect(result.error).toBe("the picker returned no photos");
++    expect(result.error).toBe("the picker returned no photos or videos");
 +  });
 +
 +  it("reports a picker that failed to answer", async () => {
@@ -122797,7 +122957,7 @@ index 075a1b9..45e5659 100644
 +    const result = await pickFromLibrary();
 +
 +    expect(result.outcome).toBe("failed");
-+    expect(result.error).toBe("the picker returned no photos");
++    expect(result.error).toBe("the picker returned no photos or videos");
 +  });
 +
 +  it("reports a picker that could not open at all", async () => {
@@ -123205,7 +123365,7 @@ index 4e613ad..e9686f5 100644
  
    it("assigns distinct ids to duplicate files", () => {
 diff --git a/apps/mobile/lib/composer/pick-attachments.ts b/apps/mobile/lib/composer/pick-attachments.ts
-index 11c91ef..58850eb 100644
+index 11c91ef..1bb9651 100644
 --- a/apps/mobile/lib/composer/pick-attachments.ts
 +++ b/apps/mobile/lib/composer/pick-attachments.ts
 @@ -1,32 +1,36 @@
@@ -123326,7 +123486,7 @@ index 11c91ef..58850eb 100644
      return {
        uri: saved.uri,
        name: compressedImageName(name, format),
-@@ -110,65 +112,141 @@ async function prepareImage(
+@@ -110,69 +112,188 @@ async function prepareImage(
      };
    } catch {
      // An unreadable or unsupported image should not block the whole picker.
@@ -123433,9 +123593,32 @@ index 11c91ef..58850eb 100644
 +  uri: string;
 +  name?: string | null;
 +  mimeType?: string | null;
++  /** What the picker says the item is, when it says: "video" for a video. */
++  type?: string | null;
 +  width?: number;
 +  height?: number;
 +};
++
++/** Whether a picked item is a video rather than a photo. */
++export function isVideoPick(photo: { mimeType?: string | null; type?: string | null }): boolean {
++  if (photo.type === "video") return true;
++  return (photo.mimeType ?? "").toLowerCase().startsWith("video/");
++}
++
++/** The name a picked item with no filename of its own gets, so its type survives the trip. */
++function fallbackPickName(mimeType: string | null | undefined, kind: "image" | "video"): string {
++  const type = (mimeType ?? "").toLowerCase();
++  if (kind === "video") return `video-${Date.now()}${type === "video/mp4" ? ".mp4" : ".mov"}`;
++  const extension =
++    type === "image/png"
++      ? ".png"
++      : type === "image/gif"
++        ? ".gif"
++        : type === "image/webp"
++          ? ".webp"
++          : ".jpg";
++  return `photo-${Date.now()}${extension}`;
++}
 +
 +/** A picked photo becomes the draft's attachment, or the reason it was skipped. */
 +async function readPickedPhotos(
@@ -123449,7 +123632,8 @@ index 11c91ef..58850eb 100644
 -  for (const asset of result.assets) {
 -    const originalName = photoName(asset, asset.assetId ?? Date.now());
 +  for (const photo of photos) {
-+    const originalName = photo.name ?? `photo-${Date.now()}.jpg`;
++    const video = isVideoPick(photo);
++    const originalName = photo.name ?? fallbackPickName(photo.mimeType, video ? "video" : "image");
      // Once full, let the filter report the skip without processing the file.
      let candidate: Parameters<typeof filterPickedAttachments>[1][number] = {
        name: originalName,
@@ -123468,40 +123652,73 @@ index 11c91ef..58850eb 100644
 -          asset.mimeType,
 -          asset.width,
 -          asset.height,
-+        const prepared = await withTimeout(
-+          prepareImageAttachment(
-+            photo.uri,
-+            originalName,
-+            photo.mimeType,
-+            photo.width ?? 0,
-+            photo.height ?? 0,
-+          ),
-+          PHOTO_READ_TIMEOUT_MS,
-+          () => new Error("a photo took too long to read"),
-+        );
-+        const { contentBase64, fileUri, size } = await withTimeout(
-+          readUriForAttachment(prepared.uri, maxBytes),
-+          PHOTO_READ_TIMEOUT_MS,
-+          () => new Error("a photo took too long to read"),
-         );
+-        );
 -        const { contentBase64, size } = await readUriAsBase64(prepared.uri, maxBytes);
-         candidate = {
-           name: prepared.name,
-           mimeType: prepared.mimeType,
-           size,
-           contentBase64,
-+          fileUri,
-           previewUri: prepared.uri,
-         };
+-        candidate = {
+-          name: prepared.name,
+-          mimeType: prepared.mimeType,
+-          size,
+-          contentBase64,
+-          previewUri: prepared.uri,
+-        };
++        if (video) {
++          // A video is already the file the chat uploads. Running it through the image
++          // preparation would try to decode a movie as a picture (and has no JPEG to save it as),
++          // so its own bytes are read as they are: on disk when it is large, and streamed from
++          // there rather than held in Base64.
++          const { contentBase64, fileUri, size } = await withTimeout(
++            readUriForAttachment(photo.uri, maxBytes),
++            PHOTO_READ_TIMEOUT_MS,
++            () => new Error("a video took too long to read"),
++          );
++          candidate = {
++            name: originalName,
++            mimeType: inferAttachmentMimeType(originalName, photo.mimeType ?? undefined),
++            size,
++            contentBase64,
++            fileUri,
++          };
++        } else {
++          const prepared = await withTimeout(
++            prepareImageAttachment(
++              photo.uri,
++              originalName,
++              photo.mimeType,
++              photo.width ?? 0,
++              photo.height ?? 0,
++            ),
++            PHOTO_READ_TIMEOUT_MS,
++            () => new Error("a photo took too long to read"),
++          );
++          const { contentBase64, fileUri, size } = await withTimeout(
++            readUriForAttachment(prepared.uri, maxBytes),
++            PHOTO_READ_TIMEOUT_MS,
++            () => new Error("a photo took too long to read"),
++          );
++          candidate = {
++            name: prepared.name,
++            mimeType: prepared.mimeType,
++            size,
++            contentBase64,
++            fileUri,
++            previewUri: prepared.uri,
++          };
++        }
        } catch {
-@@ -189,9 +267,93 @@ export async function pickFromLibrary(
+-        // One unreadable photo must not discard the rest of the selection.
++        // One unreadable item must not discard the rest of the selection.
+         skipped.push({ name: originalName, reason: "could not read" });
+         continue;
+       }
+@@ -189,9 +310,101 @@ export async function pickFromLibrary(
    return { attachments, skipped };
  }
  
 +/**
-+ * The photo library. The app's own picker is used when this build carries it: it keeps a selection
-+ * the system reports as a dismissal, and hands back a JPEG for a HEIC photo. Binaries built before
-+ * it fall back to expo-image-picker, whose zero-result answer is reported rather than swallowed.
++ * The photo library, photos and videos alike. The app's own picker is used when this build carries
++ * it: it keeps a selection the system reports as a dismissal, hands back a JPEG for a HEIC photo,
++ * and copies a video out as the file it is. Binaries built before it fall back to
++ * expo-image-picker, whose zero-result answer is reported rather than swallowed.
 + */
 +export async function pickFromLibrary(
 +  existingCount = 0,
@@ -123516,7 +123733,9 @@ index 11c91ef..58850eb 100644
 +      // The module answers within its own deadlines once the sheet is up; this bound only keeps
 +      // a sheet that never answers from holding the composer on "reading photos" forever.
 +      result = await withTimeout(
-+        pickPhotos(Math.max(1, maxCount - existingCount)),
++        // Videos too: they sit in the same album, and an older binary's picker simply has no
++        // videos in its sheet because this build chooses the filter.
++        pickPhotos(Math.max(1, maxCount - existingCount), true),
 +        LIBRARY_PICK_WATCHDOG_MS,
 +        () => new Error("the photo picker did not answer"),
 +      );
@@ -123536,12 +123755,15 @@ index 11c91ef..58850eb 100644
 +    try {
 +      result = await withTimeout(
 +        ImagePicker.launchImageLibraryAsync({
-+          mediaTypes: ["images"],
++          mediaTypes: ["images", "videos"],
 +          allowsMultipleSelection: true,
 +          quality: 1,
 +          // Ask iOS for the representation every model reads instead of an original HEIC copy.
 +          preferredAssetRepresentationMode:
 +            ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
++          // A video is uploaded as the file iOS holds: passthrough keeps the camera's own
++          // container (a HEVC `.mov` included) instead of an export session re-encoding it.
++          videoExportPreset: ImagePicker.VideoExportPreset.Passthrough,
 +        }),
 +        LIBRARY_PICK_WATCHDOG_MS,
 +        () => new Error("the photo picker did not answer"),
@@ -123552,20 +123774,22 @@ index 11c91ef..58850eb 100644
 +    if (result.canceled) return { attachments: [], skipped: [], outcome: "canceled" };
 +    photos = result.assets.map((asset) => ({
 +      uri: asset.uri,
-+      name: asset.fileName ?? `photo-${asset.assetId ?? Date.now()}.jpg`,
++      name:
++        asset.fileName ?? fallbackPickName(asset.mimeType, isVideoPick(asset) ? "video" : "image"),
 +      mimeType: asset.mimeType,
++      type: asset.type,
 +      width: asset.width,
 +      height: asset.height,
 +    }));
 +  }
 +  if (!photos.length) {
 +    // A picker that says it is done and hands back nothing is the failure this fix exists for:
-+    // the person chose photos, so say so instead of returning in silence.
++    // the person chose something, so say so instead of returning in silence.
 +    return {
 +      attachments: [],
 +      skipped: [],
 +      outcome: "failed",
-+      error: failure ?? "the picker returned no photos",
++      error: failure ?? "the picker returned no photos or videos",
 +    };
 +  }
 +  const { attachments, skipped } = await readPickedPhotos(
@@ -123589,18 +123813,19 @@ index 11c91ef..58850eb 100644
    maxCount = ATTACHMENT_MAX_COUNT,
  ): Promise<{
    attachments: PickedAttachment[];
-@@ -205,8 +367,8 @@ export async function takePhoto(
+@@ -205,8 +418,9 @@ export async function takePhoto(
    if (result.canceled) return { attachments: [], skipped: [] };
    const asset = result.assets[0];
    if (!asset) return { attachments: [], skipped: [] };
 -  const originalName = photoName(asset, Date.now());
 -  const prepared = await prepareImage(
-+  const originalName = asset.fileName ?? `photo-${Date.now()}.jpg`;
++  const originalName =
++    asset.fileName ?? fallbackPickName(asset.mimeType, isVideoPick(asset) ? "video" : "image");
 +  const prepared = await prepareImageAttachment(
      asset.uri,
      originalName,
      asset.mimeType,
-@@ -214,7 +376,7 @@ export async function takePhoto(
+@@ -214,7 +428,7 @@ export async function takePhoto(
      asset.height,
    );
    try {
@@ -123609,7 +123834,7 @@ index 11c91ef..58850eb 100644
      return filterPickedAttachments(
        existingCount,
        [
-@@ -223,6 +385,7 @@ export async function takePhoto(
+@@ -223,6 +437,7 @@ export async function takePhoto(
            mimeType: prepared.mimeType,
            size,
            contentBase64,
@@ -123617,7 +123842,7 @@ index 11c91ef..58850eb 100644
            previewUri: prepared.uri,
          },
        ],
-@@ -237,7 +400,7 @@ export async function takePhoto(
+@@ -237,7 +452,7 @@ export async function takePhoto(
  
  export async function pickDocuments(
    existingCount = 0,
@@ -123626,7 +123851,7 @@ index 11c91ef..58850eb 100644
    maxCount = ATTACHMENT_MAX_COUNT,
  ): Promise<{
    attachments: PickedAttachment[];
-@@ -258,9 +421,10 @@ export async function pickDocuments(
+@@ -258,9 +473,10 @@ export async function pickDocuments(
      }
      const mimeType = inferAttachmentMimeType(name, asset.mimeType ?? undefined);
      let contentBase64: string;
@@ -123638,7 +123863,7 @@ index 11c91ef..58850eb 100644
      } catch {
        // One unreadable document must not discard the rest of the selection.
        skipped.push({ name, reason: "could not read" });
-@@ -268,7 +432,7 @@ export async function pickDocuments(
+@@ -268,7 +484,7 @@ export async function pickDocuments(
      }
      const filtered = filterPickedAttachments(
        existingCount + attachments.length,
@@ -123647,7 +123872,7 @@ index 11c91ef..58850eb 100644
        maxBytes,
        maxCount,
      );
-@@ -281,7 +445,7 @@ export async function pickDocuments(
+@@ -281,7 +497,7 @@ export async function pickDocuments(
  export async function readDroppedFiles(
    files: DroppedFile[],
    existingCount = 0,
@@ -123656,7 +123881,7 @@ index 11c91ef..58850eb 100644
    notCopied: readonly string[] = [],
    maxCount = ATTACHMENT_MAX_COUNT,
  ): Promise<{
-@@ -301,7 +465,7 @@ export async function readDroppedFiles(
+@@ -301,7 +517,7 @@ export async function readDroppedFiles(
        let mimeType = inferAttachmentMimeType(name, file.mimeType || undefined);
        const full = existingCount + attachments.length >= maxCount;
        if (!full && uri && file.width && file.height && mimeType?.startsWith("image/")) {
@@ -123665,7 +123890,7 @@ index 11c91ef..58850eb 100644
          if (prepared.uri !== uri) {
            resized.push(prepared.uri);
            let resizedSize: number | undefined;
-@@ -333,22 +497,29 @@ export async function readDroppedFiles(
+@@ -333,22 +549,29 @@ export async function readDroppedFiles(
          skipped.push({ name, reason: "permission denied" });
          continue;
        }
@@ -123701,7 +123926,7 @@ index 11c91ef..58850eb 100644
      }
    } finally {
      await Promise.allSettled([
-@@ -362,7 +533,7 @@ export async function readDroppedFiles(
+@@ -362,7 +585,7 @@ export async function readDroppedFiles(
  export async function readSharedFiles(
    files: Array<{ uri: string; name: string; mimeType: string | null }>,
    existingCount = 0,
@@ -123710,7 +123935,7 @@ index 11c91ef..58850eb 100644
    maxCount = ATTACHMENT_MAX_COUNT,
  ) {
    // Loaded with the first share, so ordinary pickers never pull the share module.
-@@ -380,14 +551,19 @@ export async function readSharedFiles(
+@@ -380,14 +603,19 @@ export async function readSharedFiles(
      try {
        const result = await readIncomingShareFile(file.uri, maxBytes, async (copy, name, type) => {
          const mimeType = inferAttachmentMimeType(name, type || file.mimeType || undefined);
@@ -137413,19 +137638,23 @@ index 0000000..8a6081d
 +}
 diff --git a/apps/mobile/lib/photo-picker.ts b/apps/mobile/lib/photo-picker.ts
 new file mode 100644
-index 0000000..86946f6
+index 0000000..82ee73a
 --- /dev/null
 +++ b/apps/mobile/lib/photo-picker.ts
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,49 @@
 +import { requireOptionalNativeModule } from "expo-modules-core";
 +
-+/** One chosen photo, as the picker's module hands it over: a file it already copied out. */
++/** One chosen photo or video, as the picker's module hands it over: a file it already copied out. */
 +export type PickedPhoto = {
 +  uri: string;
 +  name: string;
 +  mimeType?: string | null;
++  /** What the sheet says the item is; a build older than the videos answers "image" only. */
++  type?: "image" | "video" | string | null;
 +  width?: number;
 +  height?: number;
++  /** Seconds, for a video. */
++  duration?: number;
 +};
 +
 +export type PhotoPickResult = {
@@ -137437,6 +137666,8 @@ index 0000000..86946f6
 +
 +type NativePhotoPicker = {
 +  pickImages(limit: number): Promise<PhotoPickResult>;
++  /** The same sheet with the album's videos in it; present from the stage-13 binary on. */
++  pickMedia?(limit: number, videos: boolean): Promise<PhotoPickResult>;
 +};
 +
 +// The app's own picker. Binaries built before it existed fall back to expo-image-picker.
@@ -137446,9 +137677,18 @@ index 0000000..86946f6
 +  return typeof native?.pickImages === "function";
 +}
 +
++/** Whether this build's own picker offers videos too. A binary delivered over the air without the
++ * stage-13 module keeps picking photos, and the composer says so only by what it returns. */
++export function canPickVideos(): boolean {
++  return typeof native?.pickMedia === "function";
++}
++
 +/** Opens the system photo library and resolves with the files it picked. */
-+export async function pickPhotos(limit: number): Promise<PhotoPickResult> {
++export async function pickPhotos(limit: number, videos = false): Promise<PhotoPickResult> {
 +  if (!native?.pickImages) return { canceled: true, assets: [], error: "no photo picker" };
++  // An older binary has no `pickMedia`: photos still pick, and a selection of photos is not lost
++  // because videos were asked for.
++  if (videos && typeof native.pickMedia === "function") return native.pickMedia(limit, true);
 +  return native.pickImages(limit);
 +}
 diff --git a/apps/mobile/lib/platform/android-platform-contract.test.ts b/apps/mobile/lib/platform/android-platform-contract.test.ts
@@ -142623,20 +142863,10 @@ index f6b26dc..20649de 100644
    const settlePicker = deferred<Read>();
    vi.mocked(pickDocuments).mockReturnValueOnce(settlePicker.promise);
 diff --git a/apps/mobile/lib/thread/send/thread-attachments.ts b/apps/mobile/lib/thread/send/thread-attachments.ts
-index b4fdeef..a6c5c2f 100644
+index b4fdeef..d0c5f5f 100644
 --- a/apps/mobile/lib/thread/send/thread-attachments.ts
 +++ b/apps/mobile/lib/thread/send/thread-attachments.ts
-@@ -6,16 +6,15 @@ import { attachmentsForThread } from "@rakazo/core";
- import type { RefObject } from "react";
- import { useEffect, useLayoutEffect, useRef, useState } from "react";
- import type { ThreadComposerHandle } from "../../../components/composer/thread-composer";
--import { registerSessionDiskCache } from "../../api/session";
--import { errorText } from "../../api/user-error";
- import type { ComposerDraftScope } from "../../composer/composer-draft";
-+import { canScanDocuments, scanDocuments } from "../../document-scanner";
- import {
-   isIncomingShareCurrent,
-   releaseIncomingShareFiles,
+@@ -15,7 +15,7 @@ import {
    retryIncomingShare,
    takeIncomingShare,
  } from "../../composer/incoming-share";
@@ -142645,13 +142875,11 @@ index b4fdeef..a6c5c2f 100644
  import {
    pickDocuments,
    pickFromLibrary,
-@@ -24,7 +23,9 @@ import {
-   takePhoto,
+@@ -25,6 +25,7 @@ import {
  } from "../../composer/pick-attachments";
  import { attachmentCountSkipReason } from "../../composer/pick-attachments-filter";
-+import { registerSessionDiskCache } from "../../api/session";
  import { useFileDrop } from "../../composer/use-file-drop";
-+import { errorText } from "../../api/user-error";
++import { canScanDocuments, scanDocuments } from "../../document-scanner";
  import { reportMobileError } from "../../platform/monitoring";
  
  export type PendingAttachment = PickedAttachment & { threadKey: string };
@@ -142712,11 +142940,12 @@ index b4fdeef..a6c5c2f 100644
        let total = 0;
        for (const list of retainedDraftAttachments.values()) total += retainedDraftBytes(list);
        for (const [oldest, list] of retainedDraftAttachments) {
-@@ -146,9 +165,13 @@ export function useThreadAttachments({
+@@ -146,9 +165,14 @@ export function useThreadAttachments({
      }
    }, [pendingAttachments, draftScope, uploadConfig]);
  
-+  // Photos, the camera, the document camera where the build has it, and files, in that order.
++  // Photos and videos, the camera, the document camera where the build has it, and files, in that
++  // order.
    const attachActions: MenuAction[] = [
      { id: "library", title: t`Photo library`, image: "photo.on.rectangle" },
      { id: "camera", title: t`Camera`, image: "camera" },
@@ -142726,7 +142955,7 @@ index b4fdeef..a6c5c2f 100644
      { id: "file", title: t`File`, image: "doc" },
    ];
  
-@@ -156,22 +179,17 @@ export function useThreadAttachments({
+@@ -156,22 +180,17 @@ export function useThreadAttachments({
      if (importingShare.current) return;
      if (source === "library") void addAttachments(pickFromLibrary);
      else if (source === "camera") void addAttachments(takePhoto);
@@ -142753,7 +142982,7 @@ index b4fdeef..a6c5c2f 100644
      try {
        result = await picker(
          activePendingAttachments.length,
-@@ -182,6 +200,8 @@ export function useThreadAttachments({
+@@ -182,6 +201,8 @@ export function useThreadAttachments({
        // A picker that fails to open reports it instead of rejecting unhandled.
        setAttachmentNotice(errorText(error, t`Could not attach files`));
        return;
@@ -142762,7 +142991,7 @@ index b4fdeef..a6c5c2f 100644
      }
      if ((groupId ?? botId) !== targetKey) return;
      // Two drops can overlap, so the room left is settled against the draft as it
-@@ -207,6 +227,16 @@ export function useThreadAttachments({
+@@ -207,6 +228,16 @@ export function useThreadAttachments({
          reason: attachmentCountSkipReason(attachmentMaxCount(uploadConfig)),
        })),
      ];
@@ -142771,15 +143000,15 @@ index b4fdeef..a6c5c2f 100644
 +    if (result.outcome === "failed" || result.outcome === "empty") {
 +      setAttachmentNotice(
 +        result.error
-+          ? `照片没能读出来（${result.error}），再试一次或改用「文件」`
-+          : "相册没有返回照片，再试一次或改用「文件」",
++          ? `照片或视频没能读出来（${result.error}），再试一次或改用「文件」`
++          : "相册没有返回照片或视频，再试一次或改用「文件」",
 +      );
 +      return;
 +    }
      setAttachmentNotice(
        skipped.length
          ? t`Skipped ${ph({ items: skipped.map((item) => formatAttachmentSkip(item)).join(", ") })}`
-@@ -235,6 +265,7 @@ export function useThreadAttachments({
+@@ -235,6 +266,7 @@ export function useThreadAttachments({
      activePendingAttachments,
      attachmentNotice,
      setAttachmentNotice,
@@ -142787,7 +143016,7 @@ index b4fdeef..a6c5c2f 100644
      attachActions,
      attachFrom,
      importingShare,
-@@ -243,18 +274,18 @@ export function useThreadAttachments({
+@@ -243,18 +275,18 @@ export function useThreadAttachments({
    };
  }
  
@@ -142809,7 +143038,7 @@ index b4fdeef..a6c5c2f 100644
    readOnly: boolean;
    threadKey: string | undefined;
    uploadConfig?: { maxUploadSizeBytes?: number; maxAttachmentsPerMessage?: number };
-@@ -266,6 +297,9 @@ export function useIncomingShareImport({
+@@ -266,6 +298,9 @@ export function useIncomingShareImport({
      setPendingAttachments,
      setAttachmentNotice,
    } = attachments;
@@ -142819,7 +143048,7 @@ index b4fdeef..a6c5c2f 100644
    const [retryTick, setRetryTick] = useState(0);
    // A warm link to another chat commits before this effect's cleanup runs; a read that settles
    // in between must not land in the state the new chat is about to replace. Set at commit, so a
-@@ -276,8 +310,14 @@ export function useIncomingShareImport({
+@@ -276,8 +311,14 @@ export function useIncomingShareImport({
    }, [threadKey]);
    useEffect(() => {
      if (!focused || !threadKey || readOnly || !uploadConfig || importingShare.current) return;
@@ -142834,7 +143063,7 @@ index b4fdeef..a6c5c2f 100644
      let active = true;
      importingShare.current = true;
      setShareImporting(true);
-@@ -343,6 +383,7 @@ export function useIncomingShareImport({
+@@ -343,6 +384,7 @@ export function useIncomingShareImport({
          // Only a pass that settings cancelled is tried again; a file the reader
          // rejected is reported once instead of looping until the share expires.
          if (!active && isIncomingShareCurrent(share)) {
@@ -147626,10 +147855,11 @@ index 0000000..38e2d6e
 +end
 diff --git a/apps/mobile/modules/photo-picker/ios/PhotoPickerModule.swift b/apps/mobile/modules/photo-picker/ios/PhotoPickerModule.swift
 new file mode 100644
-index 0000000..43c2bab
+index 0000000..4a7d820
 --- /dev/null
 +++ b/apps/mobile/modules/photo-picker/ios/PhotoPickerModule.swift
-@@ -0,0 +1,874 @@
+@@ -0,0 +1,1025 @@
++import AVFoundation
 +import ExpoModulesCore
 +import Foundation
 +import ImageIO
@@ -147673,6 +147903,13 @@ index 0000000..43c2bab
 +/// downloads and not one. A failure names every step it tried with how long each took. A promise
 +/// that is never resolved, or resolved twice, is what made v26 look dead, so this module resolves
 +/// exactly once on every path.
++///
++/// The album also holds videos, and `pickMedia` asks for them beside the photos (stage 13). A video
++/// is not a photo and is never decoded here: the provider's file is copied as it is (a `.mov`
++/// stays QuickTime with whatever codec the camera wrote, HEVC included) because the chat uploads
++/// the video as a file and has no reason to re-encode it. That copy is the original, so it takes
++/// longer than a 2048-pixel rendition: the file route gets a minute and the whole pick a longer
++/// deadline when videos are in the selection.
 +public class PhotoPickerModule: Module {
 +  /// One sheet at a time, set and cleared on whichever thread the previous ran out on.
 +  private let lock = NSLock()
@@ -147682,7 +147919,14 @@ index 0000000..43c2bab
 +    Name("PhotoPicker")
 +
 +    AsyncFunction("pickImages") { (limit: Int, promise: Promise) in
-+      self.start(limit: limit, promise: promise)
++      self.start(limit: limit, videos: false, promise: promise)
++    }
++    .runOnQueue(DispatchQueue.main)
++
++    // The same sheet with the album's videos in it. A binary that predates this function stays on
++    // `pickImages`, so the JavaScript asks for it only when it is there.
++    AsyncFunction("pickMedia") { (limit: Int, videos: Bool, promise: Promise) in
++      self.start(limit: limit, videos: videos, promise: promise)
 +    }
 +    .runOnQueue(DispatchQueue.main)
 +  }
@@ -147700,7 +147944,7 @@ index 0000000..43c2bab
 +    lock.unlock()
 +  }
 +
-+  private func start(limit: Int, promise: Promise) {
++  private func start(limit: Int, videos: Bool, promise: Promise) {
 +    guard takeSlot() else {
 +      // One sheet at a time: a tap while the first one is up has nothing left to choose.
 +      promise.resolve(PickerSession.canceled(error: "a photo picker is already open"))
@@ -147712,7 +147956,9 @@ index 0000000..43c2bab
 +    }
 +
 +    var configuration = PHPickerConfiguration(photoLibrary: PHPhotoLibrary.shared())
-+    configuration.filter = .images
++    // Photos, and the album's videos when this pick asked for them: both live in the same album
++    // and both can be sent to the chat.
++    configuration.filter = videos ? .any(of: [.images, .videos]) : .images
 +    // 0 is the most the system allows; the caller sends the room its draft has left.
 +    configuration.selectionLimit = limit > 0 ? limit : 0
 +    configuration.selection = .ordered
@@ -147830,6 +148076,10 @@ index 0000000..43c2bab
 +  /// How long the photo library may take to hand over the photo, download from iCloud included.
 +  /// This is the route an iCloud photo takes, so it is the one wait that is allowed to be long.
 +  private static let libraryTimeout: TimeInterval = 25
++  /// How long the provider may take to hand over a video's file. A video copied out of the album
++  /// is a real file copy — tens or hundreds of megabytes — and one that lives only in iCloud has
++  /// to come down over the connection first.
++  private static let videoFileTimeout: TimeInterval = 60
 +  /// How long a photo library permission prompt may take to be answered.
 +  private static let permissionTimeout: TimeInterval = 2
 +  /// The size the library hands the photo over at: 2048 on the longest side. The chat keeps
@@ -147842,6 +148092,10 @@ index 0000000..43c2bab
 +  /// What each further photo in one selection adds to that deadline: its library read, and the
 +  /// step before it, with a second to spare.
 +  private static let deadlinePerExtraPhoto: TimeInterval = 26
++  /// The whole read of one video, file copy included: the video itself rather than a rendition.
++  private static let videoDeadline: TimeInterval = 90
++  /// What each further video in one selection adds to that deadline.
++  private static let deadlinePerExtraVideo: TimeInterval = 66
 +
 +  private let promise: Promise
 +  private let release: () -> Void
@@ -147928,15 +148182,15 @@ index 0000000..43c2bab
 +      return
 +    }
 +    // The deadline that does not depend on any callback: a photo whose bytes never arrive, a
-+    // download that stops answering — all of it ends here. Each photo in the selection is its own
-+    // read and its own iCloud download, so the selection gets one deadline per photo.
-+    let deadline = Self.totalDeadline
-+      + Double(results.count - 1) * Self.deadlinePerExtraPhoto
++    // download that stops answering — all of it ends here. Each item in the selection is its own
++    // read and its own iCloud download, so the selection gets one deadline per item, and a video
++    // gets the longer one its file copy needs.
++    let deadline = Self.deadline(for: results)
 +    DispatchQueue.global().asyncAfter(deadline: .now() + deadline) { [weak self] in
 +      guard let self else { return }
 +      self.settle(
 +        Self.canceled(
-+          error: "读图超过 \(Int(deadline)) 秒（\(self.trace.text)）"
++          error: "读取附件超过 \(Int(deadline)) 秒（\(self.trace.text)）"
 +        )
 +      )
 +    }
@@ -147975,14 +148229,17 @@ index 0000000..43c2bab
 +    }
 +  }
 +
-+  // MARK: - Reading a chosen photo
++  // MARK: - Reading a chosen photo or video
 +
-+  /// The photo as a file the chat can upload, from the first route that has it.
++  /// The chosen item as a file the chat can upload, from the first route that has it.
 +  ///
-+  /// One route at a time, the way expo-image-picker reads a picked photo: the file the provider
-+  /// holds for the photo's own type, then the photo library by the asset the picker named, then
-+  /// that type's bytes. A route starts only after the one before it has answered or run out of
-+  /// time, so one `NSItemProvider` never carries several loads at once.
++  /// A video has one route and it is the file itself: the provider's own file copied out as it is,
++  /// with its container's extension, so a QuickTime `.mov` is uploaded as `.mov` and nothing tries
++  /// to read a movie as a picture. A photo then takes the routes below, one at a time, the way
++  /// expo-image-picker reads a picked photo: the file the provider holds for the photo's own type,
++  /// then the photo library by the asset the picker named, then that type's bytes. A route starts
++  /// only after the one before it has answered or run out of time, so one `NSItemProvider` never
++  /// carries several loads at once.
 +  ///
 +  /// The library comes before the bytes because a photo that lives only in iCloud has no file to
 +  /// hand over: the provider would have to pull the whole original through the sheet's process
@@ -147999,6 +148256,17 @@ index 0000000..43c2bab
 +    let directory = FileManager.default.temporaryDirectory
 +      .appendingPathComponent("picked-photos", isDirectory: true)
 +    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
++
++    if isVideo(result) {
++      let videoType = preferredVideoType(of: provider)
++      guard let file = await readVideoFile(
++        provider, type: videoType, trace: trace, into: directory
++      ) else {
++        throw PhotoPickError.unreadable(trace.text)
++      }
++      return await describeVideo(file)
++    }
++
 +    let type = preferredType(of: provider)
 +
 +    if let file = await readFile(provider, type: type, trace: trace, into: directory) {
@@ -148051,6 +148319,91 @@ index 0000000..43c2bab
 +      }
 +    }
 +    return UTType.image.identifier
++  }
++
++  /// Whether a chosen result is a video. A Live Photo registers both its picture and its paired
++  /// movie; it is sent as the picture, which is what the chat shows and what a model can read.
++  private static func isVideo(_ result: PHPickerResult) -> Bool {
++    let types = result.itemProvider.registeredTypeIdentifiers.compactMap { UTType($0) }
++    let hasImage = types.contains { $0.conforms(to: .image) }
++    let hasMovie = types.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
++    return hasMovie && !hasImage
++  }
++
++  /// The video type to ask the provider for: the first movie type it registers, so a QuickTime
++  /// `.mov` answers to its own type and an MP4 to its own. The general movie type is the last
++  /// resort, the same way `preferredType` falls back to the general image type.
++  private static func preferredVideoType(of provider: NSItemProvider) -> String {
++    for registered in provider.registeredTypeIdentifiers {
++      if let type = UTType(registered), type.conforms(to: .movie) || type.conforms(to: .video) {
++        return registered
++      }
++    }
++    return UTType.quickTimeMovie.identifier
++  }
++
++  /// The deadline for one selection: a photo's own read, or a video's file copy, plus one of those
++  /// for every further item in it.
++  private static func deadline(for results: [PHPickerResult]) -> TimeInterval {
++    var deadline: TimeInterval = 0
++    for (index, result) in results.enumerated() {
++      let video = isVideo(result)
++      if index == 0 {
++        deadline += video ? videoDeadline : totalDeadline
++      } else {
++        deadline += video ? deadlinePerExtraVideo : deadlinePerExtraPhoto
++      }
++    }
++    return deadline
++  }
++
++  /// The video's file as the chat's own file: copied out as it is, with its container's extension
++  /// and nothing decoded. A camera's HEVC `.mov` stays exactly that, because the video is uploaded
++  /// as a file and no model is handed a re-encoded copy behind the person's back.
++  private static func readVideoFile(
++    _ provider: NSItemProvider,
++    type: String,
++    trace: ReadTrace,
++    into directory: URL
++  ) async -> URL? {
++    let label = "video:\(UTType(type)?.preferredFilenameExtension ?? type)"
++    return await withCheckedContinuation { (continuation: CheckedContinuation<URL?, Never>) in
++      let step = Step<URL?>(label, trace: trace) { continuation.resume(returning: $0) }
++      let progress = provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
++        guard let url else {
++          step.answer(nil, note: errorNote(error))
++          return
++        }
++        guard let file = landVideo(url, name: provider.suggestedName, type: UTType(type),
++                                   into: directory) else {
++          step.answer(nil, note: "unwritable")
++          return
++        }
++        step.answer(file, note: "ok")
++      }
++      // A video is the largest thing this picker reads, so the wait is longer than a photo's — but
++      // it still ends: a copy that never comes is reported, not waited on.
++      DispatchQueue.global().asyncAfter(deadline: .now() + videoFileTimeout) {
++        progress.cancel()
++        step.answer(nil, note: "timeout")
++      }
++    }
++  }
++
++  /// The video copied into the chat's temporary directory, name and extension taken from what the
++  /// provider said it is. Nothing is written through an image encoder.
++  private static func landVideo(
++    _ source: URL,
++    name: String?,
++    type: UTType?,
++    into directory: URL
++  ) -> URL? {
++    let stem = name.map { ($0 as NSString).deletingPathExtension }
++      ?? source.deletingPathExtension().lastPathComponent
++    let fileExtension = type?.preferredFilenameExtension ?? source.pathExtension
++    return copyInto(
++      source, directory, name: stem, fileExtension: fileExtension.isEmpty ? "mov" : fileExtension
++    )
 +  }
 +
 +  /// `loadFileRepresentation` lends the photo's file only until its callback returns, so the file
@@ -148359,11 +148712,38 @@ index 0000000..43c2bab
 +    var body: [String: Any] = [
 +      "uri": url.absoluteString,
 +      "name": url.lastPathComponent,
++      "type": "image",
 +      "width": Double(image?.size.width ?? 0),
 +      "height": Double(image?.size.height ?? 0),
 +    ]
 +    if let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType {
 +      body["mimeType"] = mimeType
++    }
++    return body
++  }
++
++  /// A video's own description: its container's MIME type, and the picture size and duration its
++  /// first video track carries (turned the way the video was filmed, so a portrait clip reports
++  /// portrait). It is not a `UIImage` and is never decoded here.
++  private static func describeVideo(_ url: URL) async -> [String: Any] {
++    var body: [String: Any] = [
++      "uri": url.absoluteString,
++      "name": url.lastPathComponent,
++      "type": "video",
++    ]
++    if let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType {
++      body["mimeType"] = mimeType
++    }
++    let asset = AVURLAsset(url: url)
++    if let track = try? await asset.loadTracks(withMediaType: .video).first {
++      let natural = (try? await track.load(.naturalSize)) ?? .zero
++      let transform = (try? await track.load(.preferredTransform)) ?? .identity
++      let turned = natural.applying(transform)
++      body["width"] = Double(abs(turned.width))
++      body["height"] = Double(abs(turned.height))
++    }
++    if let duration = try? await asset.load(.duration) {
++      body["duration"] = CMTimeGetSeconds(duration)
 +    }
 +    return body
 +  }
@@ -148498,7 +148878,7 @@ index 0000000..43c2bab
 +  var errorDescription: String? {
 +    switch self {
 +    case .unreadable(let steps):
-+      return "the photo could not be read (\(steps))"
++      return "the attachment could not be read (\(steps))"
 +    case .cloudTimeout(let steps):
 +      return "iCloud 照片下载超时，联网后再试一次或改用「文件」（\(steps)）"
 +    }

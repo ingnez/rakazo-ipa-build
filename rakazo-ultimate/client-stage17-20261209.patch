@@ -122810,7 +122810,7 @@ index 38e57b9..fea22cb 100644
 +  });
  });
 diff --git a/apps/mobile/lib/composer/incoming-share.ts b/apps/mobile/lib/composer/incoming-share.ts
-index 71f1ed9..db1ff00 100644
+index 71f1ed9..57671e5 100644
 --- a/apps/mobile/lib/composer/incoming-share.ts
 +++ b/apps/mobile/lib/composer/incoming-share.ts
 @@ -1,6 +1,7 @@
@@ -123024,7 +123024,7 @@ index 71f1ed9..db1ff00 100644
  export function getIncomingShare() {
    return pending;
  }
-@@ -105,51 +246,202 @@ export function hasIncomingShare() {
+@@ -105,51 +246,218 @@ export function hasIncomingShare() {
    return pending !== null;
  }
  
@@ -123088,6 +123088,19 @@ index 71f1ed9..db1ff00 100644
 +  publish(share);
 +  if (replaced) releaseIncomingShareFiles(replaced.files);
 +  return true;
++}
++
++function sameStagedShare(share: IncomingShare, payloads: readonly NativeSharePayload[]): boolean {
++  const isText = (payload: NativeSharePayload) => ["text", "url"].includes(payload.shareType);
++  const text = payloads
++    .filter(isText)
++    .map((payload) => payload.value.trim())
++    .filter(Boolean)
++    .join("\n");
++  const fileUris = payloads.filter((payload) => !isText(payload)).map((payload) => payload.value);
++  if (share.text !== text || share.files.length !== fileUris.length) return false;
++  if (!fileUris.length && !text) return false;
++  return fileUris.every((uri, index) => share.files[index]?.uri === uri);
 +}
 +
 +/**
@@ -123178,15 +123191,15 @@ index 71f1ed9..db1ff00 100644
    const replaced = pending;
 -  publish(share.text || share.files.length ? share : null);
 +  const nextShare = share.text || share.files.length ? share : null;
++  if (nextShare && resolvedTargetBotId) {
++    // Bind target thread before publish() so any subscribed mounted thread sees `chosen` immediately.
++    chosen = { generation: nextShare.generation, threadKey: resolvedTargetBotId };
++  }
 +  publish(nextShare);
    if (replaced) releaseIncomingShareFiles(replaced.files);
 -  if (initial) sweepIosShareContainer(share.files);
 +  if (initial && hasNativeSupport) sweepIosShareContainer(share.files);
-+  if (nextShare && resolvedTargetBotId) {
-+    chooseIncomingShareThread(resolvedTargetBotId);
-+    return resolvedTargetBotId;
-+  }
-+  return null;
++  return nextShare && resolvedTargetBotId ? resolvedTargetBotId : null;
 +}
 +
 +/**
@@ -123210,7 +123223,10 @@ index 71f1ed9..db1ff00 100644
 +    // if needed; otherwise nothing pending.
 +    return null;
 +  }
-+  if (hasIncomingShare() && !hasDirect) return null;
++  if (pending) {
++    if (!hasDirect) return null;
++    if (sameStagedShare(pending, readRawPayloads())) return null;
++  }
 +  const targetBotId = receiveIncomingShare(true, false);
 +  if (!hasIncomingShare()) return null;
 +  return targetBotId ? `/thread?botId=${encodeURIComponent(targetBotId)}` : "/share";
@@ -123252,7 +123268,15 @@ index 71f1ed9..db1ff00 100644
  }
  
  /** Binds the share to one chat and lets the picker undo that choice if opening it stalls. */
-@@ -164,11 +456,11 @@ export function chooseIncomingShareThread(threadKey: string): (() => void) | und
+@@ -157,6 +465,7 @@ export function chooseIncomingShareThread(threadKey: string): (() => void) | und
+   if (!pending) return undefined;
+   const choice = { generation: pending.generation, threadKey };
+   chosen = choice;
++  for (const listener of listeners) listener();
+   return () => {
+     if (chosen === choice) chosen = null;
+   };
+@@ -164,11 +473,11 @@ export function chooseIncomingShareThread(threadKey: string): (() => void) | und
  
  /** Claim synchronously: a second chat/effect cannot take the same share. */
  export function takeIncomingShare(threadKey: string): IncomingShare | null {
@@ -123268,7 +123292,7 @@ index 71f1ed9..db1ff00 100644
    publish(null);
    if (Date.now() - share.arrivedAt < MAX_AGE_MS) return share;
    releaseIncomingShareFiles(share.files);
-@@ -192,7 +484,7 @@ export async function readIncomingShareFile<T>(
+@@ -192,7 +501,7 @@ export async function readIncomingShareFile<T>(
    read: (file: File, name: string, mimeType: string) => Promise<T>,
  ): Promise<T | null> {
    const source = new File(uri);
@@ -143283,6 +143307,321 @@ index 458e1e1..0977a3e 100644
  
  function createScrollBehavior(threadKey = "thread-1") {
    const behavior = new ThreadScrollBehavior();
+diff --git a/apps/mobile/lib/thread/send/incoming-share-import.test.tsx b/apps/mobile/lib/thread/send/incoming-share-import.test.tsx
+new file mode 100644
+index 0000000..6885532
+--- /dev/null
++++ b/apps/mobile/lib/thread/send/incoming-share-import.test.tsx
+@@ -0,0 +1,309 @@
++// @vitest-environment jsdom
++
++import { deferred } from "@rakazo/core/test-async";
++import { act } from "react";
++import type { Root } from "react-dom/client";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import type { ThreadComposerHandle } from "../../../components/composer/thread-composer";
++import type { PickedAttachment } from "../../composer/pick-attachments";
++
++const nativeState = vi.hoisted(() => ({
++  os: "ios",
++  signedAppGroup: "group.com.hongzang.shared" as string | null,
++  signedContainerUri: "file:///private/var/mobile/Containers/Shared/AppGroup/RESIGNED/" as
++    | string
++    | null,
++  signedPayloads: [] as Array<{
++    value: string;
++    shareType: string;
++    mimeType?: string;
++    originalName?: string;
++  }>,
++  signedTargetBotId: null as string | null,
++  hasPendingDirect: false,
++  hasPendingSigned: false,
++  clearSigned: vi.fn(),
++  remove: vi.fn(),
++}));
++
++const readSharedFilesMock = vi.hoisted(() => vi.fn());
++
++vi.mock("react-native", () => ({
++  Platform: {
++    get OS() {
++      return nativeState.os;
++    },
++  },
++}));
++vi.mock("expo-constants", () => ({ default: { expoConfig: { extra: {} } } }));
++vi.mock("expo-sharing", () => ({
++  getSharedPayloads: () => [],
++  clearSharedPayloads: vi.fn(),
++}));
++vi.mock("expo-modules-core", () => ({
++  requireOptionalNativeModule: (name: string) =>
++    name === "RakazoNotifications"
++      ? {
++          getResolvedShareAppGroupId: () => nativeState.signedAppGroup,
++          getResolvedShareContainerUri: () => nativeState.signedContainerUri,
++          hasPendingDirectShare: () => nativeState.hasPendingDirect,
++          hasPendingSignedShare: () => nativeState.hasPendingSigned,
++          hasRecentSignedShare: () => false,
++          getSignedSharedPayloads: () => nativeState.signedPayloads,
++          getSignedShareTargetBotId: () => nativeState.signedTargetBotId,
++          clearSignedSharedPayloads: () => {
++            nativeState.clearSigned();
++            nativeState.signedPayloads = [];
++            nativeState.signedTargetBotId = null;
++            nativeState.hasPendingDirect = false;
++            nativeState.hasPendingSigned = false;
++          },
++        }
++      : null,
++}));
++vi.mock("expo-file-system", () => {
++  class File {
++    uri: string;
++    exists = true;
++    constructor(...parts: string[]) {
++      this.uri = parts.join("/");
++    }
++    get name() {
++      return this.uri.split("/").pop() ?? "";
++    }
++    delete() {
++      nativeState.remove(this.uri);
++    }
++  }
++  return {
++    File,
++    Paths: {
++      cache: "file:///cache/",
++      appleSharedContainers: {},
++    },
++  };
++});
++vi.mock("../../api/session", () => ({ registerSessionDiskCache: vi.fn() }));
++vi.mock("../../api/user-error", () => ({ errorText: (_: unknown, fallback: string) => fallback }));
++vi.mock("../../composer/use-file-drop", () => ({ useFileDrop: vi.fn() }));
++vi.mock("../../document-scanner", () => ({
++  canScanDocuments: () => false,
++  scanDocuments: vi.fn(),
++}));
++vi.mock("../../platform/monitoring", () => ({ reportMobileError: vi.fn() }));
++vi.mock("../../composer/pick-attachments", () => ({
++  pickDocuments: vi.fn(),
++  pickFromLibrary: vi.fn(),
++  readDroppedFiles: vi.fn(),
++  readSharedFiles: readSharedFilesMock,
++  takePhoto: vi.fn(),
++}));
++
++import {
++  cancelIncomingShare,
++  chooseIncomingShareThread,
++  getIncomingShare,
++  pickupPendingNativeShare,
++  receiveIncomingFileUrl,
++  receiveIncomingShare,
++} from "../../composer/incoming-share";
++import { useIncomingShareImport, useThreadAttachments } from "./thread-attachments";
++
++type ReadSharedResult = {
++  attachments: PickedAttachment[];
++  skipped: Array<{ name: string; reason: string }>;
++  failedFiles: Array<{ uri: string; name: string; mimeType: string | null }>;
++  sources: string[];
++};
++
++let root: Root;
++let latestAttachments: ReturnType<typeof useThreadAttachments>;
++const insertText = vi.fn();
++const composerRef = {
++  current: {
++    insert: insertText,
++  } as unknown as ThreadComposerHandle,
++};
++
++function ThreadProbe({
++  botId,
++  focused = true,
++  uploadConfig = { maxUploadSizeBytes: 50 * 1024 * 1024, maxAttachmentsPerMessage: 4 },
++}: {
++  botId: string;
++  focused?: boolean;
++  uploadConfig?: { maxUploadSizeBytes?: number; maxAttachmentsPerMessage?: number };
++}) {
++  latestAttachments = useThreadAttachments({
++    botId,
++    readOnly: false,
++    uploadConfig,
++    draftScope: { apiBase: "https://example.test", userId: "user-1", threadKey: botId },
++  });
++  useIncomingShareImport({
++    attachments: latestAttachments,
++    composerRef,
++    focused,
++    readOnly: false,
++    threadKey: botId,
++    uploadConfig,
++  });
++  return null;
++}
++
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  nativeState.os = "ios";
++  nativeState.signedAppGroup = "group.com.hongzang.shared";
++  nativeState.signedContainerUri =
++    "file:///private/var/mobile/Containers/Shared/AppGroup/RESIGNED/";
++  nativeState.signedPayloads = [];
++  nativeState.signedTargetBotId = null;
++  nativeState.hasPendingDirect = false;
++  nativeState.hasPendingSigned = false;
++  cancelIncomingShare();
++  vi.clearAllMocks();
++  root = createRoot(document.createElement("div"));
++});
++
++afterEach(() => {
++  act(() => root.unmount());
++  cancelIncomingShare();
++  vi.unstubAllGlobals();
++});
++
++describe("useIncomingShareImport with real incoming-share store", () => {
++  it("attaches shared files and inserts text on first pass without self-cancelling on publish(null)", async () => {
++    const stagedUri = "file:///cache/rakazo-incoming-share/uuid-1/report.pdf";
++    nativeState.signedPayloads = [
++      { value: "请帮我总结这份文档", shareType: "text", mimeType: "text/plain" },
++      {
++        value: stagedUri,
++        shareType: "file",
++        mimeType: "application/pdf",
++        originalName: "report.pdf",
++      },
++    ];
++    receiveIncomingShare(true, false);
++    chooseIncomingShareThread("bot-pig");
++
++    const pendingRead = deferred<ReadSharedResult>();
++    readSharedFilesMock.mockReturnValueOnce(pendingRead.promise);
++
++    // Mount thread after picker selected bot-pig. `takeIncomingShare` synchronously calls
++    // `publish(null)`; the effect must NOT cancel itself while `readSharedFiles` is in flight.
++    act(() => root.render(<ThreadProbe botId="bot-pig" />));
++    expect(getIncomingShare()).toBeNull();
++    expect(readSharedFilesMock).toHaveBeenCalledTimes(1);
++
++    await act(async () => {
++      pendingRead.resolve({
++        attachments: [
++          {
++            id: "att-1",
++            name: "report.pdf",
++            mimeType: "application/pdf",
++            contentBase64: "JVBERi0=",
++            size: 1024,
++          },
++        ],
++        skipped: [],
++        failedFiles: [],
++        sources: [stagedUri],
++      });
++    });
++
++    expect(readSharedFilesMock).toHaveBeenCalledTimes(1);
++    expect(latestAttachments.activePendingAttachments.map((item) => item.name)).toEqual([
++      "report.pdf",
++    ]);
++    expect(insertText).toHaveBeenCalledExactlyOnceWith("请帮我总结这份文档");
++    expect(latestAttachments.shareImporting).toBe(false);
++  });
++
++  it("imports a new share arriving while the target thread is already mounted and focused", async () => {
++    act(() => root.render(<ThreadProbe botId="bot-live" />));
++    expect(latestAttachments.activePendingAttachments).toEqual([]);
++
++    const stagedUri = "file:///cache/rakazo-incoming-share/uuid-2/photo.jpg";
++    readSharedFilesMock.mockResolvedValueOnce({
++      attachments: [
++        {
++          id: "att-live",
++          name: "photo.jpg",
++          mimeType: "image/jpeg",
++          contentBase64: "/9j/4AAQ",
++          size: 2048,
++        },
++      ],
++      skipped: [],
++      failedFiles: [],
++      sources: [stagedUri],
++    });
++
++    await act(async () => {
++      receiveIncomingFileUrl(stagedUri);
++      chooseIncomingShareThread("bot-live");
++    });
++
++    expect(readSharedFilesMock).toHaveBeenCalledTimes(1);
++    expect(latestAttachments.activePendingAttachments.map((item) => item.id)).toEqual(["att-live"]);
++  });
++
++  it("does not cancel an in-flight import when me/uploadConfig refetches with identical limits", async () => {
++    const stagedUri = "file:///cache/rakazo-incoming-share/uuid-3/video.mp4";
++    nativeState.hasPendingDirect = true;
++    nativeState.signedPayloads = [
++      { value: stagedUri, shareType: "file", mimeType: "video/mp4", originalName: "video.mp4" },
++    ];
++    expect(pickupPendingNativeShare()).toBe("/share");
++    // Repeated foreground/event pickup for the same staged direct file must not wipe `chosen`.
++    chooseIncomingShareThread("bot-video");
++    expect(pickupPendingNativeShare()).toBeNull();
++
++    const pendingRead = deferred<ReadSharedResult>();
++    readSharedFilesMock.mockReturnValueOnce(pendingRead.promise);
++
++    act(() =>
++      root.render(
++        <ThreadProbe
++          botId="bot-video"
++          uploadConfig={{ maxUploadSizeBytes: 50 * 1024 * 1024, maxAttachmentsPerMessage: 4 }}
++        />,
++      ),
++    );
++    expect(readSharedFilesMock).toHaveBeenCalledTimes(1);
++
++    // Background query refetch delivers a brand-new uploadConfig object with the same numbers.
++    act(() =>
++      root.render(
++        <ThreadProbe
++          botId="bot-video"
++          uploadConfig={{ maxUploadSizeBytes: 50 * 1024 * 1024, maxAttachmentsPerMessage: 4 }}
++        />,
++      ),
++    );
++
++    await act(async () => {
++      pendingRead.resolve({
++        attachments: [
++          {
++            id: "att-vid",
++            name: "video.mp4",
++            mimeType: "video/mp4",
++            contentBase64: "",
++            fileUri: "file:///cache/draft-attachments/vid-1",
++            size: 12 * 1024 * 1024,
++          },
++        ],
++        skipped: [],
++        failedFiles: [],
++        sources: [stagedUri],
++      });
++    });
++
++    expect(readSharedFilesMock).toHaveBeenCalledTimes(1);
++    expect(latestAttachments.activePendingAttachments.map((item) => item.id)).toEqual(["att-vid"]);
++  });
++});
 diff --git a/apps/mobile/lib/thread/send/outbox-disk.test.ts b/apps/mobile/lib/thread/send/outbox-disk.test.ts
 index 4a4c7bb..bcd8ec7 100644
 --- a/apps/mobile/lib/thread/send/outbox-disk.test.ts
@@ -143814,18 +144153,29 @@ index 0000000..1968b97
 +  });
 +});
 diff --git a/apps/mobile/lib/thread/send/thread-attachments.test.tsx b/apps/mobile/lib/thread/send/thread-attachments.test.tsx
-index f6b26dc..20649de 100644
+index f6b26dc..00e907f 100644
 --- a/apps/mobile/lib/thread/send/thread-attachments.test.tsx
 +++ b/apps/mobile/lib/thread/send/thread-attachments.test.tsx
-@@ -43,7 +43,6 @@ vi.mock("../../composer/incoming-share", () => ({
+@@ -37,12 +37,18 @@ vi.mock("../../composer/use-file-drop", () => ({
+   },
+ }));
+ vi.mock("../../composer/incoming-share", () => ({
++  getIncomingShare: vi.fn(() => null),
+   isIncomingShareCurrent: vi.fn(() => true),
+   releaseIncomingShareFiles: vi.fn(),
+   retryIncomingShare: vi.fn(),
++  subscribeIncomingShare: vi.fn(() => () => {}),
    takeIncomingShare: vi.fn(),
  }));
  vi.mock("../../api/user-error", () => ({ errorText: (_: unknown, fallback: string) => fallback }));
--vi.mock("../../platform/monitoring", () => ({ reportMobileError: vi.fn() }));
++vi.mock("../../document-scanner", () => ({
++  canScanDocuments: () => false,
++  scanDocuments: vi.fn(),
++}));
+ vi.mock("../../platform/monitoring", () => ({ reportMobileError: vi.fn() }));
  
  let root: Root;
- let attachments: ReturnType<typeof useThreadAttachments>;
-@@ -78,11 +77,9 @@ const twoAttachments = { maxAttachmentsPerMessage: 2 };
+@@ -78,11 +84,9 @@ const twoAttachments = { maxAttachmentsPerMessage: 2 };
  
  function ImportProbe({
    botId,
@@ -143837,7 +144187,7 @@ index f6b26dc..20649de 100644
    uploadConfig?: { maxAttachmentsPerMessage?: number };
  }) {
    attachments = useThreadAttachments({
-@@ -94,7 +91,6 @@ function ImportProbe({
+@@ -94,7 +98,6 @@ function ImportProbe({
    useIncomingShareImport({
      attachments,
      composerRef: { current: null },
@@ -143845,7 +144195,7 @@ index f6b26dc..20649de 100644
      readOnly: false,
      threadKey: botId,
      uploadConfig,
-@@ -309,13 +305,6 @@ function slowShare() {
+@@ -309,13 +312,6 @@ function slowShare() {
    return { files, settle: () => settle() };
  }
  
@@ -143860,17 +144210,10 @@ index f6b26dc..20649de 100644
    const settlePicker = deferred<Read>();
    vi.mocked(pickDocuments).mockReturnValueOnce(settlePicker.promise);
 diff --git a/apps/mobile/lib/thread/send/thread-attachments.ts b/apps/mobile/lib/thread/send/thread-attachments.ts
-index b4fdeef..b5037fc 100644
+index b4fdeef..aeb8591 100644
 --- a/apps/mobile/lib/thread/send/thread-attachments.ts
 +++ b/apps/mobile/lib/thread/send/thread-attachments.ts
-@@ -4,18 +4,20 @@ import { useLingui } from "@lingui/react/macro";
- import { attachmentMaxBytes, attachmentMaxCount } from "@rakazo/contracts";
- import { attachmentsForThread } from "@rakazo/core";
- import type { RefObject } from "react";
--import { useEffect, useLayoutEffect, useRef, useState } from "react";
-+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
- import type { ThreadComposerHandle } from "../../../components/composer/thread-composer";
- import { registerSessionDiskCache } from "../../api/session";
+@@ -10,12 +10,14 @@ import { registerSessionDiskCache } from "../../api/session";
  import { errorText } from "../../api/user-error";
  import type { ComposerDraftScope } from "../../composer/composer-draft";
  import {
@@ -144049,7 +144392,7 @@ index b4fdeef..b5037fc 100644
    readOnly: boolean;
    threadKey: string | undefined;
    uploadConfig?: { maxUploadSizeBytes?: number; maxAttachmentsPerMessage?: number };
-@@ -266,7 +300,15 @@ export function useIncomingShareImport({
+@@ -266,7 +300,26 @@ export function useIncomingShareImport({
      setPendingAttachments,
      setAttachmentNotice,
    } = attachments;
@@ -144057,18 +144400,31 @@ index b4fdeef..b5037fc 100644
 +  // share that arrived in the meantime is left for the picker, not taken here.
 +  const interruptedShare = useRef<{ generation: number } | null>(null);
    const [retryTick, setRetryTick] = useState(0);
-+  const incomingShareGeneration = useSyncExternalStore(
-+    subscribeIncomingShare,
-+    () => getIncomingShare()?.generation ?? 0,
-+    () => 0,
++  const [incomingTick, setIncomingTick] = useState(0);
++  useEffect(
++    () =>
++      subscribeIncomingShare(() => {
++        // Wake the import effect only when a share becomes available and no import is in flight.
++        // Never react to `publish(null)` from `takeIncomingShare`, which would run cleanup and
++        // cancel the in-flight async `readSharedFiles` before `setPendingAttachments` commits.
++        if (getIncomingShare() && !importingShare.current) {
++          setIncomingTick((tick) => tick + 1);
++        }
++      }),
++    [importingShare],
 +  );
++  const hasUploadConfig = uploadConfig !== undefined;
++  const maxBytes = hasUploadConfig ? attachmentMaxBytes(uploadConfig) : 0;
++  const maxCount = hasUploadConfig ? attachmentMaxCount(uploadConfig) : 0;
    // A warm link to another chat commits before this effect's cleanup runs; a read that settles
    // in between must not land in the state the new chat is about to replace. Set at commit, so a
    // render of another chat that React discards leaves the committed chat's read in place.
-@@ -276,8 +318,14 @@ export function useIncomingShareImport({
+@@ -275,9 +328,15 @@ export function useIncomingShareImport({
+     committedThread.current = threadKey;
    }, [threadKey]);
    useEffect(() => {
-     if (!focused || !threadKey || readOnly || !uploadConfig || importingShare.current) return;
+-    if (!focused || !threadKey || readOnly || !uploadConfig || importingShare.current) return;
++    if (!focused || !threadKey || readOnly || !hasUploadConfig || importingShare.current) return;
 +    const interrupted = interruptedShare.current;
 +    interruptedShare.current = null;
      const share = takeIncomingShare(threadKey);
@@ -144080,7 +144436,28 @@ index b4fdeef..b5037fc 100644
      let active = true;
      importingShare.current = true;
      setShareImporting(true);
-@@ -343,6 +391,7 @@ export function useIncomingShareImport({
+@@ -285,9 +344,9 @@ export function useIncomingShareImport({
+       try {
+         const result = await readSharedFiles(
+           share.files,
+-          attachments.activePendingAttachments.length,
+-          attachmentMaxBytes(uploadConfig),
+-          attachmentMaxCount(uploadConfig),
++          attachmentsForThread(pendingAttachmentsRef.current, threadKey).length,
++          maxBytes,
++          maxCount,
+         );
+         if (!active || committedThread.current !== threadKey || !isIncomingShareCurrent(share)) {
+           retryIncomingShare(share);
+@@ -301,7 +360,6 @@ export function useIncomingShareImport({
+         }
+         // A drop or a picker opened before the import can add files while it reads, so the
+         // room left is settled against the draft as it is now, as in addAttachments.
+-        const maxCount = attachmentMaxCount(uploadConfig);
+         const room = Math.max(
+           0,
+           maxCount - attachmentsForThread(pendingAttachmentsRef.current, threadKey).length,
+@@ -343,6 +401,7 @@ export function useIncomingShareImport({
          // Only a pass that settings cancelled is tried again; a file the reader
          // rejected is reported once instead of looping until the share expires.
          if (!active && isIncomingShareCurrent(share)) {
@@ -144088,12 +144465,12 @@ index b4fdeef..b5037fc 100644
            retryIncomingShare(share);
            setRetryTick((tick) => tick + 1);
          }
-@@ -351,5 +400,5 @@ export function useIncomingShareImport({
+@@ -351,5 +410,5 @@ export function useIncomingShareImport({
      return () => {
        active = false;
      };
 -  }, [focused, threadKey, readOnly, uploadConfig, retryTick]);
-+  }, [focused, threadKey, readOnly, uploadConfig, retryTick, incomingShareGeneration]);
++  }, [focused, threadKey, readOnly, hasUploadConfig, maxBytes, maxCount, retryTick, incomingTick]);
  }
 diff --git a/apps/mobile/lib/thread/send/thread-feedback.ts b/apps/mobile/lib/thread/send/thread-feedback.ts
 index e82cec9..681dea6 100644

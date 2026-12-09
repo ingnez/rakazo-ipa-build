@@ -1,4 +1,4 @@
-# 客户端同步官方 main：阶段 16（2026-12-09）
+# 客户端同步官方 main：阶段 17（2026-12-09）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
@@ -31,11 +31,21 @@ Pickle/Muse 对话节奏），与阶段 11 逐文件三方合并后并存。
 `pickMedia`，会自动退回只选照片，不会报错。
 **阶段 14 把 iOS 系统分享菜单（任意文件分享 + 顶部常用 Bot 推荐）接通到客户端**。
 **阶段 15 绕开编译期 `Paths.appleSharedContainers` 并放开全类型 `SUBQUERY` 分享激活规则**。
-**阶段 16（本提交）把单包名证书无 `.appex` / 无 App Group 的「用 Bot 打开（`file://`）」与扩展双通道彻底焊死**：
-① **原生 `AppDelegateSubscriber` 零延迟拦截**：`RakazoCallsSubscriber` 实现 `application(_:open:options:)`，在 UIKit 原始 `NSURL` 仍持有内核安全作用域权限时就立刻把 `file://` 拷进主 App 自有 `Caches/rakazo-incoming-share/`（并清理 `Documents/Inbox/` 副本），写入无需 App Group 的 `UserDefaults.standard` 队列，并推送原生事件 `onIncomingShareReady`；② **自动扫描 `Documents/Inbox/` 兜底**：`RakazoShareBridge.drainDocumentsInbox()` 在每次冷启动与切回前台时自动把 iOS 放进 `Documents/Inbox/` 的文件收进暂存队列，哪怕整个 URL 路由链路全被吞掉也能 100% 接住；③ **`_layout.tsx` 四重接管**：等 `ready === true`（`<Stack>` 已挂载）后同时挂载 `Linking.getInitialURL()` + `Linking.addEventListener("url", ...)` + `subscribeNativeIncomingShare` + `useAppResume` 捡取，并用 `hasUnassignedIncomingShare` 与 URL 去重避免重复弹层；④ **`CFBundleDocumentTypes` 补齐 `CFBundleTypeRole: Viewer` 与常见显式 UTI**；⑤ **扩展无 App Group 文件兜底**：如果 `.appex` 存在但无可用 App Group 容器，`ShareIntoViewController` 自动走 `UIPasteboard.general`（≤35 MB）+ `?pasteboard=1` 回传主 App，并加 1.5 s `closeOnce()` 防止扩展卡住。
-`build.sh` 只应用 `client-stage16-20261209.patch` 一个补丁（阶段 15 的补丁文件随之删除，内容已并入）。
+**阶段 16**把单包名证书无 `.appex` / 无 App Group 的「用 Bot 打开（`file://`）」与扩展双通道焊死（原生 `AppDelegateSubscriber` 拦截 + `Documents/Inbox` 扫描 + `_layout.tsx` `Linking` 监听 + 剪贴板兜底），实机已可稳定进入 `/share` 选人页。
+**阶段 17（本提交）根治了「选人页能进、但附件/文字没有附进输入框」的最后 1 个 Bug**：
+① **修复 `useIncomingShareImport` 自取消死循环**：阶段 15 在 `thread-attachments.ts` 的 `useEffect` 依赖数组里加入了 `useSyncExternalStore` 派生的 `incomingShareGeneration`。当选人页跳进聊天页后，`takeIncomingShare(threadKey)` 同步调用 `publish(null)` 清空待取分享，立刻触发 `incomingShareGeneration` 从 `N → 0`，React 当场执行 `useEffect` cleanup 将 `active = false`，导致正在异步运行的 `await readSharedFiles(...)` 完成后命中 `if (!active)` 提前退出并回退重放，永远到达不了 `setPendingAttachments` 和 `composerRef.current?.insert`！现改为事件驱动的 `incomingTick`：仅在 `getIncomingShare() && !importingShare.current` 时递增唤醒，永远不响应 `publish(null)`；② **稳定上传上限依赖**：`useEffect` 依赖拆成原始值 `hasUploadConfig` / `maxBytes` / `maxCount`，避免后台 `me` 刷新返回新对象引用时打断大文件导入；③ **`incoming-share.ts` 竞态加固**：命中顶部推荐 Bot 时在 `publish()` 前先绑定 `chosen`、`chooseIncomingShareThread` 通知订阅者唤醒已挂载聊天页、`pickupPendingNativeShare` 通过 `sameStagedShare` 跳过同一暂存文件的重复捡取避免冲掉已选中的 `chosen`；④ **补齐真实 Store React Hook 集成测试**：新增 `incoming-share-import.test.tsx`，直接驱动真实 `incoming-share.ts` + `useIncomingShareImport`，验证选人后一次即附进输入框且不自取消。
+`build.sh` 只应用 `client-stage17-20261209.patch` 一个补丁（阶段 16 的补丁文件随之删除，内容已并入）。
 
-## 阶段 16 交付（本提交）
+## 阶段 17 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage17-20261209.patch`（702 个文件，含二进制资源；阶段 16 + `useIncomingShareImport` 自取消根治与分享状态机加固） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36` |
+| 改动文件 | 4 个（含 1 个新增）：`apps/mobile/lib/thread/send/thread-attachments.ts`、`apps/mobile/lib/thread/send/thread-attachments.test.tsx`、`apps/mobile/lib/thread/send/incoming-share-import.test.tsx`（新增）、`apps/mobile/lib/composer/incoming-share.ts` |
+| 检查与测试 | 5 个改动文件 `biome check` 0 报错；7 个测试文件 **81/81 全过**（`incoming-share-import.test.tsx` 3/3、`thread-attachments.test.tsx` 11/11、`incoming-share.test.ts` 31/31、`share-suggestions.test.ts` 3/3、`settings-sheet.test.ts` 15/15、`share-route.test.tsx` 9/9、`with-share-extension.test.js` 9/9）；干净 `23e38e36` 树应用补丁逐字节一致（`77203557`），`build.sh` 阶段 1–17 全部静态门禁通过 |
+
+## 阶段 16（已并入阶段 17 补丁，保留供对照）
 
 | 项 | 值 |
 |---|---|

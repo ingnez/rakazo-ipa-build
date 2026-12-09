@@ -50,14 +50,15 @@
 # Stage 14 wired iOS Share Sheet support and frequent-bot suggestions into the client.
 # Stage 15 bypassed build-time-only appleSharedContainers via live Mach-O App Group detection and
 # universal SUBQUERY share activation.
-# Stage 16 — this script — makes single-Bundle-ID self-signed sharing 100% bulletproof even without
-# `.appex` or App Group: intercepts `file://` ("Open In / Copy to Bot") and `rakazobot://expo-sharing`
-# natively inside `RakazoCallsSubscriber.application(_:open:options:)` while UIKit's security-scoped
-# `NSURL` token is live, drains `<Sandbox>/Documents/Inbox/` automatically on launch/resume, wires
-# `Linking.getInitialURL()` + `Linking.addEventListener("url", ...)` + native `onIncomingShareReady`
-# in `_layout.tsx` after `ready === true` with `hasUnassignedIncomingShare` dedupe, widens
-# `CFBundleDocumentTypes` (`CFBundleTypeRole: Viewer` + explicit UTIs), and adds a `UIPasteboard`
-# file fallback + 1.5 s close safety in `ShareIntoViewController.swift` when `.appex` lacks an App Group.
+# Stage 16 made single-Bundle-ID self-signed sharing bulletproof via native AppDelegate openURL
+# capture, Documents/Inbox draining, _layout.tsx Linking listeners, and UIPasteboard fallback.
+# Stage 17 — this script — fixes the self-cancelling `useIncomingShareImport` `useEffect` loop
+# introduced in Stage 15 (where `takeIncomingShare` synchronously calling `publish(null)` changed
+# `incomingShareGeneration` in the effect deps and tripped cleanup `active = false` before
+# `readSharedFiles` could commit attachments/text into the composer), stabilizes primitive upload
+# limit deps (`hasUploadConfig`, `maxBytes`, `maxCount`), binds `chosen` before `publish` for
+# suggested bots, deduplicates repeated direct-file pickups via `sameStagedShare`, and adds a
+# real-store React hook test (`incoming-share-import.test.tsx`).
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -87,8 +88,8 @@ git log -1 --format='upstream %H %s'
 # stage-3 fixes, the stage-4 polish pass, the stage-5 corrections, the stage-6 up12 list, the
 # stage-7 up13 list, the stage-8 up16 list, the stage-9 scene slots, the stage-10 up19 realtime
 # voice call, the stage-11 cartoon avatars, the stage-12 up27 multi-bubble cadence, the
-# stage-13 album videos, stage-14/15/16 iOS share sheet + single-cert Open-In & Inbox capture.
-git apply -v "$HERE/client-stage16-20261209.patch"
+# stage-13 album videos, stage-14/15/16/17 iOS share sheet, Open-In capture, and import fix.
+git apply -v "$HERE/client-stage17-20261209.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -560,6 +561,15 @@ grep -q 'Linking.getInitialURL()' apps/mobile/app/_layout.tsx
 grep -q 'Linking.addEventListener("url"' apps/mobile/app/_layout.tsx
 grep -q 'subscribeNativeIncomingShare' apps/mobile/app/_layout.tsx
 grep -q 'subscribeIncomingShare' apps/mobile/lib/thread/send/thread-attachments.ts
+# Stage 17: prevent the self-cancelling `useIncomingShareImport` effect loop from ever returning.
+test -f apps/mobile/lib/thread/send/incoming-share-import.test.tsx
+grep -q 'setIncomingTick' apps/mobile/lib/thread/send/thread-attachments.ts
+grep -q 'getIncomingShare() && !importingShare.current' apps/mobile/lib/thread/send/thread-attachments.ts
+grep -q 'sameStagedShare' apps/mobile/lib/composer/incoming-share.ts
+if grep -qE 'incomingShareGeneration|useSyncExternalStore' apps/mobile/lib/thread/send/thread-attachments.ts; then
+  echo "::error::useIncomingShareImport subscribes via useSyncExternalStore again; publish(null) from takeIncomingShare will cancel readSharedFiles"
+  exit 1
+fi
 grep -q 'receiveIncomingFileUrl' apps/mobile/lib/composer/incoming-share.ts
 grep -q 'receiveIncomingFileUrl' apps/mobile/app/+native-intent.tsx
 grep -q 'rakazobot' apps/mobile/app/+native-intent.tsx

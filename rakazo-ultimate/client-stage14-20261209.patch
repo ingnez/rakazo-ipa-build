@@ -446,7 +446,7 @@ index dd48b59..6ca496e 100644
      before = page.olderCursor ?? undefined;
    } while (before !== undefined);
 diff --git a/apps/mobile/app.json b/apps/mobile/app.json
-index 6f6297a..35b0b76 100644
+index 6f6297a..61e1832 100644
 --- a/apps/mobile/app.json
 +++ b/apps/mobile/app.json
 @@ -4,19 +4,33 @@
@@ -518,7 +518,18 @@ index 6f6297a..35b0b76 100644
          }
        ],
        "./plugins/with-share-extension",
-@@ -132,21 +146,38 @@
+@@ -78,7 +92,9 @@
+               "supportsText": true,
+               "supportsWebUrlWithMaxCount": 1,
+               "supportsImageWithMaxCount": 10,
+-              "supportsFileWithMaxCount": 10
++              "supportsMovieWithMaxCount": 10,
++              "supportsFileWithMaxCount": 10,
++              "supportsAttachmentsWithMaxCount": 10
+             }
+           },
+           "android": {
+@@ -132,21 +148,38 @@
      },
      "ios": {
        "bundleIdentifier": "com.rakazo.app",
@@ -564,7 +575,7 @@ index 6f6297a..35b0b76 100644
        },
        "entitlements": {
          "com.apple.developer.usernotifications.time-sensitive": true,
-@@ -154,16 +185,19 @@
+@@ -154,16 +187,19 @@
        }
      },
      "android": {
@@ -587,7 +598,7 @@ index 6f6297a..35b0b76 100644
      },
      "web": {
        "favicon": "./assets/favicon.png"
-@@ -181,14 +215,18 @@
+@@ -181,14 +217,18 @@
                    "targetName": "RakazoWatch",
                    "bundleIdentifier": "com.rakazo.app.watchkitapp",
                    "entitlements": {
@@ -608,7 +619,7 @@ index 6f6297a..35b0b76 100644
                    }
                  },
                  {
-@@ -199,7 +237,9 @@
+@@ -199,7 +239,9 @@
                    "targetName": "expo-sharing-extension",
                    "bundleIdentifier": "com.rakazo.app.expo-sharing-extension",
                    "entitlements": {
@@ -619,7 +630,7 @@ index 6f6297a..35b0b76 100644
                    }
                  },
                  {
-@@ -219,7 +259,7 @@
+@@ -219,7 +261,7 @@
        "policy": "appVersion"
      },
      "updates": {
@@ -6703,6 +6714,60 @@ index 0f9adb0..c6b889e 100644
      add: { flexDirection: "row", alignItems: "center", gap: 8, alignSelf: "flex-end", padding: 8 },
      addLabel: { color: native.label, fontSize: 17 },
      tile: {
+diff --git a/apps/mobile/app/+native-intent.tsx b/apps/mobile/app/+native-intent.tsx
+index 9d2e8e0..79caa21 100644
+--- a/apps/mobile/app/+native-intent.tsx
++++ b/apps/mobile/app/+native-intent.tsx
+@@ -2,7 +2,7 @@ import {
+   MOBILE_MCP_OAUTH_CALLBACK_URL,
+   MOBILE_MEETING_CALENDAR_CALLBACK_URL,
+ } from "@rakazo/contracts";
+-import { receiveIncomingShare } from "../lib/composer/incoming-share";
++import { receiveIncomingFileUrl, receiveIncomingShare } from "../lib/composer/incoming-share";
+ import {
+   closeSettingsSheet,
+   isSettingsLink,
+@@ -14,15 +14,37 @@ const browserCallbacks = new Set(
+   [MOBILE_MCP_OAUTH_CALLBACK_URL, MOBILE_MEETING_CALENDAR_CALLBACK_URL].map(linkScreen),
+ );
+ 
++function shareTargetBotIdFromPath(path: string): string | null {
++  const queryStart = path.indexOf("?");
++  if (queryStart < 0) return null;
++  try {
++    const params = new URLSearchParams(path.slice(queryStart + 1));
++    const botId = params.get("botId")?.trim();
++    return botId || null;
++  } catch {
++    return null;
++  }
++}
++
+ /** A link to a screen outside settings closes the settings sheet first, so the screen opens on
+  * the root stack instead of over the sheet. Settings links open inside the sheet. Something
+- * shared from another app (expo-sharing opens `rakazo://expo-sharing`) opens the share target screen. */
++ * shared from another app (`rakazobot://expo-sharing` / `rakazo://expo-sharing` or `file://`)
++ * opens the share target screen — or jumps straight into a suggested bot's thread. */
+ export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string {
++  if (path.toLowerCase().startsWith("file://")) {
++    closeSettingsSheet();
++    return receiveIncomingFileUrl(path) ? "/share" : "/";
++  }
+   const screen = linkScreen(path);
+   const isShare = screen === "expo-sharing";
+-  receiveIncomingShare(isShare, initial);
++  const hintedBotId = isShare ? shareTargetBotIdFromPath(path) : null;
++  const targetBotId = hintedBotId
++    ? receiveIncomingShare(isShare, initial, hintedBotId)
++    : receiveIncomingShare(isShare, initial);
+   // The in-app browser already handed this to the sign-in that opened it; stay put.
+   if (browserCallbacks.has(screen)) return "";
+   if (!isSettingsLink(path)) closeSettingsSheet();
+-  return isShare ? "/share" : stripSettingsReturn(path);
++  if (!isShare) return stripSettingsReturn(path);
++  if (targetBotId) return `/thread?botId=${encodeURIComponent(targetBotId)}`;
++  return "/share";
+ }
 diff --git a/apps/mobile/app/_layout.tsx b/apps/mobile/app/_layout.tsx
 index c36f726..77028a8 100644
 --- a/apps/mobile/app/_layout.tsx
@@ -11438,25 +11503,6 @@ index 4140b88..859cf9a 100644
            <SettingsGroup label={t`Recent servers`}>
              {saved
                .filter((entry) => entry.apiBase !== current)
-diff --git a/apps/mobile/app/share.tsx b/apps/mobile/app/share.tsx
-index bac35a8..eb4712f 100644
---- a/apps/mobile/app/share.tsx
-+++ b/apps/mobile/app/share.tsx
-@@ -94,12 +94,10 @@ export default function ShareRoute() {
-   }, [share, focused]);
- 
-   const open = (bot: Pick<MobileBot, "id" | "name">) => {
--    if (leaving.current) return;
--    const releaseChoice = chooseIncomingShareThread(bot.id);
--    if (!releaseChoice) return;
-+    // Removal must preserve the share for the thread to claim it; only close cancels.
-+    if (leaving.current || !getIncomingShare()) return;
-     leave({
-       action: "select",
--      releaseChoice,
-       navigate: () => {
-         const stack = navigation.getState();
-         if (!stack) return;
 diff --git a/apps/mobile/app/sign-in.tsx b/apps/mobile/app/sign-in.tsx
 index b055478..729a683 100644
 --- a/apps/mobile/app/sign-in.tsx
@@ -107237,10 +107283,10 @@ index 6d8688d..28e9864 100644
  
    return { liveItems, renderMessageRow, renderItem };
 diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
-index bedb10f..f98b146 100644
+index bedb10f..e5fbc56 100644
 --- a/apps/mobile/components/thread/thread-screen.tsx
 +++ b/apps/mobile/components/thread/thread-screen.tsx
-@@ -1,63 +1,80 @@
+@@ -1,63 +1,81 @@
  import { ph } from "@lingui/core/macro";
  import { useLingui } from "@lingui/react/macro";
  import type { AgentSkillCatalogEntry } from "@rakazo/contracts";
@@ -107297,6 +107343,7 @@ index bedb10f..f98b146 100644
  import { composerDraftScope } from "../../lib/composer/composer-draft";
  import { useComposerModel } from "../../lib/composer/composer-model";
 +import { readDroppedFiles } from "../../lib/composer/pick-attachments";
++import { donateBotForShareSheet } from "../../lib/composer/share-suggestions";
  import { useUiLocale } from "../../lib/i18n/i18n";
 +import { gallerySessionFor, threadImageGallery } from "../../lib/image-gallery-session";
 +import { useKeyboardLift } from "../../lib/keyboard-lift";
@@ -107345,7 +107392,7 @@ index bedb10f..f98b146 100644
  import {
    useIncomingShareImport,
    useThreadAttachments,
-@@ -68,10 +85,9 @@ import { useThreadBots } from "../../lib/thread/thread-bots";
+@@ -68,10 +86,9 @@ import { useThreadBots } from "../../lib/thread/thread-bots";
  import { useThreadFocus } from "../../lib/thread/thread-focus";
  import { useThreadSnapshot } from "../../lib/thread/thread-history";
  import { useThreadMentionCatalog } from "../../lib/thread/thread-mention-catalog";
@@ -107357,7 +107404,7 @@ index bedb10f..f98b146 100644
  import { threadGroupMembers } from "../../lib/thread/thread-snapshot";
  import { useThreadSync } from "../../lib/thread/thread-sync";
  import { useThreadTranscript } from "../../lib/thread/thread-transcript";
-@@ -80,16 +96,19 @@ import {
+@@ -80,16 +97,19 @@ import {
    useSpeakMessages,
    useThreadVoiceCall,
  } from "../../lib/thread/thread-voice";
@@ -107379,7 +107426,7 @@ index bedb10f..f98b146 100644
  import { ThreadErrorNotice, ThreadFetchErrorNotice } from "./thread-error-notice";
  import { useThreadHeader } from "./thread-header";
  import { LoadEarlierButton, ThreadWorkingFooter } from "./thread-list-controls";
-@@ -102,7 +121,7 @@ function isActiveStatus(status: string | undefined): boolean {
+@@ -102,7 +122,7 @@ function isActiveStatus(status: string | undefined): boolean {
    return isRunWorking(status) || isRunWaitingOnUser(status);
  }
  
@@ -107388,7 +107435,7 @@ index bedb10f..f98b146 100644
  
  /**
   * The chat screen. Hook order is effect order: the snapshot, scroll, sync and send hooks run their
-@@ -110,7 +129,7 @@ const noAgentSkills: AgentSkillCatalogEntry[] = [];
+@@ -110,7 +130,7 @@ const noAgentSkills: AgentSkillCatalogEntry[] = [];
   */
  export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId: string }) {
    useChatOnScreen();
@@ -107397,7 +107444,7 @@ index bedb10f..f98b146 100644
    const styles = useThemedStyles(createThreadHeaderStyles);
    const { t } = useLingui();
    const locale = useUiLocale();
-@@ -118,10 +137,13 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -118,10 +138,13 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    const foreground = useAppForeground();
    const router = useRouter();
    // Beside the chat list on a wide window, the chat has only the width the list leaves.
@@ -107415,7 +107462,7 @@ index bedb10f..f98b146 100644
    const insets = useSafeAreaInsets();
    // An unfolded or tablet window keeps messages and the composer in a centred reading column.
    const columnInsets = readableGutters(windowWidth, {
-@@ -138,6 +160,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -138,6 +161,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      groupId,
      name,
      messageId,
@@ -107423,7 +107470,7 @@ index bedb10f..f98b146 100644
      threadId,
      readOnly: readOnlyParam,
    } = useLocalSearchParams<{
-@@ -145,32 +168,28 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -145,32 +169,28 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      groupId?: string;
      name?: string;
      messageId?: string;
@@ -107465,7 +107512,7 @@ index bedb10f..f98b146 100644
    const bottomInset = Math.max(dockHeight, readOnly ? contentBottomInset : 0);
    const activeBotId = useRef(botId);
    activeBotId.current = botId;
-@@ -193,25 +212,23 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -193,25 +213,23 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      : botId
        ? { botId }
        : undefined;
@@ -107506,7 +107553,7 @@ index bedb10f..f98b146 100644
    const {
      routines: mentionRoutines,
      connectors: mentionConnectors,
-@@ -236,26 +253,61 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -236,26 +254,61 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
          : undefined,
      [snap, threadKey],
    );
@@ -107577,7 +107624,7 @@ index bedb10f..f98b146 100644
          bots: mentionBots.map((bot) => ({
            id: bot.id,
            name: bot.name,
-@@ -273,26 +325,16 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -273,26 +326,16 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
          connectors: mentionConnectors,
          cronLabels: cronLabels(locale),
        }),
@@ -107607,7 +107654,7 @@ index bedb10f..f98b146 100644
    const composerPrompt = displayName ? t`Message ${ph({ name: displayName })}` : t`Message…`;
    const notificationThreadId = snap?.threadId ?? requestedThreadId ?? currentBot?.threadId;
    activeThreadId.current = notificationThreadId;
-@@ -300,15 +342,81 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -300,15 +343,89 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      snap && (!showingSaved || error)
        ? snap.run?.status
        : (titleBot?.threadStatus ?? snap?.run?.status);
@@ -107676,6 +107723,14 @@ index bedb10f..f98b146 100644
 +    [topClearance],
 +  );
 +  const characterPack = useAvatarPack(inGroup ? null : currentBot?.id);
++  useEffect(() => {
++    if (!focused || inGroup || !botId || !titleName) return;
++    donateBotForShareSheet({
++      botId,
++      botName: titleName,
++      avatarFileUri: characterPack?.files.idle ?? null,
++    });
++  }, [focused, inGroup, botId, titleName, characterPack?.files.idle]);
 +  const darkAppearance = useResolvedAppearance() === "dark";
 +  // Your bubbles take the character's own colour in its chat: a soft step deeper than the
 +  // pastel it stands on. A bot without a character keeps the colour of its drawn body.
@@ -107692,7 +107747,7 @@ index bedb10f..f98b146 100644
    );
    const activeGroupBots = useMemo(() => {
      if (!inGroup) return [];
-@@ -334,9 +442,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -334,9 +451,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      showingSaved,
    });
  
@@ -107702,7 +107757,7 @@ index bedb10f..f98b146 100644
    const scroll = useThreadListScroll({
      history,
      threadKey,
-@@ -351,6 +456,20 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -351,6 +465,20 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      ),
    });
  
@@ -107723,7 +107778,7 @@ index bedb10f..f98b146 100644
    useThreadFocus({
      botId,
      readOnly,
-@@ -360,6 +479,24 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -360,6 +488,24 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      speakFinishedReplyRef,
    });
  
@@ -107748,7 +107803,7 @@ index bedb10f..f98b146 100644
    const { isCurrentTarget, refresh, applyMessageJump, showLatest } = useThreadSync({
      history,
      scroll,
-@@ -369,6 +506,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -369,6 +515,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      readOnly,
      foreground,
      focused,
@@ -107757,7 +107812,7 @@ index bedb10f..f98b146 100644
      sessionEpoch,
      userId,
      activeBotId,
-@@ -381,6 +520,61 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -381,6 +529,61 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      markReadIfVisible,
    });
  
@@ -107819,7 +107874,7 @@ index bedb10f..f98b146 100644
    const paging = useThreadPaging({
      history,
      scroll,
-@@ -411,7 +605,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -411,7 +614,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      // The voice hook below owns bot switching; a send only switches after this render.
      openBotChat: (target, ring) => openBotChat(target, ring),
    });
@@ -107829,7 +107884,7 @@ index bedb10f..f98b146 100644
    // A reply tapped on one of this chat's pages, full screen, lands in the composer unsent.
    useFocusEffect(composer.receivePageReply);
    useIncomingShareImport({
-@@ -452,59 +647,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -452,59 +656,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      activeBotId,
    });
  
@@ -107897,7 +107952,7 @@ index bedb10f..f98b146 100644
      speak,
      react: composer.react,
      markUnread: markUnreadFrom,
-@@ -514,25 +669,47 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -514,25 +678,47 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      // A chat attachment opens the version it was sent with, not the newest.
      previewFile: (artifactId) =>
        router.push({ pathname: "/artifact", params: { artifactId, exact: "1" } }),
@@ -107962,7 +108017,7 @@ index bedb10f..f98b146 100644
      dismissChoice: transcript.dismissChoice,
      openPeerChat: (peer) => {
        if (!botId) return;
-@@ -555,7 +732,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -555,7 +741,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      userId,
      transcript,
      rowActions,
@@ -107970,7 +108025,7 @@ index bedb10f..f98b146 100644
      botId,
      groupId,
      inGroup,
-@@ -570,18 +746,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -570,18 +755,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      readSeq: readBoundary?.visit === readVisit.current.visit ? readBoundary.seq : null,
      markedUnreadMessageId,
      highlightedMessageId: scroll.highlightedMessageId,
@@ -107993,7 +108048,7 @@ index bedb10f..f98b146 100644
            },
          ]
        : inGroup
-@@ -593,6 +770,15 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -593,6 +779,15 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
              status: bot.status,
            }))
          : [];
@@ -108009,7 +108064,7 @@ index bedb10f..f98b146 100644
    const workingFooter = (
      <ThreadWorkingFooter
        bots={workingBots.map((bot) => ({
-@@ -601,8 +787,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -601,8 +796,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
        }))}
        atBottom={!scroll.state.detached}
        label={
@@ -108020,7 +108075,7 @@ index bedb10f..f98b146 100644
        }
      />
    );
-@@ -628,7 +814,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -628,7 +823,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
  
    // Fetch failures stay visible at either paging edge; provider recovery belongs to the live end.
    const visibleRunError = liveEndRunError(normalizedRunError, scroll.pinnedNewerCursor);
@@ -108028,7 +108083,7 @@ index bedb10f..f98b146 100644
    const errorNotice = (
      <ThreadErrorNotice
        error={null}
-@@ -636,26 +821,24 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -636,26 +830,24 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
        resetAt={visibleRunError?.resetAt}
        onDetails={() => setDetailsOpen(true)}
        action={visibleRunError ? runErrorAction : null}
@@ -108068,7 +108123,7 @@ index bedb10f..f98b146 100644
          <View style={{ flex: 1 }}>
            <NewestPageCards.Provider value={newestPages}>
              <ThreadMessageList
-@@ -677,104 +860,149 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -677,104 +869,159 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
                showLatest={showLatest}
              />
            </NewestPageCards.Provider>
@@ -108193,7 +108248,18 @@ index bedb10f..f98b146 100644
                styles={styles}
                attachActions={attachments.attachActions}
                attachFrom={attachments.attachFrom}
-               send={composer.send}
+-              send={composer.send}
++              send={(...args) => {
++                if (!inGroup && botId && titleName) {
++                  donateBotForShareSheet({
++                    botId,
++                    botName: titleName,
++                    avatarFileUri: characterPack?.files.idle ?? null,
++                    force: true,
++                  });
++                }
++                return composer.send(...args);
++              }}
 +              onSendVoiceClip={composer.sendVoiceClip}
                startVoiceCall={startVoiceCall}
                onSlashAction={composer.runSlashAction}
@@ -122471,6 +122537,374 @@ index d3fd6f8..0962a3d 100644
 +    thinking: state.thinkingLevels.length ? thinkingLevelLabel(level) : undefined,
    };
  }
+diff --git a/apps/mobile/lib/composer/incoming-share.test.ts b/apps/mobile/lib/composer/incoming-share.test.ts
+index 38e57b9..d972950 100644
+--- a/apps/mobile/lib/composer/incoming-share.test.ts
++++ b/apps/mobile/lib/composer/incoming-share.test.ts
+@@ -3,7 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ const state = vi.hoisted(() => ({
+   os: "android",
+   payloads: [] as Array<{ value: string; shareType: string; mimeType?: string }>,
++  signedPayloads: null as Array<{
++    value: string;
++    shareType: string;
++    mimeType?: string;
++    originalName?: string;
++  }> | null,
++  signedAppGroup: null as string | null,
++  signedTargetBotId: null as string | null,
+   clear: vi.fn(),
++  clearSigned: vi.fn(),
+   copy: vi.fn(),
+   size: 3 as number | undefined,
+   remove: vi.fn(),
+@@ -35,6 +44,21 @@ vi.mock("expo-sharing", () => ({
+     state.payloads = [];
+   },
+ }));
++vi.mock("expo-modules-core", () => ({
++  requireOptionalNativeModule: (name: string) =>
++    name === "RakazoNotifications"
++      ? {
++          getResolvedShareAppGroupId: () => state.signedAppGroup,
++          getSignedSharedPayloads: () => state.signedPayloads ?? [],
++          getSignedShareTargetBotId: () => state.signedTargetBotId,
++          clearSignedSharedPayloads: () => {
++            state.clearSigned();
++            state.signedPayloads = null;
++            state.signedTargetBotId = null;
++          },
++        }
++      : null,
++}));
+ vi.mock("expo-file-system", () => {
+   class File {
+     uri: string;
+@@ -76,6 +100,7 @@ vi.mock("expo-file-system", () => {
+ const {
+   chooseIncomingShareThread,
+   isIncomingShareCurrent,
++  receiveIncomingFileUrl,
+   receiveIncomingShare,
+   takeIncomingShare,
+   cancelIncomingShare,
+@@ -91,6 +116,9 @@ beforeEach(() => {
+   state.container = null;
+   state.containerGroup = "group.com.rakazo.app";
+   state.iosAppGroup = undefined;
++  state.signedPayloads = null;
++  state.signedAppGroup = null;
++  state.signedTargetBotId = null;
+   cancelIncomingShare();
+   state.payloads = [];
+   vi.clearAllMocks();
+@@ -301,4 +329,38 @@ describe("incoming share on iOS", () => {
+     expect(state.remove.mock.calls).toEqual([[`${GROUP}old.png`]]);
+     expect(take()?.files.map((file) => file.name)).toEqual(["new.png"]);
+   });
++  it("resolves a re-signed certificate's App Group and pre-selects a top-row suggested bot", () => {
++    state.containerGroup = "group.com.hongzang.shared";
++    state.signedAppGroup = "group.com.hongzang.shared";
++    state.signedPayloads = [
++      {
++        value: `${GROUP}%E5%AE%89%E8%A3%85%E5%8C%85.ipa`,
++        shareType: "file",
++        mimeType: "application/octet-stream",
++        originalName: "安装包.ipa",
++      },
++    ];
++    state.signedTargetBotId = "bot-pig";
++    const target = receiveIncomingShare(true, false);
++    expect(target).toBe("bot-pig");
++    const claimed = takeIncomingShare("bot-pig");
++    expect(claimed?.files).toEqual([
++      {
++        uri: `${GROUP}%E5%AE%89%E8%A3%85%E5%8C%85.ipa`,
++        name: "安装包.ipa",
++        mimeType: "application/octet-stream",
++      },
++    ]);
++    expect(state.clearSigned).toHaveBeenCalledOnce();
++  });
++  it("accepts direct file:// Open-In documents even without an App Group container", () => {
++    state.container = null;
++    const inboxUri = "file:///var/mobile/Documents/Inbox/%E8%83%B8%E9%83%A8CT.dcm";
++    expect(receiveIncomingFileUrl(inboxUri)).toBe(true);
++    chooseIncomingShareThread("bot-img");
++    const claimed = takeIncomingShare("bot-img");
++    expect(claimed?.files).toEqual([{ uri: inboxUri, name: "胸部CT.dcm", mimeType: null }]);
++    releaseIncomingShareFiles(claimed!.files);
++    expect(state.remove).toHaveBeenCalledWith(inboxUri);
++  });
+ });
+diff --git a/apps/mobile/lib/composer/incoming-share.ts b/apps/mobile/lib/composer/incoming-share.ts
+index 71f1ed9..2222a3a 100644
+--- a/apps/mobile/lib/composer/incoming-share.ts
++++ b/apps/mobile/lib/composer/incoming-share.ts
+@@ -1,6 +1,7 @@
+ import Constants from "expo-constants";
+ import type { Directory } from "expo-file-system";
+ import { File, Paths } from "expo-file-system";
++import { requireOptionalNativeModule } from "expo-modules-core";
+ import type { SharePayload } from "expo-sharing";
+ import { clearSharedPayloads, getSharedPayloads } from "expo-sharing";
+ import { Platform } from "react-native";
+@@ -10,6 +11,22 @@ export type IncomingShare = {
+   files: Array<{ uri: string; name: string; mimeType: string | null }>;
+   arrivedAt: number;
+   generation: number;
++  /** True when the file was handed straight to the main app via iOS "Open In / Copy to Bot". */
++  directFile?: boolean;
++};
++
++type NativeSharePayload = {
++  value: string;
++  shareType: string;
++  mimeType?: string;
++  originalName?: string;
++};
++
++type NativeShareBridge = {
++  getResolvedShareAppGroupId?: () => string | null;
++  getSignedSharedPayloads?: () => NativeSharePayload[];
++  getSignedShareTargetBotId?: () => string | null;
++  clearSignedSharedPayloads?: () => void;
+ };
+ 
+ const MAX_AGE_MS = 5 * 60 * 1000;
+@@ -23,6 +40,15 @@ const listeners = new Set<() => void>();
+ 
+ const DEFAULT_IOS_SHARE_APP_GROUP = "group.com.rakazo.app";
+ 
++function nativeShareBridge(): NativeShareBridge | null {
++  if (Platform.OS !== "ios") return null;
++  try {
++    return requireOptionalNativeModule<NativeShareBridge>("RakazoNotifications");
++  } catch {
++    return null;
++  }
++}
++
+ /** The app group where the iOS share extension copies shared files: app.json's, or the
+  * self-signed build's own (app.config.ts sets extra.iosAppGroup for RAKAZO_IOS_BUNDLE_ID). */
+ function iosShareAppGroup(): string {
+@@ -32,11 +58,20 @@ function iosShareAppGroup(): string {
+     : DEFAULT_IOS_SHARE_APP_GROUP;
+ }
+ 
+-/** Only iOS builds that include the share extension have its container. */
++/**
++ * Resolves the active iOS share App Group container. Supports re-signed builds whose signing
++ * certificate assigns a different App Group ID than the build-time Info.plist default.
++ */
+ function iosShareContainer(): Directory | null {
+   if (Platform.OS !== "ios") return null;
+   try {
+-    return Paths.appleSharedContainers[iosShareAppGroup()] ?? null;
++    const containers = Paths.appleSharedContainers;
++    const resolved = nativeShareBridge()?.getResolvedShareAppGroupId?.();
++    if (resolved && containers[resolved]) return containers[resolved];
++    const configured = containers[iosShareAppGroup()];
++    if (configured) return configured;
++    const first = Object.values(containers)[0];
++    return first ?? null;
+   } catch {
+     return null;
+   }
+@@ -46,15 +81,60 @@ function supported() {
+   return Platform.OS === "android" || iosShareContainer() !== null;
+ }
+ 
++function isIosInboxFile(uri: string): boolean {
++  return Platform.OS === "ios" && uri.includes("/Documents/Inbox/");
++}
++
++function decodeDisplayName(raw: string): string {
++  try {
++    return decodeURIComponent(raw);
++  } catch {
++    return raw;
++  }
++}
++
++function readRawPayloads(): NativeSharePayload[] {
++  const bridge = nativeShareBridge();
++  if (bridge?.getSignedSharedPayloads) {
++    try {
++      const signed = bridge.getSignedSharedPayloads();
++      if (Array.isArray(signed) && signed.length > 0) return signed;
++    } catch {
++      // Fall through to expo-sharing's default module.
++    }
++  }
++  try {
++    return getSharedPayloads();
++  } catch {
++    return [];
++  }
++}
++
++function clearNativePayloads() {
++  const bridge = nativeShareBridge();
++  if (bridge?.clearSignedSharedPayloads) {
++    try {
++      bridge.clearSignedSharedPayloads();
++    } catch {
++      // Continue clearing default store as well.
++    }
++  }
++  try {
++    clearSharedPayloads();
++  } catch {
++    // Re-signed builds with a non-default App Group may throw in expo-sharing's default module.
++  }
++}
++
+ /** The iOS extension hands over copies it made for us, so they are deleted once the share is
+  * done. Android hands over the sender's own URIs, which are never deleted. */
+ export function releaseIncomingShareFiles(files: IncomingShare["files"]) {
+   const container = iosShareContainer();
+-  if (!container) return;
+   // A file a newer share still needs stays; the extension reuses a file's name for its copy.
+   const kept = new Set(pending?.files.map((file) => file.uri));
+   for (const { uri } of files) {
+-    if (kept.has(uri) || !uri.startsWith(container.uri)) continue;
++    const inContainer = Boolean(container && uri.startsWith(container.uri));
++    if (kept.has(uri) || (!inContainer && !isIosInboxFile(uri))) continue;
+     try {
+       const file = new File(uri);
+       if (file.exists) file.delete();
+@@ -106,26 +186,59 @@ export function hasIncomingShare() {
+ }
+ 
+ export function cancelIncomingShare() {
+-  if (!supported()) return;
+   const dropped = pending;
++  const canClearNative = supported();
++  if (!canClearNative && !dropped?.directFile) return;
+   generation += 1;
+-  clearSharedPayloads();
++  if (canClearNative) clearNativePayloads();
+   publish(null);
+   if (dropped) releaseIncomingShareFiles(dropped.files);
+ }
+ 
+-/** Called only by native-intent, so reopening without a share cannot revive old native data. */
+-export function receiveIncomingShare(isShare: boolean, initial: boolean) {
+-  if (!supported()) return;
++/** Called when iOS opens the app directly with a `file://` URL via "Open In / Copy to Bot". */
++export function receiveIncomingFileUrl(fileUrl: string): boolean {
++  const uri = fileUrl.trim();
++  if (!uri.toLowerCase().startsWith("file://")) return false;
++  let name = "file";
++  try {
++    name = decodeDisplayName(new File(uri).name || name);
++  } catch {
++    // Keep fallback filename so import can still proceed.
++  }
++  const share: IncomingShare = {
++    text: "",
++    files: [{ uri, name, mimeType: null }],
++    arrivedAt: Date.now(),
++    generation: ++generation,
++    directFile: true,
++  };
++  const replaced = pending;
++  publish(share);
++  if (replaced) releaseIncomingShareFiles(replaced.files);
++  return true;
++}
++
++/**
++ * Called only by native-intent, so reopening without a share cannot revive old native data.
++ * Returns the resolved `targetBotId` when the user tapped a specific bot suggestion in the iOS
++ * Share Sheet top row so navigation can jump straight to that chat.
++ */
++export function receiveIncomingShare(
++  isShare: boolean,
++  initial: boolean,
++  hintedBotId?: string | null,
++): string | null {
++  if (!supported()) return null;
+   if (!isShare) {
+     if (initial) {
+       cancelIncomingShare();
+       sweepIosShareContainer([]);
+     }
+-    return;
++    return null;
+   }
+-  const payloads = getSharedPayloads();
+-  const isText = (payload: SharePayload) => ["text", "url"].includes(payload.shareType);
++  const payloads = readRawPayloads();
++  const isText = (payload: Pick<SharePayload, "shareType"> | NativeSharePayload) =>
++    ["text", "url"].includes(payload.shareType);
+   const share: IncomingShare = {
+     text: payloads
+       .filter(isText)
+@@ -135,21 +248,31 @@ export function receiveIncomingShare(isShare: boolean, initial: boolean) {
+     files: payloads
+       .filter((payload) => !isText(payload))
+       .map((payload) => {
+-        let name = "file";
+-        try {
+-          name = new File(payload.value).name || name;
+-        } catch {
+-          // A broken provider URI must still reach the per-file import error path.
++        let name = payload.originalName?.trim() || "file";
++        if (name === "file") {
++          try {
++            name = decodeDisplayName(new File(payload.value).name || name);
++          } catch {
++            // A broken provider URI must still reach the per-file import error path.
++          }
+         }
+         return { uri: payload.value, name, mimeType: payload.mimeType ?? null };
+       }),
+     arrivedAt: Date.now(),
+     generation: ++generation,
+   };
++  const resolvedTargetBotId =
++    hintedBotId?.trim() || nativeShareBridge()?.getSignedShareTargetBotId?.()?.trim() || null;
+   const replaced = pending;
+-  publish(share.text || share.files.length ? share : null);
++  const nextShare = share.text || share.files.length ? share : null;
++  publish(nextShare);
+   if (replaced) releaseIncomingShareFiles(replaced.files);
+   if (initial) sweepIosShareContainer(share.files);
++  if (nextShare && resolvedTargetBotId) {
++    chooseIncomingShareThread(resolvedTargetBotId);
++    return resolvedTargetBotId;
++  }
++  return null;
+ }
+ 
+ /** Binds the share to one chat and lets the picker undo that choice if opening it stalls. */
+@@ -164,11 +287,11 @@ export function chooseIncomingShareThread(threadKey: string): (() => void) | und
+ 
+ /** Claim synchronously: a second chat/effect cannot take the same share. */
+ export function takeIncomingShare(threadKey: string): IncomingShare | null {
+-  if (!supported()) return null;
+   const share = pending;
+-  if (!share || chosen?.generation !== share.generation || chosen.threadKey !== threadKey)
+-    return null;
+-  clearSharedPayloads();
++  if (!share) return null;
++  if (!share.directFile && !supported()) return null;
++  if (chosen?.generation !== share.generation || chosen.threadKey !== threadKey) return null;
++  if (supported()) clearNativePayloads();
+   publish(null);
+   if (Date.now() - share.arrivedAt < MAX_AGE_MS) return share;
+   releaseIncomingShareFiles(share.files);
+@@ -192,7 +315,7 @@ export async function readIncomingShareFile<T>(
+   read: (file: File, name: string, mimeType: string) => Promise<T>,
+ ): Promise<T | null> {
+   const source = new File(uri);
+-  const name = source.name || "file";
++  const name = decodeDisplayName(source.name || "file");
+   const mimeType = source.type;
+   const size = source.info().size;
+   // Generic Android content providers do not expose bounded reads through FileHandle.
 diff --git a/apps/mobile/lib/composer/pick-attachments-drop.test.ts b/apps/mobile/lib/composer/pick-attachments-drop.test.ts
 index 16fade7..1765a18 100644
 --- a/apps/mobile/lib/composer/pick-attachments-drop.test.ts
@@ -123984,6 +124418,141 @@ index 624329c..c487161 100644
    return {
      text: share.text,
      images: images.slice(0, 4),
+diff --git a/apps/mobile/lib/composer/share-suggestions.test.ts b/apps/mobile/lib/composer/share-suggestions.test.ts
+new file mode 100644
+index 0000000..a292081
+--- /dev/null
++++ b/apps/mobile/lib/composer/share-suggestions.test.ts
+@@ -0,0 +1,71 @@
++import { beforeEach, describe, expect, it, vi } from "vitest";
++
++const state = vi.hoisted(() => ({
++  os: "ios",
++  donate: vi.fn(async () => undefined),
++}));
++
++vi.mock("react-native", () => ({
++  Platform: {
++    get OS() {
++      return state.os;
++    },
++  },
++}));
++vi.mock("expo-modules-core", () => ({
++  requireOptionalNativeModule: (name: string) =>
++    name === "RakazoNotifications" ? { donateBotShareInteraction: state.donate } : null,
++}));
++
++import { donateBotForShareSheet, resetBotShareDonations } from "./share-suggestions";
++
++beforeEach(() => {
++  state.os = "ios";
++  state.donate.mockClear();
++  resetBotShareDonations();
++});
++
++describe("donateBotForShareSheet", () => {
++  it("donates an iOS bot interaction with its 3D avatar and throttles identical repeats", () => {
++    donateBotForShareSheet({
++      botId: "bot-1",
++      botName: "小猪包",
++      avatarFileUri: "file:///docs/avatar-packs/bot-1-idle.webp",
++    });
++    donateBotForShareSheet({
++      botId: "bot-1",
++      botName: "小猪包",
++      avatarFileUri: "file:///docs/avatar-packs/bot-1-idle.webp",
++    });
++    expect(state.donate).toHaveBeenCalledTimes(1);
++    expect(state.donate).toHaveBeenCalledWith(
++      "bot-1",
++      "小猪包",
++      "file:///docs/avatar-packs/bot-1-idle.webp",
++    );
++  });
++
++  it("re-donates immediately when the avatar pack becomes ready or force is set", () => {
++    donateBotForShareSheet({ botId: "bot-1", botName: "小猪包", avatarFileUri: null });
++    donateBotForShareSheet({
++      botId: "bot-1",
++      botName: "小猪包",
++      avatarFileUri: "file:///docs/bot-1-idle.webp",
++    });
++    donateBotForShareSheet({
++      botId: "bot-1",
++      botName: "小猪包",
++      avatarFileUri: "file:///docs/bot-1-idle.webp",
++      force: true,
++    });
++    expect(state.donate).toHaveBeenCalledTimes(3);
++  });
++
++  it("skips on Android and blank inputs", () => {
++    state.os = "android";
++    donateBotForShareSheet({ botId: "bot-1", botName: "小猪包" });
++    state.os = "ios";
++    donateBotForShareSheet({ botId: "", botName: "小猪包" });
++    expect(state.donate).not.toHaveBeenCalled();
++  });
++});
+diff --git a/apps/mobile/lib/composer/share-suggestions.ts b/apps/mobile/lib/composer/share-suggestions.ts
+new file mode 100644
+index 0000000..19f1dbe
+--- /dev/null
++++ b/apps/mobile/lib/composer/share-suggestions.ts
+@@ -0,0 +1,52 @@
++import { requireOptionalNativeModule } from "expo-modules-core";
++import { Platform } from "react-native";
++
++type ShareSuggestionModule = {
++  donateBotShareInteraction?: (
++    botId: string,
++    botName: string,
++    avatarFileUri: string | null,
++  ) => Promise<void>;
++};
++
++const COOLDOWN_MS = 60_000;
++const donated = new Map<string, { key: string; at: number }>();
++
++/**
++ * Donates an `INSendMessageIntent` for an active bot chat so iOS surfaces frequently used bots
++ * (with their 3D cartoon avatar) in the top row of the system Share Sheet.
++ */
++export function donateBotForShareSheet(input: {
++  botId: string | undefined;
++  botName: string | undefined;
++  avatarFileUri?: string | null;
++  force?: boolean;
++}): void {
++  if (Platform.OS !== "ios") return;
++  const botId = input.botId?.trim();
++  const botName = input.botName?.trim();
++  if (!botId || !botName) return;
++  const avatarUri = input.avatarFileUri?.trim() || null;
++  const key = `${botName}\0${avatarUri ?? ""}`;
++  const now = Date.now();
++  const previous = donated.get(botId);
++  if (!input.force && previous && previous.key === key && now - previous.at < COOLDOWN_MS) {
++    return;
++  }
++  let native: ShareSuggestionModule | null = null;
++  try {
++    native = requireOptionalNativeModule<ShareSuggestionModule>("RakazoNotifications");
++  } catch {
++    return;
++  }
++  if (!native?.donateBotShareInteraction) return;
++  donated.set(botId, { key, at: now });
++  void native.donateBotShareInteraction(botId, botName, avatarUri).catch(() => {
++    // Siri suggestion donation is best-effort and must never affect chat turns.
++  });
++}
++
++/** Resets in-memory donation throttle (for tests). */
++export function resetBotShareDonations(): void {
++  donated.clear();
++}
 diff --git a/apps/mobile/lib/computer-trackpad.test.ts b/apps/mobile/lib/computer-trackpad.test.ts
 new file mode 100644
 index 0000000..c285fcb
@@ -141434,11 +142003,61 @@ index 22efef9..85cf690 100644
      // Cancelling released the lock, so a later save asks again.
      await pressSave();
      expect(Alert.alert).toHaveBeenCalledTimes(2);
+diff --git a/apps/mobile/lib/settings/settings-sheet.test.ts b/apps/mobile/lib/settings/settings-sheet.test.ts
+index cfdd7a0..67a9b16 100644
+--- a/apps/mobile/lib/settings/settings-sheet.test.ts
++++ b/apps/mobile/lib/settings/settings-sheet.test.ts
+@@ -7,7 +7,7 @@ import {
+ } from "@rakazo/contracts";
+ import { describe, expect, it, vi } from "vitest";
+ import { redirectSystemPath } from "../../app/+native-intent";
+-import { receiveIncomingShare } from "../composer/incoming-share";
++import { receiveIncomingFileUrl, receiveIncomingShare } from "../composer/incoming-share";
+ import {
+   closeSettingsSheet,
+   isSettingsLink,
+@@ -15,7 +15,10 @@ import {
+   settingsSheetCloser,
+ } from "./settings-sheet";
+ 
+-vi.mock("../composer/incoming-share", () => ({ receiveIncomingShare: vi.fn() }));
++vi.mock("../composer/incoming-share", () => ({
++  receiveIncomingShare: vi.fn(),
++  receiveIncomingFileUrl: vi.fn(() => true),
++}));
+ 
+ const mobileRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+ 
+@@ -144,3 +147,16 @@ it("keeps Settings return markers out of incoming links", () => {
+     }),
+   ).toBe("rakazo:///space-members?spaceId=space-1#members");
+ });
++
++it("routes dedicated rakazobot share links directly to a suggested bot and accepts file:// opens", () => {
++  vi.mocked(receiveIncomingShare).mockReturnValueOnce("bot-pig");
++  expect(
++    redirectSystemPath({ path: "rakazobot://expo-sharing?botId=bot-pig", initial: false }),
++  ).toBe("/thread?botId=bot-pig");
++  expect(receiveIncomingShare).toHaveBeenCalledWith(true, false, "bot-pig");
++
++  expect(redirectSystemPath({ path: "file:///Documents/Inbox/test.ipa", initial: false })).toBe(
++    "/share",
++  );
++  expect(receiveIncomingFileUrl).toHaveBeenCalledWith("file:///Documents/Inbox/test.ipa");
++});
 diff --git a/apps/mobile/lib/settings/settings-sheet.ts b/apps/mobile/lib/settings/settings-sheet.ts
-index 341f2a2..59a5045 100644
+index 341f2a2..afb1474 100644
 --- a/apps/mobile/lib/settings/settings-sheet.ts
 +++ b/apps/mobile/lib/settings/settings-sheet.ts
-@@ -20,6 +20,7 @@ const settingsScreens = new Set([
+@@ -13,6 +13,7 @@ const settingsScreens = new Set([
+   "approval-rule-add",
+   "approvals",
+   "archived-bots",
++  "avatar-generation",
+   "bot-template",
+   "bot-templates",
+   "change-password",
+@@ -20,6 +21,7 @@ const settingsScreens = new Set([
    "general",
    "integration-setup",
    "integrations",
@@ -141446,12 +142065,10 @@ index 341f2a2..59a5045 100644
    "labs",
    "messaging",
    "language",
-@@ -38,8 +39,7 @@ const settingsScreens = new Set([
-   "spaces",
-   "spending-limit",
+@@ -40,6 +42,7 @@ const settingsScreens = new Set([
    "team-conversation",
--  "this-phone",
--  "tool-source",
+   "this-phone",
+   "tool-source",
 +  "usage",
    "vault",
    "voice",
@@ -150332,10 +150949,37 @@ index e3e5321..cb25c1a 100644
 +  }
 +}
 diff --git a/apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift b/apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
-index d305c4e..cc5a015 100644
+index d305c4e..eb836ca 100644
 --- a/apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
 +++ b/apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift
-@@ -289,6 +289,21 @@ public class RakazoNotificationsModule: Module {
+@@ -271,6 +271,26 @@ public class RakazoNotificationsModule: Module {
+         name: Notification.Name("RakazoWatchChatChanged"), object: kind,
+         userInfo: spaceId.map { ["spaceId": $0] })
+     }
++    Function("getResolvedShareAppGroupId") { () -> String? in
++      RakazoShareBridge.resolveAppGroupId(
++        entitlementGroups: self.appContext?.appCodeSignEntitlements.appGroups)
++    }
++    Function("getSignedSharedPayloads") { () -> [[String: Any]] in
++      RakazoShareBridge.sharedPayloads(
++        entitlementGroups: self.appContext?.appCodeSignEntitlements.appGroups)
++    }
++    Function("getSignedShareTargetBotId") { () -> String? in
++      RakazoShareBridge.sharedTargetBotId(
++        entitlementGroups: self.appContext?.appCodeSignEntitlements.appGroups)
++    }
++    Function("clearSignedSharedPayloads") {
++      RakazoShareBridge.clearSharedPayloads(
++        entitlementGroups: self.appContext?.appCodeSignEntitlements.appGroups)
++    }
++    AsyncFunction("donateBotShareInteraction") { (botId: String, botName: String, avatarFileUri: String?) in
++      RakazoShareBridge.donateBotInteraction(
++        botId: botId, botName: botName, avatarFileUri: avatarFileUri)
++    }
+     AsyncFunction("configureIncomingSession") { (base: String, headers: [String: String]) in IncomingCalls.shared.configure(base, headers: headers) }.runOnQueue(.main)
+     AsyncFunction("incomingState") { () -> [String: Any] in IncomingCalls.shared.state() }.runOnQueue(.main)
+     AsyncFunction("reportIncomingCall") { (call: [String: String]) in IncomingCalls.shared.report(call) }.runOnQueue(.main)
+@@ -289,6 +309,21 @@ public class RakazoNotificationsModule: Module {
            status: .working, title: name, line: "", spaceId: spaceId, botId: botId, groupId: groupId))
        }
      }.runOnQueue(.main)
@@ -150357,6 +151001,180 @@ index d305c4e..cc5a015 100644
      AsyncFunction("refreshWorkActivity") {
        if #available(iOS 18.0, *) {
          WorkActivities.shared.refreshStartToken()
+diff --git a/apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec b/apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
+index b23d35f..25dcf75 100644
+--- a/apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
++++ b/apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
+@@ -8,7 +8,7 @@ Pod::Spec.new do |s|
+   s.source = { git: '' }
+   s.static_framework = true
+   s.dependency 'ExpoModulesCore'
+-  s.frameworks = 'ActivityKit', 'CallKit', 'PushKit', 'AVFAudio', 'Security'
++  s.frameworks = 'ActivityKit', 'CallKit', 'PushKit', 'AVFAudio', 'Security', 'Intents', 'UIKit'
+   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
+   s.source_files = '**/*.swift'
+ end
+diff --git a/apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift b/apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+new file mode 100644
+index 0000000..7acbec9
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+@@ -0,0 +1,155 @@
++import Foundation
++import Intents
++import UIKit
++
++/// Bridges iOS Share Extension payloads across re-signed App Group IDs and donates
++/// `INSendMessageIntent` interactions so frequently used bots appear in the iOS Share Sheet.
++enum RakazoShareBridge {
++  static let payloadsKey = "expo-sharing"
++  static let targetBotKey = "rakazo-share-target-bot-id"
++
++  private static func extractAppGroups(from provisioningURL: URL) -> [String] {
++    guard let data = try? Data(contentsOf: provisioningURL),
++          let raw = String(data: data, encoding: .isoLatin1),
++          let start = raw.range(of: "<plist"),
++          let end = raw.range(of: "</plist>") else {
++      return []
++    }
++    let xml = String(raw[start.lowerBound..<end.upperBound])
++    guard let plistData = xml.data(using: .utf8),
++          let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
++          let entitlements = plist["Entitlements"] as? [String: Any],
++          let groups = entitlements["com.apple.security.application-groups"] as? [String] else {
++      return []
++    }
++    return groups.filter { !$0.isEmpty && !$0.contains("*") }
++  }
++
++  static func resolveAppGroupId(entitlementGroups: [String]?) -> String? {
++    var candidates: [String] = []
++    if let entitlementGroups {
++      for group in entitlementGroups where !group.isEmpty && !group.contains("*") && !candidates.contains(group) {
++        candidates.append(group)
++      }
++    }
++    if let profileURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") {
++      for group in extractAppGroups(from: profileURL) where !candidates.contains(group) {
++        candidates.append(group)
++      }
++    }
++    if let configured = Bundle.main.object(forInfoDictionaryKey: "ExpoShareIntoAppGroupId") as? String,
++       !configured.isEmpty,
++       !candidates.contains(configured) {
++      candidates.append(configured)
++    }
++    for candidate in candidates {
++      if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: candidate) != nil {
++        return candidate
++      }
++    }
++    return nil
++  }
++
++  static func sharedPayloads(entitlementGroups: [String]?) -> [[String: Any]] {
++    guard let groupId = resolveAppGroupId(entitlementGroups: entitlementGroups),
++          let defaults = UserDefaults(suiteName: groupId),
++          let data = defaults.data(forKey: payloadsKey),
++          let decoded = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
++      return []
++    }
++    return decoded.compactMap { item in
++      guard let value = item["value"] as? String else { return nil }
++      let shareType = (item["type"] as? String) ?? (item["shareType"] as? String) ?? "file"
++      let mimeType = (item["mimeType"] as? String) ?? "application/octet-stream"
++      var dict: [String: Any] = [
++        "value": value,
++        "shareType": shareType,
++        "mimeType": mimeType,
++      ]
++      if let metadata = item["metadata"] as? [String: Any],
++         let originalName = metadata["originalName"] as? String,
++         !originalName.isEmpty {
++        dict["originalName"] = originalName
++      }
++      return dict
++    }
++  }
++
++  static func sharedTargetBotId(entitlementGroups: [String]?) -> String? {
++    guard let groupId = resolveAppGroupId(entitlementGroups: entitlementGroups),
++          let defaults = UserDefaults(suiteName: groupId),
++          let botId = defaults.string(forKey: targetBotKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
++          !botId.isEmpty else {
++      return nil
++    }
++    return botId
++  }
++
++  static func clearSharedPayloads(entitlementGroups: [String]?) {
++    guard let groupId = resolveAppGroupId(entitlementGroups: entitlementGroups),
++          let defaults = UserDefaults(suiteName: groupId) else {
++      return
++    }
++    defaults.removeObject(forKey: payloadsKey)
++    defaults.removeObject(forKey: targetBotKey)
++    defaults.synchronize()
++  }
++
++  private static func loadAvatarINImage(avatarFileUri: String?) -> INImage? {
++    guard let raw = avatarFileUri?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
++      return nil
++    }
++    let path: String
++    if let url = URL(string: raw), url.isFileURL {
++      path = url.path
++    } else {
++      path = raw
++    }
++    guard let source = UIImage(contentsOfFile: path) else { return nil }
++    let side: CGFloat = 128
++    let format = UIGraphicsImageRendererFormat()
++    format.scale = 1
++    format.opaque = true
++    let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
++    let rendered = renderer.image { ctx in
++      UIColor.white.setFill()
++      ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
++      source.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
++    }
++    guard let pngData = rendered.pngData(), !pngData.isEmpty else { return nil }
++    return INImage(imageData: pngData)
++  }
++
++  static func donateBotInteraction(botId: String, botName: String, avatarFileUri: String?) {
++    let trimmedId = botId.trimmingCharacters(in: .whitespacesAndNewlines)
++    let trimmedName = botName.trimmingCharacters(in: .whitespacesAndNewlines)
++    guard !trimmedId.isEmpty, !trimmedName.isEmpty else { return }
++
++    let avatarImage = loadAvatarINImage(avatarFileUri: avatarFileUri)
++    let handle = INPersonHandle(value: trimmedId, type: .unknown)
++    let recipient = INPerson(
++      personHandle: handle,
++      nameComponents: nil,
++      displayName: trimmedName,
++      image: avatarImage,
++      contactIdentifier: nil,
++      customIdentifier: trimmedId
++    )
++    let intent = INSendMessageIntent(
++      recipients: [recipient],
++      outgoingMessageType: .outgoingMessageText,
++      content: nil,
++      speakableGroupName: INSpeakableString(spokenPhrase: trimmedName),
++      conversationIdentifier: trimmedId,
++      serviceName: nil,
++      sender: nil,
++      attachments: nil
++    )
++    if let avatarImage {
++      intent.setImage(avatarImage, forParameterNamed: \.speakableGroupName)
++    }
++    let interaction = INInteraction(intent: intent, response: nil)
++    interaction.direction = .outgoing
++    interaction.donate(completion: nil)
++  }
++}
 diff --git a/apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift b/apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift
 index 2564f2f..f873e9f 100644
 --- a/apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift
@@ -151685,6 +152503,373 @@ index dc9efa0..13ad504 100644
      path.join(directory, "WatchAssets.xcassets", "AppIcon.appiconset", "app-icon.png"),
    );
    for (const file of [SHARED, "WatchRelay.swift", "WatchThread.swift"]) {
+diff --git a/apps/mobile/plugins/with-share-extension.js b/apps/mobile/plugins/with-share-extension.js
+index b44df02..77b6a04 100644
+--- a/apps/mobile/plugins/with-share-extension.js
++++ b/apps/mobile/plugins/with-share-extension.js
+@@ -1,18 +1,217 @@
+ const fs = require("node:fs");
+ const path = require("node:path");
+-const { withFinalizedMod, withXcodeProject } = require("expo/config-plugins");
++const { withFinalizedMod, withInfoPlist, withXcodeProject } = require("expo/config-plugins");
+ const { giveGroupOwnFiles } = require("./pbx-group");
+ 
+ const TARGET = "expo-sharing-extension";
++const SHARE_URL_SCHEME = "rakazobot";
+ const DISPLAY_NAME = /(<key>CFBundleDisplayName<\/key>\s*<string>)[^<]*(<\/string>)/;
++const URL_SCHEME = /(<key>MainTargetUrlScheme<\/key>\s*<string>)[^<]*(<\/string>)/;
++
++function escapeXml(value) {
++  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
++}
+ 
+ /** Gives the extension the app's name, which iOS shows under the icon in the share sheet. */
+ function renameShareExtension(infoPlist, name) {
+   if (!DISPLAY_NAME.test(infoPlist)) throw new Error(`${TARGET} Info.plist has no display name`);
+-  const displayName = name.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
++  const displayName = escapeXml(name);
+   return infoPlist.replace(DISPLAY_NAME, (_, open, close) => `${open}${displayName}${close}`);
+ }
+ 
++/**
++ * Configures the share extension plist for self-signed coexistence and iOS Share Sheet suggestions:
++ * - sets CFBundleDisplayName to the visible app name ("Bot"),
++ * - switches MainTargetUrlScheme to a dedicated scheme (`rakazobot`) so it never collides with
++ *   another installed Rakazo/Grok Bot app sharing `rakazo://`,
++ * - declares IntentsSupported = [INSendMessageIntent] so donated bots appear in the top row,
++ * - enables movie and generic attachment activation rules for arbitrary file formats.
++ */
++function configureShareExtensionPlist(infoPlist, options) {
++  let out = renameShareExtension(infoPlist, options.displayName);
++  const scheme = escapeXml(options.urlScheme || SHARE_URL_SCHEME);
++  if (URL_SCHEME.test(out)) {
++    out = out.replace(URL_SCHEME, (_, open, close) => `${open}${scheme}${close}`);
++  }
++  if (!out.includes("NSExtensionActivationSupportsMovieWithMaxCount")) {
++    out = out.replace(
++      /(<key>NSExtensionActivationRule<\/key>\s*<dict>)/,
++      `$1\n        <key>NSExtensionActivationSupportsMovieWithMaxCount</key>\n        <integer>10</integer>`,
++    );
++  }
++  if (!out.includes("NSExtensionActivationSupportsAttachmentsWithMaxCount")) {
++    out = out.replace(
++      /(<key>NSExtensionActivationRule<\/key>\s*<dict>)/,
++      `$1\n        <key>NSExtensionActivationSupportsAttachmentsWithMaxCount</key>\n        <integer>10</integer>`,
++    );
++  }
++  if (!out.includes("INSendMessageIntent")) {
++    out = out.replace(
++      /(<key>NSExtensionAttributes<\/key>\s*<dict>)/,
++      `$1\n      <key>IntentsSupported</key>\n      <array>\n        <string>INSendMessageIntent</string>\n      </array>`,
++    );
++  }
++  return out;
++}
++
++const RUNTIME_APP_GROUP_BLOCK = `  nonisolated private static func provisioningAppGroups(at url: URL) -> [String] {
++    guard let data = try? Data(contentsOf: url),
++          let raw = String(data: data, encoding: .isoLatin1),
++          let start = raw.range(of: "<plist"),
++          let end = raw.range(of: "</plist>") else {
++      return []
++    }
++    let xml = String(raw[start.lowerBound..<end.upperBound])
++    guard let plistData = xml.data(using: .utf8),
++          let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
++          let entitlements = plist["Entitlements"] as? [String: Any],
++          let groups = entitlements["com.apple.security.application-groups"] as? [String] else {
++      return []
++    }
++    return groups.filter { !$0.isEmpty && !$0.contains("*") }
++  }
++
++  nonisolated private var appGroupId: String {
++    var candidates: [String] = []
++    if let extProfile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") {
++      for group in Self.provisioningAppGroups(at: extProfile) where !candidates.contains(group) {
++        candidates.append(group)
++      }
++    }
++    let hostAppProfile = Bundle.main.bundleURL
++      .deletingLastPathComponent()
++      .deletingLastPathComponent()
++      .appendingPathComponent("embedded.mobileprovision")
++    for group in Self.provisioningAppGroups(at: hostAppProfile) where !candidates.contains(group) {
++      candidates.append(group)
++    }
++    if let configured = Bundle.main.object(forInfoDictionaryKey: "AppGroupId") as? String,
++       !configured.isEmpty,
++       !candidates.contains(configured) {
++      candidates.append(configured)
++    }
++    for candidate in candidates {
++      if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: candidate) != nil {
++        return candidate
++      }
++    }
++    if let fallback = candidates.first {
++      return fallback
++    }
++    fatalError("Expo-sharing has failed to resolve an app group ID.")
++  }`;
++
++/**
++ * Patches expo-sharing's generated ShareIntoViewController.swift so that:
++ * 1. Re-signed builds resolve the active signed App Group ID from embedded.mobileprovision.
++ * 2. Security-scoped URLs from iOS Files (.ipa, .zip, .dcm, etc.) are accessed cleanly before copy.
++ * 3. Arbitrary UTType.data / UTType.item providers never silently fall through to nil.
++ * 4. Tapping a top-row donated bot (INSendMessageIntent) forwards targetBotId to the main app.
++ */
++function patchShareExtensionController(source) {
++  let out = source;
++  if (!out.includes("import Intents")) {
++    out = out.replace("import UIKit", "import UIKit\nimport Intents");
++  }
++  if (!out.includes("provisioningAppGroups(at:")) {
++    const appGroupGetter =
++      / {2}nonisolated private var appGroupId: String \{[\s\S]*?fatalError\([^)]+\)\s*\}\s*return _appGroupId\s*\}/;
++    if (!appGroupGetter.test(out)) {
++      throw new Error("ShareIntoViewController.swift appGroupId getter changed unexpectedly");
++    }
++    out = out.replace(appGroupGetter, RUNTIME_APP_GROUP_BLOCK);
++  }
++  if (!out.includes("startAccessingSecurityScopedResource")) {
++    const copyAnchor =
++      "  private func copyAndProcessFile(url: URL, type: ShareType) -> SharePayload? {";
++    if (!out.includes(copyAnchor)) {
++      throw new Error("ShareIntoViewController.swift copyAndProcessFile anchor missing");
++    }
++    out = out.replace(
++      copyAnchor,
++      `${copyAnchor}\n    let accessing = url.startAccessingSecurityScopedResource()\n    defer { if accessing { url.stopAccessingSecurityScopedResource() } }`,
++    );
++  }
++  if (!out.includes("UTType.item.identifier")) {
++    const fallbackAnchor = `    if provider.hasItemConformingToTypeIdentifier(UTType.text.identifier) {\n      return await handleText(provider)\n    }\n\n    return nil`;
++    if (!out.includes(fallbackAnchor)) {
++      throw new Error("ShareIntoViewController.swift parseProvider anchor missing");
++    }
++    out = out.replace(
++      fallbackAnchor,
++      `    if provider.hasItemConformingToTypeIdentifier(UTType.text.identifier) {\n      return await handleText(provider)\n    }\n\n    if provider.hasItemConformingToTypeIdentifier(UTType.data.identifier) {\n      return await handleFile(provider, type: .file, utType: .data)\n    }\n\n    if provider.hasItemConformingToTypeIdentifier(UTType.item.identifier) {\n      return await handleFile(provider, type: .file, utType: .item)\n    }\n\n    return nil`,
++    );
++  }
++  if (!out.includes("loadFileRepresentation(forTypeIdentifier: identifier)")) {
++    const fileFallbackAnchor = `        if type == .image, let image = item as? UIImage, let data = image.pngData() {\n          let fileName = UUID().uuidString + ".png"\n          let result = self.saveDataToAppGroup(data: data, fileName: fileName, type: .image, mimeType: "image/png")\n          continuation.resume(returning: result)\n          return\n        }\n\n        continuation.resume(returning: nil)`;
++    if (!out.includes(fileFallbackAnchor)) {
++      throw new Error("ShareIntoViewController.swift handleFile fallback anchor missing");
++    }
++    out = out.replace(
++      fileFallbackAnchor,
++      `        if type == .image, let image = item as? UIImage, let data = image.pngData() {\n          let fileName = UUID().uuidString + ".png"\n          let result = self.saveDataToAppGroup(data: data, fileName: fileName, type: .image, mimeType: "image/png")\n          continuation.resume(returning: result)\n          return\n        }\n\n        provider.loadFileRepresentation(forTypeIdentifier: identifier) { fileURL, _ in\n          if let fileURL {\n            let result = self.copyAndProcessFile(url: fileURL, type: type)\n            continuation.resume(returning: result)\n            return\n          }\n          continuation.resume(returning: nil)\n        }`,
++    );
++  }
++  if (!out.includes("rakazo-share-target-bot-id")) {
++    const saveAnchor = "      userDefaults.set(encoded, forKey: SHARE_INTO_DEFAULTS_KEY)";
++    if (!out.includes(saveAnchor)) {
++      throw new Error("ShareIntoViewController.swift saveToUserDefaults anchor missing");
++    }
++    out = out.replace(
++      saveAnchor,
++      `${saveAnchor}\n      if let targetBotId = resolvedTargetBotId(), !targetBotId.isEmpty {\n        userDefaults.set(targetBotId, forKey: "rakazo-share-target-bot-id")\n      } else {\n        userDefaults.removeObject(forKey: "rakazo-share-target-bot-id")\n      }`,
++    );
++    const openBlock =
++      / {2}@MainActor\n {2}func openParentApp\(\) \{[\s\S]*?private func openURL\(_ url: URL\) \{[\s\S]*?\n {2}\}/;
++    if (!openBlock.test(out)) {
++      throw new Error("ShareIntoViewController.swift openParentApp/openURL block missing");
++    }
++    out = out.replace(
++      openBlock,
++      `  private func resolvedTargetBotId() -> String? {\n    guard let intent = extensionContext?.intent as? INSendMessageIntent else { return nil }\n    let candidates = [\n      intent.recipients?.first?.customIdentifier,\n      intent.sender?.customIdentifier,\n      intent.conversationIdentifier,\n    ]\n    for candidate in candidates {\n      if let value = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {\n        return value\n      }\n    }\n    return nil\n  }\n\n  @MainActor\n  func openParentApp() {\n    var urlString = "\\(hostAppScheme)://expo-sharing"\n    if let targetBotId = resolvedTargetBotId(),\n       let encoded = targetBotId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),\n       !encoded.isEmpty {\n      urlString += "?botId=\\(encoded)"\n    }\n    guard let url = URL(string: urlString) else {\n      fatalError("The app scheme \\(hostAppScheme) is invalid - it is not possible to create a valid deep link URL with it")\n    }\n\n    openURL(url)\n  }\n\n  private func openURL(_ url: URL) {\n    var responder: UIResponder? = self\n    var opened = false\n    while responder != nil {\n      if let application = responder as? UIApplication {\n        opened = true\n        application.open(url, options: [:]) { _ in\n          DispatchQueue.main.async {\n            self.close()\n          }\n        }\n        break\n      }\n      responder = responder?.next\n    }\n    if !opened {\n      self.close()\n    }\n  }`,
++    );
++  }
++  return out;
++}
++
++/** Adds dedicated `rakazobot` URL scheme and any-format "Open In / Copy to Bot" document types. */
++function addShareUrlSchemeAndDocumentTypes(infoPlist, shareScheme = SHARE_URL_SCHEME) {
++  const urlTypes = Array.isArray(infoPlist.CFBundleURLTypes) ? [...infoPlist.CFBundleURLTypes] : [];
++  const hasScheme = urlTypes.some(
++    (entry) =>
++      Array.isArray(entry?.CFBundleURLSchemes) && entry.CFBundleURLSchemes.includes(shareScheme),
++  );
++  if (!hasScheme) {
++    if (urlTypes.length > 0 && Array.isArray(urlTypes[0].CFBundleURLSchemes)) {
++      urlTypes[0] = {
++        ...urlTypes[0],
++        CFBundleURLSchemes: [...urlTypes[0].CFBundleURLSchemes, shareScheme],
++      };
++    } else {
++      urlTypes.push({ CFBundleURLSchemes: [shareScheme] });
++    }
++  }
++  infoPlist.CFBundleURLTypes = urlTypes;
++
++  const docTypes = Array.isArray(infoPlist.CFBundleDocumentTypes)
++    ? [...infoPlist.CFBundleDocumentTypes]
++    : [];
++  const hasAnyFile = docTypes.some(
++    (entry) =>
++      Array.isArray(entry?.LSItemContentTypes) && entry.LSItemContentTypes.includes("public.item"),
++  );
++  if (!hasAnyFile) {
++    docTypes.push({
++      CFBundleTypeName: "All Files",
++      LSHandlerRank: "Alternate",
++      LSItemContentTypes: ["public.item", "public.data", "public.content"],
++    });
++  }
++  infoPlist.CFBundleDocumentTypes = docTypes;
++  infoPlist.LSSupportsOpeningDocumentsInPlace = false;
++  return infoPlist;
++}
++
+ /** expo-sharing's group reuses another extension's `Info.plist` reference, which Xcode rejects. */
+ function separateShareExtensionFiles(project) {
+   const groups = project.hash.project.objects.PBXGroup;
+@@ -24,11 +223,15 @@ function separateShareExtensionFiles(project) {
+ }
+ 
+ /**
+- * Fixes two things in expo-sharing's iOS share extension. List it before `expo-sharing`:
++ * Configures and hardens expo-sharing's iOS share extension. List it before `expo-sharing`:
+  * mods run in reverse order, so its project mod then runs after expo-sharing adds the target.
+  * The extension's Info.plist comes from a dangerous mod, which runs before every other mod.
+  */
+ function withShareExtension(config) {
++  config = withInfoPlist(config, (config) => {
++    addShareUrlSchemeAndDocumentTypes(config.modResults, SHARE_URL_SCHEME);
++    return config;
++  });
+   config = withXcodeProject(config, (config) => {
+     separateShareExtensionFiles(config.modResults);
+     return config;
+@@ -36,14 +239,35 @@ function withShareExtension(config) {
+   return withFinalizedMod(config, [
+     "ios",
+     (config) => {
+-      // expo-sharing names the extension after its target, "expo-sharing-extension".
+-      const file = path.join(config.modRequest.platformProjectRoot, TARGET, "Info.plist");
+-      fs.writeFileSync(file, renameShareExtension(fs.readFileSync(file, "utf8"), config.name));
++      const displayName = config.ios?.infoPlist?.CFBundleDisplayName || config.name;
++      const plistFile = path.join(config.modRequest.platformProjectRoot, TARGET, "Info.plist");
++      fs.writeFileSync(
++        plistFile,
++        configureShareExtensionPlist(fs.readFileSync(plistFile, "utf8"), {
++          displayName,
++          urlScheme: SHARE_URL_SCHEME,
++        }),
++      );
++      const controllerFile = path.join(
++        config.modRequest.platformProjectRoot,
++        TARGET,
++        "ShareIntoViewController.swift",
++      );
++      if (fs.existsSync(controllerFile)) {
++        fs.writeFileSync(
++          controllerFile,
++          patchShareExtensionController(fs.readFileSync(controllerFile, "utf8")),
++        );
++      }
+       return config;
+     },
+   ]);
+ }
+ 
+ module.exports = withShareExtension;
++module.exports.SHARE_URL_SCHEME = SHARE_URL_SCHEME;
+ module.exports.renameShareExtension = renameShareExtension;
++module.exports.configureShareExtensionPlist = configureShareExtensionPlist;
++module.exports.patchShareExtensionController = patchShareExtensionController;
++module.exports.addShareUrlSchemeAndDocumentTypes = addShareUrlSchemeAndDocumentTypes;
+ module.exports.separateShareExtensionFiles = separateShareExtensionFiles;
+diff --git a/apps/mobile/plugins/with-share-extension.test.js b/apps/mobile/plugins/with-share-extension.test.js
+index 333fe1c..c0ee794 100644
+--- a/apps/mobile/plugins/with-share-extension.test.js
++++ b/apps/mobile/plugins/with-share-extension.test.js
+@@ -5,7 +5,14 @@ import { tmpdir } from "node:os";
+ import { dirname, join } from "node:path";
+ import { expect, it } from "vitest";
+ import { addNotificationExtension } from "./with-agent-notifications.js";
+-import { renameShareExtension, separateShareExtensionFiles } from "./with-share-extension.js";
++import {
++  addShareUrlSchemeAndDocumentTypes,
++  configureShareExtensionPlist,
++  patchShareExtensionController,
++  renameShareExtension,
++  SHARE_URL_SCHEME,
++  separateShareExtensionFiles,
++} from "./with-share-extension.js";
+ 
+ const require = createRequire(import.meta.url);
+ const plugins = require.resolve("expo/config-plugins");
+@@ -102,3 +109,66 @@ it("keeps the share extension's Info.plist out of the other extensions' groups",
+     expect(() => xcode.project(file).parseSync()).not.toThrow();
+   });
+ });
++
++it("configures dedicated scheme, IntentsSupported, and movie/attachment activation rules on the share extension plist", () => {
++  withTemplateProject((_, directory) => {
++    sharing("createInfoPlistFile").default(directory, "group.com.rakazo.app", "rakazo", {
++      supportsText: true,
++      supportsFileWithMaxCount: 10,
++    });
++    const original = readFileSync(join(directory, "Info.plist"), "utf8");
++    const updated = configureShareExtensionPlist(original, {
++      displayName: "Bot",
++      urlScheme: SHARE_URL_SCHEME,
++    });
++    const parsed = plist.parse(updated);
++    expect(parsed.CFBundleDisplayName).toBe("Bot");
++    expect(parsed.MainTargetUrlScheme).toBe("rakazobot");
++    expect(parsed.NSExtension.NSExtensionAttributes.IntentsSupported).toEqual([
++      "INSendMessageIntent",
++    ]);
++    expect(
++      parsed.NSExtension.NSExtensionAttributes.NSExtensionActivationRule
++        .NSExtensionActivationSupportsMovieWithMaxCount,
++    ).toBe(10);
++    expect(
++      parsed.NSExtension.NSExtensionAttributes.NSExtensionActivationRule
++        .NSExtensionActivationSupportsAttachmentsWithMaxCount,
++    ).toBe(10);
++  });
++});
++
++it("patches ShareIntoViewController.swift for re-signed App Groups, security-scoped URLs, catch-all files, and intent targetBotId", () => {
++  const template = readFileSync(
++    require.resolve("expo-sharing/plugin/template-files/ios/ShareIntoViewController.swift"),
++    "utf8",
++  );
++  const patched = patchShareExtensionController(template);
++  expect(patched).toContain("import Intents");
++  expect(patched).toContain("provisioningAppGroups(at:");
++  expect(patched).toContain("startAccessingSecurityScopedResource");
++  expect(patched).toContain("UTType.item.identifier");
++  expect(patched).toContain("loadFileRepresentation(forTypeIdentifier: identifier)");
++  expect(patched).toContain("intent.sender?.customIdentifier");
++  expect(patched).toContain("rakazo-share-target-bot-id");
++  expect(patched).toContain("?botId=");
++  expect(patched).toContain("DispatchQueue.main.async {\n            self.close()\n          }");
++  // Idempotent when applied twice.
++  expect(patchShareExtensionController(patched)).toBe(patched);
++});
++
++it("adds dedicated rakazobot URL scheme and any-file document types to main app Info.plist", () => {
++  const infoPlist = {
++    CFBundleURLTypes: [{ CFBundleURLSchemes: ["rakazo"] }],
++  };
++  addShareUrlSchemeAndDocumentTypes(infoPlist, SHARE_URL_SCHEME);
++  expect(infoPlist.CFBundleURLTypes[0].CFBundleURLSchemes).toEqual(["rakazo", "rakazobot"]);
++  expect(infoPlist.CFBundleDocumentTypes).toEqual([
++    {
++      CFBundleTypeName: "All Files",
++      LSHandlerRank: "Alternate",
++      LSItemContentTypes: ["public.item", "public.data", "public.content"],
++    },
++  ]);
++  expect(infoPlist.LSSupportsOpeningDocumentsInPlace).toBe(false);
++});
 diff --git a/apps/web/e2e/bots/bot-organization.spec.ts b/apps/web/e2e/bots/bot-organization.spec.ts
 index 4784029..dce0c0a 100644
 --- a/apps/web/e2e/bots/bot-organization.spec.ts

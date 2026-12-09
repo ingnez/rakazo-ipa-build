@@ -1,4 +1,4 @@
-# 客户端同步官方 main：阶段 13（2026-12-09）
+# 客户端同步官方 main：阶段 14（2026-12-09）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
@@ -23,15 +23,30 @@
 长段正文、代码块、表格、标题、列表、引用、加粗小标题，以及还在流式输出的回复，仍然是一个气泡。
 内容来自反重力同一分支 `feat/stage9-cartoon-avatars` 的最新提交 `5829077`（对齐服务端 `up27` 的
 Pickle/Muse 对话节奏），与阶段 11 逐文件三方合并后并存。
-**阶段 13（本提交）开放相册里的视频**：主人拍板「必须」能直接从系统相册选视频发给 Bot 分析。
+**阶段 13 开放相册里的视频**：主人拍板「必须」能直接从系统相册选视频发给 Bot 分析。
 「相册」这一项现在同时列出照片与视频（`PHPickerFilter.any(of: [.images, .videos])`）；选中的视频
 由原生模块把 provider 的文件原样拷出来——相机写的 HEVC `.mov` 仍是 `.mov`，不转码、不解码、不
 经过 `prepareImageAttachment`——再按文件上传，大视频留在磁盘上分片流式发送。Live Photo 仍按照片
 发（它同时注册了图片和配对视频，界面显示的一直是那张图）。旧二进制（经 OTA 拿到新 JS）没有
 `pickMedia`，会自动退回只选照片，不会报错。
-`build.sh` 只应用 `client-stage13-20261209.patch` 一个补丁（阶段 12 的补丁文件随之删除，内容已并入）。
+**阶段 14（本提交）把 iOS 系统分享菜单（任意文件分享 + 顶部常用 Bot 推荐）彻底打通，并适配个人证书重签与和 Grok Bot 并存**：
+定位出 4 个独立根因并一次性修齐：① 阶段 2 起 `app/share.tsx` 丢掉了 `chooseIncomingShareThread(bot.id)`，导致选完 Bot 后附件必然被吞掉；② 重签证书带的是证书自己的 App Group ID，而扩展和主 App 之前都写死读 `group.com.rakazo.app`，重签后共享容器直接为 `nil`；③ `Bot` 与 `Grok Bot` 共用 `rakazo://` scheme，从扩展跳回主 App 会串到另一边；④ 分享扩展缺安全作用域权限、任意 `UTType.data/item` 兜底、`loadFileRepresentation` 兜底、`IntentsSupported = [INSendMessageIntent]` 声明，且主 App 此前从未捐赠 `INSendMessageIntent`。
+本提交补回选人绑定；在主 App 原生桥（`RakazoShareBridge.swift`）和扩展（`with-share-extension.js` prebuild 补丁）里均改成运行时按代码签名权限与 `embedded.mobileprovision` 自动识别当前重签证书的 App Group ID；切到独立 `rakazobot://` scheme 与 `Grok Bot` 隔离；扩展侧补齐安全作用域读写、任意格式文件兜底、`loadFileRepresentation` 兜底、异步 `openURL` 回调再关闭，主 App `Info.plist` 同时加 `CFBundleDocumentTypes`（`public.item` / `public.data` / `public.content`）作为「用 Bot 打开」兜底；主 App 进入 1:1 Bot 聊天或发送消息时向系统捐赠带 3D 本地头像的 `INSendMessageIntent`，点顶部推荐 Bot 会直达该 Bot 聊天并自动带上共享附件。
+`build.sh` 只应用 `client-stage14-20261209.patch` 一个补丁（阶段 13 的补丁文件随之删除，内容已并入）。
 
-## 阶段 13 交付（本提交）
+## 阶段 14 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage14-20261209.patch`（701 个文件，含二进制资源；阶段 13 + iOS 分享扩展任意文件与常用 Bot 推荐） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（与阶段 2–13 同一个基准） |
+| 改动文件 | 客户端 15 个（含 3 个新增）：`apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift`（新增）、`apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift`、`apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec`、`apps/mobile/plugins/with-share-extension.js`、`apps/mobile/plugins/with-share-extension.test.js`、`apps/mobile/app.json`、`apps/mobile/app/share.tsx`、`apps/mobile/app/+native-intent.tsx`、`apps/mobile/lib/composer/incoming-share.ts`、`apps/mobile/lib/composer/incoming-share.test.ts`、`apps/mobile/lib/composer/share-suggestions.ts`（新增）、`apps/mobile/lib/composer/share-suggestions.test.ts`（新增）、`apps/mobile/components/thread/thread-screen.tsx`、`apps/mobile/lib/settings/settings-sheet.ts`、`apps/mobile/lib/settings/settings-sheet.test.ts` |
+| 配套服务端 | `up30`（`6585529a2`，槽 B；本阶段只改客户端） |
+| 代码检查与类型 | 11 个改动 JS/TS 文件 `biome check` 全 0；`apps/mobile` `tsrs --noEmit` 对本期全部改动/新增文件 0 报错 |
+| 测试 | 5 个测试文件 **62/62 全过**：`share-suggestions.test.ts`（3/3）、`incoming-share.test.ts`（26/26，含重签 App Group 解析、顶部推荐 `targetBotId` 直达、`file://` Inbox 直接打开与清理）、`with-share-extension.test.js`（9/9，含实测钉死版本 `expo-sharing@58.0.23` 模板的 `ShareIntoViewController.swift` 补丁及幂等性、`Info.plist` 配置、`rakazobot` 与 `CFBundleDocumentTypes`）、`settings-sheet.test.ts`（15/15）、`share-route.test.tsx`（9/9） |
+| 门禁与离线核对 | 补丁在干净 `23e38e36` 树上 `git apply --check --binary` 与实际应用均通过，应用后 `git write-tree` 与源树逐字节一致（`dfbc1ff4`）；`build.sh` 阶段 1–14 全部静态门禁（492 行）一次性通过；并新增 prebuild 后及 `.ipa` 产物级门禁（校验内嵌 `.appex`、`rakazobot`、`public.item`、`IntentsSupported` 与扩展 Swift 补丁） |
+
+## 阶段 13（已并入阶段 14 补丁，保留供对照）
 
 | 项 | 值 |
 |---|---|

@@ -83,6 +83,13 @@
 # multi-pose autonomous idle loops, distinct signature motion grooves, rotating SVG energy rings
 # & 2.5D parallax floating props, live voice/work reactivity, 3-combo tap stunts, character
 # metadata persistence in avatar-packs, and ios.buildNumber 8.
+# Stage 22 — this script — syncs 28 upstream mobile PRs on top of Stage 21 (preserving 23e38e36
+# native lockfiles & all Stage 1–21 customizations): testkit/Lingui test stand-ins (#8162/#8165),
+# MCP/Skills UI & direct source presets matched to up41 (#7961/#8048/#8336/#8337/#8359/#8400/#8453/#8483),
+# NativeSheet iOS 26 sheet height (#8391), header Save actions (#8401), expanded composer height reset (#8374),
+# layout/keyboard/picker fixes (#7832/#7986/#8113/#8120/#8181/#8206/#8335/#8362), streaming byte caps (#8039),
+# multi-step messaging guide (#8071), call playback speed control & 3s startup watchdog (#7714/#7843),
+# saved-cursor resume & hot-path perf (#8445/#8458/#8468/#8485), and ios.buildNumber 9.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -115,9 +122,10 @@ git log -1 --format='upstream %H %s'
 # stage-13 album videos, stage-14/15/16/17 iOS share sheet/Open-In/import fix, and stage-18
 # unified per-bot foreground/background model+thinking controls, placeholder overlap fix, and
 # WebP ImageIO Share Sheet suggestion fix, stage-19 Share Sheet suggestion diagnostics,
-# stage-20 client polish & Live Activity reliability, and stage-21 continuous 120Hz living 3D
-# character choreography & 14 bespoke VFX archetypes.
-git apply -v "$HERE/client-stage21-20261210.patch"
+# stage-20 client polish & Live Activity reliability, stage-21 continuous 120Hz living 3D
+# character choreography & 14 bespoke VFX archetypes, and stage-22 upstream perf/UX/playback
+# speed/MCP-Skills sync.
+git apply -v "$HERE/client-stage22-20261211.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -693,13 +701,13 @@ grep -q 'visibleRetry' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
 grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/failed-send-bubble.tsx
 
-# Stage 21 checks: buildNumber 8, continuous 120Hz living 3D character choreography, 14 bespoke
-# per-bot archetypes, rotating energy ring + 2.5D parallax props via SvgXml, worklet safety,
-# and metadata/signal forwarding across AnimatedBotAvatar & BotAvatar.
+# Stage 21/22 checks: buildNumber 9 (Stage 22), continuous 120Hz living 3D character choreography,
+# 14 bespoke per-bot archetypes, rotating energy ring + 2.5D parallax props via SvgXml, worklet
+# safety, and metadata/signal forwarding across AnimatedBotAvatar & BotAvatar.
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "8") throw new Error("ios.buildNumber is not 8");
+if (String(appJson.ios?.buildNumber) !== "9") throw new Error("ios.buildNumber is not 9");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -741,6 +749,18 @@ python3 "$HERE/check-worklet-calls.py" apps/mobile/components/bots/character-vfx
 python3 "$HERE/check-worklet-calls.py" apps/mobile/components/bots/character-vfx.tsx \
   "const rightPropStyle = useAnimatedStyle(() => {" "});" --api useAnimatedStyle \
   --worklet sampleCharacterMotion=apps/mobile/lib/bots/character-choreography.ts
+
+# Stage 22 checks: upstream mobile perf, UX fixes, playback speed, saved-cursor resume, and MCP/Skills UI.
+test -f apps/mobile/modules/rakazo-sheet-layout/ios/RakazoSheetLayoutSubscriber.swift
+test -f packages/core/src/calls/speech-rate.ts
+grep -q 'SpeechRateButton' apps/mobile/components/calls/CallCard.tsx
+grep -q 'CLIP_START_MS = 3_000' apps/mobile/lib/voice/voice.ts
+grep -q 'savedReady' apps/mobile/lib/thread/thread-live.ts
+grep -q 'retainThreadItem' apps/mobile/components/thread/thread-rows.tsx
+grep -q 'directPresets' 'apps/mobile/app/(settings)/integrations.tsx'
+grep -q 'IphoneConnectorGroup' 'apps/mobile/app/(settings)/integrations.tsx'
+grep -q 'regenerateAvatarPack' apps/mobile/app/bot-profile.tsx
+grep -q 'backgroundThinkingLevel' apps/mobile/app/bot-settings.tsx
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.

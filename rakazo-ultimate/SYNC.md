@@ -1,4 +1,4 @@
-# 客户端同步官方 main：阶段 21（2026-12-10）
+# 客户端同步官方 main：阶段 22（2026-12-11）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
@@ -55,13 +55,27 @@ Pickle/Muse 对话节奏），与阶段 11 逐文件三方合并后并存。
 ② **首帧零闪烁与稳态头栏**：`useAvatarPack` 优先按路由 `botId ?? currentBot?.id` 即刻读取 3D 头像包与用户气泡柔色；`headerLayout` 按布尔工作态依赖记忆，消除状态文案切换时的冗余重算，动态计时刷新由 1s 放宽至 5s；
 ③ **更丰富的 3D 头像表情与多气泡入场动效**：`avatarPoseForStage` 区分对话与后台运行态（`thinking` 后台用 `work`、前台用 `think`，`listening`/`speaking`/`done` 展示 `happy`，失败保留专注神情，`backgroundOnly` 完成状态保持 2.4s）；实时多气泡连发（`6s` 内、第 2 条起）增加轻量 `180ms` 渐显微上浮节奏；
 ④ **收件箱实时进度与锁屏灵动岛防残留**：`Inbox` 列表订阅 `mobileLogoAvatarActivity`，后台活跃任务实时显示 `正在思考…` / `正在查资料…` / `正在回复…` / `正在操作电脑…`；`RakazoWorkActivities` 为本地灵动岛卡片写入 30 分钟 `staleDate`，`useWorkActivityCard` 增加 `focused` 护栏并恢复 `endUnfollowedWorkActivity` 防旧请求误关，App 回到前台自动清理超过 20 分钟的残留本地卡片；`ios.buildNumber` 6 → 7。
-**阶段 21（本提交）把全部 3D 卡通头像升级为 120Hz 全天候灵动酷炫舞台**：
+**阶段 21 把全部 3D 卡通头像升级为 120Hz 全天候灵动酷炫舞台**：
 ① **告别“静图”——五幕循环自主演绎与错峰律动**：新增 UI 线程纯 worklet 编舞引擎 `apps/mobile/lib/bots/character-choreography.ts`，即使处于 `idle` 静止期，每个头像也在 14 秒五幕周期里丝滑轮播多套 3D 动作与微弹跳（不再卡死在 `idle.webp`），并按 `botId` 自动分配确定性相位偏移（`phaseOffset`），列表与顶栏群像绝不同步齐动；通过 `CHARACTER_IMAGE_ZOOM = 1.14` 与底部锚点约束确保半身袍服旋转跳动时不露平底边；
 ② **14 个 Bot 专属原型与炫酷 SVG 特效层**：`resolveCharacterProfile` 为现网全部 14 个 Bot（`小猪包`、`开发助理`、`小说写手`、`PPT大师`、`占卜师`、`生活助理`、`刷题教练`、`备忘录`、`运维助理`、`做饭教练`、`中奖大师`、`邮件大师`、`验模员`、`影像大师`）及兜底 Bot 匹配各自专属动作节奏（黑客切屏、`Lissajous` 零重力漂浮、侦探窥探、机械棘轮、颠勺弧线等）；新增 `apps/mobile/components/bots/character-vfx.tsx`（`SvgXml` 绘制，全 UI 线程驱动），为 `>=26pt` 头像配备持续旋转能量环、`>=40pt` 头像配备双侧 2.5D 视差漂浮招牌道具徽章（避开顶部未读红点与底部名字胶囊）；
 ③ **全链路信号打通与三段式点击连招**：`avatar-packs.ts` 在本地 `index.json` 持久化 `character` 描述；`AnimatedBotAvatar` 与 `BotAvatar` 完整透传 `name`、`chief`、`stageState`、`backgroundOnly`、`level` 与 `live={motion !== "static"}`，覆盖聊天顶栏、语音通话卡、收件箱列表、置顶磁贴、资料页（支持 3 段式点击连招炫技：`happy` 双连跳 → `work` 戴耳机搓碟 → `think→happy` 灵光乍现缩放）、搜索与设置；`ios.buildNumber` 7 → 8。
-`build.sh` 只应用 `client-stage21-20261210.patch` 一个补丁（阶段 20 的补丁文件随之删除，内容已并入）。
+**阶段 22（本提交，对齐服务端 `up40` + `up41`）安全合入官方 `#8021..#8485` 增量升级同时 100% 完整保留 Stage 1–21 全部本地定制与 `23e38e36` 原生锁文件基座**：
+① **MCP 直连预设与技能工坊双端对齐 `up41`**：合入 `contracts`/`core`（`#7961`/`#8048`/`#8336`/`#8337`/`#8359`/`#8400`/`#8453`/`#8483`，保留 `savedPluginParts` 与 `FEATURED_CJK_ALIASES`）及移动端 `integrations.tsx`、`skills.tsx`、`mcp-server`、`plugin`、`AppConnectCard`，将官方远程 MCP 预设/OAuth 检查/自定义认证输入/插件图标无缝融入 Stage 16–20 自定义分组布局（完整保留 `IphoneConnectorGroup`、`integrations-cache`、`ConnectAppRow`、`BottomFade`）；
+② **A 类界面/键盘/布局与顶栏保存统一**：合入 `#8391`（新增原生 `RakazoSheetLayoutSubscriber.swift` 与表单避让）、`#8401`（`model-connection` / `model-settings` / `bot-settings` / `group-settings` 统一 `useScreenHeader` 顶栏保存，同时保留 Stage 18 后台模型与思考度控制及 Stage 11 无 Icon set 约束）、`#8374`（空输入栏高度重置，保留 `ModelChip` 与 `useKeyboardLift`）、`#7832` 消息菜单补 `Copy id`（保留「这轮用到的记忆」）、`#7986`/`#8113`/`#8120`/`#8181`/`#8206`/`#8335`/`#8362`；
+③ **B 类性能优化、断点续传、语音倍速与测试补强**：合入 `#7714`/`#7843`（`core` + `CallCard` 语音播放倍速 `SpeechRateButton` + `voice.ts` `CLIP_START_MS = 3_000` 看门狗）、`#8039` 流式字节上限、`#8071` 消息渠道、`#8445` 会话令牌与连接层简化、`#8458`/`#8468` 热路径渲染保留（`thread-rows` `retainThreadItem`、`thread-live` `progressFrame` 节流与 `unsubscribeNetwork` 重连）、`#8485` 本地存档游标断点续传（`savedReady` 等待与 `awayMs` 校准并存）；补齐 `addedMcpEndpoints(sources, mcpServers)` 调用与 `useCallback` 导入，并递增 `ios.buildNumber` 8 → 9。
+`build.sh` 只应用 `client-stage22-20261211.patch` 一个补丁（阶段 21 的补丁文件随之删除，内容已并入）。
 
-## 阶段 21 交付（本提交）
+## 阶段 22 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage22-20261211.patch`（8.8 MB；阶段 21 全部内容 + 阶段 22 官方 `#7714..#8485` 增量融合） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（`apps/mobile/package.json`、`packages/chat-ui/package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`patches/` 与 stage21 相比 0 字节变化） |
+| 配套服务端 | `up40`（`local-20261211up40` @ `970afa422`）+ `up41`（`local-20261211up41r2` @ `23f57b11b`） |
+| 改动/新增文件 | 127 个（相对 stage 21）：同步 `#7714`、`#7832`、`#7843`、`#7961`、`#7986`、`#8037`、`#8039`、`#8048`、`#8071`、`#8113`、`#8120`、`#8162`、`#8165`、`#8181`、`#8206`、`#8335`、`#8336`、`#8337`、`#8359`、`#8362`、`#8374`、`#8391`、`#8400`、`#8401`、`#8445`、`#8453`、`#8458`、`#8468`、`#8483`、`#8485`，并保持 Stage 1–21 定制零回退（`ios.buildNumber` `"8"` -> `"9"`） |
+| 检查与测试 | **40 组 Vitest 套件（595/595 用例）全过**：含全部 6 组改动 `@rakazo/core` 套件（`speech-rate` 13/13、`integration-catalog` 7/7、`mcp-app-logos` 6/6、`mcp-oauth-issuers` 2/2、`messaging-providers` 10/10、`response-bytes` 14/14）、全部 13 组 Stage 21 回归套件（`character-choreography`、`character-avatar`、`avatar-packs`、`avatar-stage`、`call-card-keep-awake`、`activity-pacing`、`chat-header-hero`、`inbox-render`、`conversational-bubbles`、`share-suggestions`、`incoming-share-import`、`work-activity`、`thread-attachments`）及 21 组 Stage 22 移动端套件（`voice.test.ts` 72/72、`saved-chats.test.ts` 14/14、`audio-attachment.test.tsx` 7/7、`thread-foreground.test.ts` 15/15、`thread-composer.test.tsx` 94/94、`ask-card` 33/33、`message-context-menu` 8/8、`native-inbox-list` 10/10、`bot-member-picker`、`group-settings` 8/8、`device-preference` 1/1、`attachment-audio` 6/6、`api-live` 19/19、`api` 54/54、`mcp-server-screen` 21/21、`plugin-screen` 8/8、`page-share-screen` 6/6、`pages-screen` 4/4、`messaging-screen`、`team-conversation-screen`、`space-members`）；126 个改动/新增文件 `biome check` 0 错误（仅 1 处上游既有 `vitest.config.ts:46` warning），`tsc --noEmit` 对 `contracts`/`core`/`chat-ui` 0 错误且 `@rakazo/mobile` 本期改动 0 新增错误，5 项 `check-worklet-calls.py` 全过 `WORKLET_GATE_OK`；干净 `23e38e36` 树应用补丁后 `git write-tree` 与源树 `bd6804a9c3111ce8695b1fed6a2a9e233cae6ba5` 逐字节一致，`build.sh` 阶段 1–22 全部静态门禁通过 |
+
+## 阶段 21（已并入阶段 22 补丁，保留供对照）
 
 | 项 | 值 |
 |---|---|

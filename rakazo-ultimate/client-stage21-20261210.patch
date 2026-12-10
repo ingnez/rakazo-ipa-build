@@ -446,7 +446,7 @@ index dd48b59..6ca496e 100644
      before = page.olderCursor ?? undefined;
    } while (before !== undefined);
 diff --git a/apps/mobile/app.json b/apps/mobile/app.json
-index 6f6297a..c05c72a 100644
+index 6f6297a..e09ea84 100644
 --- a/apps/mobile/app.json
 +++ b/apps/mobile/app.json
 @@ -4,19 +4,33 @@
@@ -534,7 +534,7 @@ index 6f6297a..c05c72a 100644
      "ios": {
        "bundleIdentifier": "com.rakazo.app",
 -      "buildNumber": "1",
-+      "buildNumber": "7",
++      "buildNumber": "8",
        "supportsTablet": true,
 -      "icon": "../../packages/ui-tokens/assets/Rakazo.icon",
 +      "icon": "./assets/bot-icon.png",
@@ -82893,10 +82893,10 @@ index 0000000..c063a52
 +}
 diff --git a/apps/mobile/components/animated-bot-avatar.tsx b/apps/mobile/components/animated-bot-avatar.tsx
 new file mode 100644
-index 0000000..d975d5b
+index 0000000..42ae140
 --- /dev/null
 +++ b/apps/mobile/components/animated-bot-avatar.tsx
-@@ -0,0 +1,473 @@
+@@ -0,0 +1,478 @@
 +import type { AvatarStagePose, AvatarStageState } from "@rakazo/core";
 +import {
 +  AVATAR_ARC_STROKE,
@@ -82922,13 +82922,13 @@ index 0000000..d975d5b
 +import { SvgXml } from "react-native-svg";
 +import { useAfterFirstPaint } from "../lib/after-first-paint";
 +import { useAvatarOnScreen } from "../lib/bots/avatar-life";
++import { avatarPoseForStage, useAvatarPack } from "../lib/bots/avatar-packs";
 +import { parseLumenLook } from "../lib/lumen/lumen-avatar";
 +import { useLumenReducedMotion } from "../lib/lumen/lumen-manifest-store";
 +import { useMobileTokens, useResolvedAppearance } from "../lib/native/native";
 +import { AVATAR_LAPTOP_MIN_SIZE, avatarBadgeInner } from "./bots/avatar-badge";
 +import { BotLaptop } from "./bots/bot-laptop";
 +import { CharacterAvatar } from "./bots/character-avatar";
-+import { avatarPoseForStage, useAvatarPack } from "../lib/bots/avatar-packs";
 +
 +export type AnimatedBotAvatarProps = {
 +  color: string;
@@ -82970,6 +82970,11 @@ index 0000000..d975d5b
 +        pack={pack}
 +        size={props.size}
 +        state={avatarPoseForStage(props.state, { backgroundOnly: props.backgroundOnly })}
++        stageState={props.state}
++        backgroundOnly={props.backgroundOnly}
++        name={props.name}
++        chief={props.chief}
++        level={props.level}
 +        live={props.active !== false}
 +        testID={props.testID}
 +      />
@@ -84186,7 +84191,7 @@ index e8fa9b3..6ac2926 100644
        border: tokens.background,
        background: tokens.background,
 diff --git a/apps/mobile/components/bots/bot-avatar.tsx b/apps/mobile/components/bots/bot-avatar.tsx
-index 5aa19e7..899c762 100644
+index 5aa19e7..ab9f8fa 100644
 --- a/apps/mobile/components/bots/bot-avatar.tsx
 +++ b/apps/mobile/components/bots/bot-avatar.tsx
 @@ -1,124 +1,30 @@
@@ -84332,7 +84337,7 @@ index 5aa19e7..899c762 100644
    size?: number;
    status?: string;
    identity?: string;
-@@ -128,68 +34,305 @@ export interface BotAvatarProps {
+@@ -128,68 +34,307 @@ export interface BotAvatarProps {
    motion?: AvatarMotionMode;
    composing?: boolean;
    pokeable?: boolean;
@@ -84425,7 +84430,9 @@ index 5aa19e7..899c762 100644
 +          pack={pack}
 +          size={size}
 +          state={avatarPoseFor({ status, activity: activity ?? liveActivity, composing })}
-+          live={motion === "live" || motion === "running"}
++          name={name}
++          chief={main}
++          live={motion !== "static"}
 +          pokeable={pokeable}
 +          testID="avatar-badge"
 +        />
@@ -84677,7 +84684,7 @@ index 5aa19e7..899c762 100644
          width: dot.diameter + dot.ring * 2,
          height: dot.diameter + dot.ring * 2,
          borderRadius: size,
-@@ -201,19 +344,20 @@ function WorkingDot({ size, muted }: { size: number; muted: boolean }) {
+@@ -201,19 +346,20 @@ function WorkingDot({ size, muted }: { size: number; muted: boolean }) {
    );
  }
  
@@ -84703,7 +84710,7 @@ index 5aa19e7..899c762 100644
          borderRadius: size,
          borderWidth: 2,
          borderColor: tokens.background,
-@@ -243,232 +387,3 @@ function MutedBadge({ size }: { size: number }) {
+@@ -243,232 +389,3 @@ function MutedBadge({ size }: { size: number }) {
      </View>
    );
  }
@@ -85703,19 +85710,24 @@ index cfd5428..0d4db2b 100644
        text: t`Clear conversation`,
 diff --git a/apps/mobile/components/bots/character-avatar.test.tsx b/apps/mobile/components/bots/character-avatar.test.tsx
 new file mode 100644
-index 0000000..453008b
+index 0000000..10b7264
 --- /dev/null
 +++ b/apps/mobile/components/bots/character-avatar.test.tsx
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,206 @@
 +// @vitest-environment jsdom
 +
 +import type { ReactNode } from "react";
 +import { act, createElement } from "react";
 +import type { Root } from "react-dom/client";
 +import { createRoot } from "react-dom/client";
-+import { afterEach, describe, expect, it, vi } from "vitest";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import type { AvatarPack } from "../../lib/bots/avatar-packs";
 +import { CharacterAvatar } from "./character-avatar";
++
++const mockMotion = vi.hoisted(() => ({
++  reducedMotion: false,
++  timings: [] as Array<{ to: number; duration?: number }>,
++}));
 +
 +vi.mock("react-native", () => ({
 +  View: ({ children, testID }: { children?: ReactNode; testID?: string; style?: unknown }) =>
@@ -85730,35 +85742,55 @@ index 0000000..453008b
 +}));
 +
 +vi.mock("react-native-reanimated", () => {
-+  const passthrough = ({ children }: { children?: ReactNode }) =>
-+    createElement("div", null, children);
++  const passthrough = ({ children, testID }: { children?: ReactNode; testID?: string }) =>
++    createElement("div", { "data-testid": testID }, children);
 +  return {
 +    default: { View: passthrough },
 +    cancelAnimation: () => undefined,
 +    Easing: {
++      linear: (v: number) => v,
 +      inOut: (v: unknown) => v,
 +      out: (v: unknown) => v,
 +      quad: 0,
 +      sin: 0,
 +    },
-+    useAnimatedStyle: () => ({}),
++    useAnimatedStyle: (fn: () => unknown) => {
++      fn();
++      return {};
++    },
 +    useSharedValue: <T,>(value: T) => ({ value }),
 +    withRepeat: (value: unknown) => value,
 +    withSequence: (...values: unknown[]) => values[values.length - 1],
 +    withSpring: (value: unknown) => value,
-+    withTiming: (value: unknown) => value,
++    withTiming: (value: number, config?: { duration?: number }) => {
++      mockMotion.timings.push({ to: value, duration: config?.duration });
++      return value;
++    },
 +  };
 +});
 +
++vi.mock("react-native-svg", () => ({
++  SvgXml: ({ xml, width, height }: { xml: string; width: number; height: number }) =>
++    createElement("div", {
++      "data-svgxml": "1",
++      "data-width": String(width),
++      "data-height": String(height),
++      "data-xml": xml,
++    }),
++}));
++
 +vi.mock("../../lib/after-first-paint", () => ({ useAfterFirstPaint: () => true }));
 +vi.mock("../../lib/bots/avatar-life", () => ({ useAvatarOnScreen: () => true }));
-+vi.mock("../../lib/lumen/lumen-manifest-store", () => ({ useLumenReducedMotion: () => false }));
++vi.mock("../../lib/lumen/lumen-manifest-store", () => ({
++  useLumenReducedMotion: () => mockMotion.reducedMotion,
++}));
 +vi.mock("../../lib/native/haptics", () => ({ hapticImpact: () => undefined }));
 +
 +const PACK: AvatarPack = {
-+  botId: "bot-dev",
++  botId: "cmwgouca0nk6rwbhk1swaxbi4",
 +  version: "v1",
 +  background: "#D8F3EC",
++  character: "a cute white kitten with faint pink ears, round thin-rim glasses, and a grey hoodie",
 +  files: {
 +    idle: "file:///avatars/dev-idle.webp",
 +    happy: "file:///avatars/dev-happy.webp",
@@ -85771,20 +85803,33 @@ index 0000000..453008b
 +  let root: Root | undefined;
 +  let container: HTMLDivElement | undefined;
 +
++  beforeEach(() => {
++    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  });
++
 +  afterEach(() => {
 +    act(() => root?.unmount());
 +    container?.remove();
 +    root = undefined;
 +    container = undefined;
++    mockMotion.reducedMotion = false;
++    mockMotion.timings = [];
 +  });
 +
-+  it("renders all four pose images inside the circular avatar frame", () => {
++  it("renders all four pose images and bespoke VFX ring + dual props at size >= 40", () => {
 +    container = document.createElement("div");
 +    document.body.appendChild(container);
 +    root = createRoot(container);
 +
 +    act(() => {
-+      root?.render(createElement(CharacterAvatar, { pack: PACK, size: 64, state: "work" }));
++      root?.render(
++        createElement(CharacterAvatar, {
++          pack: PACK,
++          name: "开发助理",
++          size: 64,
++          state: "work",
++        }),
++      );
 +    });
 +
 +    const avatar = container.querySelector('[data-testid="character-avatar"]');
@@ -85796,79 +85841,195 @@ index 0000000..453008b
 +      "file:///avatars/dev-think.webp",
 +      "file:///avatars/dev-work.webp",
 +    ]);
++    expect(container.querySelector('[data-testid="character-vfx-ring"]')).not.toBeNull();
++    expect(container.querySelector('[data-testid="character-vfx-prop-left"]')).not.toBeNull();
++    expect(container.querySelector('[data-testid="character-vfx-prop-right"]')).not.toBeNull();
 +  });
 +
-+  it("wraps the avatar in a pressable when pokeable is enabled", () => {
++  it("scales VFX density cleanly across compact (28pt) and micro (16pt) sizes", () => {
++    container = document.createElement("div");
++    document.body.appendChild(container);
++    root = createRoot(container);
++
++    act(() => {
++      root?.render(createElement(CharacterAvatar, { pack: PACK, size: 28, state: "idle" }));
++    });
++    expect(container.querySelector('[data-testid="character-vfx-ring"]')).not.toBeNull();
++    expect(container.querySelector('[data-testid="character-vfx-prop-left"]')).toBeNull();
++
++    act(() => {
++      root?.render(createElement(CharacterAvatar, { pack: PACK, size: 16, state: "idle" }));
++    });
++    expect(container.querySelector('[data-testid="character-vfx-ring"]')).toBeNull();
++    expect(container.querySelector('[data-testid="character-vfx-prop-left"]')).toBeNull();
++  });
++
++  it("cycles multi-combo interactive tap stunts when pokeable is enabled", () => {
 +    container = document.createElement("div");
 +    document.body.appendChild(container);
 +    root = createRoot(container);
 +
 +    act(() => {
 +      root?.render(
-+        createElement(CharacterAvatar, { pack: PACK, size: 96, state: "idle", pokeable: true }),
++        createElement(CharacterAvatar, {
++          pack: PACK,
++          name: "开发助理",
++          size: 96,
++          state: "idle",
++          pokeable: true,
++        }),
 +      );
 +    });
 +
 +    const button = container.querySelector("button");
 +    expect(button).not.toBeNull();
++    mockMotion.timings = [];
++
 +    act(() => {
 +      button?.click();
 +    });
++    act(() => {
++      button?.click();
++    });
++    act(() => {
++      button?.click();
++    });
++
++    const pokeTimings = mockMotion.timings.filter((item) => item.duration === 1650);
++    expect(pokeTimings).toHaveLength(3);
 +    expect(container.querySelectorAll("img").length).toBe(4);
++  });
++
++  it("halts continuous clock animations when live=false or reducedMotion=true", () => {
++    mockMotion.reducedMotion = true;
++    container = document.createElement("div");
++    document.body.appendChild(container);
++    root = createRoot(container);
++
++    act(() => {
++      root?.render(createElement(CharacterAvatar, { pack: PACK, size: 64, state: "idle" }));
++    });
++    expect(mockMotion.timings).toHaveLength(0);
++
++    mockMotion.reducedMotion = false;
++    act(() => {
++      root?.render(
++        createElement(CharacterAvatar, { pack: PACK, size: 64, state: "idle", live: false }),
++      );
++    });
++    expect(mockMotion.timings).toHaveLength(0);
 +  });
 +});
 diff --git a/apps/mobile/components/bots/character-avatar.tsx b/apps/mobile/components/bots/character-avatar.tsx
 new file mode 100644
-index 0000000..9696721
+index 0000000..0be8f21
 --- /dev/null
 +++ b/apps/mobile/components/bots/character-avatar.tsx
-@@ -0,0 +1,187 @@
-+import { memo, useEffect, useRef, useState } from "react";
+@@ -0,0 +1,365 @@
++import type { AvatarStageState } from "@rakazo/core";
++import { memo, useEffect, useMemo, useRef, useState } from "react";
 +import { Image, Pressable, StyleSheet, View } from "react-native";
++import type { SharedValue } from "react-native-reanimated";
 +import Animated, {
 +  cancelAnimation,
 +  Easing,
 +  useAnimatedStyle,
 +  useSharedValue,
-+  withRepeat,
-+  withSequence,
-+  withSpring,
 +  withTiming,
 +} from "react-native-reanimated";
 +import { useAfterFirstPaint } from "../../lib/after-first-paint";
 +import { useAvatarOnScreen } from "../../lib/bots/avatar-life";
 +import type { AvatarPack, AvatarPose } from "../../lib/bots/avatar-packs";
 +import { AVATAR_POSES } from "../../lib/bots/avatar-packs";
++import {
++  CHARACTER_ANCHOR_Y_RATIO,
++  CHARACTER_IMAGE_ZOOM,
++  resolveCharacterProfile,
++  resolveCharacterStageMode,
++  sampleCharacterMotion,
++} from "../../lib/bots/character-choreography";
 +import { useLumenReducedMotion } from "../../lib/lumen/lumen-manifest-store";
++import { CharacterRimOverlay } from "./character-vfx";
 +
 +export type CharacterAvatarProps = {
 +  pack: AvatarPack;
 +  size: number;
 +  state: AvatarPose;
-+  /** Breathe, bounce and crossfade. A list row passes false: it changes pose without moving. */
++  /** Optional bot name for archetype matching before `pack.character` is synced. */
++  name?: string;
++  /** Main bot emblem hint for archetype matching. */
++  chief?: boolean;
++  /** Full chat/call stage state when mounted in ChatHeaderHero or CallCard. */
++  stageState?: AvatarStageState;
++  /** Distinguishes background helper runs from foreground thinking. */
++  backgroundOnly?: boolean;
++  /** Live PCM16 voice level (0–1, negative when absent). */
++  level?: SharedValue<number>;
++  /** Continuous 120Hz living choreography. Static renders hold the given pose cleanly. */
 +  live?: boolean;
-+  /** A tap makes the character wave. */
++  /** A tap triggers multi-combo signature stunts. */
 +  pokeable?: boolean;
-+  /** A hairline ring so a pastel circle still reads on a pastel page. */
++  /** A hairline ring so the white circle reads cleanly on light pages. */
 +  ring?: boolean;
 +  testID?: string;
 +};
 +
-+/** Slight zoom so the character fills the circle without clipping headphones or laptop. */
-+const ZOOM = 1.04;
-+const FADE_MS = 280;
++const CLOCK_SPAN_SECONDS = 86_400;
++const STATE_SPAN_SECONDS = 60;
++const POKE_MS = 1650;
 +const WAVE_MS = 1400;
 +
++function nowSecondsMs(): number {
++  return typeof performance !== "undefined" ? performance.now() : Date.now();
++}
++
++function usePoseOpacityStyle(
++  poseIndex: number,
++  archetypeIndex: number,
++  clock: SharedValue<number>,
++  mode: SharedValue<number>,
++  stateSince: SharedValue<number>,
++  level: SharedValue<number>,
++  pokeProgress: SharedValue<number>,
++  pokeCombo: SharedValue<number>,
++) {
++  return useAnimatedStyle(() => {
++    const sample = sampleCharacterMotion(
++      archetypeIndex,
++      mode.value,
++      clock.value,
++      stateSince.value,
++      level.value,
++      pokeProgress.value,
++      pokeCombo.value,
++    );
++    const opacity =
++      poseIndex === 0
++        ? sample.wIdle
++        : poseIndex === 1
++          ? sample.wHappy
++          : poseIndex === 2
++            ? sample.wThink
++            : sample.wWork;
++    return { opacity };
++  });
++}
++
 +/**
-+ * A bot's cartoon character in its circle (the Muse pattern): four poses of the same figure stacked
-+ * and crossfaded — at rest, thinking, at its laptop, waving. Alive, it breathes slowly, hops a
-+ * little each time it changes pose, and taps along while it works. Off screen, under Reduce
-+ * Motion, or with `live` false it only swaps the pose.
++ * A bot's 3D cartoon character on a continuous 120Hz UI-thread stage: each bot resolves to one
++ * of 14 bespoke archetypes with its own motion groove, rotating VFX energy ring, 2.5D parallax
++ * signature props, autonomous multi-pose living idle cycle, live voice/work reactivity, and
++ * 3-stage interactive tap stunts.
 + */
 +export const CharacterAvatar = memo(function CharacterAvatar({
 +  pack,
 +  size,
 +  state,
++  name,
++  chief = false,
++  stageState,
++  backgroundOnly = false,
++  level,
 +  live = true,
 +  pokeable = false,
 +  ring = true,
@@ -85877,59 +86038,87 @@ index 0000000..9696721
 +  const onScreen = useAvatarOnScreen();
 +  const afterFirstPaint = useAfterFirstPaint();
 +  const reducedMotion = useLumenReducedMotion();
-+  const moving = live && onScreen && afterFirstPaint && !reducedMotion;
++  const moving = live && size >= 24 && onScreen && afterFirstPaint && !reducedMotion;
++
 +  const [waving, setWaving] = useState(false);
 +  const waveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 +  const shown: AvatarPose = waving ? "happy" : state;
 +
-+  const opacity = {
-+    idle: useSharedValue(shown === "idle" ? 1 : 0),
-+    happy: useSharedValue(shown === "happy" ? 1 : 0),
-+    think: useSharedValue(shown === "think" ? 1 : 0),
-+    work: useSharedValue(shown === "work" ? 1 : 0),
-+  };
-+  const breath = useSharedValue(1);
-+  const hop = useSharedValue(1);
-+  const tap = useSharedValue(0);
++  const profile = useMemo(
++    () =>
++      resolveCharacterProfile({
++        botId: pack.botId,
++        name,
++        character: pack.character,
++        chief,
++      }),
++    [pack.botId, name, pack.character, chief],
++  );
++  const archetypeIndex = profile.index;
++  const stageMode = resolveCharacterStageMode(stageState, state, backgroundOnly);
 +
-+  // Crossfade to the pose and hop once.
-+  useEffect(() => {
-+    for (const pose of AVATAR_POSES) {
-+      const target = pose === shown ? 1 : 0;
-+      opacity[pose].value = moving ? withTiming(target, { duration: FADE_MS }) : target;
-+    }
-+    if (moving) {
-+      hop.value = withSequence(
-+        withTiming(0.93, { duration: 90, easing: Easing.out(Easing.quad) }),
-+        withSpring(1, { damping: 9, stiffness: 260, mass: 0.6 }),
-+      );
-+    }
-+  }, [shown, moving]);
++  const clock = useSharedValue(profile.phaseOffset);
++  const clockMirror = useRef<{ base: number; since: number | null }>({
++    base: profile.phaseOffset,
++    since: null,
++  });
++  const modeValue = useSharedValue<number>(stageMode);
++  const stateSince = useSharedValue(0);
++  const fallbackLevel = useSharedValue(-1);
++  const levelValue = level ?? fallbackLevel;
++  const pokeProgress = useSharedValue(1);
++  const pokeCombo = useSharedValue(0);
++  const pokeComboRef = useRef(0);
 +
-+  // A slow breath at rest; a quicker bob while typing at the laptop.
++  // Reset phase stagger when identity changes.
 +  useEffect(() => {
-+    cancelAnimation(breath);
-+    cancelAnimation(tap);
++    cancelAnimation(clock);
++    clockMirror.current = { base: profile.phaseOffset, since: null };
++    clock.value = profile.phaseOffset;
++  }, [profile.phaseOffset, clock]);
++
++  // Continuous 24h linear seconds clock on UI thread while on screen and awake.
++  useEffect(() => {
++    if (!moving) return;
++    const linear = typeof Easing?.linear === "function" ? Easing.linear : undefined;
++    const currentBase =
++      clockMirror.current.since !== null
++        ? clockMirror.current.base + (nowSecondsMs() - clockMirror.current.since) / 1000
++        : clockMirror.current.base;
++    clockMirror.current = { base: currentBase, since: nowSecondsMs() };
++    clock.value = currentBase;
++    clock.value = withTiming(currentBase + CLOCK_SPAN_SECONDS, {
++      duration: CLOCK_SPAN_SECONDS * 1000,
++      ...(linear ? { easing: linear } : null),
++    });
++    return () => {
++      cancelAnimation(clock);
++      const stoppedAt =
++        clockMirror.current.since !== null
++          ? clockMirror.current.base + (nowSecondsMs() - clockMirror.current.since) / 1000
++          : clockMirror.current.base;
++      clockMirror.current = { base: stoppedAt, since: null };
++    };
++  }, [moving, profile.phaseOffset, clock]);
++
++  // Track stage mode transitions and elapsed seconds since entering the current state.
++  useEffect(() => {
++    modeValue.value = stageMode;
++    cancelAnimation(stateSince);
 +    if (!moving) {
-+      breath.value = 1;
-+      tap.value = 0;
++      stateSince.value = 0;
 +      return;
 +    }
-+    breath.value = withRepeat(
-+      withTiming(1.025, { duration: 1600, easing: Easing.inOut(Easing.sin) }),
-+      -1,
-+      true,
-+    );
-+    if (shown === "work") {
-+      tap.value = withRepeat(
-+        withSequence(withTiming(-1.2, { duration: 140 }), withTiming(0, { duration: 140 })),
-+        -1,
-+        false,
-+      );
-+    } else {
-+      tap.value = withTiming(0, { duration: 120 });
-+    }
-+  }, [moving, shown === "work"]);
++    const linear = typeof Easing?.linear === "function" ? Easing.linear : undefined;
++    stateSince.value = 0;
++    stateSince.value = withTiming(STATE_SPAN_SECONDS, {
++      duration: STATE_SPAN_SECONDS * 1000,
++      ...(linear ? { easing: linear } : null),
++    });
++    return () => {
++      cancelAnimation(stateSince);
++    };
++  }, [stageMode, moving, modeValue, stateSince]);
 +
 +  useEffect(
 +    () => () => {
@@ -85938,50 +86127,125 @@ index 0000000..9696721
 +    [],
 +  );
 +
-+  const body = useAnimatedStyle(() => ({
-+    transform: [{ translateY: tap.value }, { scale: breath.value * hop.value }],
-+  }));
-+  const layers = {
-+    idle: useAnimatedStyle(() => ({ opacity: opacity.idle.value })),
-+    happy: useAnimatedStyle(() => ({ opacity: opacity.happy.value })),
-+    think: useAnimatedStyle(() => ({ opacity: opacity.think.value })),
-+    work: useAnimatedStyle(() => ({ opacity: opacity.work.value })),
++  const bodyStyle = useAnimatedStyle(() => {
++    const sample = sampleCharacterMotion(
++      archetypeIndex,
++      modeValue.value,
++      clock.value,
++      stateSince.value,
++      levelValue.value,
++      pokeProgress.value,
++      pokeCombo.value,
++    );
++    return {
++      transform: [
++        { translateX: sample.x * size },
++        { translateY: sample.y * size },
++        { rotate: `${sample.rotate}deg` },
++        { scaleX: sample.scaleX },
++        { scaleY: sample.scaleY },
++      ],
++    };
++  });
++
++  const layerStyles: Record<AvatarPose, ReturnType<typeof useAnimatedStyle>> = {
++    idle: usePoseOpacityStyle(
++      0,
++      archetypeIndex,
++      clock,
++      modeValue,
++      stateSince,
++      levelValue,
++      pokeProgress,
++      pokeCombo,
++    ),
++    happy: usePoseOpacityStyle(
++      1,
++      archetypeIndex,
++      clock,
++      modeValue,
++      stateSince,
++      levelValue,
++      pokeProgress,
++      pokeCombo,
++    ),
++    think: usePoseOpacityStyle(
++      2,
++      archetypeIndex,
++      clock,
++      modeValue,
++      stateSince,
++      levelValue,
++      pokeProgress,
++      pokeCombo,
++    ),
++    work: usePoseOpacityStyle(
++      3,
++      archetypeIndex,
++      clock,
++      modeValue,
++      stateSince,
++      levelValue,
++      pokeProgress,
++      pokeCombo,
++    ),
 +  };
 +
-+  const picture = size * ZOOM;
++  const picture = size * CHARACTER_IMAGE_ZOOM;
 +  const offset = (size - picture) / 2;
++  const topOffset = offset + size * CHARACTER_ANCHOR_Y_RATIO;
++
 +  const circle = (
-+    <View
-+      testID={testID ?? "character-avatar"}
-+      accessibilityElementsHidden
-+      importantForAccessibility="no-hide-descendants"
-+      style={[
-+        styles.circle,
-+        {
-+          width: size,
-+          height: size,
-+          borderRadius: size / 2,
-+          borderWidth: ring ? (size >= 40 ? 1 : 0.5) : 0,
-+        },
-+      ]}
-+    >
-+      <Animated.View style={[StyleSheet.absoluteFill, body]}>
-+        {AVATAR_POSES.map((pose) => (
-+          <Animated.View
-+            key={pose}
-+            style={[
-+              { position: "absolute", left: offset, top: offset, width: picture, height: picture },
-+              layers[pose],
-+            ]}
-+          >
-+            <Image
-+              source={{ uri: pack.files[pose] }}
-+              style={{ width: picture, height: picture }}
-+              fadeDuration={0}
-+            />
-+          </Animated.View>
-+        ))}
-+      </Animated.View>
++    <View style={[styles.stage, { width: size, height: size }]}>
++      <View
++        testID={testID ?? "character-avatar"}
++        accessibilityElementsHidden
++        importantForAccessibility="no-hide-descendants"
++        style={[
++          styles.circle,
++          {
++            width: size,
++            height: size,
++            borderRadius: size / 2,
++            borderWidth: ring ? (size >= 40 ? 1 : 0.5) : 0,
++          },
++        ]}
++      >
++        <Animated.View style={[StyleSheet.absoluteFill, moving ? bodyStyle : undefined]}>
++          {AVATAR_POSES.map((pose) => (
++            <Animated.View
++              key={pose}
++              style={[
++                {
++                  position: "absolute",
++                  left: offset,
++                  top: topOffset,
++                  width: picture,
++                  height: picture,
++                },
++                moving ? layerStyles[pose] : { opacity: pose === shown ? 1 : 0 },
++              ]}
++            >
++              <Image
++                source={{ uri: pack.files[pose] }}
++                style={{ width: picture, height: picture }}
++                fadeDuration={0}
++              />
++            </Animated.View>
++          ))}
++        </Animated.View>
++      </View>
++      <CharacterRimOverlay
++        size={size}
++        profile={profile}
++        moving={moving}
++        clock={clock}
++        mode={modeValue}
++        stateSince={stateSince}
++        level={levelValue}
++        pokeProgress={pokeProgress}
++        pokeCombo={pokeCombo}
++      />
 +    </View>
 +  );
 +
@@ -85993,9 +86257,22 @@ index 0000000..9696721
 +        void import("../../lib/native/haptics")
 +          .then((mod) => mod.hapticImpact())
 +          .catch(() => undefined);
-+        setWaving(true);
-+        if (waveTimer.current) clearTimeout(waveTimer.current);
-+        waveTimer.current = setTimeout(() => setWaving(false), WAVE_MS);
++        if (!moving) {
++          setWaving(true);
++          if (waveTimer.current) clearTimeout(waveTimer.current);
++          waveTimer.current = setTimeout(() => setWaving(false), WAVE_MS);
++          return;
++        }
++        const linear = typeof Easing?.linear === "function" ? Easing.linear : undefined;
++        const combo = pokeComboRef.current;
++        pokeComboRef.current = (combo + 1) % 3;
++        pokeCombo.value = combo;
++        cancelAnimation(pokeProgress);
++        pokeProgress.value = 0;
++        pokeProgress.value = withTiming(1, {
++          duration: POKE_MS,
++          ...(linear ? { easing: linear } : null),
++        });
 +      }}
 +    >
 +      {circle}
@@ -86004,10 +86281,450 @@ index 0000000..9696721
 +});
 +
 +const styles = StyleSheet.create({
++  stage: {
++    position: "relative",
++    overflow: "visible",
++  },
 +  circle: {
 +    overflow: "hidden",
 +    backgroundColor: "rgb(255, 255, 255)",
 +    borderColor: "rgba(0,0,0,0.08)",
++  },
++});
+diff --git a/apps/mobile/components/bots/character-vfx.tsx b/apps/mobile/components/bots/character-vfx.tsx
+new file mode 100644
+index 0000000..c546124
+--- /dev/null
++++ b/apps/mobile/components/bots/character-vfx.tsx
+@@ -0,0 +1,430 @@
++import { memo, useMemo } from "react";
++import { StyleSheet, View } from "react-native";
++import type { SharedValue } from "react-native-reanimated";
++import Animated, { useAnimatedStyle } from "react-native-reanimated";
++import { SvgXml } from "react-native-svg";
++import type { CharacterArchetype, CharacterProfile } from "../../lib/bots/character-choreography";
++import { sampleCharacterMotion } from "../../lib/bots/character-choreography";
++
++export type CharacterRimOverlayProps = {
++  size: number;
++  profile: CharacterProfile;
++  moving: boolean;
++  clock: SharedValue<number>;
++  mode: SharedValue<number>;
++  stateSince: SharedValue<number>;
++  level: SharedValue<number>;
++  pokeProgress: SharedValue<number>;
++  pokeCombo: SharedValue<number>;
++};
++
++function buildRingSvg(
++  archetype: CharacterArchetype,
++  diameter: number,
++  p: string,
++  s: string,
++): string {
++  const head = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="${diameter}" height="${diameter}">`;
++  const foot = "</svg>";
++  switch (archetype) {
++    case "cyber_coder":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="1.9" stroke-dasharray="14 8 4 8" stroke-linecap="round"/><circle cx="50" cy="50" r="45.2" fill="none" stroke="${s}" stroke-width="1.3" stroke-dasharray="22 28" stroke-linecap="round" stroke-opacity="0.85"/><path d="M50 1.5 L53 5.5 L47 5.5 Z" fill="${p}"/><circle cx="50" cy="97.5" r="2.2" fill="${s}"/>${foot}`;
++    case "star_chief":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="1.8" stroke-dasharray="28 12 8 12" stroke-linecap="round"/><circle cx="50" cy="50" r="45.2" fill="none" stroke="${s}" stroke-width="1.3" stroke-dasharray="10 24" stroke-linecap="round" stroke-opacity="0.82"/><path d="M50 0 L51.8 4.4 L56.2 6.2 L51.8 8 L50 12.4 L48.2 8 L43.8 6.2 L48.2 4.4 Z" fill="${p}"/><circle cx="96" cy="50" r="2.3" fill="${s}"/>${foot}`;
++    case "mystic_oracle":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="1.9" stroke-dasharray="32 10 6 10" stroke-linecap="round"/><circle cx="50" cy="50" r="45.3" fill="none" stroke="${s}" stroke-width="1.3" stroke-dasharray="3 9" stroke-linecap="round" stroke-opacity="0.88"/><path d="M50 1.2 A4.8 4.8 0 1 0 54.8 6 A3.6 3.6 0 1 1 50 1.2 Z" fill="${s}"/><circle cx="8" cy="68" r="2.2" fill="${p}"/>${foot}`;
++    case "xray_medic":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="2" stroke-dasharray="42 16 14 16" stroke-linecap="round"/><circle cx="50" cy="50" r="45.2" fill="none" stroke="${s}" stroke-width="1.3" stroke-dasharray="18 22" stroke-linecap="round" stroke-opacity="0.82"/><path d="M48 1.5 H52 V4.5 H55 V7.5 H52 V10.5 H48 V7.5 H45 V4.5 H48 Z" fill="${p}"/><circle cx="50" cy="97.5" r="2" fill="${s}"/>${foot}`;
++    case "sleuth_detective":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="1.8" stroke-dasharray="20 8 4 8" stroke-linecap="round"/><circle cx="50" cy="50" r="45.3" fill="none" stroke="${s}" stroke-width="1.3" stroke-dasharray="16 26" stroke-linecap="round" stroke-opacity="0.82"/><path d="M50 0.8 V6.5 M50 93.5 V99.2 M0.8 50 H6.5 M93.5 50 H99.2" stroke="${p}" stroke-width="2" stroke-linecap="round"/>${foot}`;
++    case "quill_author":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="1.8" stroke-dasharray="48 18 10 18" stroke-linecap="round"/><circle cx="50" cy="50" r="45.4" fill="none" stroke="${s}" stroke-width="1.2" stroke-dasharray="2 8" stroke-linecap="round" stroke-opacity="0.8"/><path d="M50 1.5 C53 2.5 54 6 50 9 C46 6 47 2.5 50 1.5 Z" fill="${p}"/>${foot}`;
++    case "stage_presenter":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="2" stroke-dasharray="36 14" stroke-linecap="round"/><circle cx="50" cy="50" r="45.2" fill="none" stroke="${s}" stroke-width="1.4" stroke-dasharray="14 22" stroke-linecap="round" stroke-opacity="0.85"/><path d="M50 1 L54 7 H46 Z" fill="${s}"/><circle cx="10" cy="24" r="2.2" fill="${p}"/>${foot}`;
++    case "power_coach":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="2.1" stroke-dasharray="18 7" stroke-linecap="round"/><circle cx="50" cy="50" r="45.2" fill="none" stroke="${s}" stroke-width="1.5" stroke-dasharray="12 16" stroke-linecap="round" stroke-opacity="0.88"/><path d="M51 1 L46 6.5 H50 L49 11 L55 5 H51 Z" fill="${s}"/>${foot}`;
++    case "lucky_tycoon":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="1.9" stroke-dasharray="22 10 4 10" stroke-linecap="round"/><circle cx="50" cy="50" r="45.3" fill="none" stroke="${s}" stroke-width="1.3" stroke-dasharray="14 20" stroke-linecap="round" stroke-opacity="0.84"/><circle cx="50" cy="4.2" r="3" fill="${p}"/><circle cx="50" cy="4.2" r="1.2" fill="white"/><circle cx="50" cy="95.8" r="2.3" fill="${s}"/>${foot}`;
++    case "gear_ops":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="2.2" stroke-dasharray="7 5" stroke-linecap="butt"/><circle cx="50" cy="50" r="45.1" fill="none" stroke="${s}" stroke-width="1.3" stroke-dasharray="26 18" stroke-linecap="round" stroke-opacity="0.86"/><rect x="47.5" y="1" width="5" height="5" rx="1" fill="${s}"/>${foot}`;
++    case "gourmet_chef":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="1.9" stroke-dasharray="34 14 8 14" stroke-linecap="round"/><circle cx="50" cy="50" r="45.2" fill="none" stroke="${s}" stroke-width="1.4" stroke-dasharray="16 20" stroke-linecap="round" stroke-opacity="0.85"/><path d="M50 1 C52.5 3.5 53 6.5 50 8.5 C47 6.5 47.5 3.5 50 1 Z" fill="${p}"/>${foot}`;
++    case "jet_postman":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="1.8" stroke-dasharray="38 14 6 10" stroke-linecap="round"/><circle cx="50" cy="50" r="45.2" fill="none" stroke="${s}" stroke-width="1.2" stroke-dasharray="10 18" stroke-linecap="round" stroke-opacity="0.84"/><path d="M56 4.5 L46 2 L48.5 5.2 L46 8.2 Z" fill="${p}"/>${foot}`;
++    case "memo_scribe":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="1.8" stroke-dasharray="12 8 3 8" stroke-linecap="round"/><circle cx="50" cy="50" r="45.3" fill="none" stroke="${s}" stroke-width="1.3" stroke-dasharray="20 24" stroke-linecap="round" stroke-opacity="0.82"/><circle cx="50" cy="3.8" r="2.4" fill="${p}"/><circle cx="96.2" cy="50" r="2" fill="${s}"/>${foot}`;
++    case "sunny_companion":
++      return `${head}<circle cx="50" cy="50" r="47.5" fill="none" stroke="${p}" stroke-width="1.9" stroke-dasharray="30 10 6 10" stroke-linecap="round"/><circle cx="50" cy="50" r="45.2" fill="none" stroke="${s}" stroke-width="1.4" stroke-dasharray="14 22" stroke-linecap="round" stroke-opacity="0.86"/><circle cx="50" cy="4.2" r="2.8" fill="${s}"/><circle cx="14" cy="82" r="2.1" fill="${p}"/>${foot}`;
++  }
++}
++
++function propBadgeXml(iconSvg: string, badgeSize: number, p: string): string {
++  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${badgeSize}" height="${badgeSize}"><circle cx="12" cy="12" r="10.4" fill="white" fill-opacity="0.96" stroke="${p}" stroke-width="1.35" stroke-opacity="0.72"/>${iconSvg}</svg>`;
++}
++
++function buildPropPair(
++  archetype: CharacterArchetype,
++  badgeSize: number,
++  p: string,
++  s: string,
++): { left: string; right: string } {
++  switch (archetype) {
++    case "cyber_coder":
++      return {
++        left: propBadgeXml(
++          `<path d="M9 8.5 L5.5 12 L9 15.5 M15 8.5 L18.5 12 L15 15.5 M13 7.5 L11 16.5" fill="none" stroke="${p}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<path d="M12 6 L13.4 10.6 L18 12 L13.4 13.4 L12 18 L10.6 13.4 L6 12 L10.6 10.6 Z" fill="${s}"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++    case "star_chief":
++      return {
++        left: propBadgeXml(
++          `<path d="M12 5.8 L13.7 9.6 L17.8 10.1 L14.8 12.9 L15.6 17 L12 15 L8.4 17 L9.2 12.9 L6.2 10.1 L10.3 9.6 Z" fill="${p}"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<path d="M12 6.5 L13.2 10.8 L17.5 12 L13.2 13.2 L12 17.5 L10.8 13.2 L6.5 12 L10.8 10.8 Z" fill="${s}"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++    case "mystic_oracle":
++      return {
++        left: propBadgeXml(
++          `<path d="M12 6 L16.2 12 L12 18 L7.8 12 Z" fill="${p}" fill-opacity="0.85" stroke="${p}" stroke-width="1.2" stroke-linejoin="round"/><path d="M12 8.5 L14 12 L12 15.5 L10 12 Z" fill="white" fill-opacity="0.55"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<path d="M14.2 7 A5.2 5.2 0 1 0 16.5 16.2 A4.1 4.1 0 1 1 14.2 7 Z" fill="${s}"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++    case "xray_medic":
++      return {
++        left: propBadgeXml(
++          `<path d="M5.5 12 H8.5 L10.2 8 L12.4 16 L14.4 10.5 L15.8 12 H18.5" fill="none" stroke="${p}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<path d="M10.4 6.5 H13.6 V10.4 H17.5 V13.6 H13.6 V17.5 H10.4 V13.6 H6.5 V10.4 H10.4 Z" fill="${s}"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++    case "sleuth_detective":
++      return {
++        left: propBadgeXml(
++          `<circle cx="10.8" cy="10.8" r="4.1" fill="none" stroke="${p}" stroke-width="1.8"/><path d="M13.9 13.9 L17.6 17.6" stroke="${p}" stroke-width="2" stroke-linecap="round"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<path d="M12 6.2 L13.4 10.6 L17.8 12 L13.4 13.4 L12 17.8 L10.6 13.4 L6.2 12 L10.6 10.6 Z" fill="${s}"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++    case "quill_author":
++      return {
++        left: propBadgeXml(
++          `<path d="M16.8 6.8 C12.5 7.4 9.5 10.4 8.2 15.8 L6.8 17.2 L8.2 15.8 C12.6 14.8 15.6 11.6 16.8 6.8 Z" fill="${p}"/><path d="M8.5 15.5 L13.2 10.8" stroke="white" stroke-width="1.2" stroke-linecap="round"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<path d="M12 6.4 L13.3 10.7 L17.6 12 L13.3 13.3 L12 17.6 L10.7 13.3 L6.4 12 L10.7 10.7 Z" fill="${s}"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++    case "stage_presenter":
++      return {
++        left: propBadgeXml(
++          `<path d="M6.5 15.5 L10 11.8 L13 13.8 L17.5 8.5 M14.8 8.5 H17.5 V11.2" fill="none" stroke="${p}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<path d="M12 6 L13.5 10.5 L18 12 L13.5 13.5 L12 18 L10.5 13.5 L6 12 L10.5 10.5 Z" fill="${s}"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++    case "power_coach":
++      return {
++        left: propBadgeXml(
++          `<path d="M13.2 5.8 L8.2 12.6 H12 L10.8 18.2 L16 11.2 H12.2 Z" fill="${p}" stroke="${p}" stroke-width="0.6" stroke-linejoin="round"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<path d="M8 14 L12 9 L16 14" fill="none" stroke="${s}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/><path d="M9.2 16.5 L12 13 L14.8 16.5" fill="none" stroke="${s}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++    case "lucky_tycoon":
++      return {
++        left: propBadgeXml(
++          `<circle cx="12" cy="12" r="5.5" fill="${p}"/><rect x="10.2" y="10.2" width="3.6" height="3.6" rx="0.6" fill="white"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<circle cx="10" cy="9.8" r="2.4" fill="${s}"/><circle cx="14" cy="9.8" r="2.4" fill="${s}"/><circle cx="10" cy="13.8" r="2.4" fill="${s}"/><circle cx="14" cy="13.8" r="2.4" fill="${s}"/><path d="M12 14 V18" stroke="${s}" stroke-width="1.6" stroke-linecap="round"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++    case "gear_ops":
++      return {
++        left: propBadgeXml(
++          `<circle cx="12" cy="12" r="3.4" fill="none" stroke="${p}" stroke-width="2"/><path d="M12 6.5 V8.2 M12 15.8 V17.5 M6.5 12 H8.2 M15.8 12 H17.5 M8.1 8.1 L9.3 9.3 M14.7 14.7 L15.9 15.9 M15.9 8.1 L14.7 9.3 M9.3 14.7 L8.1 15.9" stroke="${p}" stroke-width="1.8" stroke-linecap="round"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<path d="M12 6.2 L16.8 8.2 V12 C16.8 15 14.6 17.2 12 18 C9.4 17.2 7.2 15 7.2 12 V8.2 Z" fill="${s}" fill-opacity="0.9"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++    case "gourmet_chef":
++      return {
++        left: propBadgeXml(
++          `<path d="M12.2 6 C14.5 8.4 16.4 10.6 16.4 13.4 A4.4 4.4 0 1 1 7.6 13.4 C7.6 11.2 9 9.2 10.4 7.8 C10.6 9.5 11.4 10.3 12 10.4 C12.5 9.2 12.6 7.5 12.2 6 Z" fill="${p}"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<path d="M12 6.2 L13.5 10.5 L17.8 12 L13.5 13.5 L12 17.8 L10.5 13.5 L6.2 12 L10.5 10.5 Z" fill="${s}"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++    case "jet_postman":
++      return {
++        left: propBadgeXml(
++          `<path d="M17.5 7 L6.5 11.5 L11 13.3 L12.8 17.8 Z" fill="${p}"/><path d="M11 13.3 L17.5 7" stroke="white" stroke-width="1.2" stroke-linecap="round"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<path d="M12 6.4 L13.3 10.7 L17.6 12 L13.3 13.3 L12 17.6 L10.7 13.3 L6.4 12 L10.7 10.7 Z" fill="${s}"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++    case "memo_scribe":
++      return {
++        left: propBadgeXml(
++          `<path d="M7.5 12.4 L10.6 15.5 L16.8 8.8" fill="none" stroke="${p}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<path d="M12 6.2 L13.4 10.6 L17.8 12 L13.4 13.4 L12 17.8 L10.6 13.4 L6.2 12 L10.6 10.6 Z" fill="${s}"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++    case "sunny_companion":
++      return {
++        left: propBadgeXml(
++          `<circle cx="12" cy="12" r="3.4" fill="${p}"/><path d="M12 6 V7.6 M12 16.4 V18 M6 12 H7.6 M16.4 12 H18 M7.8 7.8 L8.9 8.9 M15.1 15.1 L16.2 16.2 M16.2 7.8 L15.1 8.9 M8.9 15.1 L7.8 16.2" stroke="${p}" stroke-width="1.7" stroke-linecap="round"/>`,
++          badgeSize,
++          p,
++        ),
++        right: propBadgeXml(
++          `<path d="M12 17.2 C12 17.2 7 13.9 7 10.4 C7 8.6 8.4 7.3 10.1 7.3 C11.1 7.3 11.7 7.9 12 8.6 C12.3 7.9 12.9 7.3 13.9 7.3 C15.6 7.3 17 8.6 17 10.4 C17 13.9 12 17.2 12 17.2 Z" fill="${s}"/>`,
++          badgeSize,
++          s,
++        ),
++      };
++  }
++}
++
++/**
++ * Renders each bot's rotating kinetic energy ring (`size >= 26`) and dual floating 2.5D
++ * signature props (`size >= 40`) on the UI thread with zero main-thread frame updates.
++ */
++export const CharacterRimOverlay = memo(function CharacterRimOverlay({
++  size,
++  profile,
++  moving,
++  clock,
++  mode,
++  stateSince,
++  level,
++  pokeProgress,
++  pokeCombo,
++}: CharacterRimOverlayProps) {
++  const archetypeIndex = profile.index;
++  const propTravel = Math.max(2, Math.round(size * 0.065));
++
++  const ringStyle = useAnimatedStyle(() => {
++    const sample = sampleCharacterMotion(
++      archetypeIndex,
++      mode.value,
++      clock.value,
++      stateSince.value,
++      level.value,
++      pokeProgress.value,
++      pokeCombo.value,
++    );
++    const ringScale = 1 + 0.025 * sample.pulse + 0.04 * sample.flare;
++    return {
++      opacity: 0.68 + 0.28 * sample.pulse,
++      transform: [{ rotate: `${sample.orbitAngle}deg` }, { scale: ringScale }],
++    };
++  });
++
++  const leftPropStyle = useAnimatedStyle(() => {
++    const sample = sampleCharacterMotion(
++      archetypeIndex,
++      mode.value,
++      clock.value,
++      stateSince.value,
++      level.value,
++      pokeProgress.value,
++      pokeCombo.value,
++    );
++    const pop = 0.94 + 0.16 * sample.flare + 0.06 * sample.pulse;
++    return {
++      opacity: 0.88 + 0.12 * sample.flare,
++      transform: [
++        { translateX: sample.x * size * 0.45 - sample.floatAlt * 1.6 },
++        { translateY: sample.floatY * propTravel + sample.y * size * 0.5 },
++        { rotate: `${-8 + sample.floatAlt * 11 + sample.rotate * 0.35}deg` },
++        { scale: pop },
++      ],
++    };
++  });
++
++  const rightPropStyle = useAnimatedStyle(() => {
++    const sample = sampleCharacterMotion(
++      archetypeIndex,
++      mode.value,
++      clock.value,
++      stateSince.value,
++      level.value,
++      pokeProgress.value,
++      pokeCombo.value,
++    );
++    const pop = 0.94 + 0.18 * sample.flare + 0.06 * sample.pulse;
++    return {
++      opacity: 0.88 + 0.12 * sample.flare,
++      transform: [
++        { translateX: sample.x * size * 0.45 + sample.floatY * 1.6 },
++        { translateY: sample.floatAlt * propTravel + sample.y * size * 0.5 },
++        { rotate: `${8 + sample.floatY * 12 + sample.rotate * 0.35}deg` },
++        { scale: pop },
++      ],
++    };
++  });
++
++  const ringSize = size + 4;
++  const propSize = Math.max(14, Math.round(size * 0.25));
++  const showRing = size >= 26;
++  const showProps = size >= 40;
++
++  const { ringXml, propsXml } = useMemo(() => {
++    return {
++      ringXml: showRing
++        ? buildRingSvg(profile.id, ringSize, profile.primaryColor, profile.secondaryColor)
++        : "",
++      propsXml: showProps
++        ? buildPropPair(profile.id, propSize, profile.primaryColor, profile.secondaryColor)
++        : null,
++    };
++  }, [
++    showRing,
++    showProps,
++    profile.id,
++    profile.primaryColor,
++    profile.secondaryColor,
++    ringSize,
++    propSize,
++  ]);
++
++  if (!showRing) return null;
++
++  const leftTop = Math.round(size * 0.11);
++  const rightTop = Math.round(size * 0.2);
++  const sideInset = -Math.round(propSize * 0.22);
++
++  return (
++    <View pointerEvents="none" style={[styles.overlay, { width: size, height: size }]}>
++      <Animated.View
++        testID="character-vfx-ring"
++        style={[
++          styles.ringWrap,
++          { width: ringSize, height: ringSize, left: -2, top: -2 },
++          moving ? ringStyle : styles.staticRing,
++        ]}
++      >
++        <SvgXml xml={ringXml} width={ringSize} height={ringSize} />
++      </Animated.View>
++      {propsXml ? (
++        <>
++          <Animated.View
++            testID="character-vfx-prop-left"
++            style={[
++              styles.propWrap,
++              { width: propSize, height: propSize, left: sideInset, top: leftTop },
++              moving ? leftPropStyle : styles.staticPropLeft,
++            ]}
++          >
++            <SvgXml xml={propsXml.left} width={propSize} height={propSize} />
++          </Animated.View>
++          <Animated.View
++            testID="character-vfx-prop-right"
++            style={[
++              styles.propWrap,
++              { width: propSize, height: propSize, right: sideInset, top: rightTop },
++              moving ? rightPropStyle : styles.staticPropRight,
++            ]}
++          >
++            <SvgXml xml={propsXml.right} width={propSize} height={propSize} />
++          </Animated.View>
++        </>
++      ) : null}
++    </View>
++  );
++});
++
++const styles = StyleSheet.create({
++  overlay: {
++    position: "absolute",
++    left: 0,
++    top: 0,
++    overflow: "visible",
++  },
++  ringWrap: {
++    position: "absolute",
++  },
++  propWrap: {
++    position: "absolute",
++  },
++  staticRing: {
++    opacity: 0.72,
++  },
++  staticPropLeft: {
++    opacity: 0.85,
++    transform: [{ rotate: "-6deg" }],
++  },
++  staticPropRight: {
++    opacity: 0.85,
++    transform: [{ rotate: "6deg" }],
 +  },
 +});
 diff --git a/apps/mobile/components/bots/group-avatar.tsx b/apps/mobile/components/bots/group-avatar.tsx
@@ -116760,10 +117477,10 @@ index e72aaaa..dcdd671 100644
  }
 diff --git a/apps/mobile/lib/bots/avatar-packs.test.ts b/apps/mobile/lib/bots/avatar-packs.test.ts
 new file mode 100644
-index 0000000..72f2686
+index 0000000..251228d
 --- /dev/null
 +++ b/apps/mobile/lib/bots/avatar-packs.test.ts
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,126 @@
 +import { describe, expect, it, vi } from "vitest";
 +
 +vi.mock("react-native", () => ({
@@ -116822,6 +117539,35 @@ index 0000000..72f2686
 +        character: null,
 +      },
 +    ]);
++    expect(rows[0]?.character).toBe("a white kitten");
++  });
++
++  it("preserves character description across pack caching and supports optional AvatarPack.character", () => {
++    const withChar = parseAvatarPackRows({
++      packs: [
++        {
++          botId: "bot-xray",
++          status: "ready",
++          version: "od5fpkDN",
++          background: "#D6F0F5",
++          character:
++            "a cute silver-grey koala doctor in a crisp white lab coat over pale teal scrubs with a stethoscope holding a glowing mini chest X-ray film",
++        },
++      ],
++    });
++    expect(withChar[0]?.character).toContain("koala doctor");
++    const serialized = JSON.parse(
++      JSON.stringify({
++        packs: withChar.map((row) => ({
++          botId: row.botId,
++          status: "ready",
++          version: row.version,
++          background: row.background,
++          character: row.character ?? null,
++        })),
++      }),
++    );
++    expect(parseAvatarPackRows(serialized)[0]?.character).toContain("koala doctor");
 +  });
 +
 +  it("maps runtime signals and chat stage states to the 4 cartoon poses", () => {
@@ -116863,10 +117609,10 @@ index 0000000..72f2686
 +});
 diff --git a/apps/mobile/lib/bots/avatar-packs.ts b/apps/mobile/lib/bots/avatar-packs.ts
 new file mode 100644
-index 0000000..5dfa180
+index 0000000..b754e51
 --- /dev/null
 +++ b/apps/mobile/lib/bots/avatar-packs.ts
-@@ -0,0 +1,433 @@
+@@ -0,0 +1,436 @@
 +import type { Directory, File } from "expo-file-system";
 +import { useSyncExternalStore } from "react";
 +import { AppState } from "react-native";
@@ -116911,6 +117657,7 @@ index 0000000..5dfa180
 +  botId: string;
 +  version: string;
 +  background: string;
++  character?: string | null;
 +  /** Local `file://` URIs, one per pose. */
 +  files: Record<AvatarPose, string>;
 +};
@@ -117026,6 +117773,7 @@ index 0000000..5dfa180
 +    botId: row.botId,
 +    version: row.version,
 +    background: row.background ?? FALLBACK_BACKGROUND,
++    character: row.character ?? null,
 +    files,
 +  };
 +}
@@ -117136,6 +117884,7 @@ index 0000000..5dfa180
 +        status: "ready",
 +        version: pack.version,
 +        background: pack.background,
++        character: pack.character ?? null,
 +      })),
 +    }),
 +  );
@@ -118603,6 +119352,1042 @@ index 8792f72..414bdc3 100644
      const template = { ...BOT_TEMPLATES[0]!, id: "new-template", name: "New", summary: "S" };
      expect(botTemplateCopy(template)).toMatchObject({ name: "New", summary: "S" });
    });
+diff --git a/apps/mobile/lib/bots/character-choreography.test.ts b/apps/mobile/lib/bots/character-choreography.test.ts
+new file mode 100644
+index 0000000..08226bb
+--- /dev/null
++++ b/apps/mobile/lib/bots/character-choreography.test.ts
+@@ -0,0 +1,229 @@
++import { describe, expect, it } from "vitest";
++import {
++  CHARACTER_ARCHETYPES,
++  resolveCharacterProfile,
++  resolveCharacterStageMode,
++  sampleCharacterMotion,
++} from "./character-choreography";
++
++const PRODUCTION_BOTS = [
++  {
++    id: "cmwgm49boyweiboib5meju5x7",
++    name: "小猪包",
++    character: "a cute pink piglet with rosy cheeks and tiny gold star hair clip",
++    chief: true,
++  },
++  {
++    id: "cmwgouca0nk6rwbhk1swaxbi4",
++    name: "开发助理",
++    character:
++      "a cute white kitten with faint pink ears, round thin-rim glasses, and a grey hoodie",
++  },
++  {
++    id: "cmwgqczzcl435o5ih2kowbtgo",
++    name: "小说写手",
++    character: "a cute brown owl in a green knitted scarf holding a fountain pen",
++  },
++  {
++    id: "cmwgqgor7lb6mlie0sni0t8qw",
++    name: "PPT大师",
++    character: "a cute orange fox in a small navy blazer holding a pointer stick",
++  },
++  {
++    id: "cmwgrqwqvki33sqnq1ydesq94",
++    name: "占卜师",
++    character: "a cute lavender bunny in a starry purple wizard hood with a glowing crystal ball",
++  },
++  {
++    id: "cmwh5ty5irjaij7vyiivaobb0",
++    name: "生活助理",
++    character: "a cute corgi puppy wearing a little yellow backpack",
++  },
++  {
++    id: "cmwhl6d8i7u3v9znq3dgvo9ge",
++    name: "刷题教练",
++    character: "a cute panda wearing a red sweatband with a whistle",
++  },
++  {
++    id: "cmwizss1ym6kxs4lvztbczi57",
++    name: "备忘录",
++    character: "a cute golden hamster holding a tiny notepad and pencil",
++  },
++  {
++    id: "cmwkhxq51fbif1b6u7spzp8fs",
++    name: "运维助理",
++    character: "a cute beaver in a yellow hard hat holding a small wrench",
++  },
++  {
++    id: "cmwlu1xlmblhb6cek3rpl5e3d",
++    name: "做饭教练",
++    character: "a cute brown bear cub in a white chef hat holding a spatula",
++  },
++  {
++    id: "cmwqkb91i3yxl196nxgp38e4k",
++    name: "中奖大师",
++    character: "a cute red panda holding a four-leaf clover and gold coin",
++  },
++  {
++    id: "cmwrnr77lkwsei4mj6zweunbj",
++    name: "邮件大师",
++    character: "a cute penguin in a blue postman cap with a small mail bag",
++  },
++  {
++    id: "cmwztspyaazrr037y3ckbvc8r",
++    name: "验模员",
++    character:
++      "a cute silver-grey raccoon detective in a brown tweed cap and slate-blue vest holding a brass magnifying glass",
++  },
++  {
++    id: "cmxfkmnn17hw6dct8r7rfhqod",
++    name: "影像大师",
++    character:
++      "a cute silver-grey koala doctor in a crisp white lab coat over pale teal scrubs with a stethoscope holding a glowing mini chest X-ray film",
++  },
++] as const;
++
++describe("character-choreography", () => {
++  it("maps all 14 production bots to 14 distinct bespoke archetypes", () => {
++    const resolved = PRODUCTION_BOTS.map((bot) =>
++      resolveCharacterProfile({
++        botId: bot.id,
++        name: bot.name,
++        character: bot.character,
++        chief: "chief" in bot ? bot.chief : false,
++      }),
++    );
++    const ids = new Set(resolved.map((profile) => profile.id));
++    expect(ids.size).toBe(CHARACTER_ARCHETYPES.length);
++    // Even without character metadata (e.g. cold offline boot), name + chief keeps them distinct
++    const byNameOnly = PRODUCTION_BOTS.map(
++      (bot) =>
++        resolveCharacterProfile({
++          botId: bot.id,
++          name: bot.name,
++          chief: "chief" in bot ? bot.chief : false,
++        }).id,
++    );
++    expect(new Set(byNameOnly).size).toBe(CHARACTER_ARCHETYPES.length);
++  });
++
++  it("assigns deterministic fallback archetypes and phase staggers for unknown bots", () => {
++    const a1 = resolveCharacterProfile({ botId: "custom-bot-alpha", name: "自定义助手 A" });
++    const a2 = resolveCharacterProfile({ botId: "custom-bot-alpha", name: "自定义助手 A" });
++    const b = resolveCharacterProfile({ botId: "custom-bot-beta", name: "自定义助手 B" });
++    const chiefFallback = resolveCharacterProfile({ botId: "custom-chief", chief: true });
++
++    expect(a1).toEqual(a2);
++    expect(a1.phaseOffset).toBeGreaterThanOrEqual(0);
++    expect(a1.phaseOffset).toBeLessThan(14);
++    expect(a1.phaseOffset).not.toBe(b.phaseOffset);
++    expect(chiefFallback.id).toBe("star_chief");
++  });
++
++  it("cycles through multiple living poses in autonomous idle with visible amplitude and safe bottom-seam bounds", () => {
++    const signatures = new Set<string>();
++
++    for (const meta of CHARACTER_ARCHETYPES.map((_, index) => index)) {
++      let maxIdle = 0;
++      let maxThink = 0;
++      let maxHappy = 0;
++      let maxWork = 0;
++      let maxAbsRotate = 0;
++      let maxAbsY = 0;
++      let prevOrbit = -Infinity;
++      const sampleRotations: number[] = [];
++
++      for (let step = 0; step <= 140; step += 1) {
++        const t = step * 0.1;
++        const s = sampleCharacterMotion(meta, 0, t, t, -1, 1, 0);
++        const weightSum = s.wIdle + s.wHappy + s.wThink + s.wWork;
++        expect(weightSum).toBeCloseTo(1, 5);
++
++        maxIdle = Math.max(maxIdle, s.wIdle);
++        maxThink = Math.max(maxThink, s.wThink);
++        maxHappy = Math.max(maxHappy, s.wHappy);
++        maxWork = Math.max(maxWork, s.wWork);
++        maxAbsRotate = Math.max(maxAbsRotate, Math.abs(s.rotate));
++        maxAbsY = Math.max(maxAbsY, Math.abs(s.y));
++
++        expect(s.orbitAngle).toBeGreaterThanOrEqual(prevOrbit);
++        prevOrbit = s.orbitAngle;
++
++        // Bottom-seam safety bounds across every frame
++        expect(s.x).toBeGreaterThanOrEqual(-0.0461);
++        expect(s.x).toBeLessThanOrEqual(0.0461);
++        expect(s.y).toBeGreaterThanOrEqual(-0.0381);
++        expect(s.y).toBeLessThanOrEqual(0.0301);
++        expect(s.rotate).toBeGreaterThanOrEqual(-10.51);
++        expect(s.rotate).toBeLessThanOrEqual(10.51);
++        expect(s.scaleX).toBeGreaterThanOrEqual(0.9499);
++        expect(s.scaleX).toBeLessThanOrEqual(1.0901);
++        expect(s.scaleY).toBeGreaterThanOrEqual(0.9499);
++        expect(s.scaleY).toBeLessThanOrEqual(1.0901);
++
++        if (step % 15 === 0) {
++          sampleRotations.push(Number(s.rotate.toFixed(2)), Number(s.y.toFixed(4)));
++        }
++      }
++
++      expect(maxIdle).toBeGreaterThan(0.9);
++      expect(maxThink).toBeGreaterThan(0.9);
++      expect(maxHappy).toBeGreaterThan(0.9);
++      // Builder archetypes showcase work act; expressive archetypes stay dynamic across idle/think/happy
++      const isBuilder = [0, 3, 4, 5, 6, 9, 12].includes(meta);
++      if (isBuilder) {
++        expect(maxWork).toBeGreaterThan(0.9);
++      }
++      expect(maxAbsRotate).toBeGreaterThanOrEqual(5);
++      expect(maxAbsY).toBeGreaterThanOrEqual(0.015);
++      signatures.add(sampleRotations.join(","));
++    }
++
++    // All 14 archetypes produce distinct motion trajectories
++    expect(signatures.size).toBe(CHARACTER_ARCHETYPES.length);
++  });
++
++  it("drives active stage modes, voice levels, and all 3 interactive poke combo stunts", () => {
++    expect(resolveCharacterStageMode("idle")).toBe(0);
++    expect(resolveCharacterStageMode("listening")).toBe(1);
++    expect(resolveCharacterStageMode("thinking")).toBe(2);
++    expect(resolveCharacterStageMode("thinking", undefined, true)).toBe(3);
++    expect(resolveCharacterStageMode("speaking")).toBe(4);
++    expect(resolveCharacterStageMode("done")).toBe(5);
++    expect(resolveCharacterStageMode("error")).toBe(6);
++    expect(resolveCharacterStageMode(undefined, "work")).toBe(3);
++
++    const quietListen = sampleCharacterMotion(0, 1, 1.2, 0.5, 0.05, 1, 0);
++    const loudListen = sampleCharacterMotion(0, 1, 1.2, 0.5, 0.95, 1, 0);
++    expect(loudListen.wHappy).toBe(1);
++    expect(loudListen.scaleY).toBeGreaterThan(quietListen.scaleY);
++
++    const thinking = sampleCharacterMotion(2, 2, 2.0, 1.0, -1, 1, 0);
++    expect(thinking.wThink).toBe(1);
++
++    const working = sampleCharacterMotion(0, 3, 2.0, 1.0, -1, 1, 0);
++    expect(working.wWork).toBe(1);
++    expect(working.pulse).toBeGreaterThan(0.7);
++
++    const speakingLoud = sampleCharacterMotion(1, 4, 2.0, 1.0, 0.95, 1, 0);
++    expect(speakingLoud.flare).toBeGreaterThan(0.9);
++
++    const done = sampleCharacterMotion(1, 5, 3.0, 0.4, -1, 1, 0);
++    expect(done.wHappy).toBe(1);
++    expect(done.y).toBeLessThan(-0.02);
++
++    const errorShake = sampleCharacterMotion(3, 6, 3.0, 0.05, -1, 1, 0);
++    expect(errorShake.wThink).toBe(1);
++    expect(Math.abs(errorShake.x)).toBeGreaterThan(0.01);
++
++    const poke0 = sampleCharacterMotion(0, 0, 1.0, 1.0, -1, 0.25, 0);
++    const poke1 = sampleCharacterMotion(0, 0, 1.0, 1.0, -1, 0.25, 1);
++    const poke2Early = sampleCharacterMotion(0, 0, 1.0, 1.0, -1, 0.15, 2);
++    const poke2Late = sampleCharacterMotion(0, 0, 1.0, 1.0, -1, 0.7, 2);
++    expect(poke0.wHappy).toBe(1);
++    expect(poke0.flare).toBe(1);
++    expect(poke1.wWork).toBe(1);
++    expect(poke2Early.wThink).toBeGreaterThan(0.9);
++    expect(poke2Late.wHappy).toBeGreaterThan(0.9);
++  });
++});
+diff --git a/apps/mobile/lib/bots/character-choreography.ts b/apps/mobile/lib/bots/character-choreography.ts
+new file mode 100644
+index 0000000..14fddae
+--- /dev/null
++++ b/apps/mobile/lib/bots/character-choreography.ts
+@@ -0,0 +1,795 @@
++import type { AvatarStageState } from "@rakazo/core";
++import type { AvatarPose } from "./avatar-packs";
++
++/**
++ * 14 bespoke character archetypes for the living 3D cartoon avatar stage.
++ * Every archetype defines a distinct theme palette and UI-thread choreography groove.
++ */
++export const CHARACTER_ARCHETYPES = [
++  "cyber_coder",
++  "star_chief",
++  "mystic_oracle",
++  "xray_medic",
++  "sleuth_detective",
++  "quill_author",
++  "stage_presenter",
++  "power_coach",
++  "lucky_tycoon",
++  "gear_ops",
++  "gourmet_chef",
++  "jet_postman",
++  "memo_scribe",
++  "sunny_companion",
++] as const;
++
++export type CharacterArchetype = (typeof CHARACTER_ARCHETYPES)[number];
++
++export type CharacterArchetypeMeta = {
++  id: CharacterArchetype;
++  index: number;
++  primaryColor: string;
++  secondaryColor: string;
++  /** Builder/analyst bots showcase the laptop `work` pose during Act 3 of autonomous idle. */
++  builderWorkAct: boolean;
++};
++
++export type CharacterProfile = CharacterArchetypeMeta & {
++  /** Deterministic phase offset in `[0, 14)` seconds so neighboring avatars never move in lockstep. */
++  phaseOffset: number;
++};
++
++/**
++ * Mode codes passed as a plain number shared value to UI-thread worklets:
++ * 0 = autonomous living idle, 1 = listening, 2 = thinking, 3 = working, 4 = speaking, 5 = done, 6 = error.
++ */
++export type CharacterStageMode = 0 | 1 | 2 | 3 | 4 | 5 | 6;
++
++export type CharacterMotionSample = {
++  wIdle: number;
++  wHappy: number;
++  wThink: number;
++  wWork: number;
++  /** Horizontal offset as a fraction of avatar diameter `size`. */
++  x: number;
++  /** Vertical offset as a fraction of avatar diameter `size`. */
++  y: number;
++  /** Body tilt in degrees. */
++  rotate: number;
++  scaleX: number;
++  scaleY: number;
++  /** Continuous ring rotation in degrees. */
++  orbitAngle: number;
++  /** Ambient VFX ring pulse (0..1). */
++  pulse: number;
++  /** Left prop parallax wave (-1..1). */
++  floatY: number;
++  /** Right prop counter-phase parallax wave (-1..1). */
++  floatAlt: number;
++  /** Prop/energy burst flare (0..1) on state changes, waves, and tap combos. */
++  flare: number;
++};
++
++/**
++ * Slight zoom + downward anchor keeps bust portraits (robes/coats touching the bottom edge)
++ * sealed to the bottom of the circular frame even during jumps and tilts.
++ */
++export const CHARACTER_IMAGE_ZOOM = 1.14;
++export const CHARACTER_ANCHOR_Y_RATIO = 0.02;
++
++const ARCHETYPE_TABLE: readonly CharacterArchetypeMeta[] = [
++  {
++    id: "cyber_coder",
++    index: 0,
++    primaryColor: "#10B981",
++    secondaryColor: "#06B6D4",
++    builderWorkAct: true,
++  },
++  {
++    id: "star_chief",
++    index: 1,
++    primaryColor: "#F59E0B",
++    secondaryColor: "#FB7185",
++    builderWorkAct: false,
++  },
++  {
++    id: "mystic_oracle",
++    index: 2,
++    primaryColor: "#8B5CF6",
++    secondaryColor: "#FBBF24",
++    builderWorkAct: false,
++  },
++  {
++    id: "xray_medic",
++    index: 3,
++    primaryColor: "#06B6D4",
++    secondaryColor: "#14B8A6",
++    builderWorkAct: true,
++  },
++  {
++    id: "sleuth_detective",
++    index: 4,
++    primaryColor: "#D97706",
++    secondaryColor: "#3B82F6",
++    builderWorkAct: true,
++  },
++  {
++    id: "quill_author",
++    index: 5,
++    primaryColor: "#D97706",
++    secondaryColor: "#10B981",
++    builderWorkAct: true,
++  },
++  {
++    id: "stage_presenter",
++    index: 6,
++    primaryColor: "#F97316",
++    secondaryColor: "#6366F1",
++    builderWorkAct: true,
++  },
++  {
++    id: "power_coach",
++    index: 7,
++    primaryColor: "#EF4444",
++    secondaryColor: "#22C55E",
++    builderWorkAct: false,
++  },
++  {
++    id: "lucky_tycoon",
++    index: 8,
++    primaryColor: "#EAB308",
++    secondaryColor: "#10B981",
++    builderWorkAct: false,
++  },
++  {
++    id: "gear_ops",
++    index: 9,
++    primaryColor: "#F59E0B",
++    secondaryColor: "#3B82F6",
++    builderWorkAct: true,
++  },
++  {
++    id: "gourmet_chef",
++    index: 10,
++    primaryColor: "#F97316",
++    secondaryColor: "#FACC15",
++    builderWorkAct: false,
++  },
++  {
++    id: "jet_postman",
++    index: 11,
++    primaryColor: "#0EA5E9",
++    secondaryColor: "#38BDF8",
++    builderWorkAct: false,
++  },
++  {
++    id: "memo_scribe",
++    index: 12,
++    primaryColor: "#F59E0B",
++    secondaryColor: "#FBBF24",
++    builderWorkAct: true,
++  },
++  {
++    id: "sunny_companion",
++    index: 13,
++    primaryColor: "#3B82F6",
++    secondaryColor: "#FBBF24",
++    builderWorkAct: false,
++  },
++];
++
++const KEYWORD_MATCHERS: readonly (readonly [number, RegExp])[] = [
++  [0, /开发|代码|程序|coder|developer|hoodie|kitten.*glasses/i],
++  [2, /占卜|塔罗|星盘|wizard|crystal ball|oracle|mystic/i],
++  [3, /影像|医生|医疗|医学|x-ray|stethoscope|doctor|koala.*coat/i],
++  [4, /验模|侦探|审查|核查|detective|magnifying glass|raccoon/i],
++  [5, /小说|写手|作家|创作|文案|fountain pen|owl.*scarf|writer|author/i],
++  [6, /ppt|演示|汇报|讲师|pointer stick|blazer|presenter/i],
++  [10, /做饭|厨师|美食|菜谱|烹饪|chef|spatula|apron/i],
++  [7, /刷题|题库|考试|健身|训练|sweatband|whistle|coach/i],
++  [8, /中奖|锦鲤|财运|彩票|clover|gold coin|lucky/i],
++  [9, /运维|服务器|部署|工程|hard hat|wrench|beaver|devops/i],
++  [11, /邮件|信件|邮差|通讯|postman|mail bag|\bmail\b/i],
++  [12, /备忘|笔记|记录|提醒|清单|notepad|pencil|hamster/i],
++  [13, /生活|日常|管家|出行|天气|corgi|backpack|puppy/i],
++  [1, /小猪包|总管|piglet.*star/i],
++];
++
++function fnv1a32(seed: string): number {
++  let hash = 0x811c9dc5;
++  for (let i = 0; i < seed.length; i += 1) {
++    hash ^= seed.charCodeAt(i);
++    hash = Math.imul(hash, 0x01000193);
++  }
++  return hash >>> 0;
++}
++
++/**
++ * Resolves a bot's archetype and phase stagger on the JS thread (inside `useMemo`).
++ * Never call this inside a Reanimated worklet.
++ */
++export function resolveCharacterProfile(input: {
++  botId?: string | null;
++  name?: string | null;
++  character?: string | null;
++  chief?: boolean;
++}): CharacterProfile {
++  const haystack = `${input.name ?? ""} ${input.character ?? ""}`.trim();
++  let matchedIndex = -1;
++  if (haystack) {
++    for (const [index, pattern] of KEYWORD_MATCHERS) {
++      if (pattern.test(haystack)) {
++        matchedIndex = index;
++        break;
++      }
++    }
++  }
++  if (matchedIndex < 0 && (input.chief || /\bchief\b/i.test(haystack))) {
++    matchedIndex = 1;
++  }
++  const seed = input.botId?.trim() || input.name?.trim() || haystack || "bot";
++  const hash = fnv1a32(seed);
++  if (matchedIndex < 0) {
++    matchedIndex = hash % ARCHETYPE_TABLE.length;
++  }
++  const meta = ARCHETYPE_TABLE[matchedIndex] ?? ARCHETYPE_TABLE[0]!;
++  // Spread neighbors evenly across the 14s autonomous loop using an independent hash mix.
++  const phaseHash = fnv1a32(`${seed}#phase`);
++  const phaseOffset = Number((((phaseHash % 1400) / 1400) * 14).toFixed(3));
++  return { ...meta, phaseOffset };
++}
++
++/**
++ * Maps either Chat Header / Call stage state or list/profile AvatarPose into a unified mode code.
++ */
++export function resolveCharacterStageMode(
++  stageState?: AvatarStageState,
++  pose?: AvatarPose,
++  backgroundOnly?: boolean,
++): CharacterStageMode {
++  if (stageState !== undefined) {
++    if (stageState === "listening") return 1;
++    if (stageState === "thinking") return backgroundOnly ? 3 : 2;
++    if (stageState === "speaking") return 4;
++    if (stageState === "done") return 5;
++    if (stageState === "error") return 6;
++    return 0;
++  }
++  if (pose === "think") return 2;
++  if (pose === "work") return 3;
++  if (pose === "happy") return 5;
++  return 0;
++}
++
++const IDLE_CYCLE_SECONDS = 14.0;
++const ACT_FADE_SECONDS = 0.34;
++const ACT_HOP_SECONDS = 0.46;
++
++function clamp(value: number, min: number, max: number): number {
++  "worklet";
++  return Math.min(max, Math.max(min, value));
++}
++
++function clamp01(value: number): number {
++  "worklet";
++  return Math.min(1, Math.max(0, value));
++}
++
++function smooth01(value: number): number {
++  "worklet";
++  const u = clamp01(value);
++  return u * u * (3 - 2 * u);
++}
++
++function speechEnvelope(t: number): number {
++  "worklet";
++  const syllables =
++    0.5 + 0.48 * Math.sin(t * 16.5) * Math.sin(t * 5.2 + 0.9) + 0.16 * Math.sin(t * 29);
++  const pause = Math.sin(t * 2.2) > -0.78 ? 1 : 0.14;
++  return clamp01(syllables) * pause;
++}
++
++/** Smoothly shaped pulse wave peaking near 1 when `phase` is inside a step interval. */
++function softStepWave(t: number, period: number, duty: number): number {
++  "worklet";
++  const u = ((t % period) + period) % period;
++  const f = u / period;
++  const edge = 0.12;
++  if (f < edge) return smooth01(f / edge);
++  if (f < duty - edge) return 1;
++  if (f < duty) return 1 - smooth01((f - (duty - edge)) / edge);
++  return 0;
++}
++
++function isBuilderArchetype(archetypeIndex: number): boolean {
++  "worklet";
++  return (
++    archetypeIndex === 0 ||
++    archetypeIndex === 3 ||
++    archetypeIndex === 4 ||
++    archetypeIndex === 5 ||
++    archetypeIndex === 6 ||
++    archetypeIndex === 9 ||
++    archetypeIndex === 12
++  );
++}
++
++/**
++ * Computes the continuous 120Hz motion state for `CharacterAvatar` and `CharacterRimOverlay`.
++ * Strictly UI-thread safe: every statement and helper is a pure worklet using numeric `Math.*`.
++ */
++export function sampleCharacterMotion(
++  archetypeIndex: number,
++  mode: number,
++  t: number,
++  stateSince: number,
++  level: number,
++  pokeProgress: number,
++  pokeCombo: number,
++): CharacterMotionSample {
++  "worklet";
++  const safeIdx = ((Math.round(archetypeIndex) % 14) + 14) % 14;
++  const cycleT = ((t % IDLE_CYCLE_SECONDS) + IDLE_CYCLE_SECONDS) % IDLE_CYCLE_SECONDS;
++  const builder = isBuilderArchetype(safeIdx);
++
++  // 1. Base pose weights & transition hop triggers
++  let wIdle = 0;
++  let wHappy = 0;
++  let wThink = 0;
++  let wWork = 0;
++  let actHop = 0;
++  let actFlare = 0;
++
++  const pokeActive = pokeProgress >= 0 && pokeProgress < 0.995;
++  if (pokeActive) {
++    const combo = ((Math.round(pokeCombo) % 3) + 3) % 3;
++    if (combo === 1) {
++      // Combo #2: instant DJ/hacker headphone drop + turbo work groove
++      wWork = 1;
++    } else if (combo === 2) {
++      // Combo #3: eureka ponder -> happy burst
++      const snap = smooth01((pokeProgress - 0.36) / 0.16);
++      wThink = 1 - snap;
++      wHappy = snap;
++    } else {
++      // Combo #1: joyful double-jump wave
++      wHappy = 1;
++    }
++  } else if (mode === 1) {
++    // listening
++    wHappy = 1;
++  } else if (mode === 2) {
++    // thinking
++    wThink = 1;
++  } else if (mode === 3) {
++    // working
++    wWork = 1;
++  } else if (mode === 4) {
++    // speaking: lively blend between happy & work cadence
++    const speakBlend = 0.25 + 0.25 * Math.sin(t * 2.4);
++    wHappy = 1 - speakBlend;
++    wWork = speakBlend;
++  } else if (mode === 5) {
++    // done
++    wHappy = 1;
++  } else if (mode === 6) {
++    // error
++    wThink = 1;
++  } else {
++    // mode === 0: Autonomous 5-act living idle across a 14.0s loop
++    // Boundaries: 0.0 -> 3.1 (idle) -> 5.7 (think) -> 8.1 (happy) -> 11.1 (work or stunt) -> 14.0 (idle)
++    const b1 = 3.1;
++    const b2 = 5.7;
++    const b3 = 8.1;
++    const b4 = 11.1;
++
++    let actPose = 0; // 0=idle, 1=happy, 2=think, 3=work
++    let prevPose = 0;
++    let sinceAct = cycleT;
++
++    if (cycleT < b1) {
++      actPose = 0;
++      prevPose = 0;
++      sinceAct = cycleT;
++    } else if (cycleT < b2) {
++      actPose = 2;
++      prevPose = 0;
++      sinceAct = cycleT - b1;
++    } else if (cycleT < b3) {
++      actPose = 1;
++      prevPose = 2;
++      sinceAct = cycleT - b2;
++    } else if (cycleT < b4) {
++      sinceAct = cycleT - b3;
++      if (builder) {
++        actPose = 3;
++        prevPose = 1;
++      } else if (sinceAct < 1.4) {
++        actPose = 2;
++        prevPose = 1;
++      } else {
++        actPose = 1;
++        prevPose = 2;
++        sinceAct = sinceAct - 1.4;
++      }
++    } else {
++      actPose = 0;
++      prevPose = builder ? 3 : 1;
++      sinceAct = cycleT - b4;
++    }
++
++    const blend = actPose === prevPose ? 1 : smooth01(sinceAct / ACT_FADE_SECONDS);
++    if (actPose === 0) wIdle += blend;
++    else if (actPose === 1) wHappy += blend;
++    else if (actPose === 2) wThink += blend;
++    else wWork += blend;
++
++    const inv = 1 - blend;
++    if (prevPose === 0) wIdle += inv;
++    else if (prevPose === 1) wHappy += inv;
++    else if (prevPose === 2) wThink += inv;
++    else wWork += inv;
++
++    if (actPose !== prevPose && sinceAct < ACT_HOP_SECONDS) {
++      actHop = Math.sin(clamp01(sinceAct / ACT_HOP_SECONDS) * Math.PI);
++    }
++    if (actPose === 1) {
++      actFlare = 0.72 * (0.65 + 0.35 * Math.sin(sinceAct * 5.5));
++    } else if (actPose === 3) {
++      actFlare = 0.52;
++    } else if (actPose === 2) {
++      actFlare = 0.36;
++    } else {
++      actFlare = actHop * 0.55;
++    }
++  }
++
++  // 2. Archetype-specific continuous kinetic groove (bold, distinct, 120Hz silky motion)
++  let gx = 0;
++  let gy = 0;
++  let gRot = 0;
++  let gScaleX = 1;
++  let gScaleY = 1;
++  let orbitSpeed = 24;
++  let floatY = Math.sin(t * 2.1);
++  let floatAlt = Math.cos(t * 2.35 + 0.8);
++  let basePulse = 0.3 + 0.22 * Math.sin(t * 2.8);
++
++  if (safeIdx === 0) {
++    // cyber_coder: sharp dual-monitor step-glances + bug-spot zoom-in + crisp keystroke bob
++    const glance = softStepWave(t, 2.6, 0.48) * 2 - 1;
++    gx = 0.024 * glance;
++    gRot = 6.2 * glance + 2.4 * Math.sin(t * 4.2);
++    gy = -0.016 * Math.abs(Math.sin(t * 3.8));
++    const zoomSpot = softStepWave(t + 0.7, 3.4, 0.35);
++    gScaleX = 1 + 0.042 * zoomSpot;
++    gScaleY = 1 + 0.042 * zoomSpot;
++    orbitSpeed = 30;
++    floatY = Math.sin(t * 3.1);
++    floatAlt = Math.sin(t * 3.4 + 2.1);
++  } else if (safeIdx === 1) {
++    // star_chief: charismatic upbeat hero double-hop + royal ear-perk tilt
++    const bounce = Math.abs(Math.sin(t * 2.75));
++    gy = -0.024 * bounce;
++    gx = 0.018 * Math.sin(t * 1.45);
++    gRot = 8.4 * Math.sin(t * 1.85);
++    gScaleY = 1 + 0.036 * bounce;
++    gScaleX = 1 - 0.022 * bounce + 0.02 * (1 - bounce);
++    orbitSpeed = 26;
++    floatY = Math.sin(t * 2.7);
++    floatAlt = Math.cos(t * 2.9);
++  } else if (safeIdx === 2) {
++    // mystic_oracle: zero-gravity Lissajous figure-8 levitation + hypnotic crystal sway
++    gx = 0.03 * Math.sin(t * 1.35);
++    gy = -0.018 + 0.02 * Math.sin(t * 2.7);
++    gRot = 7.4 * Math.sin(t * 1.35 + 0.5);
++    const levZoom = 0.5 + 0.5 * Math.sin(t * 1.6);
++    gScaleX = 1 + 0.048 * levZoom;
++    gScaleY = 1 + 0.048 * levZoom;
++    orbitSpeed = 22;
++    basePulse = 0.42 + 0.32 * Math.sin(t * 3.2);
++    floatY = Math.sin(t * 1.8);
++    floatAlt = Math.sin(t * 1.8 + Math.PI);
++  } else if (safeIdx === 3) {
++    // xray_medic: diagnostic film comparison tilt + focused zoom scan + reassuring nod
++    const scanPhase = Math.sin(t * 1.65);
++    gx = 0.019 * scanPhase;
++    gy = -0.012 + 0.014 * Math.sin(t * 3.3);
++    gRot = 8.6 * scanPhase;
++    const inspect = 0.5 + 0.5 * Math.sin(t * 2.1);
++    gScaleX = 1 + 0.045 * inspect;
++    gScaleY = 1 + 0.045 * inspect;
++    orbitSpeed = 28;
++    floatY = Math.sin(t * 2.4);
++    floatAlt = Math.cos(t * 2.4);
++  } else if (safeIdx === 4) {
++    // sleuth_detective: stealthy left/right stakeout slide + magnifying snap-zoom
++    const stake = Math.tanh(2.4 * Math.sin(t * 1.7));
++    gx = 0.034 * stake;
++    gy = -0.015 * Math.abs(Math.cos(t * 3.4));
++    gRot = 7.8 * stake;
++    const clueZoom = softStepWave(t, 2.9, 0.4);
++    gScaleX = 1 + 0.052 * clueZoom;
++    gScaleY = 1 + 0.052 * clueZoom;
++    orbitSpeed = 25;
++    floatY = Math.sin(t * 2.9);
++    floatAlt = Math.cos(t * 3.1 + 1.2);
++  } else if (safeIdx === 5) {
++    // quill_author: sweeping calligraphic figure-S pen sway + poetic upward float
++    gx = 0.025 * Math.sin(t * 1.5);
++    gy = -0.016 * (0.5 + 0.5 * Math.sin(t * 3.0 + 0.4));
++    gRot = 8.2 * Math.sin(t * 1.5 - 0.35);
++    gScaleY = 1 + 0.03 * Math.sin(t * 2.1);
++    gScaleX = 1 - 0.015 * Math.sin(t * 2.1);
++    orbitSpeed = 20;
++    floatY = Math.sin(t * 1.9);
++    floatAlt = Math.sin(t * 2.4 + 1.5);
++  } else if (safeIdx === 6) {
++    // stage_presenter: charismatic keynote stride + crisp pointer snap-tilt
++    const gesture = Math.tanh(2.6 * Math.sin(t * 1.95));
++    gx = 0.028 * gesture;
++    gy = -0.018 * Math.abs(Math.sin(t * 3.9));
++    gRot = 9.0 * gesture;
++    gScaleX = 1 + 0.035 * Math.abs(gesture);
++    gScaleY = 1 + 0.035 * Math.abs(gesture);
++    orbitSpeed = 31;
++    floatY = Math.sin(t * 2.8);
++    floatAlt = Math.cos(t * 2.6 + 0.7);
++  } else if (safeIdx === 7) {
++    // power_coach: high-energy athletic double-hop + boxing weave sway + squash/stretch
++    const beat = Math.abs(Math.sin(t * 3.8));
++    const weave = Math.sin(t * 2.2);
++    gx = 0.03 * weave;
++    gy = -0.026 * beat;
++    gRot = 8.8 * weave;
++    gScaleY = 1 + 0.048 * beat - 0.024 * (1 - beat);
++    gScaleX = 1 - 0.028 * beat + 0.028 * (1 - beat);
++    orbitSpeed = 34;
++    basePulse = 0.4 + 0.34 * beat;
++    floatY = Math.sin(t * 3.8);
++    floatAlt = Math.cos(t * 3.8);
++  } else if (safeIdx === 8) {
++    // lucky_tycoon: celebratory koi dance-bob + jackpot celebratory sway
++    const dance = Math.abs(Math.sin(t * 3.2));
++    gx = 0.026 * Math.sin(t * 2.3);
++    gy = -0.024 * dance;
++    gRot = 9.2 * Math.sin(t * 2.3 + 0.3);
++    gScaleY = 1 + 0.042 * dance;
++    gScaleX = 1 + 0.02 * (1 - dance);
++    orbitSpeed = 32;
++    basePulse = 0.45 + 0.32 * Math.sin(t * 4.0);
++    floatY = Math.sin(t * 3.2);
++    floatAlt = Math.sin(t * 3.5 + 1.8);
++  } else if (safeIdx === 9) {
++    // gear_ops: mechanical ratcheting wrench-torque tilt snaps + dashboard scan
++    const tick = Math.tanh(4.2 * Math.sin(t * 2.5));
++    gx = 0.022 * tick;
++    gy = -0.014 * Math.abs(Math.sin(t * 5.0));
++    gRot = 8.5 * tick;
++    gScaleX = 1 + 0.03 * Math.abs(tick);
++    gScaleY = 1 - 0.015 * Math.abs(tick) + 0.025 * (1 - Math.abs(tick));
++    orbitSpeed = 29;
++    floatY = Math.sin(t * 3.4);
++    floatAlt = Math.cos(t * 3.0);
++  } else if (safeIdx === 10) {
++    // gourmet_chef: parabolic wok-toss bounce & catch + aroma-sniff lean
++    const toss = Math.abs(Math.sin(t * 2.4)) ** 0.75;
++    gx = 0.022 * Math.sin(t * 1.8);
++    gy = -0.026 * toss + 0.008 * (1 - toss);
++    gRot = 8.0 * Math.sin(t * 2.4);
++    gScaleY = 1 + 0.045 * toss;
++    gScaleX = 1 - 0.024 * toss + 0.02 * (1 - toss);
++    orbitSpeed = 27;
++    floatY = Math.sin(t * 2.9);
++    floatAlt = Math.cos(t * 2.6 + 1.1);
++  } else if (safeIdx === 11) {
++    // jet_postman: brisk penguin waddle-march + sky-radar glide
++    const march = Math.sin(t * 3.6);
++    gx = 0.032 * march;
++    gy = -0.022 * Math.abs(Math.cos(t * 3.6));
++    gRot = 9.4 * march;
++    gScaleY = 1 + 0.035 * Math.abs(Math.cos(t * 3.6));
++    gScaleX = 1 - 0.02 * Math.abs(Math.cos(t * 3.6));
++    orbitSpeed = 33;
++    floatY = Math.sin(t * 3.6);
++    floatAlt = Math.cos(t * 3.6 + 0.9);
++  } else if (safeIdx === 12) {
++    // memo_scribe: nimble hamster twitchy glances + scribble pop
++    const scribble = Math.sin(t * 4.8);
++    gx = 0.02 * Math.sin(t * 2.4);
++    gy = -0.018 * Math.abs(scribble);
++    gRot = 7.6 * Math.sin(t * 2.4) + 2.2 * scribble;
++    const pop = softStepWave(t, 2.2, 0.4);
++    gScaleX = 1 + 0.04 * pop;
++    gScaleY = 1 + 0.04 * pop;
++    orbitSpeed = 28;
++    floatY = Math.sin(t * 3.3);
++    floatAlt = Math.cos(t * 3.7 + 1.4);
++  } else {
++    // sunny_companion (13): joyful puppy trot bounce + classic ±9.6° head-cock tilt
++    const trot = Math.abs(Math.sin(t * 3.3));
++    const headCock = Math.tanh(2.5 * Math.sin(t * 1.65));
++    gx = 0.024 * Math.sin(t * 1.9);
++    gy = -0.024 * trot;
++    gRot = 9.6 * headCock;
++    gScaleY = 1 + 0.04 * trot;
++    gScaleX = 1 - 0.02 * trot + 0.02 * (1 - trot);
++    orbitSpeed = 27;
++    floatY = Math.sin(t * 2.9);
++    floatAlt = Math.cos(t * 2.5 + 0.7);
++  }
++
++  // 3. Layer mode dynamics (or tap combo stunt) on top of the character's signature groove
++  let x = gx;
++  let y = gy;
++  let rotate = gRot;
++  let scaleX = gScaleX;
++  let scaleY = gScaleY;
++  let orbitMult = 1.0;
++  let pulse = basePulse;
++  let flare = actFlare;
++
++  if (pokeActive) {
++    const combo = ((Math.round(pokeCombo) % 3) + 3) % 3;
++    if (combo === 1) {
++      // Combo #2: turbo DJ/laptop rock + rapid key bounce
++      const rock = Math.sin(pokeProgress * Math.PI * 6);
++      const tap = Math.abs(Math.sin(pokeProgress * Math.PI * 10));
++      x = 0.032 * rock;
++      y = -0.028 * tap;
++      rotate = 9.8 * rock;
++      scaleX = 1.04 - 0.02 * tap;
++      scaleY = 1.04 + 0.04 * tap;
++      orbitMult = 2.9;
++      pulse = 0.92;
++      flare = 0.95;
++    } else if (combo === 2) {
++      // Combo #3: snap zoom-in + eureka launch hop
++      const pop = Math.sin(pokeProgress * Math.PI);
++      const eureka = pokeProgress > 0.36 ? Math.sin(((pokeProgress - 0.36) / 0.64) * Math.PI) : 0;
++      x = 0.02 * Math.sin(pokeProgress * Math.PI * 4);
++      y = -0.036 * eureka;
++      rotate = -8.5 * (1 - pokeProgress) + 9.0 * eureka * Math.cos(pokeProgress * Math.PI * 5);
++      scaleX = 1 + 0.075 * pop;
++      scaleY = 1 + 0.075 * pop;
++      orbitMult = 2.7;
++      pulse = 0.88;
++      flare = 1.0;
++    } else {
++      // Combo #1: joyful double-jump spin-wiggle
++      const doubleJump = Math.abs(Math.sin(pokeProgress * Math.PI * 2));
++      const wiggle = Math.sin(pokeProgress * Math.PI * 5);
++      x = 0.024 * wiggle;
++      y = -0.036 * doubleJump;
++      rotate = 10.2 * wiggle * (1 - 0.35 * pokeProgress);
++      scaleX = 1 - 0.03 * doubleJump + 0.05 * Math.sin(pokeProgress * Math.PI);
++      scaleY = 1 + 0.07 * doubleJump;
++      orbitMult = 2.8;
++      pulse = 0.95;
++      flare = 1.0;
++    }
++  } else if (mode === 0) {
++    // Autonomous idle: boost transition hop + happy/work act emphasis
++    if (actHop > 0) {
++      y -= 0.024 * actHop;
++      scaleY += 0.045 * actHop;
++      scaleX -= 0.025 * actHop;
++    }
++    if (wWork > 0.4) {
++      // Rapid laptop typing pulse while wearing headphones in Act 3
++      const keyTap = Math.abs(Math.sin(t * 15.5));
++      y = y * 0.65 - 0.018 * keyTap * wWork;
++      rotate += 2.2 * Math.sin(t * 4.8) * wWork;
++      orbitMult = 1.45;
++      pulse = Math.max(pulse, 0.58 * wWork);
++    } else if (wHappy > 0.4) {
++      const waveBounce = Math.abs(Math.sin(t * 4.5));
++      y -= 0.016 * waveBounce * wHappy;
++      scaleY += 0.028 * waveBounce * wHappy;
++      orbitMult = 1.35;
++      pulse = Math.max(pulse, 0.7 * wHappy);
++    } else if (wThink > 0.4) {
++      scaleX += 0.03 * wThink;
++      scaleY += 0.03 * wThink;
++      orbitMult = 1.2;
++    }
++  } else if (mode === 1) {
++    // listening: attentive forward lean + ear-perk tilt + live mic bounce
++    const heard = level >= 0 ? clamp01(level) : 0.18 + 0.14 * Math.sin(t * 3.1);
++    x = gx * 0.45 - 0.016;
++    y = gy * 0.5 - 0.018 * heard;
++    rotate = -7.2 + 2.6 * Math.sin(t * 2.8) + gRot * 0.25;
++    scaleX = 1.045 + 0.03 * heard;
++    scaleY = 1.045 + 0.04 * heard;
++    orbitMult = 1.5;
++    pulse = 0.55 + 0.35 * heard;
++    flare = 0.45 + 0.4 * heard;
++  } else if (mode === 2) {
++    // thinking: curious tilted gaze + floating bob + steady ponder orbit
++    const wander = Math.sin(t * 2.1);
++    x = gx * 0.55 + 0.018 * wander;
++    y = gy * 0.6 - 0.012 * Math.abs(Math.cos(t * 2.4));
++    rotate = gRot * 0.45 + 6.5 * wander;
++    scaleX = 1.035 + 0.022 * Math.sin(t * 2.9);
++    scaleY = 1.035 + 0.022 * Math.sin(t * 2.9);
++    orbitMult = 1.9;
++    pulse = 0.62 + 0.25 * Math.sin(t * 4.2);
++    flare = 0.5 + 0.25 * Math.sin(t * 3.1);
++  } else if (mode === 3) {
++    // working: energetic laptop typing groove + headphone head-nod + turbo orbit
++    const keyBeat = Math.abs(Math.sin(t * 16.3)); // ~5.2 Hz rhythm
++    const groove = Math.sin(t * 4.1);
++    x = gx * 0.5 + 0.022 * groove;
++    y = -0.026 * keyBeat + 0.012 * (1 - keyBeat);
++    rotate = gRot * 0.4 + 5.8 * groove;
++    scaleX = 1.015 - 0.018 * keyBeat + 0.016 * (1 - keyBeat);
++    scaleY = 1.015 + 0.036 * keyBeat;
++    orbitMult = 2.45;
++    pulse = 0.72 + 0.25 * keyBeat;
++    flare = 0.65 + 0.25 * keyBeat;
++  } else if (mode === 4) {
++    // speaking: voice-level / syllable-driven elastic bounce & flare
++    const loud = level >= 0 ? clamp01(level) : speechEnvelope(t);
++    x = gx * 0.5 + 0.016 * Math.sin(t * 3.4);
++    y = -0.028 * loud;
++    rotate = gRot * 0.45 + 5.5 * Math.sin(t * 3.7);
++    scaleX = 1.02 - 0.022 * loud;
++    scaleY = 1.02 + 0.052 * loud;
++    orbitMult = 2.15;
++    pulse = 0.58 + 0.38 * loud;
++    flare = 0.5 + 0.5 * loud;
++  } else if (mode === 5) {
++    // done: celebratory victory hop + joyful wiggle + bright flare
++    const hopDuration = 0.95;
++    const hop = stateSince < hopDuration ? Math.sin((stateSince / hopDuration) * Math.PI) : 0;
++    const wave = Math.abs(Math.sin(t * 4.4));
++    x = gx * 0.5 + 0.02 * Math.sin(t * 5.2);
++    y = -0.035 * Math.max(hop, 0.55 * wave);
++    rotate = 9.5 * Math.sin(t * 4.8) * (stateSince < 1.8 ? 1 : 0.65);
++    scaleX = 1.02 + 0.04 * (1 - hop);
++    scaleY = 1.02 + 0.055 * Math.max(hop, 0.4 * wave);
++    orbitMult = 2.9;
++    pulse = 0.85;
++    flare = 0.92;
++  } else {
++    // mode === 6: error — sharp attention head-shake then alert sway
++    const shake = stateSince < 0.6 ? Math.sin(stateSince * 38) * (1 - stateSince / 0.6) : 0;
++    x = 0.044 * shake + gx * 0.3;
++    y = 0.008;
++    rotate = -6.5 + 4.5 * shake + gRot * 0.25;
++    scaleX = 1.01;
++    scaleY = 0.985;
++    orbitMult = 1.4;
++    pulse = 0.65 + 0.25 * Math.sin(t * 6.0);
++    flare = 0.4;
++  }
++
++  // 4. Mathematical bottom-seam safety clamps (guarantee bust robes/coats never reveal flat bottom)
++  x = clamp(x, -0.046, 0.046);
++  y = clamp(y, -0.038, 0.03);
++  rotate = clamp(rotate, -10.5, 10.5);
++  scaleX = clamp(scaleX, 0.95, 1.09);
++  scaleY = clamp(scaleY, 0.95, 1.09);
++
++  const modeSpinBoost = pokeActive
++    ? pokeProgress * orbitSpeed * 1.9
++    : mode > 0
++      ? Math.min(Math.max(0, stateSince), 30) * orbitSpeed * Math.max(0, orbitMult - 1)
++      : 0;
++
++  return {
++    wIdle,
++    wHappy,
++    wThink,
++    wWork,
++    x,
++    y,
++    rotate,
++    scaleX,
++    scaleY,
++    orbitAngle: t * orbitSpeed + modeSpinBoost,
++    pulse: clamp01(pulse),
++    floatY: clamp(floatY, -1, 1),
++    floatAlt: clamp(floatAlt, -1, 1),
++    flare: clamp01(flare),
++  };
++}
 diff --git a/apps/mobile/lib/bots/logo-avatar-clock.ts b/apps/mobile/lib/bots/logo-avatar-clock.ts
 index d9a7922..6da024f 100644
 --- a/apps/mobile/lib/bots/logo-avatar-clock.ts

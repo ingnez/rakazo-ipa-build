@@ -76,6 +76,13 @@
 # immediate botId avatar-pack lookup (zero first-frame bubble flash), richer 3D avatar poses & 2.4s
 # background done hold, subtle fade/slide multi-bubble beat reveal, live working Inbox preview,
 # and ios.buildNumber 7.
+# Stage 21 — this script — upgrades every 3D cartoon avatar into a continuous 120Hz UI-thread
+# living character stage: 14 bespoke bot archetypes (cyber_coder, star_chief, mystic_oracle,
+# xray_medic, sleuth_detective, quill_author, stage_presenter, power_coach, lucky_tycoon,
+# gear_ops, gourmet_chef, jet_postman, memo_scribe, sunny_companion) with continuous 5-act
+# multi-pose autonomous idle loops, distinct signature motion grooves, rotating SVG energy rings
+# & 2.5D parallax floating props, live voice/work reactivity, 3-combo tap stunts, character
+# metadata persistence in avatar-packs, and ios.buildNumber 8.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -107,9 +114,10 @@ git log -1 --format='upstream %H %s'
 # voice call, the stage-11 cartoon avatars, the stage-12 up27 multi-bubble cadence, the
 # stage-13 album videos, stage-14/15/16/17 iOS share sheet/Open-In/import fix, and stage-18
 # unified per-bot foreground/background model+thinking controls, placeholder overlap fix, and
-# WebP ImageIO Share Sheet suggestion fix, stage-19 Share Sheet suggestion diagnostics, and
-# stage-20 client polish & Live Activity reliability.
-git apply -v "$HERE/client-stage20-20261210.patch"
+# WebP ImageIO Share Sheet suggestion fix, stage-19 Share Sheet suggestion diagnostics,
+# stage-20 client polish & Live Activity reliability, and stage-21 continuous 120Hz living 3D
+# character choreography & 14 bespoke VFX archetypes.
+git apply -v "$HERE/client-stage21-20261210.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -671,14 +679,9 @@ for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-d
     { echo "::error::native module ${module} is missing from the tree"; exit 1; }
 done
 
-# Stage 20 checks: buildNumber 7, retry parity, haptic dedup, 5s pacing, queued UI, instant
+# Stage 20 checks: retry parity, haptic dedup, 5s pacing, queued UI, instant
 # character pack lookup, richer poses + backgroundOnly hold, staggered beat reveal, live inbox
 # status preview, and Live Activity staleDate + stale resume cleanup.
-node -e '
-const fs = require("fs");
-const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "7") throw new Error("ios.buildNumber is not 7");
-'
 grep -q 'StaggeredBeat' apps/mobile/components/thread/message-bubble.tsx
 grep -q 'endStaleLocalWorkActivityOnResume' apps/mobile/lib/notifications/work-activity.ts
 grep -q 'endStaleLocalWorkActivityOnResume' apps/mobile/app/_layout.tsx
@@ -689,6 +692,55 @@ grep -q 'backgroundOnly' apps/mobile/lib/avatar-stage.ts
 grep -q 'visibleRetry' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
 grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/failed-send-bubble.tsx
+
+# Stage 21 checks: buildNumber 8, continuous 120Hz living 3D character choreography, 14 bespoke
+# per-bot archetypes, rotating energy ring + 2.5D parallax props via SvgXml, worklet safety,
+# and metadata/signal forwarding across AnimatedBotAvatar & BotAvatar.
+node -e '
+const fs = require("fs");
+const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
+if (String(appJson.ios?.buildNumber) !== "8") throw new Error("ios.buildNumber is not 8");
+'
+test -f apps/mobile/lib/bots/character-choreography.ts
+test -f apps/mobile/lib/bots/character-choreography.test.ts
+test -f apps/mobile/components/bots/character-vfx.tsx
+for archetype in cyber_coder star_chief mystic_oracle xray_medic sleuth_detective quill_author \
+  stage_presenter power_coach lucky_tycoon gear_ops gourmet_chef jet_postman memo_scribe \
+  sunny_companion; do
+  grep -q "\"$archetype\"" apps/mobile/lib/bots/character-choreography.ts ||
+    { echo "::error::character-choreography.ts missing archetype $archetype"; exit 1; }
+done
+grep -q 'export function sampleCharacterMotion(' apps/mobile/lib/bots/character-choreography.ts
+grep -q 'export function resolveCharacterProfile(' apps/mobile/lib/bots/character-choreography.ts
+grep -q 'export function resolveCharacterStageMode(' apps/mobile/lib/bots/character-choreography.ts
+grep -q 'CHARACTER_IMAGE_ZOOM' apps/mobile/lib/bots/character-choreography.ts
+grep -q 'character: pack.character ?? null' apps/mobile/lib/bots/avatar-packs.ts
+grep -q 'CharacterRimOverlay' apps/mobile/components/bots/character-vfx.tsx
+grep -q 'SvgXml' apps/mobile/components/bots/character-vfx.tsx
+grep -q 'CharacterRimOverlay' apps/mobile/components/bots/character-avatar.tsx
+grep -q 'stageState={props.state}' apps/mobile/components/animated-bot-avatar.tsx
+grep -q 'level={props.level}' apps/mobile/components/animated-bot-avatar.tsx
+grep -q 'live={motion !== "static"}' apps/mobile/components/bots/bot-avatar.tsx
+if grep -qE 'setInterval|requestAnimationFrame|useAnimatedProps' \
+  apps/mobile/components/bots/character-avatar.tsx apps/mobile/components/bots/character-vfx.tsx; then
+  echo "::error::character-avatar/vfx uses JS timers or useAnimatedProps instead of UI-thread styles"
+  exit 1
+fi
+python3 "$HERE/check-worklet-calls.py" apps/mobile/components/bots/character-avatar.tsx \
+  "return useAnimatedStyle(() => {" "});" --api useAnimatedStyle \
+  --worklet sampleCharacterMotion=apps/mobile/lib/bots/character-choreography.ts
+python3 "$HERE/check-worklet-calls.py" apps/mobile/components/bots/character-avatar.tsx \
+  "const bodyStyle = useAnimatedStyle(() => {" "});" --api useAnimatedStyle \
+  --worklet sampleCharacterMotion=apps/mobile/lib/bots/character-choreography.ts
+python3 "$HERE/check-worklet-calls.py" apps/mobile/components/bots/character-vfx.tsx \
+  "const ringStyle = useAnimatedStyle(() => {" "});" --api useAnimatedStyle \
+  --worklet sampleCharacterMotion=apps/mobile/lib/bots/character-choreography.ts
+python3 "$HERE/check-worklet-calls.py" apps/mobile/components/bots/character-vfx.tsx \
+  "const leftPropStyle = useAnimatedStyle(() => {" "});" --api useAnimatedStyle \
+  --worklet sampleCharacterMotion=apps/mobile/lib/bots/character-choreography.ts
+python3 "$HERE/check-worklet-calls.py" apps/mobile/components/bots/character-vfx.tsx \
+  "const rightPropStyle = useAnimatedStyle(() => {" "});" --api useAnimatedStyle \
+  --worklet sampleCharacterMotion=apps/mobile/lib/bots/character-choreography.ts
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.

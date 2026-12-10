@@ -1,4 +1,4 @@
-# 客户端同步官方 main：阶段 20（2026-12-10）
+# 客户端同步官方 main：阶段 21（2026-12-10）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
@@ -55,9 +55,23 @@ Pickle/Muse 对话节奏），与阶段 11 逐文件三方合并后并存。
 ② **首帧零闪烁与稳态头栏**：`useAvatarPack` 优先按路由 `botId ?? currentBot?.id` 即刻读取 3D 头像包与用户气泡柔色；`headerLayout` 按布尔工作态依赖记忆，消除状态文案切换时的冗余重算，动态计时刷新由 1s 放宽至 5s；
 ③ **更丰富的 3D 头像表情与多气泡入场动效**：`avatarPoseForStage` 区分对话与后台运行态（`thinking` 后台用 `work`、前台用 `think`，`listening`/`speaking`/`done` 展示 `happy`，失败保留专注神情，`backgroundOnly` 完成状态保持 2.4s）；实时多气泡连发（`6s` 内、第 2 条起）增加轻量 `180ms` 渐显微上浮节奏；
 ④ **收件箱实时进度与锁屏灵动岛防残留**：`Inbox` 列表订阅 `mobileLogoAvatarActivity`，后台活跃任务实时显示 `正在思考…` / `正在查资料…` / `正在回复…` / `正在操作电脑…`；`RakazoWorkActivities` 为本地灵动岛卡片写入 30 分钟 `staleDate`，`useWorkActivityCard` 增加 `focused` 护栏并恢复 `endUnfollowedWorkActivity` 防旧请求误关，App 回到前台自动清理超过 20 分钟的残留本地卡片；`ios.buildNumber` 6 → 7。
-`build.sh` 只应用 `client-stage20-20261210.patch` 一个补丁（阶段 19 的补丁文件随之删除，内容已并入）。
+**阶段 21（本提交）把全部 3D 卡通头像升级为 120Hz 全天候灵动酷炫舞台**：
+① **告别“静图”——五幕循环自主演绎与错峰律动**：新增 UI 线程纯 worklet 编舞引擎 `apps/mobile/lib/bots/character-choreography.ts`，即使处于 `idle` 静止期，每个头像也在 14 秒五幕周期里丝滑轮播多套 3D 动作与微弹跳（不再卡死在 `idle.webp`），并按 `botId` 自动分配确定性相位偏移（`phaseOffset`），列表与顶栏群像绝不同步齐动；通过 `CHARACTER_IMAGE_ZOOM = 1.14` 与底部锚点约束确保半身袍服旋转跳动时不露平底边；
+② **14 个 Bot 专属原型与炫酷 SVG 特效层**：`resolveCharacterProfile` 为现网全部 14 个 Bot（`小猪包`、`开发助理`、`小说写手`、`PPT大师`、`占卜师`、`生活助理`、`刷题教练`、`备忘录`、`运维助理`、`做饭教练`、`中奖大师`、`邮件大师`、`验模员`、`影像大师`）及兜底 Bot 匹配各自专属动作节奏（黑客切屏、`Lissajous` 零重力漂浮、侦探窥探、机械棘轮、颠勺弧线等）；新增 `apps/mobile/components/bots/character-vfx.tsx`（`SvgXml` 绘制，全 UI 线程驱动），为 `>=26pt` 头像配备持续旋转能量环、`>=40pt` 头像配备双侧 2.5D 视差漂浮招牌道具徽章（避开顶部未读红点与底部名字胶囊）；
+③ **全链路信号打通与三段式点击连招**：`avatar-packs.ts` 在本地 `index.json` 持久化 `character` 描述；`AnimatedBotAvatar` 与 `BotAvatar` 完整透传 `name`、`chief`、`stageState`、`backgroundOnly`、`level` 与 `live={motion !== "static"}`，覆盖聊天顶栏、语音通话卡、收件箱列表、置顶磁贴、资料页（支持 3 段式点击连招炫技：`happy` 双连跳 → `work` 戴耳机搓碟 → `think→happy` 灵光乍现缩放）、搜索与设置；`ios.buildNumber` 7 → 8。
+`build.sh` 只应用 `client-stage21-20261210.patch` 一个补丁（阶段 20 的补丁文件随之删除，内容已并入）。
 
-## 阶段 20 交付（本提交）
+## 阶段 21 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage21-20261210.patch`（8.5 MB；阶段 20 全部内容 + 阶段 21 全天候 120Hz 14 原型 3D 头像舞台） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36` |
+| 配套服务端 | 无需改动（`up37` 照常） |
+| 改动/新增文件 | 10 个（相对 stage 20）：`apps/mobile/app.json`、`apps/mobile/lib/bots/avatar-packs.ts`、`apps/mobile/lib/bots/avatar-packs.test.ts`、`apps/mobile/lib/bots/character-choreography.ts`（新增）、`apps/mobile/lib/bots/character-choreography.test.ts`（新增）、`apps/mobile/components/bots/character-vfx.tsx`（新增）、`apps/mobile/components/bots/character-avatar.tsx`、`apps/mobile/components/bots/character-avatar.test.tsx`、`apps/mobile/components/animated-bot-avatar.tsx`、`apps/mobile/components/bots/bot-avatar.tsx` |
+| 检查与测试 | 13 个可运行核心测试集 **108/108 全过**（`character-choreography.test.ts` 4/4 实测 14 现网 Bot 独立原型/相位错峰/五幕动作边界/3 段连招、`character-avatar.test.tsx` 4/4、`avatar-packs.test.ts` 5/5、`avatar-stage.test.tsx` 4/4、`call-card-keep-awake.test.tsx` 7/7、`activity-pacing.test.ts` 10/10、`chat-header-hero.test.tsx` 2/2、`inbox-render.test.tsx` 35/35、`conversational-bubbles.test.ts` 4/4、`share-suggestions.test.ts` 8/8、`incoming-share-import.test.tsx` 3/3、`work-activity.test.ts` 11/11、`thread-attachments.test.tsx` 11/11）；8 个改动/新增 TS/TSX 文件 `biome check` 0 错误（`animated-bot-avatar.tsx` format 0 错误），`@rakazo/mobile` `tsrs --noEmit` 本期改动/新增文件 0 错误（仅余 6 处既有测试错误），5 个 `useAnimatedStyle` worklet 块全部 `WORKLET_GATE_OK`；干净 `23e38e36` 树应用补丁后 `git write-tree` 与源树一致，`build.sh` 阶段 1–21 全部静态门禁通过 |
+
+## 阶段 20（已并入阶段 21 补丁，保留供对照）
 
 | 项 | 值 |
 |---|---|

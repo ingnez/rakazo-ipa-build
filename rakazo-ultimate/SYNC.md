@@ -1,4 +1,4 @@
-# 客户端同步官方 main：阶段 22（2026-12-11）
+# 客户端同步官方 main：阶段 23（2026-12-11）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`
@@ -63,9 +63,23 @@ Pickle/Muse 对话节奏），与阶段 11 逐文件三方合并后并存。
 ① **MCP 直连预设与技能工坊双端对齐 `up41`**：合入 `contracts`/`core`（`#7961`/`#8048`/`#8336`/`#8337`/`#8359`/`#8400`/`#8453`/`#8483`，保留 `savedPluginParts` 与 `FEATURED_CJK_ALIASES`）及移动端 `integrations.tsx`、`skills.tsx`、`mcp-server`、`plugin`、`AppConnectCard`，将官方远程 MCP 预设/OAuth 检查/自定义认证输入/插件图标无缝融入 Stage 16–20 自定义分组布局（完整保留 `IphoneConnectorGroup`、`integrations-cache`、`ConnectAppRow`、`BottomFade`）；
 ② **A 类界面/键盘/布局与顶栏保存统一**：合入 `#8391`（新增原生 `RakazoSheetLayoutSubscriber.swift` 与表单避让）、`#8401`（`model-connection` / `model-settings` / `bot-settings` / `group-settings` 统一 `useScreenHeader` 顶栏保存，同时保留 Stage 18 后台模型与思考度控制及 Stage 11 无 Icon set 约束）、`#8374`（空输入栏高度重置，保留 `ModelChip` 与 `useKeyboardLift`）、`#7832` 消息菜单补 `Copy id`（保留「这轮用到的记忆」）、`#7986`/`#8113`/`#8120`/`#8181`/`#8206`/`#8335`/`#8362`；
 ③ **B 类性能优化、断点续传、语音倍速与测试补强**：合入 `#7714`/`#7843`（`core` + `CallCard` 语音播放倍速 `SpeechRateButton` + `voice.ts` `CLIP_START_MS = 3_000` 看门狗）、`#8039` 流式字节上限、`#8071` 消息渠道、`#8445` 会话令牌与连接层简化、`#8458`/`#8468` 热路径渲染保留（`thread-rows` `retainThreadItem`、`thread-live` `progressFrame` 节流与 `unsubscribeNetwork` 重连）、`#8485` 本地存档游标断点续传（`savedReady` 等待与 `awayMs` 校准并存）；补齐 `addedMcpEndpoints(sources, mcpServers)` 调用与 `useCallback` 导入，并递增 `ios.buildNumber` 8 → 9。
-`build.sh` 只应用 `client-stage22-20261211.patch` 一个补丁（阶段 21 的补丁文件随之删除，内容已并入）。
+**阶段 23（本提交，对齐服务端 `up42`）全面修复推送锁屏老头像 Bug（`IMG_3419`），并彻底打磨群聊全链路体验与 P0 Bug**：
+① **推送锁屏 3D 卡通头像修复**：`NotificationService.swift` 扩展 `maxAvatarCharacters = 4096` 并按 `App Group Cache -> payload["sender"]["avatarLarge"] ?? avatar` 优先级加载 3D 头像（通过 `intent.setImage(image, forParameterNamed: \.sender)` 注入通讯通知）；`RakazoShareBridge.swift`、`avatar-packs.ts` 与 `RakazoIncomingCalls.swift` 同步将本地 3D 头像缓存到 App Group `Library/Caches/rakazo-push-avatars/<safeBotId>.png`，即使服务端不附带头像也能优先呈现高分辨率 3D 头像；配套 `up42` 服务端使用 `sharp` 将 `BotAvatarPack.idle` WebP 合成为白底圆角 mozjpeg 随推送下发；
+② **8 项群聊 P0 问题彻底根治**：多 Bot 并发流式气泡严格保序（`thread.progress` 就地更新且正式消息始终落在 `progress:*` 之上）、群组 `@` 选择器完整透传 `groupMemberBotIds` / `groupMemberNames` / `description` 与主理人/成员标签、群聊后台助手卡片支持 `groupId` 一键停止、`handoff` 不再吞并同消息其他内容块并升级为双 3D 头像交接卡片 `HandoffRelayCard`、群聊灵动岛初始化标题不再为空、群 `threadSnapshot` 通过 `failedRuns` 保留各成员报错而不被兄弟成员完成覆盖、修复 `ActivityMark` 标签与头像错位并放开群内 `botComposing` 写作态；
+③ **灵动 3D 群聊舞台与极简高效协作交互**：群头栏 `GroupSeats` 在雕刻槽位中直接渲染动态 3D 头像与工作态绿色激活环，群内开放 `LedgerPanel` 与 `TaskStepsSheet`；消息行渲染 `24pt` 3D 头像（点击直达单聊、长按快捷 `@提及`）与 3 分钟说话人气泡聚类；composer 上方新增横向快捷 `@成员` / `@所有人` 胶囊条与 `@` 选择器 `24` 行可滚动展开、发送预览栏精准提示「仅唤醒 @BotName」；`new-group.tsx` 与 `group-settings.tsx` 支持 `智能协作` / `主理人统筹` / `全员圆桌`（`replyPolicy`）、`完成时推送通知`（`notifyOnFinish`）、`设为主理人`、`清空群聊记录`、`复制群聊` 与 `归档群聊`；系统分享页 `/share` 与收件箱 `GroupRow` 同步补齐群协作摘要与静音标识；`ios.buildNumber` `9` → `10`。
+`build.sh` 只应用 `client-stage23-20261211.patch` 一个补丁（阶段 22 的补丁文件随之删除，内容已并入）。
 
-## 阶段 22 交付（本提交）
+## 阶段 23 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage23-20261211.patch`（8.9 MB；阶段 22 全部内容 + 阶段 23 群聊极致体验与 3D 推送头像） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36`（`apps/mobile/package.json`、`pnpm-lock.yaml` 与 stage22 相比 0 字节变化） |
+| 配套服务端 | `up42`（`local-20261211up42r2` @ `a5f6dbc0e`：智能群聊路由、`replyPolicy`/`notifyOnFinish`、`failedRuns`/`compactionNotice` 群快照、WebP->mozjpeg 3D 推送头像） |
+| 改动文件 | 41 个（相对 stage 22，+1,658 / -227 行，`ios.buildNumber` `"9"` -> `"10"`） |
+| 检查与测试 | **19 组核心 Vitest 套件（538/538 用例）全过**（含 `thread-snapshot-events` 103/103、`group-mentions` 104/104、`composer-mentions` 32/32、`ledger-tasks` 29/29、`thread-composer` 94/94、`group-seats-view` 5/5、`group-settings` 8/8、`new-group` 24/24、`bot-member-picker` 12/12、`inbox-render` 35/35、`inbox-swipe` 21/21、`use-inbox-chat-actions` 38/38、`share-route` 9/9、`thread-warmup` 6/6、`with-agent-notifications` 3/3、`avatar-packs` 5/5、`character-choreography` 4/4、`character-avatar` 4/4、`chat-header-hero` 2/2）；41 个改动文件 `biome check` 0 新增错误（仅余 Stage 22 原有 `group-seats.tsx:253,259` 与 `ledger-panel.tsx:253` 4 处既有主题色提示），`tsc --noEmit` 对 `@rakazo/contracts`/`@rakazo/core` 0 错误且 `@rakazo/mobile` 本期改动 0 新增错误（仅余 Stage 22 既有 6 处测试错误），5/5 `WORKLET_GATE_OK`，干净 `23e38e36` 树应用补丁后 `git write-tree` 与源树 `92cef46612b10ddd85d6c1703e7833e802d4fb1f` 逐字节一致，`build.sh` 阶段 1–23 全部静态门禁通过 |
+
+## 阶段 22（已并入阶段 23 补丁，保留供对照）
 
 | 项 | 值 |
 |---|---|

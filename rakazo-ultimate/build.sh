@@ -90,6 +90,14 @@
 # layout/keyboard/picker fixes (#7832/#7986/#8113/#8120/#8181/#8206/#8335/#8362), streaming byte caps (#8039),
 # multi-step messaging guide (#8071), call playback speed control & 3s startup watchdog (#7714/#7843),
 # saved-cursor resume & hot-path perf (#8445/#8458/#8468/#8485), and ios.buildNumber 9.
+# Stage 23 — this script — fixes the iOS Lock Screen push notification 3D avatar bug (IMG_3419) &
+# upgrades Group Chat UX end-to-end against server up42: NotificationService checks opportunistic
+# App Group Library/Caches/rakazo-push-avatars/<safeBotId>.png (populated by RakazoShareBridge) and
+# falls back to sender.avatarLarge ?? sender.avatar (4096-char budget), setting intent.sender image;
+# P0 multi-bot concurrency/mention/helper-stop/handoff/LiveActivity/failedRuns/activity fixes; smart
+# group routing (selectSmartGroupResponders + replyPolicy smart/lead/roundtable + notifyOnFinish),
+# living 3D GroupSeats with green active ring, 24pt clustered speaker avatars, HandoffRelayCard,
+# quick group mention strip, targeted ComposerReplyBar, Share Sheet group targets, and buildNumber 10.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsc --noEmit`) and tested; see SYNC.md.
 #
@@ -124,8 +132,8 @@ git log -1 --format='upstream %H %s'
 # WebP ImageIO Share Sheet suggestion fix, stage-19 Share Sheet suggestion diagnostics,
 # stage-20 client polish & Live Activity reliability, stage-21 continuous 120Hz living 3D
 # character choreography & 14 bespoke VFX archetypes, and stage-22 upstream perf/UX/playback
-# speed/MCP-Skills sync.
-git apply -v "$HERE/client-stage22-20261211.patch"
+# speed/MCP-Skills sync, and stage-23 extreme group chat UX & 3D push notification avatars.
+git apply -v "$HERE/client-stage23-20261211.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -701,13 +709,13 @@ grep -q 'visibleRetry' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
 grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/failed-send-bubble.tsx
 
-# Stage 21/22 checks: buildNumber 9 (Stage 22), continuous 120Hz living 3D character choreography,
+# Stage 21/22/23 checks: buildNumber 10 (Stage 23), continuous 120Hz living 3D character choreography,
 # 14 bespoke per-bot archetypes, rotating energy ring + 2.5D parallax props via SvgXml, worklet
 # safety, and metadata/signal forwarding across AnimatedBotAvatar & BotAvatar.
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "9") throw new Error("ios.buildNumber is not 9");
+if (String(appJson.ios?.buildNumber) !== "10") throw new Error("ios.buildNumber is not 10");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -761,6 +769,14 @@ grep -q 'directPresets' 'apps/mobile/app/(settings)/integrations.tsx'
 grep -q 'IphoneConnectorGroup' 'apps/mobile/app/(settings)/integrations.tsx'
 grep -q 'regenerateAvatarPack' apps/mobile/app/bot-profile.tsx
 grep -q 'backgroundThinkingLevel' apps/mobile/app/bot-settings.tsx
+
+# Stage 23 checks: extreme group chat UX (up42 parity) & 3D push notification avatars.
+grep -q 'rakazo-push-avatars' apps/mobile/native/notifications/NotificationService.swift
+grep -q 'avatarLarge' apps/mobile/native/notifications/NotificationService.swift
+grep -q 'cacheBotNotificationAvatar' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'selectSmartGroupResponders' packages/core/src/composer/group-mentions.ts
+grep -q 'replyPolicy' apps/mobile/app/group-settings.tsx
+grep -q 'HandoffRelayCard' apps/mobile/components/thread/message-bubble.tsx
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.

@@ -138,9 +138,10 @@ git log -1 --format='upstream %H %s'
 # WebP ImageIO Share Sheet suggestion fix, stage-19 Share Sheet suggestion diagnostics,
 # stage-20 client polish & Live Activity reliability, stage-21 continuous 120Hz living 3D
 # character choreography & 14 bespoke VFX archetypes, and stage-22 upstream perf/UX/playback
-# speed/MCP-Skills sync, stage-23 extreme group chat UX & 3D push notification avatars, and
-# stage-24 Group Collab v2 + Build 10 launch crash fix + app-wide UX & i18n polish.
-git apply -v "$HERE/client-stage24-20261211.patch"
+# speed/MCP-Skills sync, stage-23 extreme group chat UX & 3D push notification avatars, stage-24
+# Group Collab v2 + Build 10 launch crash fix + app-wide UX & i18n polish, and stage-25 Duet
+# typography, 96% warm-paper chat, seamless dark headers, quick-reply pills & workspace bar.
+git apply -v "$HERE/client-stage25-20261211.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -149,8 +150,11 @@ test -f apps/mobile/assets/splash-icon.png
 test -f apps/mobile/assets/splash-icon-dark.png
 test -f apps/mobile/assets/notification-icon.png
 test -f apps/mobile/assets/monochrome-icon.png
+test -f apps/mobile/assets/fonts/xvf/XVF-Light.ttf
 test -f apps/mobile/assets/fonts/xvf/XVF-Regular.ttf
+test -f apps/mobile/assets/fonts/xvf/XVF-Medium.ttf
 test -f apps/mobile/assets/fonts/xvf/XVF-Semibold.ttf
+test -f apps/mobile/assets/fonts/xvf/XVF-Bold.ttf
 node -e '
 const p = require("./apps/mobile/app.json").expo;
 const font = (p.plugins || []).find((x) => Array.isArray(x) && x[0] === "expo-font");
@@ -539,8 +543,8 @@ if (!/\? splitConversationalBubbles\(contentText\)\s*:\s*\[contentText\];/.test(
 // The stacked bubbles are the same message: the first keeps its whole top-left corner and the last
 // its bottom-left one, the ones between are joined, and every bubble keeps the long-press menu and
 // the message\u2019s accessibility actions.
-if (!/borderTopLeftRadius: isFirst \? 20 : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the top corner");
-if (!/borderBottomLeftRadius: isLast \? 20 : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the bottom corner");
+if (!/borderTopLeftRadius: isFirst \? (18|20) : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the top corner");
+if (!/borderBottomLeftRadius: isLast \? (18|20) : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the bottom corner");
 if (!/\{isFirst && speaker \? \(/.test(src)) throw new Error("the speaker name is repeated on every bubble");
 const block = /if \(bubbleChunks\.length > 1\) \{([\s\S]*?)\n  \}\n  return \(/.exec(src);
 if (!block) throw new Error("the bubble card no longer draws one bubble per beat");
@@ -717,13 +721,13 @@ grep -q 'visibleRetry' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
 grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/failed-send-bubble.tsx
 
-# Stage 21/22/23/24 checks: buildNumber 11 (Stage 24), continuous 120Hz living 3D character choreography,
+# Stage 21/22/23/24/25 checks: buildNumber 12 (Stage 25), continuous 120Hz living 3D character choreography,
 # 14 bespoke per-bot archetypes, rotating energy ring + 2.5D parallax props via SvgXml, worklet
 # safety, and metadata/signal forwarding across AnimatedBotAvatar & BotAvatar.
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "11") throw new Error("ios.buildNumber is not 11");
+if (String(appJson.ios?.buildNumber) !== "12") throw new Error("ios.buildNumber is not 12");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -796,6 +800,17 @@ grep -q 'stopBotId' packages/contracts/src/threads/threads-rpc.ts
 grep -q 'group_charter' packages/core/src/bots/bot-messages.prompt.ts
 grep -q 'GROUP_INSTRUCTIONS_MAX_LENGTH' apps/mobile/app/group-settings.tsx
 grep -q 'onShowGroupRoster' apps/mobile/components/thread/header/chat-header-bar.tsx
+
+# Stage 25 checks: Duet typography (XVF static opsz=16 slices + ChatProseWeightContext), 96% warm-paper chat,
+# seamless dark header, contextual quick-reply pills, and auto-hiding workspace bar.
+test -f apps/mobile/lib/messages/quick-replies.ts
+test -f apps/mobile/components/thread/quick-reply-pills.tsx
+test -f apps/mobile/components/thread/thread-workspace-bar.tsx
+grep -q 'QuickReplyPills' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'ThreadWorkspaceBar' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'ChatProseWeightContext' packages/chat-ui/src/native/native-markdown.tsx
+grep -q 'headerBlurEffect: "none"' apps/mobile/lib/use-home-header.tsx
+grep -q 'MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.
@@ -877,9 +892,11 @@ ls -lh Rakazo-unsigned.ipa
 IPA_PLIST="$(mktemp -d)"
 unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/Info.plist' -d "$IPA_PLIST"
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Regular.ttf'
+/usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Medium.ttf'
+/usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Light.ttf'
 /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx Bot
 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 1.0.24
-unzip -l Rakazo-unsigned.ipa | grep -E 'XVF-Regular.ttf'
+unzip -l Rakazo-unsigned.ipa | grep -E 'XVF-(Light|Regular|Medium)\.ttf'
 
 # The app icon is compiled from the Bot PNG by actool (resized and masked), so it cannot be
 # compared byte for byte with the source; the package must at least carry a compiled icon set.

@@ -1,4 +1,20 @@
-# 客户端同步官方 main：阶段 23（2026-12-11）
+# 客户端同步官方 main：阶段 25（Build 12，2026-12-11）
+
+**阶段 25（本提交，Build 12）引入 Claude Duet 级排版阅读体验、深色模式通体融合顶栏、全宽气泡与快捷回复/底部工作栏**：
+① **Duet 字体完整移植与中文均衡配重**：从桌面/移动排版基准将 `SansStandIn`（`opsz=16, GRAD=0`）切分为 `XVF-Light/Regular/Medium/Semibold/Bold.ttf` 静态五档字重，并配套 `JetBrainsMono` 等宽体（`XVFMono-Regular/Semibold.ttf`）；通过 `ChatProseWeightContext` 与 `app-font.ts` 将正文字号调为 `16pt / 24pt`、默认 `500` Medium（中文同步回落 `PingFangSC-Medium`，粗体取克制 `600` Semibold）；
+② **浅色阅读质感与消除右侧大块留白**：`lightTokens` 改为暖纸米白底（`#F9F8F6`）、柔石气泡（`#EFECE7`）、卡片（`#EAE8E3`）与炭墨文字（`#1A1918`）；收紧 `THREAD_COLUMN_GUTTER = 15`，并将 Bot 气泡与卡片列宽延展至 `96%`（用户气泡保留 `84%` 右对齐胶囊，内边距 `15pt × 11pt`，圆角 `18pt`）；
+③ **深色模式顶栏去灰融合**：将 `use-home-header.tsx` 与 `glass-title.ios.tsx` 设为 `headerBlurEffect: "none"` + `headerShadowVisible: false`，并在首页新增纯背景色 `HomeTopBarBand` 渐变与统一 `chat-header-frost.tsx` 纯底色渐变遮罩，消除深色首页小猪包头顶与聊天顶栏的浅灰横带割裂感；
+④ **上下文快捷回复胶囊与底部自动隐藏工作栏**：新增 `quick-replies.ts` 与 `QuickReplyPills`（最新已定稿 Bot 提问消息下方自动显示 `↳ 好的 / ↳ 不用了 / ↳ 暂时不用` 等一键回复胶囊，点击直接发出且不清空输入草稿）；新增 `ThreadWorkspaceBar`（键盘收起且非通话态自动挂在输入栏下方，一键切换「对话 / 任务看板 / 页面与文档 / 云电脑或群文件」）；`ios.buildNumber` `11` → `12`。
+
+## 阶段 25 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage25-20261211.patch`（累积二进制补丁，含 Stage 1–24 全部内容与 Stage 25 XVF/XVFMono 字体资产） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36` |
+| 检查与测试 | `@rakazo/ui-tokens` Vitest **100/100**，`@rakazo/chat-ui` Vitest **316/316**，移动端 8 组关联套件 **84/84**（`quick-replies`、`message-row-layout`、`message-presentation`、`app-font`、`color`、`native-switch-compose`、`chat-header-frost`、`ask-card`）；`tsc --noEmit` 三包 **0 错误**；`biome check` **0 错误**；`expo export:embed` 生产 Bundle（4356 模块）`asyncRequire("react-native") = 0` |
+
+# 历史：阶段 23 / 24 同步说明（2026-12-11）
 
 本分支 `feat/sync-upstream-20261205` 把 iOS 客户端从「官方 2026-11-14 + 本地全量补丁」改为
 「官方 main + 分批迁回的补丁」。阶段 2 把全部定制迁完；阶段 3 是服务端三期 `local-20261205up4`

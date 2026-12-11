@@ -167,8 +167,9 @@ git log -1 --format='upstream %H %s'
 # interactive Page preview, live phone alarms, inline instructions, full-height composer (build 15),
 # and stage-29 connector resume + wake retry + one chat appearance for every bot, and
 # stage-30's 96% bot column with the panel's own 气泡宽度 (build 17), and
-# stage-31's 1:1 Duet sub-threads, curved stems, native Swarm, G1–G10 gems & Memory fix (build 18).
-git apply -v "$HERE/client-stage31-20261212.patch"
+# stage-31's 1:1 Duet sub-threads, curved stems, native Swarm, G1–G10 gems & Memory fix (build 18), and
+# stage-32's full 14-bee audit sweep (13 PNG paragraph brand icons, CRLF SSE, /task SSE/reconcile, [⊞ | ⓘ] separation, 1/N wizard, Make in-studio picker, PiP isolation, AlarmKit/Notifications/Share native fixes, Settings & Memory upgrades, build 19).
+git apply -v "$HERE/client-stage32-20261212.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -749,13 +750,13 @@ grep -q 'visibleRetry' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
 grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/failed-send-bubble.tsx
 
-# Stage 21/22/23/24/25/26/27/28/29/30/31 checks: buildNumber 18 (Stage 31), continuous 120Hz living 3D character choreography,
+# Stage 21/22/23/24/25/26/27/28/29/30/31/32 checks: buildNumber 19 (Stage 32), continuous 120Hz living 3D character choreography,
 # 14 bespoke per-bot archetypes, rotating energy ring + 2.5D parallax props via SvgXml, worklet
 # safety, and metadata/signal forwarding across AnimatedBotAvatar & BotAvatar.
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "18") throw new Error("ios.buildNumber is not 18");
+if (String(appJson.ios?.buildNumber) !== "19") throw new Error("ios.buildNumber is not 19");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -888,7 +889,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "18"' apps/mobile/app.json
+grep -q '"buildNumber": "19"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -932,6 +933,19 @@ grep -q 'export function fullMessageQuoteText' packages/core/src/messages/messag
 grep -q 'voiceMonochromeFill' packages/ui-tokens/src/index.ts
 grep -q 'swarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'parallelCount' apps/mobile/components/thread/thread-screen.tsx
+
+# Stage 32 checks: full 14-bee audit sweep (Build 19):
+# 13 Retina PNG brand icons in EnrichedMarkdownText flowing paragraphs, thread-scoped 1/N AskWizardProvider,
+# separated [⊞ | ⓘ] header actions, race-free onSetSwarmMode, numeric unreadCount scroll pill, CRLF SSE frame fix.
+test -f packages/chat-ui/src/native/brand-link-icons.ts
+test -f apps/mobile/components/cards/ask-wizard-context.tsx
+grep -q 'brandLinkIconUri' packages/chat-ui/src/native/native-markdown.tsx
+grep -q 'AskWizardProvider' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
+grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
+grep -q 'group.com.rakazo.app' apps/mobile/app.json
+grep -q '"buildNumber": "19"' apps/mobile/app.json
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.

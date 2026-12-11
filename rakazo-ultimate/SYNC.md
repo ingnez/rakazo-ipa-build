@@ -1,4 +1,24 @@
-# 客户端同步官方 main：阶段 31（Build 18，2026-12-12）
+# 客户端同步官方 main：阶段 32（Build 19，2026-12-12）
+
+**阶段 32（本提交，Build 19）基于 Stage 31 完成 14 路全端深查（Bee 1–14）的全部发现（`全改`）**：
+
+① **正文 13 大站点真 PNG 徽标、引用折叠、短气泡点攒防拉伸与无障碍/VoiceOver 修复**：新增 [brand-link-icons.ts](packages/chat-ui/src/native/brand-link-icons.ts)（13 个 48×48 Retina PNG 数据 URI）驱动 [native-markdown.tsx](packages/chat-ui/src/native/native-markdown.tsx) `EnrichedMarkdownText` 正文段落内联图标且跳过多余 favicon 请求；修复 CJK `@mention` 无空格词边界、[links.tsx](packages/chat-ui/src/native/links.tsx) 行高比例缩放与 `CodeFence` 记忆化；解除 `message-bubble.tsx` / `failed-send-bubble.tsx` / `reply-line.tsx` 嵌套 `<Pressable>` 长按与 VoiceOver 吞噬；修复 `thread-connector-stem.tsx` RTL 与空白缝、群状态行误挂 Lead 头像、混合 Swarm 卡片合并及 `Key` 稳定、短用户气泡点赞拉伸、`已读` 横向并排、以及 [reply-line.tsx](apps/mobile/components/thread/reply-line.tsx) `measuredLines` 行数折叠锁定。
+
+② **顶栏 `[⊞ | ⓘ]` 语义解耦、Drawer、Scroll 计数与 Composer / 外观面板完善**：分离 [chat-header-bar.tsx](apps/mobile/components/thread/header/chat-header-bar.tsx) `[⊞]`（切工作台/返回对话）与 `[ⓘ]`/`[👥]`（打开操作菜单或群/助手资料）并拓宽 `92pt` 按钮通道；保留 [channel-quick-drawer.tsx](apps/mobile/components/thread/channel-quick-drawer.tsx) 退出动画、右滑/左滑关闭、SplitView 隐藏重复按钮并展示实时 `swarmBatches`；[thread-scroll.ts](packages/core/src/threads/thread-scroll.ts) 与 [scroll-to-bottom-button.ios.tsx](apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx) 驱动精准数字 `有 N 条新消息`；[thread-composer.tsx](apps/mobile/components/composer/thread-composer.tsx) 修 `slash-picker` 高亮越位、去掉重复小结动作、全屏编辑器同步 `mentionBindings` 与安全区、放大附件裁切区并为极简白底语音键增加实心内盘，配合 [appearance.tsx](apps/mobile/app/(settings)/appearance.tsx) HEX 显式「应用」按钮。
+
+③ **网络底座、`PhoneConnectorSocket`、`swarmMode` 竞态与 `/task`・`SwarmBoardSheet` 全面加固**：[api-live.ts](apps/mobile/lib/api/api-live.ts) 修复 Proxy 返回 `\r\n\r\n` SSE 分帧漏事件问题；`server-headers.ts` / `roster-signals.ts` / `incoming-calls.ts` / `thread-live.ts` / `thread-sync.ts` 接入请求头超时、弱网路径重连与未水合快速重试；[thread-send.ts](apps/mobile/lib/thread/send/thread-send.ts) 修复 `swarmMode` 提前清零竞态、支持语音携带 `swarmMode` 及卡片反馈 `isolatedDirect` 隔离；[task-subthread-screen.tsx](apps/mobile/components/tasks/task-subthread-screen.tsx) 增加防死循环路由守卫、`threads/subscribe` 实时流、`clientNonce` 对账、`queued`/`leased` 状态、交互式 `ask`/`choice`/`file`/`image` 渲染及转交目标校验；[swarm-board-sheet.tsx](apps/mobile/components/tasks/swarm-board-sheet.tsx) 支持选定单只蜜蜂广播、保留失败草稿、停机二次确认与 Ledger `resolvedAt` 可重开修正。
+
+④ **Make 原位拾取、`1/N` 线程级审批、`[💻]` PiP、原生 Swift 模块与首页/记忆/设置全量打磨**：新增 [ask-wizard-context.tsx](apps/mobile/components/cards/ask-wizard-context.tsx) 替代全局 `Symbol.for`；Make「点选元素修改」留在 Studio 内直接发起修改（[thread-make-flow.tsx](apps/mobile/components/thread/thread-make-flow.tsx)）；`AppConnectCarousel` 与 `integrations.tsx` 匹配复合标识并释放慢请求锁；[computer-pip-overlay.tsx](apps/mobile/components/computer/computer-pip-overlay.tsx) 增加跨 Bot 隔离、前后台切换自动隐私遮帘且不卸载 `WebView`；修复 `PhoneAlarmKit.swift`（async cancel 竞态）、`NotificationService.swift` + `with-agent-notifications.js`（`group.com.rakazo.app` + 1:1/群头像绑定）、`WorkLiveActivity.swift`、`PhoneLocationConnector.swift`（并发定位队列）与 `with-share-extension.js`；首页 `app/index.tsx` 动态视图增加显式退出恢复控件，`memory.tsx` 升级全量列表与 Markdown 详情弹窗，`account.tsx` 补齐设置搜索并离开页清敏，`bot-settings`/`new-bot` 深浅切换实时重绘。
+
+## 阶段 32 交付（Build 19）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage32-20261212.patch`（累积二进制补丁，含 Stage 1–31 全部内容与 Stage 32 全套改造，基于上游 `23e38e36`） |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"18"` → `"19"` |
+| 检查与测试 | `biome check` 全 127 个改动 JS/TS/JSON **0 错误**（生产 `.tsx` 零硬编码 hex，零动态 RN 导入）；`tsrs --noEmit` 五包（`contracts`/`core`/`ui-tokens`/`chat-ui`/`mobile`）**0 错误**；Worklet 守卫 **5/5**；核心与回归 Vitest（`core` 19、`C1` 306、`C2` 65、`C3` 220、`C4` 364、TS 对齐集 148 及 `thread-feedback` Retry 回归）全部通过；`expo export:embed` iOS 生产包（4,375 模块，14M）；干净树 `23e38e36` 补丁回放 `git write-tree` 一致且 `build.sh` 静态门禁全过 |
+
+# 历史：阶段 31 同步说明（Build 18，2026-12-12）
 
 **阶段 31（本提交，Build 18）深度解剖 Claude Duet (`1.261208.51`) 并完整落地全栈交互能力、主聊去杂减噪、十大边角体验打磨、原生「🐝 蜂群模式」及记忆页异常修复（严格保留 Stage 29/30 全部成果：`96%` 默认列宽、`87/92/96%` 气泡宽度、400 常规字重、前后台连接器重连、首读重试）**：
 

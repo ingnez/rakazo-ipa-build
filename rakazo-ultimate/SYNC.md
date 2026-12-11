@@ -1,4 +1,28 @@
-# 客户端同步官方 main：阶段 30（Build 17，2026-12-12）
+# 客户端同步官方 main：阶段 31（Build 18，2026-12-12）
+
+**阶段 31（本提交，Build 18）深度解剖 Claude Duet (`1.261208.51`) 并完整落地全栈交互能力、主聊去杂减噪、十大边角体验打磨、原生「🐝 蜂群模式」及记忆页异常修复（严格保留 Stage 29/30 全部成果：`96%` 默认列宽、`87/92/96%` 气泡宽度、400 常规字重、前后台连接器重连、首读重试）**：
+
+① **真·互动式后台任务子线程 `/task`（1:1 对标 Duet）**：新增 [app/task.tsx](apps/mobile/app/task.tsx) 与 [task-subthread-screen.tsx](apps/mobile/components/tasks/task-subthread-screen.tsx)（圆角 `<` / `[≡ 标题 · 进行中]` / `✓` 顶栏、`↻` 刷新、语义清单 `plan` + 去重中文步骤、流中实时插话纠偏与即时一句话确认、结束后继续追问、`"挪给 #专员 >"` 调用真实后端 `threads/transferHelperTask` 转交执行）；主聊内只保留三组 `react-native-svg` 弧线（`╭` / `╮`）[thread-connector-stem.tsx](apps/mobile/components/thread/thread-connector-stem.tsx) 连着极简 `[≡ 任务标题]` 胶囊与绿色 `[☑ #PPT大师 >]` 卡片，点击卡片或 Markdown 内 `[标题](task:<id>)` 深链直入 `/task`。
+
+② **主聊天室去杂减噪 & 引用/已读/折叠回应（`IMG_3464`）**：单聊仅后台任务活跃时收敛到底部不再重复刷屏，顶栏头像下方合并为单一顺滑药丸（`正在处理` / `正在处理 · N 路并行`），彻底本地化 `Fetching/Running` 英文泄漏；[reply-line.tsx](apps/mobile/components/thread/reply-line.tsx) / [failed-send-bubble.tsx](apps/mobile/components/thread/failed-send-bubble.tsx) 改为完整多段缩放引用（超 12 行才提供平滑展开）+ 弧线衔接 + 发出气泡 `已读`/`已送达`；[thread-rows.tsx](apps/mobile/components/thread/thread-rows.tsx) 自动将 Bot 的单 emoji 回复折叠为气泡角标 `👍`；[time-separator.tsx](apps/mobile/components/thread/time-separator.tsx) 采用圆角深浅底时间胶囊。
+
+③ **原生「🐝 蜂群模式」（Swarm Mode）与多蜂总控面板**：输入栏新增一键 `🐝 蜂群` 开关与「保持开启」图钉，群聊/单聊联动服务端 `swarmMode` 并行调度（单轮最高 6 路正交分工），主聊自动聚合为紧凑蜂群汇总胶囊，点击打开 [swarm-board-sheet.tsx](apps/mobile/components/tasks/swarm-board-sheet.tsx) 查看每只蜜蜂实时进度、进入单个 `/task` 或**一键向全部活跃蜜蜂广播纠偏指令**。
+
+④ **Duet 十大边角体验打磨（G1–G10）与记忆页修复（`IMG_3465`）**：
+- **G1**：[packages/chat-ui](packages/chat-ui/src/native/links.tsx) 新增 13 个主流站点的内联 `<Svg><Path>` 徽标（GitHub / YouTube / Reddit / X / Figma / Notion / Linear / Slack / Google / Apple / arXiv / Wikipedia / npm）及 `task:` 内部任务链接识别；
+- **G2 & G3**：输入栏精简重构并支持「黑白极简」(`monochrome`) Duet 语音键预设（默认开启，可在外观面板切换）；滚动到底按钮升级为 `有 N 条新消息` 智能胶囊；
+- **G4 & G6**：顶栏左 `≡` 速切抽屉（[channel-quick-drawer.tsx](apps/mobile/components/thread/channel-quick-drawer.tsx)）＋ 右 `[⊞ | I]` 分段胶囊；[AppConnectCarousel.tsx](apps/mobile/components/cards/AppConnectCarousel.tsx) 升级为圆角方框彩色线描徽标＋连接引导；
+- **G5 & G7 & G8 & G9 & G10**：全端密钥自动脱敏点击预览（[secret-key-mask.ts](packages/core/src/security/secret-key-mask.ts)、气泡与账号页）、`1/N` 审批队列指示与「拒绝并附言」、Make 预览 WebView 点选 DOM 元素精准微调、[💻] 可拖拽悬浮画中画窗口与隐私遮帘（[computer-pip-overlay.tsx](apps/mobile/components/computer/computer-pip-overlay.tsx)），以及账号页同义词检索与记忆页（[(settings)/memory.tsx](apps/mobile/app/(settings)/memory.tsx)）分块容错加载（配合服务端恢复 `memory/*` RPC 消除 `MEMORY.md`/`TEAM.md` 上方红字报错）。
+
+## 阶段 31 交付（Build 18）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage31-20261212.patch`（累积二进制补丁，含 Stage 1–30 全部内容与 Stage 31 全套改造，基于上游 `23e38e36`） |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"17"` → `"18"`，`st31src` tree `54d6a56d8dfb14c7acfd89668ae3a0abcbc30395` |
+| 检查与测试 | `biome check` 76 改动文件 **0 错误**（`.tsx` 零硬编码 hex）；`tsrs --noEmit` 五包（`contracts`/`core`/`ui-tokens`/`chat-ui`/`mobile`）**0 错误**；Worklet 守卫 5/5 + 无动态 RN 导入；关联 Vitest **114 文件 / 2,111/2,111 通过**；`expo export:embed` iOS 生产包（4,377 模块，14M）`asyncRequire("react-native") = 0`；干净树补丁回放 `git write-tree` 一致且 `build.sh` 静态门禁全过 |
+
+# 历史：阶段 30 同步说明（2026-12-12）
 
 **阶段 30（本提交，Build 17）把 Bot 气泡与卡片从 Stage 29 的 `87%` 恢复为默认 `96%` 满宽（Stage 29 收窄后右边空出一条，用户明确不喜欢），并在「设置 → 通用 → 聊天外观」面板新增「气泡宽度」三档，选完聊天里的气泡与卡片即时跟着变**：
 

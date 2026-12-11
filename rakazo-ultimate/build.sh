@@ -120,7 +120,11 @@
 # Stage 30 puts the bot column back to the page's full 96% by default — 87% left a strip of
 # empty page down the right — and gives that same panel a 气泡宽度 choice (87 留白 / 92 适中 /
 # 96 宽) that every bot's bubble, its choice and file cards and a call's card read as they draw,
-# with ios.buildNumber 17.
+# and Stage 31 adds 1:1 Claude Duet interactive `/task` sub-threads, 3 curved SVG stems,
+# Swarm Mode (`🐝 蜂群`) command center + cluster cards, full-text quotes + folded `👍`,
+# single-pill clean header + `≡` quick drawer, 13-domain brand badges, Make tap-to-pick,
+# `[💻]` PiP + privacy curtain, 1/N approval wizard + reject notes, Monochrome voice disc,
+# secret masking, and Memory screen resilience, with ios.buildNumber 18.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsrs --noEmit`) and tested; see SYNC.md.
 #
@@ -162,8 +166,9 @@ git log -1 --format='upstream %H %s'
 # 1:1 Duet MakeFlow live page studio, 10 recurring templates, pinned tab bar, Now/Later tasks hub,
 # interactive Page preview, live phone alarms, inline instructions, full-height composer (build 15),
 # and stage-29 connector resume + wake retry + one chat appearance for every bot, and
-# stage-30's 96% bot column with the panel's own 气泡宽度 (build 17).
-git apply -v "$HERE/client-stage30-20261211.patch"
+# stage-30's 96% bot column with the panel's own 气泡宽度 (build 17), and
+# stage-31's 1:1 Duet sub-threads, curved stems, native Swarm, G1–G10 gems & Memory fix (build 18).
+git apply -v "$HERE/client-stage31-20261212.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -744,13 +749,13 @@ grep -q 'visibleRetry' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
 grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/failed-send-bubble.tsx
 
-# Stage 21/22/23/24/25/26/27/28/29/30 checks: buildNumber 17 (Stage 30), continuous 120Hz living 3D character choreography,
+# Stage 21/22/23/24/25/26/27/28/29/30/31 checks: buildNumber 18 (Stage 31), continuous 120Hz living 3D character choreography,
 # 14 bespoke per-bot archetypes, rotating energy ring + 2.5D parallax props via SvgXml, worklet
 # safety, and metadata/signal forwarding across AnimatedBotAvatar & BotAvatar.
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "17") throw new Error("ios.buildNumber is not 17");
+if (String(appJson.ios?.buildNumber) !== "18") throw new Error("ios.buildNumber is not 18");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -883,7 +888,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "17"' apps/mobile/app.json
+grep -q '"buildNumber": "18"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -907,6 +912,26 @@ grep -q 'label: bubbleWidthLabels\[width\]' 'apps/mobile/app/(settings)/appearan
 grep -q 'bubbleWidth,' apps/mobile/components/thread/message-row.tsx
 grep -q 'chatBubbleShare(useChatAppearance())' apps/mobile/components/calls/VoiceChatCard.tsx
 grep -q 'chatBubbleShare(useChatAppearance())' apps/mobile/components/thread/failed-send-bubble.tsx
+
+# Stage 31 checks: 1:1 Duet `/task` sub-threads, Swarm Mode board & toggle, curved SVG stems,
+# full-text quotes + folded `👍`, single-pill clean header + `≡` drawer, 13-domain link badges,
+# Make element picker, `[💻]` PiP + privacy curtain, secret key masking, monochrome voice disc.
+test -f apps/mobile/app/task.tsx
+test -f apps/mobile/components/tasks/task-subthread-screen.tsx
+test -f apps/mobile/components/tasks/swarm-board-sheet.tsx
+test -f apps/mobile/components/thread/thread-connector-stem.tsx
+test -f apps/mobile/components/thread/channel-quick-drawer.tsx
+test -f apps/mobile/components/computer/computer-pip-overlay.tsx
+test -f apps/mobile/lib/tasks/open-task-context.ts
+test -f packages/core/src/security/secret-key-mask.ts
+test -f packages/chat-ui/src/index.ts
+grep -q 'OpenTaskContext' apps/mobile/app/_layout.tsx
+grep -q 'SwarmBoardSheet' apps/mobile/app/_layout.tsx
+grep -q 'ComputerPipOverlay' apps/mobile/app/_layout.tsx
+grep -q 'export function fullMessageQuoteText' packages/core/src/messages/message-quote.ts
+grep -q 'voiceMonochromeFill' packages/ui-tokens/src/index.ts
+grep -q 'swarmMode' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'parallelCount' apps/mobile/components/thread/thread-screen.tsx
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.

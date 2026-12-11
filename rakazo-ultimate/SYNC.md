@@ -1,4 +1,19 @@
-# 客户端同步官方 main：阶段 25（Build 12，2026-12-11）
+# 客户端同步官方 main：阶段 26（Build 13，2026-12-11）
+
+**阶段 26（本提交，Build 13）修复深色切换浅色首页残留黑底 Bug（`IMG_3426`），并完整移植 Claude Duet 1.261208.51 的对话任务卡片流（`IMG_3427`）与三栏原生工作台 / 7 类创作工作室（`IMG_3428`），全面对齐服务端 `local-20261211up44`**：
+① **修复深色→浅色模式首页黑块 Bug（`IMG_3426`）**：修复 [native-inbox-list.ios.tsx](apps/mobile/components/inbox/native-inbox-list.ios.tsx) 中 `baseRowModifiers` `useMemo` 漏传主题依赖（`appearance`、`tokens.background`）且 `HEADER_KEY` 容器未随外观重刷导致 `小猪包` 顶行仍绘制 `#141414` 黑底的问题，并在 [home-hero-body.tsx](apps/mobile/components/home-hero-body.tsx) 显式绑定 `tokens.background` / `native.page`，补齐 `native-inbox-list.test.tsx` 暗→亮重绘回归单测与全局浅深背景包装器审计（`(settings)/_layout.tsx`）；
+② **Duet 对话流、回应胶囊与水平任务推荐轮播（`IMG_3427`）**：更新 [avatar-packs.ts](apps/mobile/lib/bots/avatar-packs.ts) 与 `thread-screen.tsx` 默认用户气泡为暖蜜桃赤陶色系；升级 [reaction-pill.tsx](apps/mobile/components/thread/reaction-pill.tsx) 为气泡右下角 `-7pt` 重叠浮层胶囊（发丝边框与柔影）；重构 [unread-divider.tsx](apps/mobile/components/thread/unread-divider.tsx) 为 `react-native-svg` 赤陶色正弦波浪线 +「新回复」分割线；抽出共享授权 Hook `use-app-connect.ts`，新增水平滑动任务卡片组件 [AppConnectCarousel.tsx](apps/mobile/components/cards/AppConnectCarousel.tsx)（支持未连接 `[连接]` 授权后自动触发 `starterPrompt`，已连接 `[✓ 试试]` 一键直接跑任务）并接入 `message-bubble.tsx`；
+③ **原地三栏工作台、任务发现与 7 类「创建」速选菜单（`IMG_3428`）**：升级 [thread-workspace-bar.tsx](apps/mobile/components/thread/thread-workspace-bar.tsx) 在线程内原地切换「对话 / 任务 / 创建」与右侧附件按钮；新增 [thread-tasks-pane.tsx](apps/mobile/components/thread/thread-tasks-pane.tsx)（「有什么工作可以交给我来分担？」→ `[给我看看]` 调用服务端 `onboarding/findStarterTasks` RPC 后平滑切回对话流）；新增 [thread-make-pane.tsx](apps/mobile/components/thread/thread-make-pane.tsx) 与 `make-studio.ts`，展示按 `@rakazo/contracts` `MAKE_ARTIFACT_KINDS` 分类的 Page 画廊、磨砂遮罩右下角 `+`/`×` 展开的 7 项彩色胶囊菜单（`白板 / 设计 / 数据 / 表格 / 演示文稿 / 文档 / 网页`）及带灵感模板的 `MakePromptSheet`；`ios.buildNumber` `12` → `13`。
+
+## 阶段 26 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage26-20261211.patch`（累积二进制补丁，含 Stage 1–25 全部内容与 Stage 26 全套前端/共享契约更新） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36` |
+| 检查与测试 | `biome check` 30 文件 **0 错误**（`.tsx` 零硬编码 hex 色值）；`tsrs --noEmit` 五包（`contracts`/`core`/`ui-tokens`/`chat-ui`/`mobile`）**0 错误**；11 组关联 Vitest 套件 **170/170 通过**（`appearance` 99、`pages` 7、`provider-ids` 7、`app-connect` 6、`native-inbox-list` 1、`avatar-packs` 5、`unread-divider` 2、`app-connect-carousel` 1、`make-studio` 2、`use-paged-pages` 7、`ask-card` 33）；`expo export:embed` 生产 Bundle（4362 模块）`asyncRequire("react-native") = 0` |
+
+# 历史：阶段 25 同步说明（2026-12-11）
 
 **阶段 25（本提交，Build 12）引入 Claude Duet 级排版阅读体验、深色模式通体融合顶栏、全宽气泡与快捷回复/底部工作栏**：
 ① **Duet 字体完整移植与中文均衡配重**：从桌面/移动排版基准将 `SansStandIn`（`opsz=16, GRAD=0`）切分为 `XVF-Light/Regular/Medium/Semibold/Bold.ttf` 静态五档字重，并配套 `JetBrainsMono` 等宽体（`XVFMono-Regular/Semibold.ttf`）；通过 `ChatProseWeightContext` 与 `app-font.ts` 将正文字号调为 `16pt / 24pt`、默认 `500` Medium（中文同步回落 `PingFangSC-Medium`，粗体取克制 `600` Semibold）；

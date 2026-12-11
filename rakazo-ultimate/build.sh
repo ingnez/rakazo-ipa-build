@@ -104,8 +104,12 @@
 # stopBotId, NotificationService speakableGroupName 3D avatar, thread pins, sequential autoSpeak,
 # quick mode chip & Lead summary pill, group Share Sheet donations), elevates app-wide UI ergonomics
 # & dark-mode legibility, fills 100% zh-CN/TW Lingui catalogs, and bumps ios.buildNumber to 11.
+# Stage 25/26 — this script — fixes Build 10 launch crash + Group Collab v2, adds Duet XVF
+# typography, fixes Dark->Light NativeInboxList header repaint (IMG_3426), and adds Duet
+# task-starter carousels, elevated reaction pills, wavy unread divider (IMG_3427), and
+# in-thread 3-tab Tasks + 7-kind Make Studio speed-dial (IMG_3428) with ios.buildNumber 13.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
-# (`tsc --noEmit`) and tested; see SYNC.md.
+# (`tsrs --noEmit`) and tested; see SYNC.md.
 #
 # The workflow only checks this branch out and calls this script, so a change here needs no
 # workflow edit: push the branch and re-dispatch the run.
@@ -139,9 +143,10 @@ git log -1 --format='upstream %H %s'
 # stage-20 client polish & Live Activity reliability, stage-21 continuous 120Hz living 3D
 # character choreography & 14 bespoke VFX archetypes, and stage-22 upstream perf/UX/playback
 # speed/MCP-Skills sync, stage-23 extreme group chat UX & 3D push notification avatars, stage-24
-# Group Collab v2 + Build 10 launch crash fix + app-wide UX & i18n polish, and stage-25 Duet
-# typography, 96% warm-paper chat, seamless dark headers, quick-reply pills & workspace bar.
-git apply -v "$HERE/client-stage25-20261211.patch"
+# Group Collab v2 + Build 10 launch crash fix + app-wide UX & i18n polish, stage-25 Duet
+# typography/warm-paper chat/seamless dark headers, and stage-26 dark->light repaint fix +
+# Duet starter carousels + 3-tab Tasks & 7-kind Make Studio speed-dial (build 13).
+git apply -v "$HERE/client-stage26-20261211.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -721,13 +726,13 @@ grep -q 'visibleRetry' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
 grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/failed-send-bubble.tsx
 
-# Stage 21/22/23/24/25 checks: buildNumber 12 (Stage 25), continuous 120Hz living 3D character choreography,
+# Stage 21/22/23/24/25/26 checks: buildNumber 13 (Stage 26), continuous 120Hz living 3D character choreography,
 # 14 bespoke per-bot archetypes, rotating energy ring + 2.5D parallax props via SvgXml, worklet
 # safety, and metadata/signal forwarding across AnimatedBotAvatar & BotAvatar.
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "12") throw new Error("ios.buildNumber is not 12");
+if (String(appJson.ios?.buildNumber) !== "13") throw new Error("ios.buildNumber is not 13");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -811,6 +816,17 @@ grep -q 'ThreadWorkspaceBar' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'ChatProseWeightContext' packages/chat-ui/src/native/native-markdown.tsx
 grep -q 'headerBlurEffect: "none"' apps/mobile/lib/use-home-header.tsx
 grep -q 'MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
+
+# Stage 26 checks: dark->light NativeInboxList header repaint, Duet task-starter carousel,
+# in-thread 3-tab Tasks & 7-kind Make Studio speed-dial (buildNumber 13).
+test -f apps/mobile/components/cards/AppConnectCarousel.tsx
+test -f apps/mobile/lib/make/make-studio.ts
+test -f apps/mobile/components/thread/thread-tasks-pane.tsx
+test -f apps/mobile/components/thread/thread-make-pane.tsx
+grep -q 'duetWorkspaceTokens' packages/ui-tokens/src/index.ts
+grep -q 'MAKE_ARTIFACT_KINDS' packages/contracts/src/artifacts/pages.ts
+grep -q 'findStarterTasks' packages/contracts/src/account/account-rpc.ts
+grep -q 'ThreadMakePane' apps/mobile/components/thread/thread-screen.tsx
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.

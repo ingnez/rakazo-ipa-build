@@ -315,7 +315,8 @@ grep -q 'DEFAULT_MODEL_CONTEXT_WINDOW = 1_048_576' packages/contracts/src/models
 test -f apps/mobile/lib/thread/thread-warmup.ts
 grep -q 'THREAD_WARMUP_COOLDOWN_MS = 4 \* 60_000' apps/mobile/lib/thread/thread-warmup.ts
 grep -q 'rpc("threads/warmup", { botId })' apps/mobile/lib/thread/thread-warmup.ts
-grep -q 'useThreadWarmup({ botId, groupId, focused, foreground, readOnly })' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'useThreadWarmup({' apps/mobile/components/thread/thread-screen.tsx
+grep -qF 'leadBotId: inGroup ? groupMembers?.[0]?.botId : undefined' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'warmup: oc' packages/contracts/src/threads/threads-rpc.ts
 grep -q 'botId: Id,' packages/contracts/src/threads/threads-rpc.ts
 # 5. A file has no total-size ceiling: up13 streams it to storage in bounded chunks, so the phone

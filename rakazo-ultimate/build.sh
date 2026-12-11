@@ -104,11 +104,14 @@
 # stopBotId, NotificationService speakableGroupName 3D avatar, thread pins, sequential autoSpeak,
 # quick mode chip & Lead summary pill, group Share Sheet donations), elevates app-wide UI ergonomics
 # & dark-mode legibility, fills 100% zh-CN/TW Lingui catalogs, and bumps ios.buildNumber to 11.
-# Stage 25/26/27 — this script — fixes Build 10 launch crash + Group Collab v2, adds Duet XVF
+# Stage 25/26/27/28 — this script — fixes Build 10 launch crash + Group Collab v2, adds Duet XVF
 # typography, fixes Dark->Light NativeInboxList header repaint (IMG_3426), adds Duet
-# task-starter carousels with brand logos & reads disclosures (IMG_3427), and adds 1:1
-# Make Studio showreel + 10 recurring templates + MakeFlow live page editor + pinned tab bar +
-# Now/Later operational Tasks hub (IMG_3428 / IMG_3429) with ios.buildNumber 14.
+# task-starter carousels with brand logos & reads disclosures (IMG_3427), adds 1:1
+# Make Studio showreel + 11 recurring templates + MakeFlow live page editor + pinned tab bar +
+# Now/Later operational Tasks hub (IMG_3428 / IMG_3429), and Stage 28 completes AlarmKit
+# fireAt/timer_start + pre-iOS 26 fallback, MakeFlow immediate chat launch/dedupe/undo,
+# interactive Page preview, Tasks live alarms & inline instructions, full-height composer,
+# and ios.buildNumber 15.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsrs --noEmit`) and tested; see SYNC.md.
 #
@@ -148,8 +151,8 @@ git log -1 --format='upstream %H %s'
 # typography/warm-paper chat/seamless dark headers, stage-26 dark->light repaint fix +
 # Duet starter carousels + 3-tab Tasks & 7-kind Make Studio speed-dial (build 13), and stage-27
 # 1:1 Duet MakeFlow live page studio, 10 recurring templates, pinned tab bar, Now/Later tasks hub,
-# and colorful starter logos/disclosures (build 14).
-git apply -v "$HERE/client-stage27-20261211.patch"
+# interactive Page preview, live phone alarms, inline instructions, full-height composer (build 15).
+git apply -v "$HERE/client-stage28-20261211.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -729,13 +732,13 @@ grep -q 'visibleRetry' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
 grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/failed-send-bubble.tsx
 
-# Stage 21/22/23/24/25/26/27 checks: buildNumber 14 (Stage 27), continuous 120Hz living 3D character choreography,
+# Stage 21/22/23/24/25/26/27/28 checks: buildNumber 15 (Stage 28), continuous 120Hz living 3D character choreography,
 # 14 bespoke per-bot archetypes, rotating energy ring + 2.5D parallax props via SvgXml, worklet
 # safety, and metadata/signal forwarding across AnimatedBotAvatar & BotAvatar.
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "14") throw new Error("ios.buildNumber is not 14");
+if (String(appJson.ios?.buildNumber) !== "15") throw new Error("ios.buildNumber is not 15");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -840,7 +843,16 @@ test -f apps/mobile/lib/cards/starter-brand-logos.ts
 grep -q 'DUET_STUDIO_TEMPLATES' apps/mobile/lib/make/make-studio.ts
 grep -q 'DUET_MAKE_SHOWREEL' apps/mobile/lib/make/make-studio.ts
 grep -q 'workspaceTitle' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "14"' apps/mobile/app.json
+
+# Stage 28 checks: AlarmKit fireAt/timers + pre-iOS 26 fallback, MakeFlow jump/dedupe/undo,
+# InteractivePagePreview, Travel watcher 11th template, Tasks alarms & instructions, full-height composer (buildNumber 15).
+test -f apps/mobile/components/pages/interactive-page-preview.tsx
+grep -q 'phoneTimerStart' apps/mobile/modules/rakazo-connectors/ios/PhoneConnectorRunner.swift
+grep -q 'FallbackNotificationAlarmStore' apps/mobile/modules/rakazo-connectors/ios/PhoneAlarmKit.swift
+grep -q 'travel_watcher' apps/mobile/lib/make/make-studio.ts
+grep -q 'onLaunchInChat' apps/mobile/components/thread/thread-make-flow.tsx
+grep -q 'expandedModalOpen' apps/mobile/components/composer/thread-composer.tsx
+grep -q '"buildNumber": "15"' apps/mobile/app.json
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.

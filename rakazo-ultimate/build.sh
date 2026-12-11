@@ -116,8 +116,11 @@
 # radio has just woken up (`thread-live.ts` `openingRead`), unifies every bot's chat into Claude
 # Duet's palette (one terracotta bubble and one voice key for all bots, 16 pt at 400 by default,
 # 87% bubbles, a solid foot fade under the composer and workspace bar), and adds the live
-# Appearance panel (size 14–18, weights 300–700, text/bubble/voice colours, reset), with
-# ios.buildNumber 16.
+# Appearance panel (size 14–18, weights 300–700, text/bubble/voice colours, reset), and
+# Stage 30 puts the bot column back to the page's full 96% by default — 87% left a strip of
+# empty page down the right — and gives that same panel a 气泡宽度 choice (87 留白 / 92 适中 /
+# 96 宽) that every bot's bubble, its choice and file cards and a call's card read as they draw,
+# with ios.buildNumber 17.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsrs --noEmit`) and tested; see SYNC.md.
 #
@@ -158,8 +161,9 @@ git log -1 --format='upstream %H %s'
 # Duet starter carousels + 3-tab Tasks & 7-kind Make Studio speed-dial (build 13), and stage-27
 # 1:1 Duet MakeFlow live page studio, 10 recurring templates, pinned tab bar, Now/Later tasks hub,
 # interactive Page preview, live phone alarms, inline instructions, full-height composer (build 15),
-# and stage-29 connector resume + wake retry + one chat appearance for every bot (build 16).
-git apply -v "$HERE/client-stage29-20261211.patch"
+# and stage-29 connector resume + wake retry + one chat appearance for every bot, and
+# stage-30's 96% bot column with the panel's own 气泡宽度 (build 17).
+git apply -v "$HERE/client-stage30-20261211.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -740,13 +744,13 @@ grep -q 'visibleRetry' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
 grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/failed-send-bubble.tsx
 
-# Stage 21/22/23/24/25/26/27/28/29 checks: buildNumber 16 (Stage 29), continuous 120Hz living 3D character choreography,
+# Stage 21/22/23/24/25/26/27/28/29/30 checks: buildNumber 17 (Stage 30), continuous 120Hz living 3D character choreography,
 # 14 bespoke per-bot archetypes, rotating energy ring + 2.5D parallax props via SvgXml, worklet
 # safety, and metadata/signal forwarding across AnimatedBotAvatar & BotAvatar.
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "16") throw new Error("ios.buildNumber is not 16");
+if (String(appJson.ios?.buildNumber) !== "17") throw new Error("ios.buildNumber is not 17");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -829,7 +833,7 @@ grep -q 'QuickReplyPills' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'ThreadWorkspaceBar' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'ChatProseWeightContext' packages/chat-ui/src/native/native-markdown.tsx
 grep -q 'headerBlurEffect: "none"' apps/mobile/lib/use-home-header.tsx
-grep -q 'export const MESSAGE_COLUMN_SHARE = "87%"' apps/mobile/lib/messages/message-row-layout.ts
+grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
 
 # Stage 26 checks: dark->light NativeInboxList header repaint, Duet task-starter carousel,
 # in-thread 3-tab Tasks & 7-kind Make Studio speed-dial (buildNumber 13).
@@ -863,7 +867,8 @@ grep -q 'expandedModalOpen' apps/mobile/components/composer/thread-composer.tsx
 
 # Stage 29 checks: the phone's socket is replaced on the way back from the background and repaired
 # after a dead one or a backoff; a chat's opening read is asked twice on a retryable failure; every
-# bot's chat draws one Duet palette with the Appearance record behind it (buildNumber 16).
+# bot's chat draws one Duet palette with the Appearance record behind it (buildNumber 16, until
+# Stage 30 moved it to 17).
 test -f apps/mobile/lib/appearance/chat-appearance.ts
 test -f apps/mobile/lib/appearance/chat-appearance.test.ts
 test -f "apps/mobile/app/(settings)/appearance.tsx"
@@ -876,13 +881,32 @@ grep -q 'openingRead' apps/mobile/lib/thread/thread-live.ts
 grep -q 'resolveUserBubble' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
-grep -q 'export const MESSAGE_COLUMN_SHARE = "87%"' apps/mobile/lib/messages/message-row-layout.ts
+grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "16"' apps/mobile/app.json
+grep -q '"buildNumber": "17"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
 fi
+
+# Stage 30 checks: the bot column is back to the page's full 96% by default, and the Appearance
+# panel's 气泡宽度 — 87 留白 / 92 适中 / 96 宽, default 96 — drives a bot's bubble, its choice and
+# file cards and a call's card as the chat draws, with buildNumber 17.
+test -f apps/mobile/lib/appearance/chat-bubble-width.ts
+grep -q 'export const CHAT_BUBBLE_WIDTHS = \[87, 92, 96\] as const' apps/mobile/lib/appearance/chat-bubble-width.ts
+grep -q 'export const CHAT_BUBBLE_WIDTH_DEFAULT: ChatBubbleWidth = 96' apps/mobile/lib/appearance/chat-bubble-width.ts
+grep -q 'export function bubbleColumnShare' apps/mobile/lib/appearance/chat-bubble-width.ts
+grep -q 'export function bubbleColumnRatio' apps/mobile/lib/appearance/chat-bubble-width.ts
+grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
+grep -q 'bubbleWidth = CHAT_BUBBLE_WIDTH_DEFAULT' apps/mobile/lib/messages/message-row-layout.ts
+grep -q 'bubbleWidth: ChatBubbleWidth' apps/mobile/lib/appearance/chat-appearance.ts
+grep -q 'export function chatBubbleShare' apps/mobile/lib/appearance/chat-appearance.ts
+grep -q 'bubbleWidth: normalizeBubbleWidth(raw.bubbleWidth)' apps/mobile/lib/appearance/chat-appearance.ts
+grep -q '气泡宽度' 'apps/mobile/app/(settings)/appearance.tsx'
+grep -q 'label: bubbleWidthLabels\[width\]' 'apps/mobile/app/(settings)/appearance.tsx'
+grep -q 'bubbleWidth,' apps/mobile/components/thread/message-row.tsx
+grep -q 'chatBubbleShare(useChatAppearance())' apps/mobile/components/calls/VoiceChatCard.tsx
+grep -q 'chatBubbleShare(useChatAppearance())' apps/mobile/components/thread/failed-send-bubble.tsx
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.

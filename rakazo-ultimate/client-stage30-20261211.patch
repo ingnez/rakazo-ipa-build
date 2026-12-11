@@ -446,7 +446,7 @@ index dd48b59f8..6ca496ece 100644
      before = page.olderCursor ?? undefined;
    } while (before !== undefined);
 diff --git a/apps/mobile/app.json b/apps/mobile/app.json
-index 6f6297a4c..9ae5891c1 100644
+index 6f6297a4c..1bef329c7 100644
 --- a/apps/mobile/app.json
 +++ b/apps/mobile/app.json
 @@ -4,19 +4,34 @@
@@ -535,7 +535,7 @@ index 6f6297a4c..9ae5891c1 100644
      "ios": {
        "bundleIdentifier": "com.rakazo.app",
 -      "buildNumber": "1",
-+      "buildNumber": "16",
++      "buildNumber": "17",
        "supportsTablet": true,
 -      "icon": "../../packages/ui-tokens/assets/Rakazo.icon",
 +      "icon": "./assets/bot-icon.png",
@@ -1066,10 +1066,10 @@ index 3019e1566..ea28609a1 100644
      },
 diff --git a/apps/mobile/app/(settings)/appearance.tsx b/apps/mobile/app/(settings)/appearance.tsx
 new file mode 100644
-index 000000000..2ce126626
+index 000000000..354f79b0f
 --- /dev/null
 +++ b/apps/mobile/app/(settings)/appearance.tsx
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,394 @@
 +import { useState } from "react";
 +import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 +import { NativeSegmentedControl } from "../../components/native/native-segmented-control";
@@ -1089,6 +1089,7 @@ index 000000000..2ce126626
 +  CHAT_FONT_WEIGHTS,
 +  CHAT_TEXT_COLOR_PRESETS,
 +  CHAT_VOICE_COLOR_PRESETS,
++  chatBubbleShare,
 +  chatProseMetrics,
 +  parseHexColor,
 +  resetChatAppearance,
@@ -1097,13 +1098,15 @@ index 000000000..2ce126626
 +  setChatAppearance,
 +  useChatAppearance,
 +} from "../../lib/appearance/chat-appearance";
++import type { ChatBubbleWidth } from "../../lib/appearance/chat-bubble-width";
++import { CHAT_BUBBLE_WIDTHS } from "../../lib/appearance/chat-bubble-width";
 +import { useSideInsets } from "../../lib/layout/side-insets";
 +import { native, useResolvedAppearance, useThemedStyles } from "../../lib/native/native";
 +
 +/**
-+ * The chat's own look: size, weight, ink, the person's bubble and the live-voice key, all saved on
-+ * this phone and applied to every bot at once. The preview at the top redraws with each choice, so
-+ * what is set here is what 开发助理, 小猪包 and the rest draw.
++ * The chat's own look: size, weight, how wide a bot's bubble runs, ink, the person's bubble and the
++ * live-voice key, all saved on this phone and applied to every bot at once. The preview at the top
++ * redraws with each choice, so what is set here is what 开发助理, 小猪包 and the rest draw.
 + */
 +export default function ChatAppearanceSettings() {
 +  const sideInsets = useSideInsets();
@@ -1112,6 +1115,7 @@ index 000000000..2ce126626
 +  const appearance = useChatAppearance();
 +  const mode = useResolvedAppearance();
 +  const prose = chatProseMetrics(appearance);
++  const bubbleShare = chatBubbleShare(appearance);
 +  const bubble = resolveUserBubble(appearance, mode);
 +  const voice = resolveVoiceButton(appearance, {
 +    appearanceMode: mode,
@@ -1127,6 +1131,12 @@ index 000000000..2ce126626
 +    500: "中等",
 +    600: "半粗",
 +    700: "粗体",
++  };
++
++  const bubbleWidthLabels: Record<ChatBubbleWidth, string> = {
++    87: "87% 留白",
++    92: "92% 适中",
++    96: "96% 宽",
 +  };
 +
 +  const takeCustom = (field: "textColor" | "bubbleColor" | "voiceColor", typed: string) => {
@@ -1150,7 +1160,9 @@ index 000000000..2ce126626
 +        style={[styles.preview, { backgroundColor: tokens.background }]}
 +        testID="chat-appearance-preview"
 +      >
-+        <View style={[styles.botBubble, { backgroundColor: tokens.secondary }]}>
++        <View
++          style={[styles.botBubble, { backgroundColor: tokens.secondary, maxWidth: bubbleShare }]}
++        >
 +          <Text
 +            style={[
 +              styles.previewText,
@@ -1212,6 +1224,21 @@ index 000000000..2ce126626
 +            label: weightLabels[weight],
 +          }))}
 +          value={String(appearance.fontWeight)}
++        />
++      </View>
++
++      <View style={styles.section}>
++        <SettingsLabel>气泡宽度</SettingsLabel>
++        <NativeSegmentedControl
++          accessibilityLabel="气泡宽度"
++          onChange={(value) =>
++            void setChatAppearance({ bubbleWidth: Number(value) as ChatBubbleWidth })
++          }
++          options={CHAT_BUBBLE_WIDTHS.map((width) => ({
++            value: String(width),
++            label: bubbleWidthLabels[width],
++          }))}
++          value={String(appearance.bubbleWidth)}
 +        />
 +      </View>
 +
@@ -1409,7 +1436,6 @@ index 000000000..2ce126626
 +    },
 +    botBubble: {
 +      alignSelf: "flex-start",
-+      maxWidth: "88%",
 +      borderRadius: 16,
 +      borderCurve: "continuous",
 +      paddingHorizontal: 12,
@@ -97591,18 +97617,23 @@ index 5d6b760f7..846815c11 100644
 +  actions: { flexDirection: "row", gap: 36, marginTop: 8 },
  });
 diff --git a/apps/mobile/components/calls/VoiceChatCard.tsx b/apps/mobile/components/calls/VoiceChatCard.tsx
-index 734755afc..ca9141349 100644
+index 734755afc..ba57dd128 100644
 --- a/apps/mobile/components/calls/VoiceChatCard.tsx
 +++ b/apps/mobile/components/calls/VoiceChatCard.tsx
 @@ -5,6 +5,7 @@ import { typeScale } from "@rakazo/ui-tokens";
  import { Fragment, useState } from "react";
  import { Pressable, StyleSheet, Text, View } from "react-native";
  import type { MobileMessage } from "../../lib/api/mobile-types";
-+import { MESSAGE_COLUMN_SHARE } from "../../lib/messages/message-row-layout";
++import { chatBubbleShare, useChatAppearance } from "../../lib/appearance/chat-appearance";
  import { canSelectMessage } from "../../lib/messages/message-selection";
  import { native, useMobileTokens } from "../../lib/native/native";
  import { NativeSymbol } from "../native/native-symbol";
-@@ -33,11 +34,31 @@ export function VoiceChatCard({
+@@ -29,15 +30,38 @@ export function VoiceChatCard({
+ }) {
+   const { t } = useLingui();
+   const tokens = useMobileTokens();
++  const columnShare = chatBubbleShare(useChatAppearance());
+   // The list remounts cards scrolled out of view; one holding chosen turns comes back open.
    const [open, setOpen] = useState(() =>
      group.messages.some((message) => selectedIds?.has(message.id)),
    );
@@ -97626,6 +97657,8 @@ index 734755afc..ca9141349 100644
 +      style={[
 +        styles.card,
 +        {
++          width: columnShare,
++          maxWidth: columnShare,
 +          backgroundColor: native.fill,
 +          borderColor: tokens.border,
 +          borderWidth: StyleSheet.hairlineWidth,
@@ -97635,7 +97668,7 @@ index 734755afc..ca9141349 100644
        <Pressable
          accessibilityRole="button"
          accessibilityLabel={
-@@ -129,6 +150,37 @@ export function VoiceChatCard({
+@@ -129,6 +153,37 @@ export function VoiceChatCard({
                </Pressable>
              );
            })}
@@ -97673,22 +97706,21 @@ index 734755afc..ca9141349 100644
          </View>
        ) : summary ? (
          <Text numberOfLines={1} style={[styles.summary, { color: tokens.mutedForeground }]}>
-@@ -142,8 +194,13 @@ export function VoiceChatCard({
+@@ -142,8 +197,12 @@ export function VoiceChatCard({
  const styles = StyleSheet.create({
    card: {
      alignSelf: "flex-start",
 -    maxWidth: "88%",
 +    // A call's card takes the share of the column a bubble above or below it takes, so a one-line
 +    // summary no longer draws a short stub beside full-width bubbles. The transcript opens inside
-+    // this same width, and a narrow phone narrows the share with it.
-+    width: MESSAGE_COLUMN_SHARE,
-+    maxWidth: MESSAGE_COLUMN_SHARE,
++    // this same width, and a narrow phone narrows the share with it. The share itself is read at
++    // render from the Appearance record, so the card follows 气泡宽度 with the bubbles.
      borderRadius: 18,
 +    borderCurve: "continuous",
    },
    // 40 tall around the 22 pt title line, growing with it at larger text sizes.
    header: {
-@@ -164,6 +221,16 @@ const styles = StyleSheet.create({
+@@ -164,6 +223,16 @@ const styles = StyleSheet.create({
      writingDirection: "auto",
    },
    transcript: { paddingHorizontal: 12, paddingBottom: 12, gap: 6 },
@@ -115432,14 +115464,14 @@ index 000000000..a1a54ff10
 +  );
 +}
 diff --git a/apps/mobile/components/thread/failed-send-bubble.tsx b/apps/mobile/components/thread/failed-send-bubble.tsx
-index 6f71e4a69..6bff0edc2 100644
+index 6f71e4a69..c3c2f1c79 100644
 --- a/apps/mobile/components/thread/failed-send-bubble.tsx
 +++ b/apps/mobile/components/thread/failed-send-bubble.tsx
 @@ -2,6 +2,7 @@ import { useLingui } from "@lingui/react/macro";
  import { isModelRequiredSendError } from "@rakazo/core";
  import { typeScale } from "@rakazo/ui-tokens";
  import { Alert, Image, Platform, Pressable, Text, View } from "react-native";
-+import { MESSAGE_COLUMN_SHARE } from "../../lib/messages/message-row-layout";
++import { chatBubbleShare, useChatAppearance } from "../../lib/appearance/chat-appearance";
  import type { UserBubble } from "../../lib/messages/user-bubble";
  import { withUserBubble } from "../../lib/messages/user-bubble";
  import { openModelSettings } from "../../lib/models/model-settings";
@@ -115452,9 +115484,11 @@ index 6f71e4a69..6bff0edc2 100644
  
  export function FailedSendBubble({
    attempt,
-@@ -27,8 +30,12 @@ export function FailedSendBubble({
+@@ -26,9 +29,14 @@ export function FailedSendBubble({
+ }) {
    const { t } = useLingui();
    const tokens = withUserBubble(useMobileTokens(), userBubble);
++  const columnShare = chatBubbleShare(useChatAppearance());
    const { payload, state } = attempt;
 +  // The server took it and the bubble only waits for the transcript to show it: it reads as a sent
 +  // message, never as "Sending…", because nothing is being sent any more.
@@ -115466,7 +115500,7 @@ index 6f71e4a69..6bff0edc2 100644
    // Once a model is connected, the saved missing-model error is stale and retrying can work.
    const modelRequired = isModelRequiredSendError(attempt.error) && needsModel !== false;
    // A missing model isn't fixed by retrying, so the caption names the cause instead.
-@@ -38,13 +45,18 @@ export function FailedSendBubble({
+@@ -38,13 +46,18 @@ export function FailedSendBubble({
        ? t`Not sent. Tap for options`
        : modelRequired
          ? t`Not sent. No model`
@@ -115489,7 +115523,7 @@ index 6f71e4a69..6bff0edc2 100644
  
    function showActions(manage = true) {
      const actions = [
-@@ -99,15 +111,29 @@ export function FailedSendBubble({
+@@ -99,15 +112,29 @@ export function FailedSendBubble({
    return (
      <Pressable
        accessibilityRole="button"
@@ -115516,15 +115550,15 @@ index 6f71e4a69..6bff0edc2 100644
 +      onLongPress={accepted ? undefined : () => showActions()}
 +      style={{
 +        alignSelf: "flex-end",
-+        width: fileCards ? MESSAGE_COLUMN_SHARE : undefined,
-+        maxWidth: MESSAGE_COLUMN_SHARE,
++        width: fileCards ? columnShare : undefined,
++        maxWidth: columnShare,
 +        marginTop: 12,
 +        gap: 4,
 +      }}
      >
        <View
          style={{
-@@ -116,7 +142,7 @@ export function FailedSendBubble({
+@@ -116,7 +143,7 @@ export function FailedSendBubble({
            paddingHorizontal: 14,
            paddingVertical: 12,
            gap: 8,
@@ -115533,7 +115567,7 @@ index 6f71e4a69..6bff0edc2 100644
          }}
        >
          {payload.replyPreview ? (
-@@ -139,32 +165,60 @@ export function FailedSendBubble({
+@@ -139,32 +166,60 @@ export function FailedSendBubble({
            </Text>
          ) : null}
          {payload.attachments.map((attachment) => (
@@ -119891,10 +119925,10 @@ index 492949bbd..b27b57db5 100644
  import { MessageBubble } from "./message-bubble";
  
 diff --git a/apps/mobile/components/thread/message-row.tsx b/apps/mobile/components/thread/message-row.tsx
-index 855d5463f..68e9d4454 100644
+index 855d5463f..e0b6635fd 100644
 --- a/apps/mobile/components/thread/message-row.tsx
 +++ b/apps/mobile/components/thread/message-row.tsx
-@@ -6,53 +6,50 @@ import type {
+@@ -6,53 +6,51 @@ import type {
    MessageBlock,
    MessageReaction,
  } from "@rakazo/contracts";
@@ -119927,6 +119961,7 @@ index 855d5463f..68e9d4454 100644
  import type { MobileBot, MobileMessage, MobileSnapshot } from "../../lib/api/mobile-types";
  import { blockText } from "../../lib/api/mobile-types";
 -import type { ImageArtifactPreviewTarget } from "../../lib/artifacts/artifact-gallery";
++import { useChatAppearance } from "../../lib/appearance/chat-appearance";
  import type { MobileArtifactTarget } from "../../lib/artifacts/artifact-open";
 -import { useUiLocale } from "../../lib/i18n/i18n";
 -import { canDoubleTapReact } from "../../lib/messages/double-tap";
@@ -119965,7 +120000,7 @@ index 855d5463f..68e9d4454 100644
  import { TimeSeparator } from "./time-separator";
  import { UnreadDivider } from "./unread-divider";
  
-@@ -65,13 +62,12 @@ export type MessageRowActions = {
+@@ -65,13 +63,12 @@ export type MessageRowActions = {
    reply: (message: MobileMessage) => void;
    quote: (message: MobileMessage) => void;
    select: (text: string) => void;
@@ -119982,7 +120017,7 @@ index 855d5463f..68e9d4454 100644
    answer: (
      message: MobileMessage,
      answer: string,
-@@ -80,11 +76,12 @@ export type MessageRowActions = {
+@@ -80,11 +77,12 @@ export type MessageRowActions = {
      remember?: false,
    ) => Promise<void>;
    openBot: (id: string, name: string) => void;
@@ -119996,7 +120031,7 @@ index 855d5463f..68e9d4454 100644
    ) => void;
    jump: (messageId: string) => void;
    dismissChoice: (messageId: string, question: string) => void;
-@@ -99,22 +96,20 @@ type MessageRowProps = {
+@@ -99,22 +97,20 @@ type MessageRowProps = {
    bubbleBotId: string;
    groupId?: string;
    botName?: string;
@@ -120020,7 +120055,7 @@ index 855d5463f..68e9d4454 100644
    /** Someone else in a shared space wrote this message. */
    authorName?: string;
    replyAuthor: string;
-@@ -125,19 +120,36 @@ type MessageRowProps = {
+@@ -125,19 +121,36 @@ type MessageRowProps = {
    /** The adjacent receipts represented by this peer line. */
    peerExchange?: PeerExchange;
    activityBotId?: string;
@@ -120060,7 +120095,7 @@ index 855d5463f..68e9d4454 100644
  export const MessageRow = memo(function MessageRow({
    message,
    actions,
-@@ -145,22 +157,20 @@ export const MessageRow = memo(function MessageRow({
+@@ -145,22 +158,20 @@ export const MessageRow = memo(function MessageRow({
    bubbleBotId,
    groupId,
    botName,
@@ -120084,7 +120119,7 @@ index 855d5463f..68e9d4454 100644
    authorName,
    replyAuthor,
    replyFallbackText,
-@@ -169,21 +179,22 @@ export const MessageRow = memo(function MessageRow({
+@@ -169,21 +180,23 @@ export const MessageRow = memo(function MessageRow({
    waitingForUser,
    peerExchange,
    activityBotId,
@@ -120104,13 +120139,14 @@ index 855d5463f..68e9d4454 100644
  }: MessageRowProps) {
    const tokens = useMobileTokens();
    const colorScheme = useResolvedAppearance();
++  const { bubbleWidth } = useChatAppearance();
    const { t } = useLingui();
 -  const locale = useUiLocale();
 +  const dateLocale = useDateLocale();
    const artifactTarget = useMemo<MobileArtifactTarget | undefined>(
      () => (groupId ? { groupId } : botId ? { botId } : undefined),
      [botId, groupId],
-@@ -202,18 +213,20 @@ export const MessageRow = memo(function MessageRow({
+@@ -202,18 +215,20 @@ export const MessageRow = memo(function MessageRow({
    );
    const [optimisticLike, setOptimisticLike] = useState(false);
    const likeInFlight = useRef(false);
@@ -120135,7 +120171,7 @@ index 855d5463f..68e9d4454 100644
    }>(() => {
      const messageText = selectableMessageText(message);
      const includeQuote =
-@@ -222,53 +235,45 @@ export const MessageRow = memo(function MessageRow({
+@@ -222,53 +237,45 @@ export const MessageRow = memo(function MessageRow({
        hasQuotableText(message.role, message.blocks);
      const includeReact = !readOnly && canReactToThreadMessage(message);
      // The call already reads replies aloud; a second voice would talk over it.
@@ -120209,7 +120245,7 @@ index 855d5463f..68e9d4454 100644
        ...(includeQuote ? [{ name: "quote", text: t`Quote`, onPress: quote }] : []),
        ...(includeReact
          ? [
-@@ -289,46 +294,33 @@ export const MessageRow = memo(function MessageRow({
+@@ -289,46 +296,33 @@ export const MessageRow = memo(function MessageRow({
            ]
          : []),
        ...(includeSpeak ? [{ name: "speak", text: t`Speak message`, onPress: speakMessage }] : []),
@@ -120271,7 +120307,7 @@ index 855d5463f..68e9d4454 100644
          groups: [
            [
              ...(!readOnly
-@@ -337,42 +329,72 @@ export const MessageRow = memo(function MessageRow({
+@@ -337,42 +331,72 @@ export const MessageRow = memo(function MessageRow({
                      name: "reply",
                      text: t`Reply`,
                      icon: "arrow-undo-outline" as const,
@@ -120354,7 +120390,7 @@ index 855d5463f..68e9d4454 100644
                    },
                  ]
                : []),
-@@ -382,57 +404,56 @@ export const MessageRow = memo(function MessageRow({
+@@ -382,57 +406,56 @@ export const MessageRow = memo(function MessageRow({
                      name: "select",
                      text: t`Select text`,
                      icon: "text-outline" as const,
@@ -120448,7 +120484,7 @@ index 855d5463f..68e9d4454 100644
          accessibilityActions: menuActions.map((action) => ({
            name: action.name,
            label: action.text,
-@@ -448,203 +469,307 @@ export const MessageRow = memo(function MessageRow({
+@@ -448,203 +471,308 @@ export const MessageRow = memo(function MessageRow({
      markedUnread,
      pinned,
      readOnly,
@@ -120470,6 +120506,7 @@ index 855d5463f..68e9d4454 100644
 +      activityBotId ?? (groupClustered ? (message.botId ?? "__clustered__") : undefined),
 +    inGroup,
 +    columnWidth,
++    bubbleWidth,
 +  });
 +  // A right drag answers the message; a left drag shows when it was sent. Vertical scrolling keeps
 +  // the gesture: it only starts once the finger is clearly moving sideways.
@@ -135947,10 +135984,10 @@ index 000000000..ace8d51c6
 +}
 diff --git a/apps/mobile/lib/appearance/chat-appearance.test.ts b/apps/mobile/lib/appearance/chat-appearance.test.ts
 new file mode 100644
-index 000000000..274e5df76
+index 000000000..e2f619136
 --- /dev/null
 +++ b/apps/mobile/lib/appearance/chat-appearance.test.ts
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,228 @@
 +import { beforeEach, describe, expect, it, vi } from "vitest";
 +
 +const secure = new Map<string, string>();
@@ -135974,11 +136011,12 @@ index 000000000..274e5df76
 +});
 +
 +describe("chat appearance defaults", () => {
-+  it("is 16 pt at regular weight, with Duet's own colours", async () => {
++  it("is 16 pt at regular weight, 96% wide, with Duet's own colours", async () => {
 +    const { getChatAppearance } = await store();
 +    expect(getChatAppearance()).toEqual({
 +      fontSize: 16,
 +      fontWeight: 400,
++      bubbleWidth: 96,
 +      textColor: null,
 +      bubbleColor: null,
 +      voiceFollowsBubble: true,
@@ -135995,6 +136033,7 @@ index 000000000..274e5df76
 +      chatProseMetrics({
 +        fontSize: 17,
 +        fontWeight: 500,
++        bubbleWidth: 96,
 +        textColor: "#4A4744",
 +        bubbleColor: null,
 +        voiceFollowsBubble: true,
@@ -136019,6 +136058,16 @@ index 000000000..274e5df76
 +    expect(normalizeChatAppearance(null)).toMatchObject({ fontSize: 16, fontWeight: 400 });
 +  });
 +
++  it("keeps a width the panel offers and falls back to 96% for any other", async () => {
++    const { normalizeChatAppearance } = await store();
++    expect(normalizeChatAppearance({ bubbleWidth: 87 }).bubbleWidth).toBe(87);
++    expect(normalizeChatAppearance({ bubbleWidth: 92 }).bubbleWidth).toBe(92);
++    expect(normalizeChatAppearance({ bubbleWidth: 96 }).bubbleWidth).toBe(96);
++    expect(normalizeChatAppearance({ bubbleWidth: 60 }).bubbleWidth).toBe(96);
++    expect(normalizeChatAppearance({ bubbleWidth: "wide" }).bubbleWidth).toBe(96);
++    expect(normalizeChatAppearance({}).bubbleWidth).toBe(96);
++  });
++
 +  it("accepts a hex colour in either written form and nothing else", async () => {
 +    const { parseHexColor, normalizeChatAppearance } = await store();
 +    expect(parseHexColor("#f5d8c6")).toBe("#F5D8C6");
@@ -136040,10 +136089,16 @@ index 000000000..274e5df76
 +describe("saving and restoring", () => {
 +  it("saves the whole record and reads it back at the next launch", async () => {
 +    const first = await store();
-+    await first.setChatAppearance({ fontSize: 17, fontWeight: 300, bubbleColor: "#c97a57" });
++    await first.setChatAppearance({
++      fontSize: 17,
++      fontWeight: 300,
++      bubbleWidth: 87,
++      bubbleColor: "#c97a57",
++    });
 +    expect(JSON.parse(secure.get(KEY) ?? "{}")).toMatchObject({
 +      fontSize: 17,
 +      fontWeight: 300,
++      bubbleWidth: 87,
 +      bubbleColor: "#C97A57",
 +    });
 +    vi.resetModules();
@@ -136051,6 +136106,7 @@ index 000000000..274e5df76
 +    expect(await second.loadChatAppearance()).toMatchObject({
 +      fontSize: 17,
 +      fontWeight: 300,
++      bubbleWidth: 87,
 +      bubbleColor: "#C97A57",
 +    });
 +  });
@@ -136061,11 +136117,12 @@ index 000000000..274e5df76
 +    expect(await loadChatAppearance()).toMatchObject({ fontSize: 16, fontWeight: 400 });
 +  });
 +
-+  it("goes back to Duet's own chat on reset", async () => {
++  it("goes back to Duet's own chat on reset, 96% wide", async () => {
 +    const { setChatAppearance, resetChatAppearance } = await store();
 +    await setChatAppearance({
 +      fontSize: 18,
 +      fontWeight: 500,
++      bubbleWidth: 87,
 +      textColor: "#4A4744",
 +      bubbleColor: "#C97A57",
 +      voiceFollowsBubble: false,
@@ -136074,6 +136131,7 @@ index 000000000..274e5df76
 +    expect(await resetChatAppearance()).toEqual({
 +      fontSize: 16,
 +      fontWeight: 400,
++      bubbleWidth: 96,
 +      textColor: null,
 +      bubbleColor: null,
 +      voiceFollowsBubble: true,
@@ -136097,11 +136155,19 @@ index 000000000..274e5df76
 +  const defaults = {
 +    fontSize: 16 as const,
 +    fontWeight: 400 as const,
++    bubbleWidth: 96 as const,
 +    textColor: null,
 +    bubbleColor: null,
 +    voiceFollowsBubble: true,
 +    voiceColor: null,
 +  };
++
++  it("hands the chat the column share the person picked", async () => {
++    const { chatBubbleShare } = await store();
++    expect(chatBubbleShare(defaults)).toBe("96%");
++    expect(chatBubbleShare({ ...defaults, bubbleWidth: 92 })).toBe("92%");
++    expect(chatBubbleShare({ ...defaults, bubbleWidth: 87 })).toBe("87%");
++  });
 +
 +  it("gives every chat Claude Duet's peach, light and dark", async () => {
 +    const { resolveUserBubble } = await store();
@@ -136127,9 +136193,9 @@ index 000000000..274e5df76
 +
 +  it("has the voice button follow the bubble until the person says otherwise", async () => {
 +    const { resolveVoiceButton } = await store();
-+    expect(
-+      resolveVoiceButton(defaults, { appearanceMode: "dark", foreground: "#F5EFEA" }),
-+    ).toEqual({ fill: "#4A3328", ink: "#F5EFEA" });
++    expect(resolveVoiceButton(defaults, { appearanceMode: "dark", foreground: "#F5EFEA" })).toEqual(
++      { fill: "#4A3328", ink: "#F5EFEA" },
++    );
 +    expect(
 +      resolveVoiceButton(
 +        { ...defaults, voiceFollowsBubble: false },
@@ -136152,19 +136218,26 @@ index 000000000..274e5df76
 +});
 diff --git a/apps/mobile/lib/appearance/chat-appearance.ts b/apps/mobile/lib/appearance/chat-appearance.ts
 new file mode 100644
-index 000000000..784fe571c
+index 000000000..844652fb1
 --- /dev/null
 +++ b/apps/mobile/lib/appearance/chat-appearance.ts
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,274 @@
 +import type { ResolvedAppearance } from "@rakazo/ui-tokens";
 +import { duetWorkspaceTokens } from "@rakazo/ui-tokens";
 +import * as SecureStore from "expo-secure-store";
 +import { useSyncExternalStore } from "react";
++import type { ChatBubbleWidth } from "./chat-bubble-width";
++import {
++  bubbleColumnShare,
++  CHAT_BUBBLE_WIDTH_DEFAULT,
++  CHAT_BUBBLE_WIDTHS,
++} from "./chat-bubble-width";
 +
 +/**
-+ * How the chat draws: its type size and weight, the colour of its words, the user's own bubbles,
-+ * and the live-voice button. Every bot's chat reads this one record, so the same person's bubbles
-+ * look the same in a conversation with 开发助理, 小猪包 or any other bot.
++ * How the chat draws: its type size and weight, how wide a bot's bubble runs, the colour of its
++ * words, the user's own bubbles, and the live-voice button. Every bot's chat reads this one
++ * record, so the same person's bubbles look the same in a conversation with 开发助理, 小猪包 or
++ * any other bot.
 + */
 +export const CHAT_APPEARANCE_STORAGE_KEY = "rakazo.chat-appearance";
 +
@@ -136180,6 +136253,8 @@ index 000000000..784fe571c
 +export type ChatAppearance = {
 +  fontSize: ChatFontSize;
 +  fontWeight: ChatFontWeight;
++  /** How much of the column a bot's bubble and its cards take: 87 留白, 92 适中, 96 宽. */
++  bubbleWidth: ChatBubbleWidth;
 +  /** The chat's words; `null` follows the page's own text colour. */
 +  textColor: string | null;
 +  /** The user's bubble; `null` is Claude Duet's warm terracotta for the current appearance. */
@@ -136193,6 +136268,7 @@ index 000000000..784fe571c
 +export const CHAT_APPEARANCE_DEFAULTS: ChatAppearance = {
 +  fontSize: 16,
 +  fontWeight: 400,
++  bubbleWidth: CHAT_BUBBLE_WIDTH_DEFAULT,
 +  textColor: null,
 +  bubbleColor: null,
 +  voiceFollowsBubble: true,
@@ -136232,7 +136308,8 @@ index 000000000..784fe571c
 +  const match = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim());
 +  if (!match) return null;
 +  const digits = (match[1] ?? "").toUpperCase();
-+  const expanded = digits.length === 3 ? [...digits].map((digit) => digit + digit).join("") : digits;
++  const expanded =
++    digits.length === 3 ? [...digits].map((digit) => digit + digit).join("") : digits;
 +  return `#${expanded}`;
 +}
 +
@@ -136281,6 +136358,14 @@ index 000000000..784fe571c
 +    fontWeight: String(appearance.fontWeight) as "300" | "400" | "500" | "600" | "700",
 +    color: appearance.textColor,
 +  };
++}
++
++/**
++ * The bot column's share as the chat's rows take it, e.g. `"96%"`: the one number behind a
++ * bubble, a file's card and a choice card, so their trailing edges line up down the conversation.
++ */
++export function chatBubbleShare(appearance: ChatAppearance): string {
++  return bubbleColumnShare(appearance.bubbleWidth);
 +}
 +
 +/** The person's own bubbles, identical in every bot's chat and in groups. */
@@ -136333,12 +136418,20 @@ index 000000000..784fe571c
 +  );
 +}
 +
++function normalizeBubbleWidth(value: unknown): ChatBubbleWidth {
++  const width = Number(value);
++  return (
++    CHAT_BUBBLE_WIDTHS.find((option) => option === width) ?? CHAT_APPEARANCE_DEFAULTS.bubbleWidth
++  );
++}
++
 +/** Anything read back — an old record, a hand-edited one, nothing at all — becomes a valid record. */
 +export function normalizeChatAppearance(value: unknown): ChatAppearance {
 +  const raw = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 +  return {
 +    fontSize: normalizeSize(raw.fontSize),
 +    fontWeight: normalizeWeight(raw.fontWeight),
++    bubbleWidth: normalizeBubbleWidth(raw.bubbleWidth),
 +    textColor: normalizeColor(raw.textColor),
 +    bubbleColor: normalizeColor(raw.bubbleColor),
 +    voiceFollowsBubble: raw.voiceFollowsBubble !== false,
@@ -136382,9 +136475,7 @@ index 000000000..784fe571c
 +}
 +
 +/** Applies a change at once and saves it; the store failing still leaves this run changed. */
-+export async function setChatAppearance(
-+  patch: Partial<ChatAppearance>,
-+): Promise<ChatAppearance> {
++export async function setChatAppearance(patch: Partial<ChatAppearance>): Promise<ChatAppearance> {
 +  memoryChatAppearance = normalizeChatAppearance({ ...memoryChatAppearance, ...patch });
 +  notifyChatAppearance();
 +  try {
@@ -136398,9 +136489,38 @@ index 000000000..784fe571c
 +  return memoryChatAppearance;
 +}
 +
-+/** Back to Duet's own chat: 16 pt at 400, theme ink, terracotta bubbles, voice following them. */
++/**
++ * Back to Duet's own chat: 16 pt at 400, 96% bubbles, theme ink, terracotta bubbles, voice
++ * following them.
++ */
 +export async function resetChatAppearance(): Promise<ChatAppearance> {
 +  return setChatAppearance(CHAT_APPEARANCE_DEFAULTS);
++}
+diff --git a/apps/mobile/lib/appearance/chat-bubble-width.ts b/apps/mobile/lib/appearance/chat-bubble-width.ts
+new file mode 100644
+index 000000000..bc6319063
+--- /dev/null
++++ b/apps/mobile/lib/appearance/chat-bubble-width.ts
+@@ -0,0 +1,20 @@
++/**
++ * How wide a bot's bubble runs: the share of the chat's column a bot's bubble, its cards and a
++ * call's card take. Kept on its own so the pure row layout and the saved Appearance record share
++ * one vocabulary without either importing the other (or the store that saves it).
++ */
++export const CHAT_BUBBLE_WIDTHS = [87, 92, 96] as const;
++export type ChatBubbleWidth = (typeof CHAT_BUBBLE_WIDTHS)[number];
++
++/** The page's own width, which is where the chat stayed until the panel offered another. */
++export const CHAT_BUBBLE_WIDTH_DEFAULT: ChatBubbleWidth = 96;
++
++/** The bot column as a style value, e.g. `"96%"`. */
++export function bubbleColumnShare(width: ChatBubbleWidth = CHAT_BUBBLE_WIDTH_DEFAULT): string {
++  return `${width}%`;
++}
++
++/** The same share as a fraction of the column, for a card measured in points. */
++export function bubbleColumnRatio(width: ChatBubbleWidth = CHAT_BUBBLE_WIDTH_DEFAULT): number {
++  return width / 100;
 +}
 diff --git a/apps/mobile/lib/appearance/color.test.ts b/apps/mobile/lib/appearance/color.test.ts
 index 578584434..4387c648d 100644
@@ -162445,10 +162565,28 @@ index 460e2597b..7bd55dd66 100644
    const contentWidth = Math.max(0, windowWidth - THREAD_COLUMN_GUTTER * 2);
    return Math.min(CARD_MAX_WIDTH, Math.floor(contentWidth * MESSAGE_COLUMN_RATIO));
 diff --git a/apps/mobile/lib/messages/message-row-layout.test.ts b/apps/mobile/lib/messages/message-row-layout.test.ts
-index 0bb244a9d..7ff4ee049 100644
+index 0bb244a9d..85d0a3ec8 100644
 --- a/apps/mobile/lib/messages/message-row-layout.test.ts
 +++ b/apps/mobile/lib/messages/message-row-layout.test.ts
-@@ -11,10 +11,27 @@ describe("messageRowLayout", () => {
+@@ -1,20 +1,78 @@
+ import { describe, expect, it } from "vitest";
+ import type { MobileMessage } from "../api/mobile-types";
++import {
++  bubbleColumnRatio,
++  bubbleColumnShare,
++  CHAT_BUBBLE_WIDTH_DEFAULT,
++} from "../appearance/chat-bubble-width";
+ import { messageRowLayout } from "./message-row-layout";
+ 
+ const layout = (blocks: MobileMessage["blocks"]) =>
+   messageRowLayout(blocks, { inGroup: false, columnWidth: 390 });
+ 
++const text = [{ kind: "text", text: "Hello" }] as MobileMessage["blocks"];
++const file = [{ kind: "file" }] as unknown as MobileMessage["blocks"];
++
+ describe("messageRowLayout", () => {
+   it("lets a message from another bot span the column so its line centers", () => {
+     const row = layout([
        { kind: "bot_message_received", fromBotId: "b", fromBotName: "Research", text: "Done" },
      ]);
      expect(row.width).toBe("100%");
@@ -162460,43 +162598,85 @@ index 0bb244a9d..7ff4ee049 100644
      expect(layout([{ kind: "text", text: "Hi" }]).menuFullWidth).toBe(false);
    });
 +
-+  it("lets bot messages span 87% while keeping user bubbles capped at 84%", () => {
-+    const bot = messageRowLayout([{ kind: "text", text: "Hello" }], {
-+      role: "bot",
-+      inGroup: false,
-+      columnWidth: 430,
-+    });
-+    const user = messageRowLayout([{ kind: "text", text: "Hi" }], {
++  it("lets bot messages span 96% while keeping user bubbles capped at 84%", () => {
++    const bot = messageRowLayout(text, { role: "bot", inGroup: false, columnWidth: 430 });
++    const user = messageRowLayout(text, { role: "user", inGroup: false, columnWidth: 430 });
++    expect(bot.maxWidth).toBe("96%");
++    expect(user.maxWidth).toBe("84%");
++    expect(bot.menuMaxWidth).toBeCloseTo(400 * 0.96);
++    expect(user.menuMaxWidth).toBeCloseTo(400 * 0.84);
++  });
++
++  it("keeps the chat wide unless the person picks another width", () => {
++    expect(CHAT_BUBBLE_WIDTH_DEFAULT).toBe(96);
++    expect(bubbleColumnShare()).toBe("96%");
++    expect(bubbleColumnShare(92)).toBe("92%");
++    expect(bubbleColumnShare(87)).toBe("87%");
++    expect(bubbleColumnRatio(87)).toBeCloseTo(0.87);
++  });
++
++  it("narrows a bot's bubble, a file's card and its menu to the width the person picked", () => {
++    for (const bubbleWidth of [87, 92] as const) {
++      const bubble = messageRowLayout(text, {
++        role: "bot",
++        inGroup: false,
++        columnWidth: 430,
++        bubbleWidth,
++      });
++      expect(bubble.maxWidth).toBe(`${bubbleWidth}%`);
++      expect(bubble.menuMaxWidth).toBeCloseTo(400 * (bubbleWidth / 100));
++
++      const carried = messageRowLayout(file, {
++        role: "user",
++        inGroup: false,
++        columnWidth: 430,
++        bubbleWidth,
++      });
++      expect(carried.width).toBe(`${bubbleWidth}%`);
++      expect(carried.maxWidth).toBe(`${bubbleWidth}%`);
++    }
++  });
++
++  it("leaves the person's own bubble at 84% whatever the bot column is", () => {
++    const user = messageRowLayout(text, {
 +      role: "user",
 +      inGroup: false,
 +      columnWidth: 430,
++      bubbleWidth: 87,
 +    });
-+    expect(bot.maxWidth).toBe("87%");
 +    expect(user.maxWidth).toBe("84%");
-+    expect(bot.menuMaxWidth).toBeCloseTo(400 * 0.87);
 +    expect(user.menuMaxWidth).toBeCloseTo(400 * 0.84);
 +  });
  });
 diff --git a/apps/mobile/lib/messages/message-row-layout.ts b/apps/mobile/lib/messages/message-row-layout.ts
-index 129a9c2d8..c096c925a 100644
+index 129a9c2d8..44680fc8d 100644
 --- a/apps/mobile/lib/messages/message-row-layout.ts
 +++ b/apps/mobile/lib/messages/message-row-layout.ts
-@@ -3,15 +3,28 @@ import type { MobileMessage } from "../api/mobile-types";
+@@ -1,20 +1,43 @@
+ import { isApprovalAskBlock, isSecretAskBlock } from "@rakazo/core";
+ import type { MobileMessage } from "../api/mobile-types";
++import type { ChatBubbleWidth } from "../appearance/chat-bubble-width";
++import {
++  bubbleColumnRatio,
++  bubbleColumnShare,
++  CHAT_BUBBLE_WIDTH_DEFAULT,
++} from "../appearance/chat-bubble-width";
  import { isCenteredAgentEvent, THREAD_COLUMN_GUTTER } from "./message-presentation";
  
  const COLUMN_PADDING = THREAD_COLUMN_GUTTER * 2;
+ 
 +/**
 + * The share of the chat's column one bubble takes. A long line of text, a file's own card and a
 + * call's card all wear this one number, so their edges line up down the conversation instead of
-+ * each sizing itself to its own words. The bot's column stopped short of the old 96%: at 87% a
-+ * paragraph keeps a margin of its own against the trailing edge, as Claude Duet's bubbles do,
-+ * instead of running into it as a wall of text.
++ * each sizing itself to its own words. The conversation keeps the page's width by default — a
++ * paragraph runs out to 96% and packs the line rather than leaving a strip of empty page down its
++ * trailing edge — while the Appearance panel's 气泡宽度 offers a narrower column for anyone who
++ * reads better with that margin: `87` 留白, `92` 适中, `96` 宽.
 + */
-+export const MESSAGE_COLUMN_SHARE = "87%";
++export const MESSAGE_COLUMN_SHARE = "96%";
 +export const USER_MESSAGE_COLUMN_SHARE = "84%";
-+const MESSAGE_COLUMN_RATIO = 0.87;
 +const USER_MESSAGE_COLUMN_RATIO = 0.84;
- 
++
  /** Sizes a message's column: wide asks and centered events fill it, minus the avatar gutter. */
  export function messageRowLayout(
    blocks: MobileMessage["blocks"],
@@ -162505,12 +162685,18 @@ index 129a9c2d8..c096c925a 100644
      activityBotId,
      inGroup,
      columnWidth,
++    bubbleWidth = CHAT_BUBBLE_WIDTH_DEFAULT,
    }: {
 +    role?: MobileMessage["role"];
      activityBotId?: string;
      inGroup: boolean;
      columnWidth: number;
-@@ -29,25 +42,36 @@ export function messageRowLayout(
++    /** The bot column's share as the Appearance panel set it; 96% until the person picks another. */
++    bubbleWidth?: ChatBubbleWidth;
+   },
+ ) {
+   const wideAsk = blocks.some(isSecretAskBlock);
+@@ -29,25 +52,33 @@ export function messageRowLayout(
        block.kind === "app" ||
        block.kind === "page" ||
        block.kind === "products" ||
@@ -162528,19 +162714,16 @@ index 129a9c2d8..c096c925a 100644
 +  // definite here: a percentage inside a box that sizes to its content falls back to the card's
 +  // own minimum, which is how a file card ended up half the row.
 +  const carriesFile = blocks.some((block) => block.kind === "file");
++  const botShare = bubbleColumnShare(bubbleWidth);
 +  const userBubble = role === "user" && !full && !carriesFile;
-+  const share = userBubble ? USER_MESSAGE_COLUMN_SHARE : MESSAGE_COLUMN_SHARE;
-+  const ratio = userBubble ? USER_MESSAGE_COLUMN_RATIO : MESSAGE_COLUMN_RATIO;
++  const share = userBubble ? USER_MESSAGE_COLUMN_SHARE : botShare;
++  const ratio = userBubble ? USER_MESSAGE_COLUMN_RATIO : bubbleColumnRatio(bubbleWidth);
    return {
 -    width: full ? "100%" : fillsBubble && !activityBotId ? "90%" : undefined,
 -    maxWidth: full ? "100%" : activityBotId ? undefined : "90%",
 -    // A centered event is one line, so its menu host spans the column instead of the text.
 -    menuFullWidth: wideAsk || fillsBubble || centered,
-+    width: full
-+      ? "100%"
-+      : carriesFile || (fillsBubble && !activityBotId)
-+        ? MESSAGE_COLUMN_SHARE
-+        : undefined,
++    width: full ? "100%" : carriesFile || (fillsBubble && !activityBotId) ? botShare : undefined,
 +    maxWidth: full ? "100%" : carriesFile || !activityBotId ? share : undefined,
 +    menuFullWidth: wideAsk || fillsBubble,
      menuMaxWidth: wideAsk

@@ -1,3 +1,25 @@
+# 客户端同步官方 main：阶段 30（Build 17，2026-12-12）
+
+**阶段 30（本提交，Build 17）把 Bot 气泡与卡片从 Stage 29 的 `87%` 恢复为默认 `96%` 满宽（Stage 29 收窄后右边空出一条，用户明确不喜欢），并在「设置 → 通用 → 聊天外观」面板新增「气泡宽度」三档，选完聊天里的气泡与卡片即时跟着变**：
+
+① **默认列宽恢复 `96%`**：[message-row-layout.ts](apps/mobile/lib/messages/message-row-layout.ts) 的 `MESSAGE_COLUMN_SHARE` 由 `"87%"` 恢复 `"96%"`，Bot 气泡、选择卡/卡片列与文件卡的默认列宽一起回到满宽，不再在右侧留出空白；
+
+② **新增「气泡宽度」外观选项**：新建 [chat-bubble-width.ts](apps/mobile/lib/appearance/chat-bubble-width.ts)，定义 `CHAT_BUBBLE_WIDTHS = [87, 92, 96]`、默认 `96` 与 `bubbleColumnShare()` / `bubbleColumnRatio()`；`ChatAppearance` 增加 `bubbleWidth` 字段并纳入 `normalizeChatAppearance`（旧记录、非法值一律回落 `96`）与 `resetChatAppearance`，`chatBubbleShare()` 供各渲染点读取；[message-row.tsx](apps/mobile/components/thread/message-row.tsx)（气泡与选择卡）、[VoiceChatCard.tsx](apps/mobile/components/calls/VoiceChatCard.tsx)、[failed-send-bubble.tsx](apps/mobile/components/thread/failed-send-bubble.tsx) 都订阅 `useChatAppearance()`，改档立刻重排，无需重进对话；
+
+③ **面板与实时预览**：[appearance.tsx](apps/mobile/app/(settings)/appearance.tsx) 在「字重」下面新增「气泡宽度」分段控件（`87% 留白` / `92% 适中` / `96% 宽`，中文字面量、零硬编码色值），顶部预览里的 Bot 气泡按所选宽度收放，与聊天内的效果一致；
+
+④ **单测**：`chat-appearance.test.ts` 12 → 14 例（默认 `96`、`87/92` 保留、非法值回落、保存与重置、`chatBubbleShare`），`message-row-layout.test.ts` 3 → 6 例（`96%` 默认、`87/92` 收窄、文件卡与菜单宽度同宽、用户气泡恒 `84%`）；`ios.buildNumber` `16` → `17`。
+
+## 阶段 30 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage30-20261211.patch`（累积二进制补丁，含 Stage 1–29 全部内容与 Stage 30 的气泡宽度改动） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36` |
+| 检查与测试 | `biome check` 改动 9 文件 **0 错误**（新面板零硬编码 hex）；`tsc --noEmit` `apps/mobile` + `packages/chat-ui` **0 错误**；关联 Vitest **63/63**（`chat-appearance` 14、`message-row-layout` 6、`phone-connector-socket` 21、`thread-foreground` 19、`app-font` 3）＋ `packages/chat-ui` **316/316**；补丁回放树 `git write-tree` = 测试树 `78c1a75b` |
+
+# 历史：阶段 29 同步说明（2026-12-11）
+
 # 客户端同步官方 main：阶段 29（Build 16，2026-12-11）
 
 **阶段 29（本提交，Build 16）修好两条真机 Bug——手机连接器切后台后再回前台不重连、5G 唤醒后首次读对话直接弹「无法刷新」——并把全 Bot 的聊天外观统一成 Claude Duet 的一套冷暖配色，新增「设置 → 通用 → 聊天外观」实时调节面板**：

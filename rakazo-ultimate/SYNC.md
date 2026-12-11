@@ -621,6 +621,12 @@ iOS 的原生 `UINavigationBar` 仍然是不透明的覆盖层（`headerTranspar
 - **未验证**：真机/模拟器上的实际手感（tap/长按）、iOS 26 磨砂材质、分屏下的侧栏按钮、
   键盘避让；这些要等 CI 的模拟器启动检查与人工装机。
 
+## 阶段 24（2026-12-11，Build 11）
+
+- 补丁切换为 `client-stage24-20261211.patch`（移除 `client-stage23-20261211.patch`），`ios.buildNumber` 升至 `11`。
+- 修复 Build 10 模拟器启动即闪退根因：`avatar-packs.ts` 去除动态 `import("react-native")`，改用顶层命名空间导入，消除 Metro 产出的 `asyncRequire("react-native") -> NativeEventEmitter` 崩溃，并在 `build.sh` 加入静态禁用门禁。
+- 协同服务端 `up43` 落地群聊深度体验优化（群章程 `instructions`、归档群恢复与清空同步、`stopBotId` 单成员停止、消息置顶与横幅、群推送 `speakableGroupName` 3D 头像、快捷模式药丸与主理人汇总、群语音顺序播报、Share Sheet 群目标推荐）以及全客户端界面对比度/深色适配/简繁双语词条补齐。
+
 ## 下一步（按 build.sh 里补丁顺序往后加）
 
 1. 头像六态表演（`avatar-pose`/`avatar-face-*` + `CallCard`）— 头栏已经留好 `size/state` 接口。

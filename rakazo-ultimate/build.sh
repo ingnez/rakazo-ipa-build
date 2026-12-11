@@ -108,10 +108,16 @@
 # typography, fixes Dark->Light NativeInboxList header repaint (IMG_3426), adds Duet
 # task-starter carousels with brand logos & reads disclosures (IMG_3427), adds 1:1
 # Make Studio showreel + 11 recurring templates + MakeFlow live page editor + pinned tab bar +
-# Now/Later operational Tasks hub (IMG_3428 / IMG_3429), and Stage 28 completes AlarmKit
+# Now/Later operational Tasks hub (IMG_3428 / IMG_3429), Stage 28 completes AlarmKit
 # fireAt/timer_start + pre-iOS 26 fallback, MakeFlow immediate chat launch/dedupe/undo,
 # interactive Page preview, Tasks live alarms & inline instructions, full-height composer,
-# and ios.buildNumber 15.
+# and Stage 29 keeps the phone's connector socket alive across a background suspend (resume dials
+# again instead of trusting a WebSocket iOS killed), asks a chat's opening read once more when the
+# radio has just woken up (`thread-live.ts` `openingRead`), unifies every bot's chat into Claude
+# Duet's palette (one terracotta bubble and one voice key for all bots, 16 pt at 400 by default,
+# 87% bubbles, a solid foot fade under the composer and workspace bar), and adds the live
+# Appearance panel (size 14–18, weights 300–700, text/bubble/voice colours, reset), with
+# ios.buildNumber 16.
 # One patch carries everything, so the built app is exactly the tree that was type-checked clean
 # (`tsrs --noEmit`) and tested; see SYNC.md.
 #
@@ -151,8 +157,9 @@ git log -1 --format='upstream %H %s'
 # typography/warm-paper chat/seamless dark headers, stage-26 dark->light repaint fix +
 # Duet starter carousels + 3-tab Tasks & 7-kind Make Studio speed-dial (build 13), and stage-27
 # 1:1 Duet MakeFlow live page studio, 10 recurring templates, pinned tab bar, Now/Later tasks hub,
-# interactive Page preview, live phone alarms, inline instructions, full-height composer (build 15).
-git apply -v "$HERE/client-stage28-20261211.patch"
+# interactive Page preview, live phone alarms, inline instructions, full-height composer (build 15),
+# and stage-29 connector resume + wake retry + one chat appearance for every bot (build 16).
+git apply -v "$HERE/client-stage29-20261211.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -487,7 +494,8 @@ grep -q 'export function avatarPackUserBubble(' apps/mobile/lib/bots/avatar-pack
 grep -q 'backgroundColor: "rgb(255, 255, 255)"' apps/mobile/components/bots/character-avatar.tsx
 grep -q 'CharacterAvatar' apps/mobile/components/bots/bot-avatar.tsx
 grep -q 'CharacterAvatar' apps/mobile/components/animated-bot-avatar.tsx
-grep -q 'avatarPackUserBubble(characterPack.background, darkAppearance)' apps/mobile/components/thread/thread-screen.tsx
+# Stage 29 replaced the per-bot bubble with the one Appearance record every chat reads.
+grep -q 'resolveUserBubble(chatAppearance, darkAppearance ? "dark" : "light")' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'useAvatarPack(inGroup ? null : (botId ?? currentBot?.id))' apps/mobile/components/thread/thread-screen.tsx
 # 2. A new bot has its pack before its first message, and its profile can draw a new look.
 grep -q 'refreshAvatarPacks' apps/mobile/app/new-bot.tsx
@@ -732,13 +740,13 @@ grep -q 'visibleRetry' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
 grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/failed-send-bubble.tsx
 
-# Stage 21/22/23/24/25/26/27/28 checks: buildNumber 15 (Stage 28), continuous 120Hz living 3D character choreography,
+# Stage 21/22/23/24/25/26/27/28/29 checks: buildNumber 16 (Stage 29), continuous 120Hz living 3D character choreography,
 # 14 bespoke per-bot archetypes, rotating energy ring + 2.5D parallax props via SvgXml, worklet
 # safety, and metadata/signal forwarding across AnimatedBotAvatar & BotAvatar.
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "15") throw new Error("ios.buildNumber is not 15");
+if (String(appJson.ios?.buildNumber) !== "16") throw new Error("ios.buildNumber is not 16");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -812,7 +820,7 @@ grep -q 'group_charter' packages/core/src/bots/bot-messages.prompt.ts
 grep -q 'GROUP_INSTRUCTIONS_MAX_LENGTH' apps/mobile/app/group-settings.tsx
 grep -q 'onShowGroupRoster' apps/mobile/components/thread/header/chat-header-bar.tsx
 
-# Stage 25 checks: Duet typography (XVF static opsz=16 slices + ChatProseWeightContext), 96% warm-paper chat,
+# Stage 25 checks: Duet typography (XVF static opsz=16 slices + ChatProseWeightContext), warm-paper chat,
 # seamless dark header, contextual quick-reply pills, and auto-hiding workspace bar.
 test -f apps/mobile/lib/messages/quick-replies.ts
 test -f apps/mobile/components/thread/quick-reply-pills.tsx
@@ -821,7 +829,7 @@ grep -q 'QuickReplyPills' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'ThreadWorkspaceBar' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'ChatProseWeightContext' packages/chat-ui/src/native/native-markdown.tsx
 grep -q 'headerBlurEffect: "none"' apps/mobile/lib/use-home-header.tsx
-grep -q 'MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
+grep -q 'export const MESSAGE_COLUMN_SHARE = "87%"' apps/mobile/lib/messages/message-row-layout.ts
 
 # Stage 26 checks: dark->light NativeInboxList header repaint, Duet task-starter carousel,
 # in-thread 3-tab Tasks & 7-kind Make Studio speed-dial (buildNumber 13).
@@ -852,7 +860,29 @@ grep -q 'FallbackNotificationAlarmStore' apps/mobile/modules/rakazo-connectors/i
 grep -q 'travel_watcher' apps/mobile/lib/make/make-studio.ts
 grep -q 'onLaunchInChat' apps/mobile/components/thread/thread-make-flow.tsx
 grep -q 'expandedModalOpen' apps/mobile/components/composer/thread-composer.tsx
-grep -q '"buildNumber": "15"' apps/mobile/app.json
+
+# Stage 29 checks: the phone's socket is replaced on the way back from the background and repaired
+# after a dead one or a backoff; a chat's opening read is asked twice on a retryable failure; every
+# bot's chat draws one Duet palette with the Appearance record behind it (buildNumber 16).
+test -f apps/mobile/lib/appearance/chat-appearance.ts
+test -f apps/mobile/lib/appearance/chat-appearance.test.ts
+test -f "apps/mobile/app/(settings)/appearance.tsx"
+grep -q 'suspendPhoneConnectorSocket' apps/mobile/app/_layout.tsx
+grep -q 'resumePhoneConnectorSocket({ fromBackground: true })' apps/mobile/app/_layout.tsx
+grep -q 'async resume(' apps/mobile/lib/phone-connector-socket.ts
+grep -q 'SOCKET_STALE_MS' apps/mobile/lib/phone-connector-socket.ts
+grep -q 'const OPENING_RETRY_MS' apps/mobile/lib/thread/thread-live.ts
+grep -q 'openingRead' apps/mobile/lib/thread/thread-live.ts
+grep -q 'resolveUserBubble' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
+grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
+grep -q 'export const MESSAGE_COLUMN_SHARE = "87%"' apps/mobile/lib/messages/message-row-layout.ts
+grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
+grep -q '"buildNumber": "16"' apps/mobile/app.json
+if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
+  echo "::error::the thread still tints the user's bubble by bot"
+  exit 1
+fi
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.

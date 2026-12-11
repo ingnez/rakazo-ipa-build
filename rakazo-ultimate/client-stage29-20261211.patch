@@ -446,7 +446,7 @@ index dd48b59f8..6ca496ece 100644
      before = page.olderCursor ?? undefined;
    } while (before !== undefined);
 diff --git a/apps/mobile/app.json b/apps/mobile/app.json
-index 6f6297a4c..1c3485bc2 100644
+index 6f6297a4c..9ae5891c1 100644
 --- a/apps/mobile/app.json
 +++ b/apps/mobile/app.json
 @@ -4,19 +4,34 @@
@@ -535,7 +535,7 @@ index 6f6297a4c..1c3485bc2 100644
      "ios": {
        "bundleIdentifier": "com.rakazo.app",
 -      "buildNumber": "1",
-+      "buildNumber": "15",
++      "buildNumber": "16",
        "supportsTablet": true,
 -      "icon": "../../packages/ui-tokens/assets/Rakazo.icon",
 +      "icon": "./assets/bot-icon.png",
@@ -595,7 +595,7 @@ index 6f6297a4c..1c3485bc2 100644
    }
  }
 diff --git a/apps/mobile/app/(settings)/_layout.tsx b/apps/mobile/app/(settings)/_layout.tsx
-index 05a59b2ec..ef42c524d 100644
+index 05a59b2ec..fb4e5b984 100644
 --- a/apps/mobile/app/(settings)/_layout.tsx
 +++ b/apps/mobile/app/(settings)/_layout.tsx
 @@ -26,7 +26,7 @@ export default function SettingsLayout() {
@@ -607,7 +607,15 @@ index 05a59b2ec..ef42c524d 100644
          // The first page closes the sheet, or returns Home when opened by a cold deep link.
          // The inner stack has no native back arrow on its first page.
          ...(navigation.getState().routes[0]?.key === route.key
-@@ -97,7 +97,15 @@ export default function SettingsLayout() {
+@@ -72,6 +72,7 @@ export default function SettingsLayout() {
+           contentStyle: { backgroundColor: native.groupedPage },
+         }}
+       />
++      <Stack.Screen name="appearance" options={glassHeaderOptions("聊天外观")} />
+       <Stack.Screen
+         name="profile"
+         options={{
+@@ -97,7 +98,15 @@ export default function SettingsLayout() {
          }}
        />
        <Stack.Screen name="this-phone" options={glassHeaderOptions(t`This phone`)} />
@@ -623,7 +631,7 @@ index 05a59b2ec..ef42c524d 100644
        <Stack.Screen name="voice" options={glassHeaderOptions(t`Voice`)} />
        <Stack.Screen name="wallet" options={glassHeaderOptions(t`Wallet`)} />
        <Stack.Screen name="spending-limit" options={glassHeaderOptions(t`Spending limit`)} />
-@@ -118,7 +126,8 @@ export default function SettingsLayout() {
+@@ -118,7 +127,8 @@ export default function SettingsLayout() {
        <Stack.Screen
          name="vault"
          options={{
@@ -633,7 +641,7 @@ index 05a59b2ec..ef42c524d 100644
            contentStyle: { backgroundColor: native.groupedPage },
          }}
        />
-@@ -167,7 +176,8 @@ export default function SettingsLayout() {
+@@ -167,7 +177,8 @@ export default function SettingsLayout() {
          }}
        />
        <Stack.Screen name="team-conversation" />
@@ -643,7 +651,7 @@ index 05a59b2ec..ef42c524d 100644
        <Stack.Screen name="skills" options={glassHeaderOptions(t`Skills`)} />
        <Stack.Screen name="bot-templates" options={glassHeaderOptions(t`Bot templates`)} />
        {/* The template's name heads the page itself. */}
-@@ -187,8 +197,22 @@ export default function SettingsLayout() {
+@@ -187,8 +198,22 @@ export default function SettingsLayout() {
            contentStyle: { backgroundColor: native.groupedPage },
          }}
        />
@@ -1056,6 +1064,380 @@ index 3019e1566..ea28609a1 100644
      updateButton: {
        alignSelf: "center",
      },
+diff --git a/apps/mobile/app/(settings)/appearance.tsx b/apps/mobile/app/(settings)/appearance.tsx
+new file mode 100644
+index 000000000..2ce126626
+--- /dev/null
++++ b/apps/mobile/app/(settings)/appearance.tsx
+@@ -0,0 +1,368 @@
++import { useState } from "react";
++import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
++import { NativeSegmentedControl } from "../../components/native/native-segmented-control";
++import { NativeSymbol } from "../../components/native/native-symbol";
++import {
++  SettingsGroup,
++  SettingsInputRow,
++  SettingsLabel,
++  SettingsRow,
++  SettingsSwitch,
++} from "../../components/settings/settings-group";
++import { mobileTokens } from "../../lib/appearance/appearance";
++import type { ChatAppearance, ChatFontWeight } from "../../lib/appearance/chat-appearance";
++import {
++  CHAT_BUBBLE_COLOR_PRESETS,
++  CHAT_FONT_SIZES,
++  CHAT_FONT_WEIGHTS,
++  CHAT_TEXT_COLOR_PRESETS,
++  CHAT_VOICE_COLOR_PRESETS,
++  chatProseMetrics,
++  parseHexColor,
++  resetChatAppearance,
++  resolveUserBubble,
++  resolveVoiceButton,
++  setChatAppearance,
++  useChatAppearance,
++} from "../../lib/appearance/chat-appearance";
++import { useSideInsets } from "../../lib/layout/side-insets";
++import { native, useResolvedAppearance, useThemedStyles } from "../../lib/native/native";
++
++/**
++ * The chat's own look: size, weight, ink, the person's bubble and the live-voice key, all saved on
++ * this phone and applied to every bot at once. The preview at the top redraws with each choice, so
++ * what is set here is what 开发助理, 小猪包 and the rest draw.
++ */
++export default function ChatAppearanceSettings() {
++  const sideInsets = useSideInsets();
++  const styles = useThemedStyles(createStyles);
++  const tokens = mobileTokens();
++  const appearance = useChatAppearance();
++  const mode = useResolvedAppearance();
++  const prose = chatProseMetrics(appearance);
++  const bubble = resolveUserBubble(appearance, mode);
++  const voice = resolveVoiceButton(appearance, {
++    appearanceMode: mode,
++    foreground: tokens.foreground,
++  });
++  const [customText, setCustomText] = useState("");
++  const [customBubble, setCustomBubble] = useState("");
++  const [customVoice, setCustomVoice] = useState("");
++
++  const weightLabels: Record<ChatFontWeight, string> = {
++    300: "细",
++    400: "常规",
++    500: "中等",
++    600: "半粗",
++    700: "粗体",
++  };
++
++  const takeCustom = (field: "textColor" | "bubbleColor" | "voiceColor", typed: string) => {
++    const color = parseHexColor(typed);
++    if (!color) {
++      Alert.alert("颜色格式不对", "请输入 #RRGGBB 这样的颜色值。");
++      return;
++    }
++    void setChatAppearance({ [field]: color });
++  };
++
++  return (
++    <ScrollView
++      style={[styles.screen, sideInsets]}
++      contentContainerStyle={styles.content}
++      contentInsetAdjustmentBehavior="automatic"
++    >
++      {/* What the settings below make the chat look like: one bot bubble, one of the person's
++          own, and the voice key, drawn with the very values the chat uses. */}
++      <View
++        style={[styles.preview, { backgroundColor: tokens.background }]}
++        testID="chat-appearance-preview"
++      >
++        <View style={[styles.botBubble, { backgroundColor: tokens.secondary }]}>
++          <Text
++            style={[
++              styles.previewText,
++              {
++                color: prose.color ?? tokens.foreground,
++                fontSize: prose.fontSize,
++                lineHeight: prose.lineHeight,
++                fontWeight: prose.fontWeight,
++              },
++            ]}
++          >
++            所有 Bot 现在都按这套样子显示对话。
++          </Text>
++        </View>
++        <View style={[styles.userBubble, { backgroundColor: bubble.background }]}>
++          <Text
++            style={[
++              styles.previewText,
++              {
++                color: bubble.foreground,
++                fontSize: prose.fontSize,
++                lineHeight: prose.lineHeight,
++                fontWeight: prose.fontWeight,
++              },
++            ]}
++          >
++            好，这样读着舒服。
++          </Text>
++        </View>
++        <View style={styles.voiceRow}>
++          <View style={[styles.voiceKey, { backgroundColor: voice.fill }]}>
++            <NativeSymbol ios="waveform" android="pulse-outline" size={17} color={voice.ink} />
++          </View>
++          <Text style={[styles.voiceHint, { color: tokens.mutedForeground }]}>实时语音</Text>
++        </View>
++      </View>
++
++      <View style={styles.section}>
++        <SettingsLabel>字号</SettingsLabel>
++        <NativeSegmentedControl
++          accessibilityLabel="字号"
++          onChange={(value) =>
++            void setChatAppearance({ fontSize: Number(value) as ChatAppearance["fontSize"] })
++          }
++          options={CHAT_FONT_SIZES.map((size) => ({ value: String(size), label: `${size}` }))}
++          value={String(appearance.fontSize)}
++        />
++      </View>
++
++      <View style={styles.section}>
++        <SettingsLabel>字重</SettingsLabel>
++        <NativeSegmentedControl
++          accessibilityLabel="字重"
++          onChange={(value) =>
++            void setChatAppearance({ fontWeight: Number(value) as ChatFontWeight })
++          }
++          options={CHAT_FONT_WEIGHTS.map((weight) => ({
++            value: String(weight),
++            label: weightLabels[weight],
++          }))}
++          value={String(appearance.fontWeight)}
++        />
++      </View>
++
++      <SettingsGroup>
++        <SettingsRow
++          accessibilityRole="button"
++          accessibilityLabel="文字颜色"
++          title="文字颜色"
++          detail="默认跟随主题，也可以自选"
++          trailing={<SwatchRow current={appearance.textColor} />}
++        />
++      </SettingsGroup>
++      <View style={styles.swatches}>
++        <Swatch
++          label="默认"
++          selected={appearance.textColor === null}
++          onPress={() => void setChatAppearance({ textColor: null })}
++          color={undefined}
++        />
++        {CHAT_TEXT_COLOR_PRESETS.map((preset) => (
++          <Swatch
++            key={preset.id}
++            label={preset.color}
++            color={preset.color}
++            selected={appearance.textColor === preset.color}
++            onPress={() => void setChatAppearance({ textColor: preset.color })}
++          />
++        ))}
++      </View>
++      <SettingsGroup>
++        <SettingsInputRow
++          accessibilityLabel="自定义文字颜色"
++          autoCapitalize="characters"
++          autoCorrect={false}
++          onChangeText={setCustomText}
++          onSubmitEditing={() => takeCustom("textColor", customText)}
++          placeholder="输入 HEX，如 #RRGGBB"
++          value={customText}
++        />
++      </SettingsGroup>
++
++      <View style={styles.section}>
++        <SettingsLabel>你的气泡</SettingsLabel>
++      </View>
++      <View style={styles.swatches}>
++        <Swatch
++          label="Duet"
++          selected={appearance.bubbleColor === null}
++          onPress={() => void setChatAppearance({ bubbleColor: null })}
++          color={undefined}
++        />
++        {CHAT_BUBBLE_COLOR_PRESETS.map((preset) => (
++          <Swatch
++            key={preset.id}
++            label={preset.color}
++            color={preset.color}
++            selected={appearance.bubbleColor === preset.color}
++            onPress={() => void setChatAppearance({ bubbleColor: preset.color })}
++          />
++        ))}
++      </View>
++      <SettingsGroup>
++        <SettingsInputRow
++          accessibilityLabel="自定义气泡颜色"
++          autoCapitalize="characters"
++          autoCorrect={false}
++          onChangeText={setCustomBubble}
++          onSubmitEditing={() => takeCustom("bubbleColor", customBubble)}
++          placeholder="输入 HEX，如 #RRGGBB"
++          value={customBubble}
++        />
++      </SettingsGroup>
++
++      <SettingsGroup>
++        <SettingsSwitch
++          label="语音键跟随气泡颜色"
++          value={appearance.voiceFollowsBubble}
++          onChange={(on) => void setChatAppearance({ voiceFollowsBubble: on })}
++        />
++      </SettingsGroup>
++      {appearance.voiceFollowsBubble ? (
++        <Text style={[styles.footnote, { color: tokens.mutedForeground }]}>
++          通话键使用你的气泡颜色。
++        </Text>
++      ) : (
++        <>
++          <View style={styles.swatches}>
++            <Swatch
++              label="跟随主题"
++              selected={appearance.voiceColor === null}
++              onPress={() => void setChatAppearance({ voiceColor: null })}
++              color={undefined}
++            />
++            {CHAT_VOICE_COLOR_PRESETS.map((preset) => (
++              <Swatch
++                key={preset.id}
++                label={preset.color}
++                color={preset.color}
++                selected={appearance.voiceColor === preset.color}
++                onPress={() => void setChatAppearance({ voiceColor: preset.color })}
++              />
++            ))}
++          </View>
++          <SettingsGroup>
++            <SettingsInputRow
++              accessibilityLabel="自定义语音键颜色"
++              autoCapitalize="characters"
++              autoCorrect={false}
++              onChangeText={setCustomVoice}
++              onSubmitEditing={() => takeCustom("voiceColor", customVoice)}
++              placeholder="输入 HEX，如 #RRGGBB"
++              value={customVoice}
++            />
++          </SettingsGroup>
++        </>
++      )}
++
++      <SettingsGroup>
++        <SettingsRow
++          accessibilityRole="button"
++          accessibilityLabel="恢复默认"
++          destructive
++          onPress={() => void resetChatAppearance()}
++          title="恢复默认"
++        />
++      </SettingsGroup>
++    </ScrollView>
++  );
++}
++
++/** One round colour option: the colour itself, or the theme's own tone when it has none. */
++function Swatch({
++  color,
++  label,
++  selected,
++  onPress,
++}: {
++  color: string | undefined;
++  label: string;
++  selected: boolean;
++  onPress: () => void;
++}) {
++  const tokens = mobileTokens();
++  return (
++    <Pressable
++      accessibilityLabel={label}
++      accessibilityRole="button"
++      accessibilityState={{ selected }}
++      onPress={onPress}
++      style={{ alignItems: "center", gap: 6 }}
++    >
++      <View
++        style={{
++          width: 34,
++          height: 34,
++          borderRadius: 17,
++          borderWidth: selected ? 3 : 1,
++          borderColor: selected ? tokens.foreground : tokens.border,
++          backgroundColor: color ?? tokens.muted,
++        }}
++      />
++      <Text style={{ color: tokens.mutedForeground, fontSize: 11 }}>{label}</Text>
++    </Pressable>
++  );
++}
++
++function SwatchRow({ current }: { current: string | null }) {
++  const tokens = mobileTokens();
++  return (
++    <View
++      style={{
++        width: 22,
++        height: 22,
++        borderRadius: 11,
++        borderWidth: 1,
++        borderColor: tokens.border,
++        backgroundColor: current ?? tokens.foreground,
++      }}
++    />
++  );
++}
++
++function createStyles() {
++  const tokens = mobileTokens();
++  return StyleSheet.create({
++    screen: { flex: 1, backgroundColor: native.groupedPage },
++    content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 32, gap: 10 },
++    preview: {
++      borderRadius: 16,
++      borderCurve: "continuous",
++      padding: 14,
++      gap: 8,
++      borderWidth: StyleSheet.hairlineWidth,
++      borderColor: tokens.border,
++    },
++    botBubble: {
++      alignSelf: "flex-start",
++      maxWidth: "88%",
++      borderRadius: 16,
++      borderCurve: "continuous",
++      paddingHorizontal: 12,
++      paddingVertical: 8,
++    },
++    userBubble: {
++      alignSelf: "flex-end",
++      maxWidth: "84%",
++      borderRadius: 16,
++      borderCurve: "continuous",
++      paddingHorizontal: 12,
++      paddingVertical: 8,
++    },
++    previewText: { flexShrink: 1 },
++    voiceRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 2 },
++    voiceKey: {
++      width: 34,
++      height: 34,
++      borderRadius: 17,
++      alignItems: "center",
++      justifyContent: "center",
++    },
++    voiceHint: { fontSize: 12 },
++    section: { gap: 8, marginTop: 4 },
++    swatches: { flexDirection: "row", flexWrap: "wrap", gap: 14, paddingHorizontal: 4 },
++    footnote: { fontSize: 12, paddingHorizontal: 4 },
++  });
++}
 diff --git a/apps/mobile/app/(settings)/avatar-generation.tsx b/apps/mobile/app/(settings)/avatar-generation.tsx
 new file mode 100644
 index 000000000..25f185091
@@ -1490,7 +1872,7 @@ index 4108be9e1..ded6e57ed 100644
  import { NativeActionButton } from "../../components/native/native-action-button";
  import { errorText } from "../../lib/api/user-error";
 diff --git a/apps/mobile/app/(settings)/general.tsx b/apps/mobile/app/(settings)/general.tsx
-index d0975a902..7cb91dd49 100644
+index d0975a902..c3bda5ea6 100644
 --- a/apps/mobile/app/(settings)/general.tsx
 +++ b/apps/mobile/app/(settings)/general.tsx
 @@ -1,9 +1,7 @@
@@ -1504,7 +1886,7 @@ index d0975a902..7cb91dd49 100644
  import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
  import { Alert, AppState, Platform, ScrollView, Text, View } from "react-native";
  import { SafeAreaView } from "react-native-safe-area-context";
-@@ -16,12 +14,12 @@ import {
+@@ -16,16 +14,22 @@ import {
    SettingsSwitch,
    useStackedSettings,
  } from "../../components/settings/settings-group";
@@ -1516,11 +1898,21 @@ index d0975a902..7cb91dd49 100644
  import { errorText } from "../../lib/api/user-error";
 -import { appIconRead } from "../../lib/appearance/app-icon";
 +import type { AppFontWeight } from "../../lib/app-font";
-+import { getAppFontWeight, setAppFontWeight, subscribeAppFontWeight } from "../../lib/app-font";
++import { setAppFontWeight } from "../../lib/app-font";
  import {
    getCachedAppearancePreference,
    setAppearancePreference,
-@@ -65,10 +63,7 @@ import {
+ } from "../../lib/appearance/appearance";
++import type { ChatFontWeight } from "../../lib/appearance/chat-appearance";
++import {
++  CHAT_FONT_WEIGHTS,
++  setChatAppearance,
++  useChatAppearance,
++} from "../../lib/appearance/chat-appearance";
+ import {
+   setComposerEnterToSendPreference,
+   useComposerHardwareEnterPreference,
+@@ -65,14 +69,23 @@ import {
    setResponseStreamingPreference,
    subscribeResponseStreaming,
  } from "../../lib/preferences/response-streaming";
@@ -1531,7 +1923,23 @@ index d0975a902..7cb91dd49 100644
  import { createSettingsPageStyles } from "../../lib/settings/settings-page-styles";
  
  let hapticsSaveVersion = 0;
-@@ -80,49 +75,29 @@ export default function General() {
+ 
++/**
++ * The rest of the app's coarse weight for each of the chat's five steps: light, standard, bold.
++ * The chat itself draws the exact step; titles and rows keep the faces they were designed with.
++ */
++const APP_FONT_BUCKET: Record<ChatFontWeight, AppFontWeight> = {
++  300: "light",
++  400: "regular",
++  500: "regular",
++  600: "bold",
++  700: "bold",
++};
++
+ export default function General() {
+   const sideInsets = useSideInsets();
+   const { t } = useLingui();
+@@ -80,49 +93,34 @@ export default function General() {
    const router = useRouter();
    const styles = useThemedStyles(createSettingsPageStyles);
    const stacked = useStackedSettings();
@@ -1565,11 +1973,16 @@ index d0975a902..7cb91dd49 100644
 -  const enterToSend = useComposerHardwareEnterPreference();
 -  const chatSaveDisabled = loadingAccount || chatSave.pending;
 -  const deviceStreamReplies = useSyncExternalStore(
-+  const fontWeight = useSyncExternalStore(
-+    subscribeAppFontWeight,
-+    getAppFontWeight,
-+    getAppFontWeight,
-+  );
++  // The chat's own record carries the one weight the person chooses: the chat draws it exactly and
++  // the rest of the app keeps the coarse light/standard/bold it has always drawn.
++  const chatAppearance = useChatAppearance();
++  const weightLabels: Record<ChatFontWeight, string> = {
++    300: "细",
++    400: "常规",
++    500: "中等",
++    600: "半粗",
++    700: "粗体",
++  };
 +  const streamReplies = useSyncExternalStore(
      subscribeResponseStreaming,
      getCachedResponseStreamingEnabled,
@@ -1594,7 +2007,7 @@ index d0975a902..7cb91dd49 100644
    const hapticsEnabled = useSyncExternalStore(
      subscribeHaptics,
      getHapticsEnabled,
-@@ -155,6 +130,21 @@ export default function General() {
+@@ -155,6 +153,21 @@ export default function General() {
      });
    }
  
@@ -1616,7 +2029,7 @@ index d0975a902..7cb91dd49 100644
    useEffect(() => {
      if (Platform.OS === "android") {
        void getLiveNotificationSettings()
-@@ -222,20 +212,6 @@ export default function General() {
+@@ -222,20 +235,6 @@ export default function General() {
      notificationQueue.current.update(next);
    }
  
@@ -1637,7 +2050,7 @@ index d0975a902..7cb91dd49 100644
    return (
      <SafeAreaView edges={["bottom"]} style={styles.screen}>
        <ScrollView
-@@ -257,21 +233,19 @@ export default function General() {
+@@ -257,21 +256,33 @@ export default function General() {
            />
          </View>
  
@@ -1660,19 +2073,33 @@ index d0975a902..7cb91dd49 100644
 +          <SettingsLabel>字体字重</SettingsLabel>
 +          <NativeSegmentedControl
 +            accessibilityLabel="字体字重"
-+            onChange={(value) => void setAppFontWeight(value as AppFontWeight)}
-+            options={[
-+              { value: "light", label: "浅体" },
-+              { value: "regular", label: "标准" },
-+              { value: "bold", label: "粗体" },
-+            ]}
-+            value={fontWeight}
++            onChange={(value) => {
++              const weight = Number(value) as ChatFontWeight;
++              void setChatAppearance({ fontWeight: weight });
++              void setAppFontWeight(APP_FONT_BUCKET[weight]);
++            }}
++            options={CHAT_FONT_WEIGHTS.map((weight) => ({
++              value: String(weight),
++              label: weightLabels[weight],
++            }))}
++            value={String(chatAppearance.fontWeight)}
 +          />
 +        </View>
++
++        <SettingsGroup>
++          <SettingsRow
++            accessibilityRole="button"
++            accessibilityLabel="聊天外观"
++            chevron="right"
++            detail="字号、颜色、气泡与实时语音键"
++            onPress={() => router.push("/appearance")}
++            title="聊天外观"
++          />
++        </SettingsGroup>
  
          <SettingsGroup>
            <SettingsRow
-@@ -283,19 +257,19 @@ export default function General() {
+@@ -283,19 +294,19 @@ export default function General() {
              title={t`Language`}
              value={APP_LOCALE_LABELS[locale]}
            />
@@ -1701,7 +2128,7 @@ index d0975a902..7cb91dd49 100644
  
          {Platform.OS === "android" ? (
            <SettingsGroup accessibilityLabel={t`Notifications`} label={t`Notifications`}>
-@@ -339,7 +313,6 @@ export default function General() {
+@@ -339,7 +350,6 @@ export default function General() {
                  void updateNotifications({ ...notifications, needsAttention })
                }
              />
@@ -1709,7 +2136,7 @@ index d0975a902..7cb91dd49 100644
              {hasLiveUpdateSettings() ? (
                <SettingsRow
                  accessibilityRole="button"
-@@ -354,30 +327,18 @@ export default function General() {
+@@ -354,30 +364,18 @@ export default function General() {
              />
              {notificationError ? <Text style={styles.error}>{notificationError}</Text> : null}
            </SettingsGroup>
@@ -1744,7 +2171,7 @@ index d0975a902..7cb91dd49 100644
            />
            {supportsComposerHardwareEnter ? (
              <SettingsSwitch
-@@ -392,12 +353,8 @@ export default function General() {
+@@ -392,12 +390,8 @@ export default function General() {
              value={loadRemoteImages}
              onChange={(checked) => void setRemoteImagesPreference(checked ? "on" : "off")}
            />
@@ -7743,18 +8170,19 @@ index 9d2e8e09e..0d80b0991 100644
 +  return "/share";
  }
 diff --git a/apps/mobile/app/_layout.tsx b/apps/mobile/app/_layout.tsx
-index c36f726d3..fbe3280b0 100644
+index c36f726d3..00bf3cd27 100644
 --- a/apps/mobile/app/_layout.tsx
 +++ b/apps/mobile/app/_layout.tsx
-@@ -3,6 +3,7 @@ import { I18nProvider } from "@lingui/react";
+@@ -3,6 +3,8 @@ import { I18nProvider } from "@lingui/react";
  import { useLingui } from "@lingui/react/macro";
  import type { LinkFavicons } from "@rakazo/chat-ui/native";
  import {
++  ChatProseMetricsContext,
 +  ChatProseWeightContext,
    CodeCopyButtonContext,
    LinkFaviconsContext,
    MarkdownLinkPromptProvider,
-@@ -17,17 +18,17 @@ import {
+@@ -17,17 +19,17 @@ import {
    useGlobalSearchParams,
    usePathname,
    useRouter,
@@ -7775,7 +8203,7 @@ index c36f726d3..fbe3280b0 100644
  import { CallCard } from "../components/calls/CallCard";
  import { IncomingCall } from "../components/calls/IncomingCall";
  import { VoicePlayerBar } from "../components/calls/voice-player-bar";
-@@ -40,61 +41,76 @@ import { floatingHeaderOptions, glassHeaderOptions } from "../components/native/
+@@ -40,61 +42,79 @@ import { floatingHeaderOptions, glassHeaderOptions } from "../components/native/
  import { NativeSymbol } from "../components/native/native-symbol";
  import { chatRouteHeader } from "../components/thread/header/chat-route-header";
  import { AppErrorBoundary } from "../components/ui/app-error-boundary";
@@ -7791,13 +8219,13 @@ index c36f726d3..fbe3280b0 100644
  } from "../lib/api/api";
  import { loadApiBase } from "../lib/api/api-server";
  import { installClientUpdates, watchForegroundUpdates } from "../lib/api/client-update";
-+import {
-+  applyAppFont,
-+  chatProseFontWeight,
-+  loadAppFontWeight,
-+  useAppFontWeight,
-+} from "../lib/app-font";
++import { applyAppFont, loadAppFontWeight } from "../lib/app-font";
 +import { loadAppearancePreference } from "../lib/appearance/appearance";
++import {
++  chatProseMetrics,
++  loadChatAppearance,
++  useChatAppearance,
++} from "../lib/appearance/chat-appearance";
 +import { replaceWithSignIn } from "../lib/auth/auth-routing";
 +import { AvatarScreenFocus } from "../lib/bots/avatar-life";
 +import { CallKeyboardContext } from "../lib/calls/call-keyboard-context";
@@ -7867,12 +8295,15 @@ index c36f726d3..fbe3280b0 100644
 +  endStaleLocalWorkActivityOnResume,
 +  startWorkActivities,
 +} from "../lib/notifications/work-activity";
-+import { resumePhoneConnectorSocket } from "../lib/phone-connector-socket";
-+import { useAppResume } from "../lib/platform/app-foreground";
++import {
++  resumePhoneConnectorSocket,
++  suspendPhoneConnectorSocket,
++} from "../lib/phone-connector-socket";
++import { useAppForeground, useAppResume } from "../lib/platform/app-foreground";
  import { setMobileMonitoringScreen } from "../lib/platform/monitoring";
  import {
    completeMobileStartup,
-@@ -107,8 +123,7 @@ import {
+@@ -107,8 +127,7 @@ import {
    subscribeRemoteImages,
  } from "../lib/preferences/remote-images-preference";
  import { loadResponseStreamingPreference } from "../lib/preferences/response-streaming";
@@ -7882,7 +8313,7 @@ index c36f726d3..fbe3280b0 100644
  import {
    loadTrustedLinkSites,
    trustLinkSite,
-@@ -117,30 +132,43 @@ import {
+@@ -117,30 +136,43 @@ import {
  import { startUnsentSends } from "../lib/thread/send/unsent-sends";
  import { InboxPane } from "./index";
  
@@ -7934,7 +8365,7 @@ index c36f726d3..fbe3280b0 100644
    const router = useRouter();
    const params = useGlobalSearchParams();
    const routeKey = JSON.stringify([pathname, params]);
-@@ -151,10 +179,11 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -151,10 +183,11 @@ function SplitFrame({ children }: { children: ReactNode }) {
    }, [routeKey]);
    const { split, inboxShown, inboxWidth, foldGap, foldActive, windowWidth } = useSplitView();
    const tokens = useMobileTokens();
@@ -7950,7 +8381,7 @@ index c36f726d3..fbe3280b0 100644
    // Dragging resizes the list natively; the width is kept when the finger lifts.
    const paneWidth = useSharedValue(inboxWidth);
    const dragStart = useRef(inboxWidth);
-@@ -169,12 +198,7 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -169,12 +202,7 @@ function SplitFrame({ children }: { children: ReactNode }) {
        dragStart.current = paneWidth.value;
      })
      .onUpdate((event) => {
@@ -7964,7 +8395,7 @@ index c36f726d3..fbe3280b0 100644
      })
      .onEnd((_event, success) => {
        if (success) chooseInboxWidth(paneWidth.value);
-@@ -184,7 +208,12 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -184,7 +212,12 @@ function SplitFrame({ children }: { children: ReactNode }) {
    return (
      <View style={{ flex: 1, flexDirection: "row" }}>
        {showsInbox ? (
@@ -7978,7 +8409,7 @@ index c36f726d3..fbe3280b0 100644
            <InboxPane
              onSelectSpace={(spaceId) => {
                if (closesSplitPane(pathname, paneSpace.current, spaceId)) {
-@@ -200,8 +229,7 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -200,8 +233,7 @@ function SplitFrame({ children }: { children: ReactNode }) {
        </View>
        {showsInbox && !foldActive ? (
          <GestureDetector gesture={resize}>
@@ -7988,7 +8419,7 @@ index c36f726d3..fbe3280b0 100644
            <Animated.View
              accessible={false}
              collapsable={false}
-@@ -212,13 +240,20 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -212,13 +244,20 @@ function SplitFrame({ children }: { children: ReactNode }) {
                  bottom: 0,
                  width: DIVIDER_GRAB_WIDTH,
                  alignItems: "center",
@@ -8010,7 +8441,7 @@ index c36f726d3..fbe3280b0 100644
              />
            </Animated.View>
          </GestureDetector>
-@@ -227,6 +262,20 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -227,6 +266,20 @@ function SplitFrame({ children }: { children: ReactNode }) {
    );
  }
  
@@ -8031,16 +8462,19 @@ index c36f726d3..fbe3280b0 100644
  function LinkGlobe() {
    const tokens = useMobileTokens();
    return (
-@@ -254,6 +303,8 @@ function ChatContentProviders({
+@@ -254,6 +307,11 @@ function ChatContentProviders({
      (pageId: string) => router.push({ pathname: "/page", params: { pageId } }),
      [router],
    );
-+  const appFontWeight = useAppFontWeight();
-+  const proseWeight = chatProseFontWeight(appFontWeight);
++  // The chat's own type comes from Appearance: every bot reads the same record, so 16 pt at 400
++  // is the default in all of them and a change lands in every open chat at once.
++  const chatAppearance = useChatAppearance();
++  const proseWeight = String(chatAppearance.fontWeight) as "300" | "400" | "500" | "600" | "700";
++  const proseMetrics = useMemo(() => chatProseMetrics(chatAppearance), [chatAppearance]);
    useEffect(() => {
      void loadTrustedLinkSites().catch(() => undefined);
    }, [endpoint, session]);
-@@ -269,15 +320,17 @@ function ChatContentProviders({
+@@ -269,15 +327,19 @@ function ChatContentProviders({
        trustedSites={trustedSites}
        trustSite={trustLinkSite}
      >
@@ -8054,20 +8488,22 @@ index c36f726d3..fbe3280b0 100644
 -        </LinkFaviconsContext.Provider>
 -      </RemoteImagesContext.Provider>
 +      <ChatProseWeightContext.Provider value={proseWeight}>
-+        <RemoteImagesContext.Provider value={loadRemoteImages}>
-+          <LinkFaviconsContext.Provider value={linkFavicons}>
-+            <MermaidDiagramContext.Provider value={MermaidDiagram}>
-+              <CodeCopyButtonContext.Provider value={CodeCopyButton}>
-+                <OpenPageContext.Provider value={openPage}>{children}</OpenPageContext.Provider>
-+              </CodeCopyButtonContext.Provider>
-+            </MermaidDiagramContext.Provider>
-+          </LinkFaviconsContext.Provider>
-+        </RemoteImagesContext.Provider>
++        <ChatProseMetricsContext.Provider value={proseMetrics}>
++          <RemoteImagesContext.Provider value={loadRemoteImages}>
++            <LinkFaviconsContext.Provider value={linkFavicons}>
++              <MermaidDiagramContext.Provider value={MermaidDiagram}>
++                <CodeCopyButtonContext.Provider value={CodeCopyButton}>
++                  <OpenPageContext.Provider value={openPage}>{children}</OpenPageContext.Provider>
++                </CodeCopyButtonContext.Provider>
++              </MermaidDiagramContext.Provider>
++            </LinkFaviconsContext.Provider>
++          </RemoteImagesContext.Provider>
++        </ChatProseMetricsContext.Provider>
 +      </ChatProseWeightContext.Provider>
      </MarkdownLinkPromptProvider>
    );
  }
-@@ -286,40 +339,15 @@ export const unstable_settings = { anchor: "index" };
+@@ -286,40 +348,15 @@ export const unstable_settings = { anchor: "index" };
  
  function LayoutContent() {
    const call = useCallActive();
@@ -8109,7 +8545,7 @@ index c36f726d3..fbe3280b0 100644
    const callSession = useSyncExternalStore(
      subscribeSessionGeneration,
      currentReadySessionGeneration,
-@@ -348,13 +376,13 @@ function LayoutContent() {
+@@ -348,13 +385,13 @@ function LayoutContent() {
    }, [ready, screen]);
    const [appearanceReady, setAppearanceReady] = useState(false);
    const resolved = useResolvedAppearance();
@@ -8124,7 +8560,7 @@ index c36f726d3..fbe3280b0 100644
      return {
        ...DarkTheme,
        dark: resolved === "dark",
-@@ -368,7 +396,7 @@ function LayoutContent() {
+@@ -368,7 +405,7 @@ function LayoutContent() {
          notification: tokens.foreground,
        },
      };
@@ -8133,7 +8569,7 @@ index c36f726d3..fbe3280b0 100644
  
    useEffect(() => {
      if (appearanceReady && ready)
-@@ -394,44 +422,122 @@ function LayoutContent() {
+@@ -394,44 +431,139 @@ function LayoutContent() {
      return startWorkActivities();
    }, [ready]);
  
@@ -8151,6 +8587,17 @@ index c36f726d3..fbe3280b0 100644
 -        if (state === "active") void refreshDeviceDateFormat();
 -      }),
 -    [],
++  // A paused app answers nothing, so the socket is given up on the way out and dialed again on the
++  // way in. iOS suspends the process and has the WebSocket killed underneath it while this object
++  // still sees an open socket and no close, which used to leave the bot's tools failing at once
++  // (`iPhone 没连上`) until the app was relaunched. Only a real background ends the connection:
++  // the app switcher and Control Centre report `inactive`, which is still on screen.
++  const appForeground = useAppForeground();
++  useEffect(() => {
++    if (Platform.OS !== "ios" || appForeground) return;
++    suspendPhoneConnectorSocket();
++  }, [appForeground]);
++
 +  const pathnameRef = useRef(pathname);
 +  pathnameRef.current = pathname;
 +
@@ -8200,6 +8647,9 @@ index c36f726d3..fbe3280b0 100644
 +    void refreshDeviceDateFormat();
 +    checkPendingShare();
 +    endStaleLocalWorkActivityOnResume();
++    // Back from the background the phone's socket is replaced rather than trusted (see above).
++    if (ready && Platform.OS === "ios")
++      void resumePhoneConnectorSocket({ fromBackground: true }).catch(() => undefined);
 +  });
  
    useEffect(() => {
@@ -8211,6 +8661,9 @@ index c36f726d3..fbe3280b0 100644
 -        trackMobileStartup("appearance", loadAppearancePreference()).finally(() =>
 -          setAppearanceReady(true),
 -        ),
++    // The chat's type, bubbles and voice button: read once here, so every screen draws the saved
++    // appearance from its first frame.
++    void loadChatAppearance();
 +    // Only what the first frame is drawn with holds the native splash: the server its requests go
 +    // to, the appearance its pixels are mixed in, and the language its words are in. Everything
 +    // else that used to be waited on here — response streaming, the text weight, remote images,
@@ -8285,7 +8738,7 @@ index c36f726d3..fbe3280b0 100644
    }, []);
  
    return (
-@@ -442,7 +548,7 @@ function LayoutContent() {
+@@ -442,7 +574,7 @@ function LayoutContent() {
              <ThemeProvider value={navigationTheme}>
                <StatusBar style={resolved === "light" ? "dark" : "light"} />
                <CallKeyboardContext.Provider value={call}>
@@ -8294,7 +8747,7 @@ index c36f726d3..fbe3280b0 100644
                    <SplitFrame>
                      <Stack
                        screenLayout={({ navigation, options, children }) => (
-@@ -468,20 +574,24 @@ function LayoutContent() {
+@@ -468,20 +600,24 @@ function LayoutContent() {
                          headerShadowVisible: false,
                          headerBackButtonDisplayMode: "minimal",
                          contentStyle: { backgroundColor: String(native.page) },
@@ -8327,7 +8780,7 @@ index c36f726d3..fbe3280b0 100644
                          }}
                        />
                        <Stack.Screen name="share" options={{ headerShown: false }} />
-@@ -498,12 +608,13 @@ function LayoutContent() {
+@@ -498,12 +634,13 @@ function LayoutContent() {
                          name="(settings)"
                          options={{
                            headerShown: false,
@@ -8347,7 +8800,7 @@ index c36f726d3..fbe3280b0 100644
                            contentStyle: { backgroundColor: native.groupedPage },
                          }}
                        />
-@@ -530,7 +641,11 @@ function LayoutContent() {
+@@ -530,7 +667,11 @@ function LayoutContent() {
                          name="new-bot"
                          options={{
                            title: t`New bot`,
@@ -8360,7 +8813,7 @@ index c36f726d3..fbe3280b0 100644
                            gestureEnabled: true,
                            headerBackVisible: false,
                          }}
-@@ -574,23 +689,23 @@ function LayoutContent() {
+@@ -574,23 +715,23 @@ function LayoutContent() {
                        <Stack.Screen name="artifacts" options={glassHeaderOptions(t`Artifacts`)} />
                        <Stack.Screen name="artifact" options={{ title: t`Artifact` }} />
                        <Stack.Screen name="pages" options={glassHeaderOptions(t`Pages`)} />
@@ -8391,7 +8844,7 @@ index c36f726d3..fbe3280b0 100644
                            presentation: "formSheet",
                            sheetAllowedDetents: [0.6, 1],
                            sheetGrabberVisible: true,
-@@ -615,29 +730,11 @@ function LayoutContent() {
+@@ -615,29 +756,11 @@ function LayoutContent() {
                          options={glassHeaderOptions(t`Group settings`)}
                        />
                        <Stack.Screen name="bot-profile" options={glassHeaderOptions(t`Profile`)} />
@@ -8421,7 +8874,7 @@ index c36f726d3..fbe3280b0 100644
                        <Stack.Screen
                          name="thread"
                          options={({ route }) => ({
-@@ -670,19 +767,24 @@ function LayoutContent() {
+@@ -670,19 +793,24 @@ function LayoutContent() {
                        />
                      </Stack>
                    </SplitFrame>
@@ -8457,7 +8910,7 @@ index c36f726d3..fbe3280b0 100644
              </ThemeProvider>
            </ChatContentProviders>
          ) : (
-@@ -693,11 +795,14 @@ function LayoutContent() {
+@@ -693,11 +821,14 @@ function LayoutContent() {
    );
  }
  
@@ -101050,7 +101503,7 @@ index f11228d8b..528318b20 100644
 +  });
  });
 diff --git a/apps/mobile/components/composer/thread-composer.tsx b/apps/mobile/components/composer/thread-composer.tsx
-index cc7ca7646..e0379ac61 100644
+index cc7ca7646..8eb0797c5 100644
 --- a/apps/mobile/components/composer/thread-composer.tsx
 +++ b/apps/mobile/components/composer/thread-composer.tsx
 @@ -2,7 +2,6 @@ import type { MenuAction } from "@expo/ui/community/menu";
@@ -101094,7 +101547,13 @@ index cc7ca7646..e0379ac61 100644
    Pressable,
    ScrollView,
    Text,
-@@ -47,14 +53,23 @@ import type { ComposerDraftScope } from "../../lib/composer/composer-draft";
+@@ -42,19 +48,29 @@ import {
+   useWindowDimensions,
+   View,
+ } from "react-native";
++import { resolveVoiceButton, useChatAppearance } from "../../lib/appearance/chat-appearance";
+ import { useComposerDictation } from "../../lib/composer/composer-dictation";
+ import type { ComposerDraftScope } from "../../lib/composer/composer-draft";
  import { readComposerDraft, writeComposerDraft } from "../../lib/composer/composer-draft";
  import { useComposerHardwareEnterPreference } from "../../lib/composer/composer-enter-to-send-preference";
  import type { ComposerModel } from "../../lib/composer/composer-model";
@@ -101122,7 +101581,7 @@ index cc7ca7646..e0379ac61 100644
  
  type NativeEdit = {
    beforeText: string;
-@@ -69,18 +84,23 @@ export type ThreadComposerHandle = {
+@@ -69,18 +85,23 @@ export type ThreadComposerHandle = {
    snapshot: () => ComposerSnapshot;
    reset: () => void;
    insert: (text: string) => void;
@@ -101153,7 +101612,7 @@ index cc7ca7646..e0379ac61 100644
  
  type ThreadComposerProps = {
    ref: Ref<ThreadComposerHandle>;
-@@ -89,46 +109,103 @@ type ThreadComposerProps = {
+@@ -89,46 +110,100 @@ type ThreadComposerProps = {
    onMentionRequested?: () => void;
    agentSkills: AgentSkillCatalogEntry[];
    composerMentionTargets: ReturnType<typeof buildComposerMentionOptions>;
@@ -101173,8 +101632,6 @@ index cc7ca7646..e0379ac61 100644
 +  onRemoveAttachment?: (id: string) => void;
 +  onReorderAttachments?: (from: number, to: number) => void;
    botId?: string;
-+  /** The bot's own colour, worn by the call button so the bar carries the chat's identity. */
-+  botColor?: string;
 +  /** The chat's model, shown at the trailing edge when the person turned the model picker on. */
 +  model?: ComposerModel;
 +  /** Group collaboration mode capsule shown in the composer bar when no single-bot ModelChip renders. */
@@ -101238,7 +101695,6 @@ index cc7ca7646..e0379ac61 100644
 +  onRemoveAttachment,
 +  onReorderAttachments,
    botId,
-+  botColor,
 +  model,
 +  groupModeChip,
 +  canStop = false,
@@ -101263,7 +101719,7 @@ index cc7ca7646..e0379ac61 100644
  }: ThreadComposerProps) {
    const tokens = useMobileTokens();
    // A mention is plain text in the link blue; it turns bold while a backspace has it selected.
-@@ -141,24 +218,32 @@ export function ThreadComposer({
+@@ -141,24 +216,32 @@ export function ThreadComposer({
    const textScale = Math.min(fontScale, MAX_FONT_SCALE);
    const colorScheme = useResolvedAppearance();
    const { t } = useLingui();
@@ -101299,7 +101755,7 @@ index cc7ca7646..e0379ac61 100644
    function selectMention(start: number | null) {
      selectedMentionRef.current = start;
      setSelectedMention(start);
-@@ -194,43 +279,55 @@ export function ThreadComposer({
+@@ -194,43 +277,55 @@ export function ThreadComposer({
      setSlashQuery(null);
    }
    const dictation = useComposerDictation({ disabled: onCall, onWords: showDictation });
@@ -101370,7 +101826,7 @@ index cc7ca7646..e0379ac61 100644
    useEffect(() => {
      const subscription = AppState.addEventListener("change", (state) => {
        if (state !== "active") flushDraftSave();
-@@ -240,13 +337,42 @@ export function ThreadComposer({
+@@ -240,13 +335,42 @@ export function ThreadComposer({
        flushDraftSave();
      };
    }, []);
@@ -101414,7 +101870,7 @@ index cc7ca7646..e0379ac61 100644
        attachmentIds,
      }),
      reset: () => {
-@@ -256,7 +382,6 @@ export function ThreadComposer({
+@@ -256,7 +380,6 @@ export function ThreadComposer({
        inputRef.current?.clear();
        draftRef.current = "";
        setDraft("");
@@ -101422,7 +101878,7 @@ index cc7ca7646..e0379ac61 100644
        nativeSelection.current = { start: 0, end: 0 };
        completedSelection.current = null;
        setSelection({ start: 0, end: 0 });
-@@ -269,17 +394,14 @@ export function ThreadComposer({
+@@ -269,17 +392,14 @@ export function ThreadComposer({
        pendingNativeEdit.current = null;
      },
      insert: (text) => {
@@ -101441,7 +101897,7 @@ index cc7ca7646..e0379ac61 100644
        const current = draftRef.current;
        draftRef.current = current.trim() ? `${current.trimEnd()} ${text}` : text;
        setDraft(draftRef.current);
-@@ -294,11 +416,27 @@ export function ThreadComposer({
+@@ -294,11 +414,27 @@ export function ThreadComposer({
    }));
    const mentionOptions = useMemo(() => {
      if (mentionQuery === null || composerMentionTargets.length === 0) return [];
@@ -101471,7 +101927,7 @@ index cc7ca7646..e0379ac61 100644
    function slashActionLabel(id: SlashActionId) {
      switch (id) {
        case "chat-settings":
-@@ -309,39 +447,44 @@ export function ThreadComposer({
+@@ -309,39 +445,44 @@ export function ThreadComposer({
          return t`Settings: Usage`;
      }
    }
@@ -101543,7 +101999,7 @@ index cc7ca7646..e0379ac61 100644
    }
  
    function updateDraft(nativeValue: string) {
-@@ -380,7 +523,8 @@ export function ThreadComposer({
+@@ -380,7 +521,8 @@ export function ThreadComposer({
      const caret = widenedCaret ?? nativeValue.length - suffix;
      if (widenedCaret !== null) nativeSelection.current = { start: caret, end: caret };
      setSelection(widenedCaret === null ? undefined : nativeSelection.current);
@@ -101553,7 +102009,7 @@ index cc7ca7646..e0379ac61 100644
    }
  
    function applyNativeEdit(edit: NativeEdit, after: ComposerMentionRange) {
-@@ -399,8 +543,6 @@ export function ThreadComposer({
+@@ -399,8 +541,6 @@ export function ThreadComposer({
      updateBindings(resolved.bindings);
      draftRef.current = resolved.text;
      setDraft(resolved.text);
@@ -101562,7 +102018,7 @@ index cc7ca7646..e0379ac61 100644
      completedSelection.current = null;
      return resolved;
    }
-@@ -421,16 +563,33 @@ export function ThreadComposer({
+@@ -421,16 +561,33 @@ export function ThreadComposer({
      inputRef.current?.focus();
    }
  
@@ -101602,7 +102058,7 @@ index cc7ca7646..e0379ac61 100644
      selectMention(null);
      selectionHistory.current = [];
      pendingNativeEdit.current = null;
-@@ -446,44 +605,79 @@ export function ThreadComposer({
+@@ -446,44 +603,84 @@ export function ThreadComposer({
      if (removeSlashQuery()) onSlashAction(action);
    }
  
@@ -101621,12 +102077,17 @@ index cc7ca7646..e0379ac61 100644
    } as const;
 -  // Each control keeps the 44-point tap target iOS asks for around its 32-point circle.
 -  const pillHitSlop = (44 - composerPillStyle.width) / 2;
-+  // The call button wears the chat's own colour, white on it, as the reference bar draws it —
-+  // unless that colour would disappear (a white bot on a light page, a black one on a dark page):
-+  // then the pill flips to ink and its glyph to the page's own tone, so it never goes invisible.
-+  const chatColor = botColor?.split("::")[0] || tokens.primary;
-+  const callTint = composerPillFill(chatColor, colorScheme);
-+  const callIconColor = contrastRatio(callTint, "#FFFFFF") >= 4.5 ? "#FFFFFF" : "#141414";
++  // The live-voice key looks the same in every chat: it wears the person's bubble colour (Duet's
++  // warm terracotta unless Appearance says otherwise) or a colour of its own, and its glyph takes
++  // whichever ink reads on that fill. It is never the bot's own tint, so 开发助理 and 小猪包 no
++  // longer disagree about what a call button looks like.
++  const chatAppearance = useChatAppearance();
++  const voiceButton = resolveVoiceButton(chatAppearance, {
++    appearanceMode: colorScheme,
++    foreground: tokens.foreground,
++  });
++  const callTint = voiceButton.fill;
++  const callIconColor = voiceButton.ink;
  
 -  // One line of text with its padding, as measured while the box is empty. The pills and attach
 -  // button centre on it: the bar can grow past 44 (font scale, Android text metrics), and a fixed
@@ -101712,7 +102173,7 @@ index cc7ca7646..e0379ac61 100644
    function onHardwareKey(key: string) {
      const action = resolveMentionPickerKey({
        key: key === "CommandEnter" ? "Enter" : key,
-@@ -504,10 +698,8 @@ export function ThreadComposer({
+@@ -504,10 +701,8 @@ export function ThreadComposer({
        }
        case "move":
          setPickerIndex(action.index);
@@ -101723,7 +102184,7 @@ index cc7ca7646..e0379ac61 100644
          setMentionQuery(null);
          setSlashQuery(null);
          break;
-@@ -517,51 +709,136 @@ export function ThreadComposer({
+@@ -517,51 +712,136 @@ export function ThreadComposer({
      }
    }
  
@@ -101892,7 +102353,7 @@ index cc7ca7646..e0379ac61 100644
              marginTop: 12,
              borderRadius: 14,
              borderWidth: 1,
-@@ -572,21 +849,21 @@ export function ThreadComposer({
+@@ -572,21 +852,21 @@ export function ThreadComposer({
          >
            {slashSkillOptions.map((skill, index) => (
              <Pressable
@@ -101920,7 +102381,7 @@ index cc7ca7646..e0379ac61 100644
                }}
              >
                <NativeSymbol
-@@ -608,17 +885,13 @@ export function ThreadComposer({
+@@ -608,17 +888,13 @@ export function ThreadComposer({
            ))}
            {slashActionOptions.map((action, index) => (
              <Pressable
@@ -101940,7 +102401,7 @@ index cc7ca7646..e0379ac61 100644
                style={{
                  flexDirection: "row",
                  alignItems: "center",
-@@ -640,325 +913,688 @@ export function ThreadComposer({
+@@ -640,325 +916,688 @@ export function ThreadComposer({
                </Text>
              </Pressable>
            ))}
@@ -122003,18 +122464,19 @@ index d9baa618d..036501b1e 100644
    });
  });
 diff --git a/apps/mobile/components/thread/thread-composer-dock.tsx b/apps/mobile/components/thread/thread-composer-dock.tsx
-index 82817e729..c5010414b 100644
+index 82817e729..329e41b8e 100644
 --- a/apps/mobile/components/thread/thread-composer-dock.tsx
 +++ b/apps/mobile/components/thread/thread-composer-dock.tsx
-@@ -1,109 +1,79 @@
+@@ -1,109 +1,80 @@
 -import { ph } from "@lingui/core/macro";
 -import { useLingui } from "@lingui/react/macro";
 -import { REPLY_QUOTE_COMMENT_MAX_LENGTH } from "@rakazo/contracts";
 -import { replyAttachment } from "@rakazo/core";
 -import { typeScale } from "@rakazo/ui-tokens";
  import type { ReactNode } from "react";
- import { useContext, useEffect, useRef } from "react";
+-import { useContext, useEffect, useRef } from "react";
 -import { Image, Platform, Pressable, Text, TextInput, View } from "react-native";
++import { useContext, useEffect, useRef, useState } from "react";
 +import { Platform, Text, View } from "react-native";
  import type { SharedValue } from "react-native-reanimated";
  import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
@@ -122022,8 +122484,8 @@ index 82817e729..c5010414b 100644
 -import type { MobileMessage } from "../../lib/api/mobile-types";
 -import { mobileTokens } from "../../lib/appearance/appearance";
 -import type { MobileArtifactTarget } from "../../lib/artifacts/artifact-open";
-+import { useMobileTokens } from "../../lib/native/native";
  import { CallKeyboardContext } from "../../lib/calls/call-keyboard-context";
++import { useMobileTokens } from "../../lib/native/native";
  import type { ThreadColumnPadding } from "../../lib/thread/scroll/thread-edges";
 -import type { PendingAttachment } from "../../lib/thread/send/thread-attachments";
 -import type { ArmedQuote } from "../../lib/thread/send/thread-send";
@@ -122125,39 +122587,50 @@ index 82817e729..c5010414b 100644
    // dips into the home indicator and then jumps back up.
    const composerKeyboardPadding = useAnimatedStyle(() => ({
 -    paddingBottom: interpolate(keyboardProgress.value, [0, 1], [composerRestingPadding, 12]),
-+    paddingBottom: interpolate(keyboardShare(keyboardHeight), [0, 1], [composerRestingPadding, 12]),
-   }));
- 
-   // Ends about halfway up the input, following it as the keyboard moves.
-   const fadeHeight = useAnimatedStyle(() => ({
+-  }));
+-
+-  // Ends about halfway up the input, following it as the keyboard moves.
+-  const fadeHeight = useAnimatedStyle(() => ({
 -    height: interpolate(keyboardProgress.value, [0, 1], [composerRestingPadding, 12]) + 22,
-+    height: interpolate(keyboardShare(keyboardHeight), [0, 1], [composerRestingPadding, 12]) + 22,
++    paddingBottom: interpolate(keyboardShare(keyboardHeight), [0, 1], [composerRestingPadding, 12]),
    }));
  
 -  // A read-only chat has no composer, but its messages can still be chosen and copied.
 -  const controlsShown = !hidden || Boolean(selectionBar);
    const noticeHeight = useRef(0);
    const controlsHeight = useRef(0);
-   const report = () =>
+-  const report = () =>
 -    onHeight(
 -      noticeHeight.current + (controlsShown ? controlsHeight.current + composerRestingPadding : 0),
 -    );
 -  useEffect(report, [composerRestingPadding, controlsShown, onHeight]);
++  // The wash has to cover everything the bar floats over — the input and the workspace tabs under
++  // it — not the last few points below the input, which let a scrolled message show through the
++  // tabs as doubled text.
++  const [controlsPx, setControlsPx] = useState(0);
++  const report = () => {
++    setControlsPx(controlsHeight.current);
 +    onHeight(noticeHeight.current + (hidden ? 0 : controlsHeight.current + composerRestingPadding));
++  };
 +  useEffect(report, [composerRestingPadding, hidden, onHeight]);
  
    return (
      // Floats over the messages, which scroll underneath it; only its controls take touches.
-@@ -114,7 +84,7 @@ export function ThreadComposerDock({
+@@ -114,7 +85,12 @@ export function ThreadComposerDock({
          columnPadding,
        ]}
      >
 -      {controlsShown ? <ThreadEdgeFade edge="bottom" style={fadeHeight} /> : null}
-+      {hidden ? null : <ThreadEdgeFade edge="bottom" style={fadeHeight} />}
++      {hidden ? null : (
++        <ThreadEdgeFade
++          edge="bottom"
++          style={{ height: Math.max(controlsPx, 24) + composerRestingPadding + 22 }}
++        />
++      )}
        <View
          pointerEvents="box-none"
          onLayout={(event) => {
-@@ -126,10 +96,7 @@ export function ThreadComposerDock({
+@@ -126,10 +102,7 @@ export function ThreadComposerDock({
        </View>
        <Animated.View
          pointerEvents="box-none"
@@ -122169,7 +122642,7 @@ index 82817e729..c5010414b 100644
        >
          <View
            pointerEvents="box-none"
-@@ -139,147 +106,19 @@ export function ThreadComposerDock({
+@@ -139,147 +112,19 @@ export function ThreadComposerDock({
              report();
            }}
          >
@@ -122329,7 +122802,7 @@ index 82817e729..c5010414b 100644
 -  );
 -}
 diff --git a/apps/mobile/components/thread/thread-edge-fade.tsx b/apps/mobile/components/thread/thread-edge-fade.tsx
-index c78c3f518..af4206805 100644
+index c78c3f518..804f3e02d 100644
 --- a/apps/mobile/components/thread/thread-edge-fade.tsx
 +++ b/apps/mobile/components/thread/thread-edge-fade.tsx
 @@ -1,7 +1,7 @@
@@ -122341,15 +122814,48 @@ index c78c3f518..af4206805 100644
  
  /**
   * Fades messages scrolling under the header or the composer into the thread background.
-@@ -14,7 +14,7 @@ export function ThreadEdgeFade({
+@@ -14,8 +14,23 @@ export function ThreadEdgeFade({
    edge: "top" | "bottom";
    style: ComponentProps<typeof Animated.View>["style"];
  }) {
 -  const color = mobileTokens().background;
 +  const color = useMobileTokens().background;
    const id = `thread-fade-${edge}`;
++  // The foot of the chat is the one edge a floating bar sits over, so its last stop is the page's
++  // own colour at full strength: a message scrolling behind the composer or the workspace bar
++  // melts into the canvas instead of showing through it as doubled text (`IMG_3443`).
++  const stops: readonly { offset: string; opacity: number }[] =
++    edge === "bottom"
++      ? [
++          { offset: "0", opacity: 0 },
++          { offset: "0.45", opacity: 0.5 },
++          { offset: "0.75", opacity: 0.88 },
++          { offset: "1", opacity: 1 },
++        ]
++      : [
++          { offset: "0", opacity: 0 },
++          { offset: "0.6", opacity: 0.7 },
++        ];
    return (
      <Animated.View
+       pointerEvents="none"
+@@ -30,8 +45,14 @@ export function ThreadEdgeFade({
+             x2="0"
+             y2={edge === "top" ? "0" : "1"}
+           >
+-            <Stop offset="0" stopColor={color} stopOpacity={0} />
+-            <Stop offset="0.6" stopColor={color} stopOpacity={0.7} />
++            {stops.map((stop) => (
++              <Stop
++                key={stop.offset}
++                offset={stop.offset}
++                stopColor={color}
++                stopOpacity={stop.opacity}
++              />
++            ))}
+           </LinearGradient>
+         </Defs>
+         <Rect width="100%" height="100%" fill={`url(#${id})`} />
 diff --git a/apps/mobile/components/thread/thread-header.tsx b/apps/mobile/components/thread/thread-header.tsx
 index 8300bd6c6..06de4fb25 100644
 --- a/apps/mobile/components/thread/thread-header.tsx
@@ -126254,10 +126760,10 @@ index a6d17638b..65ad137ac 100644
        : null;
    return { runError, normalizedRunError, runErrorAction, retry, detailsOpen, setDetailsOpen };
 diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
-index bedb10f84..fc2713197 100644
+index bedb10f84..4ced9ccb6 100644
 --- a/apps/mobile/components/thread/thread-screen.tsx
 +++ b/apps/mobile/components/thread/thread-screen.tsx
-@@ -1,63 +1,94 @@
+@@ -1,63 +1,93 @@
  import { ph } from "@lingui/core/macro";
  import { useLingui } from "@lingui/react/macro";
 -import type { AgentSkillCatalogEntry } from "@rakazo/contracts";
@@ -126265,8 +126771,8 @@ index bedb10f84..fc2713197 100644
 +import { attachmentMaxBytes, attachmentMaxCount } from "@rakazo/contracts";
  import {
    buildComposerMentionOptions,
+-  chatUserBubbleColors,
 +  chatHeaderLayout,
-   chatUserBubbleColors,
 +  isBackgroundRunTrigger,
    isRunWaitingOnUser,
    isRunWorking,
@@ -126288,7 +126794,6 @@ index bedb10f84..fc2713197 100644
 -import { Alert, I18nManager, Platform, View } from "react-native";
 -import { KeyboardAvoidingView, useKeyboardContext } from "react-native-keyboard-controller";
 -import Animated, { useAnimatedStyle } from "react-native-reanimated";
-+import { duetWorkspaceTokens } from "@rakazo/ui-tokens";
 +import { useQuery } from "@tanstack/react-query";
 +import {
 +  useFocusEffect,
@@ -126306,10 +126811,11 @@ index bedb10f84..fc2713197 100644
 -import { mobileTokens } from "../../lib/appearance/appearance";
 +import { usePacedActivity } from "../../lib/activity-pacing";
 +import { rpc } from "../../lib/api/api";
++import { resolveUserBubble, useChatAppearance } from "../../lib/appearance/chat-appearance";
  import type { MobileArtifactTarget } from "../../lib/artifacts/artifact-open";
 +import { imageArtifactUri } from "../../lib/artifacts/artifact-open";
 +import { useChatAvatarState } from "../../lib/avatar-stage";
-+import { avatarPackUserBubble, useAvatarPack } from "../../lib/bots/avatar-packs";
++import { useAvatarPack } from "../../lib/bots/avatar-packs";
 +import { CALL_CARD_REST_CLEARANCE } from "../../lib/call-level";
  import { CallKeyboardContext } from "../../lib/calls/call-keyboard-context";
 -import { useCallSession } from "../../lib/calls/call-session";
@@ -126377,7 +126883,7 @@ index bedb10f84..fc2713197 100644
  import {
    useIncomingShareImport,
    useThreadAttachments,
-@@ -68,10 +99,9 @@ import { useThreadBots } from "../../lib/thread/thread-bots";
+@@ -68,10 +98,9 @@ import { useThreadBots } from "../../lib/thread/thread-bots";
  import { useThreadFocus } from "../../lib/thread/thread-focus";
  import { useThreadSnapshot } from "../../lib/thread/thread-history";
  import { useThreadMentionCatalog } from "../../lib/thread/thread-mention-catalog";
@@ -126389,7 +126895,7 @@ index bedb10f84..fc2713197 100644
  import { threadGroupMembers } from "../../lib/thread/thread-snapshot";
  import { useThreadSync } from "../../lib/thread/thread-sync";
  import { useThreadTranscript } from "../../lib/thread/thread-transcript";
-@@ -80,29 +110,44 @@ import {
+@@ -80,29 +109,44 @@ import {
    useSpeakMessages,
    useThreadVoiceCall,
  } from "../../lib/thread/thread-voice";
@@ -126437,7 +126943,7 @@ index bedb10f84..fc2713197 100644
  
  /**
   * The chat screen. Hook order is effect order: the snapshot, scroll, sync and send hooks run their
-@@ -110,7 +155,7 @@ const noAgentSkills: AgentSkillCatalogEntry[] = [];
+@@ -110,7 +154,7 @@ const noAgentSkills: AgentSkillCatalogEntry[] = [];
   */
  export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId: string }) {
    useChatOnScreen();
@@ -126446,7 +126952,7 @@ index bedb10f84..fc2713197 100644
    const styles = useThemedStyles(createThreadHeaderStyles);
    const { t } = useLingui();
    const locale = useUiLocale();
-@@ -118,10 +163,13 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -118,10 +162,13 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    const foreground = useAppForeground();
    const router = useRouter();
    // Beside the chat list on a wide window, the chat has only the width the list leaves.
@@ -126464,7 +126970,7 @@ index bedb10f84..fc2713197 100644
    const insets = useSafeAreaInsets();
    // An unfolded or tablet window keeps messages and the composer in a centred reading column.
    const columnInsets = readableGutters(windowWidth, {
-@@ -138,6 +186,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -138,6 +185,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      groupId,
      name,
      messageId,
@@ -126472,7 +126978,7 @@ index bedb10f84..fc2713197 100644
      threadId,
      readOnly: readOnlyParam,
    } = useLocalSearchParams<{
-@@ -145,32 +194,31 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -145,32 +193,31 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      groupId?: string;
      name?: string;
      messageId?: string;
@@ -126517,7 +127023,7 @@ index bedb10f84..fc2713197 100644
    const bottomInset = Math.max(dockHeight, readOnly ? contentBottomInset : 0);
    const activeBotId = useRef(botId);
    activeBotId.current = botId;
-@@ -187,24 +235,32 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -187,24 +234,32 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      markUnreadFrom,
      markReadIfVisible,
    } = useThreadRead({ botId, groupId, focused, readOnly });
@@ -126555,7 +127061,7 @@ index bedb10f84..fc2713197 100644
      refreshMentionRoster,
    } = useThreadBots({
      botId,
-@@ -236,31 +292,121 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -236,31 +291,121 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
          : undefined,
      [snap, threadKey],
    );
@@ -126685,7 +127191,7 @@ index bedb10f84..fc2713197 100644
          })),
          groups: mentionGroups.map((group) => ({ id: group.id, name: group.name })),
          routines: mentionRoutines.map((routine) => ({
-@@ -284,15 +430,37 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -284,15 +429,37 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
        mentionRoutines,
      ],
    );
@@ -126726,7 +127232,7 @@ index bedb10f84..fc2713197 100644
    const composerPrompt = displayName ? t`Message ${ph({ name: displayName })}` : t`Message…`;
    const notificationThreadId = snap?.threadId ?? requestedThreadId ?? currentBot?.threadId;
    activeThreadId.current = notificationThreadId;
-@@ -300,15 +468,159 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -300,15 +467,140 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      snap && (!showingSaved || error)
        ? snap.run?.status
        : (titleBot?.threadStatus ?? snap?.run?.status);
@@ -126860,37 +127366,18 @@ index bedb10f84..fc2713197 100644
 +    groupLeadPack?.files.idle,
 +  ]);
 +  const darkAppearance = useResolvedAppearance() === "dark";
-+  const duet = useMemo(
-+    () => duetWorkspaceTokens(darkAppearance ? "dark" : "light"),
-+    [darkAppearance],
-+  );
-+  // Your bubbles take the character's own colour in its chat: a soft step deeper than the
-+  // pastel it stands on. A bot without a character falls back to Duet's warm terracotta-peach.
++  // Your bubbles wear one colour in every chat — Duet's warm terracotta unless Appearance says
++  // otherwise — so switching from 开发助理 to 小猪包 no longer repaints the conversation.
++  const chatAppearance = useChatAppearance();
    const userBubble = useMemo(
 -    () => (!inGroup && titleBot ? chatUserBubbleColors(titleBot.color, titleBot.id) : undefined),
 -    [inGroup, titleBot?.color, titleBot?.id],
-+    () =>
-+      !inGroup && (currentBot || botId)
-+        ? characterPack
-+          ? avatarPackUserBubble(characterPack.background, darkAppearance)
-+          : currentBot
-+            ? chatUserBubbleColors(currentBot.color, currentBot.id)
-+            : { background: duet.userPeachBubble, foreground: duet.userPeachForeground }
-+        : undefined,
-+    [
-+      inGroup,
-+      botId,
-+      currentBot?.color,
-+      currentBot?.id,
-+      characterPack?.background,
-+      darkAppearance,
-+      duet.userPeachBubble,
-+      duet.userPeachForeground,
-+    ],
++    () => resolveUserBubble(chatAppearance, darkAppearance ? "dark" : "light"),
++    [chatAppearance, darkAppearance],
    );
    const activeGroupBots = useMemo(() => {
      if (!inGroup) return [];
-@@ -328,15 +640,14 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -328,15 +620,14 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
  
    const speakFinishedReplyRef = useAutoSpeakReply({
      botId,
@@ -126908,7 +127395,7 @@ index bedb10f84..fc2713197 100644
    const scroll = useThreadListScroll({
      history,
      threadKey,
-@@ -351,15 +662,59 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -351,15 +642,59 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      ),
    });
  
@@ -126969,7 +127456,7 @@ index bedb10f84..fc2713197 100644
    const { isCurrentTarget, refresh, applyMessageJump, showLatest } = useThreadSync({
      history,
      scroll,
-@@ -369,6 +724,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -369,6 +704,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      readOnly,
      foreground,
      focused,
@@ -126978,7 +127465,7 @@ index bedb10f84..fc2713197 100644
      sessionEpoch,
      userId,
      activeBotId,
-@@ -381,6 +738,62 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -381,6 +718,62 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      markReadIfVisible,
    });
  
@@ -127041,7 +127528,7 @@ index bedb10f84..fc2713197 100644
    const paging = useThreadPaging({
      history,
      scroll,
-@@ -395,6 +808,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -395,6 +788,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    const composer = useThreadSend({
      botId,
      groupId,
@@ -127049,7 +127536,7 @@ index bedb10f84..fc2713197 100644
      readOnly,
      threadKey,
      history,
-@@ -411,7 +825,39 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -411,7 +805,39 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      // The voice hook below owns bot switching; a send only switches after this render.
      openBotChat: (target, ring) => openBotChat(target, ring),
    });
@@ -127090,7 +127577,7 @@ index bedb10f84..fc2713197 100644
    // A reply tapped on one of this chat's pages, full screen, lands in the composer unsent.
    useFocusEffect(composer.receivePageReply);
    useIncomingShareImport({
-@@ -453,86 +899,90 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -453,86 +879,90 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    });
  
    const { runError, normalizedRunError, runErrorAction, retry, detailsOpen, setDetailsOpen } =
@@ -127245,7 +127732,7 @@ index bedb10f84..fc2713197 100644
      dismissChoice: transcript.dismissChoice,
      openPeerChat: (peer) => {
        if (!botId) return;
-@@ -550,12 +1000,138 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -550,12 +980,138 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      layout: scroll.layoutJumpRow,
    });
  
@@ -127386,7 +127873,7 @@ index bedb10f84..fc2713197 100644
      botId,
      groupId,
      inGroup,
-@@ -570,18 +1146,227 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -570,18 +1126,227 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      readSeq: readBoundary?.visit === readVisit.current.visit ? readBoundary.seq : null,
      markedUnreadMessageId,
      highlightedMessageId: scroll.highlightedMessageId,
@@ -127617,7 +128104,7 @@ index bedb10f84..fc2713197 100644
            },
          ]
        : inGroup
-@@ -593,26 +1378,101 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -593,26 +1358,101 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
              status: bot.status,
            }))
          : [];
@@ -127735,7 +128222,7 @@ index bedb10f84..fc2713197 100644
      ) : null;
  
    const failedSendBubbles = feedback.unsentSends.map((attempt) => (
-@@ -628,6 +1488,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -628,6 +1468,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
  
    // Fetch failures stay visible at either paging edge; provider recovery belongs to the live end.
    const visibleRunError = liveEndRunError(normalizedRunError, scroll.pinnedNewerCursor);
@@ -127743,7 +128230,7 @@ index bedb10f84..fc2713197 100644
    const visibleRetry = visibleRunError && !readOnly ? retry : null;
    const errorNotice = (
      <ThreadErrorNotice
-@@ -641,140 +1502,493 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -641,140 +1482,492 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    );
  
    return (
@@ -128060,7 +128547,6 @@ index bedb10f84..fc2713197 100644
 +                  attachmentIds={attachments.activePendingAttachments.map(
 +                    (attachment) => attachment.id,
 +                  )}
-+                  botColor={currentBot?.color}
 +                  botId={botId}
 +                  model={composerModel}
 +                  onCall={onCall}
@@ -135230,14 +135716,14 @@ index 703bce405..c0ec6c48e 100644
    }
 diff --git a/apps/mobile/lib/app-font.test.ts b/apps/mobile/lib/app-font.test.ts
 new file mode 100644
-index 000000000..e11ae30a8
+index 000000000..8b5004361
 --- /dev/null
 +++ b/apps/mobile/lib/app-font.test.ts
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,68 @@
 +import { createElement } from "react";
 +import { renderToStaticMarkup } from "react-dom/server";
 +import { describe, expect, it } from "vitest";
-+import { APP_FONT_FAMILY, applyAppFont, chatProseFontWeight } from "./app-font";
++import { APP_FONT_FAMILY, applyAppFont } from "./app-font";
 +import { capTextScaling } from "./appearance/text-scale";
 +
 +/** react-native's runtime module: `module.exports = { get Text() {…}, get TextInput() {…} }`. */
@@ -135298,17 +135784,16 @@ index 000000000..e11ae30a8
 +    expect(props.style[0]).toEqual({ fontFamily: APP_FONT_FAMILY });
 +    expect(props.style[1]).toEqual({ fontSize: 15 });
 +    expect(props.maxFontSizeMultiplier).toBeGreaterThan(1);
-+    expect(chatProseFontWeight("regular")).toBe("500");
-+    expect(chatProseFontWeight("light")).toBe("400");
-+    expect(chatProseFontWeight("bold")).toBe("600");
++    // 标准 adds no weight of its own: the type scale's own faces stand, so body text is 400.
++    expect(props.style).toHaveLength(2);
 +  });
 +});
 diff --git a/apps/mobile/lib/app-font.ts b/apps/mobile/lib/app-font.ts
 new file mode 100644
-index 000000000..b52b91ae2
+index 000000000..ace8d51c6
 --- /dev/null
 +++ b/apps/mobile/lib/app-font.ts
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,151 @@
 +import { MAX_FONT_SCALE } from "@rakazo/ui-tokens";
 +import * as SecureStore from "expo-secure-store";
 +import type { ReactElement } from "react";
@@ -135326,7 +135811,11 @@ index 000000000..b52b91ae2
 +/** The same face with fixed-width digits, for code, token counts and timestamps. */
 +export const APP_MONO_FONT_FAMILY = "XVFMono";
 +
-+/** How heavy the app's own face is drawn, as Appearance offers it. */
++/**
++ * How heavy the app's own face is drawn, as Appearance's coarse bucket asks: light, standard, or
++ * bold. The chat's own prose weight (300–700) lives in `appearance/chat-appearance`, which is what
++ * the person actually chooses; this only decides how the rest of the interface follows.
++ */
 +export type AppFontWeight = "light" | "regular" | "bold";
 +
 +export const APP_FONT_WEIGHT_STORAGE_KEY = "rakazo.font-weight";
@@ -135352,13 +135841,6 @@ index 000000000..b52b91ae2
 +/** Reactive read of the saved font weight preference for chat prose and controls. */
 +export function useAppFontWeight(): AppFontWeight {
 +  return useSyncExternalStore(subscribeAppFontWeight, getAppFontWeight, getAppFontWeight);
-+}
-+
-+/** Chat bubble prose weight: defaults to Medium (500) to match Claude Duet optical density. */
-+export function chatProseFontWeight(weight: AppFontWeight): "400" | "500" | "600" {
-+  if (weight === "light") return "400";
-+  if (weight === "bold") return "600";
-+  return "500";
 +}
 +
 +function notifyFontWeight() {
@@ -135462,6 +135944,463 @@ index 000000000..b52b91ae2
 +    enumerable: true,
 +    configurable: true,
 +  });
++}
+diff --git a/apps/mobile/lib/appearance/chat-appearance.test.ts b/apps/mobile/lib/appearance/chat-appearance.test.ts
+new file mode 100644
+index 000000000..274e5df76
+--- /dev/null
++++ b/apps/mobile/lib/appearance/chat-appearance.test.ts
+@@ -0,0 +1,199 @@
++import { beforeEach, describe, expect, it, vi } from "vitest";
++
++const secure = new Map<string, string>();
++
++vi.mock("expo-secure-store", () => ({
++  getItemAsync: async (key: string) => secure.get(key) ?? null,
++  setItemAsync: async (key: string, value: string) => {
++    secure.set(key, value);
++  },
++}));
++
++const KEY = "rakazo.chat-appearance";
++
++async function store() {
++  return await import("./chat-appearance");
++}
++
++beforeEach(() => {
++  secure.clear();
++  vi.resetModules();
++});
++
++describe("chat appearance defaults", () => {
++  it("is 16 pt at regular weight, with Duet's own colours", async () => {
++    const { getChatAppearance } = await store();
++    expect(getChatAppearance()).toEqual({
++      fontSize: 16,
++      fontWeight: 400,
++      textColor: null,
++      bubbleColor: null,
++      voiceFollowsBubble: true,
++      voiceColor: null,
++    });
++  });
++
++  it("keeps the 3:2 leading while the size changes", async () => {
++    const { chatProseMetrics, chatLineHeight } = await store();
++    expect(chatLineHeight(14)).toBe(21);
++    expect(chatLineHeight(16)).toBe(24);
++    expect(chatLineHeight(18)).toBe(27);
++    expect(
++      chatProseMetrics({
++        fontSize: 17,
++        fontWeight: 500,
++        textColor: "#4A4744",
++        bubbleColor: null,
++        voiceFollowsBubble: true,
++        voiceColor: null,
++      }),
++    ).toEqual({ fontSize: 17, lineHeight: 26, fontWeight: "500", color: "#4A4744" });
++  });
++});
++
++describe("reading a saved record", () => {
++  it("takes the sizes and weights the panel offers and quietly drops the rest", async () => {
++    const { normalizeChatAppearance } = await store();
++    expect(normalizeChatAppearance({ fontSize: 18, fontWeight: 300 })).toMatchObject({
++      fontSize: 18,
++      fontWeight: 300,
++    });
++    expect(normalizeChatAppearance({ fontWeight: 700 }).fontWeight).toBe(700);
++    expect(normalizeChatAppearance({ fontSize: 23, fontWeight: 800 })).toMatchObject({
++      fontSize: 16,
++      fontWeight: 400,
++    });
++    expect(normalizeChatAppearance(null)).toMatchObject({ fontSize: 16, fontWeight: 400 });
++  });
++
++  it("accepts a hex colour in either written form and nothing else", async () => {
++    const { parseHexColor, normalizeChatAppearance } = await store();
++    expect(parseHexColor("#f5d8c6")).toBe("#F5D8C6");
++    expect(parseHexColor("c97")).toBe("#CC9977");
++    expect(parseHexColor("  #C97A57 ")).toBe("#C97A57");
++    expect(parseHexColor("red")).toBeNull();
++    expect(parseHexColor("#12345")).toBeNull();
++    expect(normalizeChatAppearance({ bubbleColor: "not a colour" }).bubbleColor).toBeNull();
++    expect(normalizeChatAppearance({ textColor: "#123" }).textColor).toBe("#112233");
++  });
++
++  it("reads a follow switch only as an explicit `false`", async () => {
++    const { normalizeChatAppearance } = await store();
++    expect(normalizeChatAppearance({}).voiceFollowsBubble).toBe(true);
++    expect(normalizeChatAppearance({ voiceFollowsBubble: false }).voiceFollowsBubble).toBe(false);
++  });
++});
++
++describe("saving and restoring", () => {
++  it("saves the whole record and reads it back at the next launch", async () => {
++    const first = await store();
++    await first.setChatAppearance({ fontSize: 17, fontWeight: 300, bubbleColor: "#c97a57" });
++    expect(JSON.parse(secure.get(KEY) ?? "{}")).toMatchObject({
++      fontSize: 17,
++      fontWeight: 300,
++      bubbleColor: "#C97A57",
++    });
++    vi.resetModules();
++    const second = await store();
++    expect(await second.loadChatAppearance()).toMatchObject({
++      fontSize: 17,
++      fontWeight: 300,
++      bubbleColor: "#C97A57",
++    });
++  });
++
++  it("keeps the defaults when the saved record is not readable", async () => {
++    secure.set(KEY, "{not json");
++    const { loadChatAppearance } = await store();
++    expect(await loadChatAppearance()).toMatchObject({ fontSize: 16, fontWeight: 400 });
++  });
++
++  it("goes back to Duet's own chat on reset", async () => {
++    const { setChatAppearance, resetChatAppearance } = await store();
++    await setChatAppearance({
++      fontSize: 18,
++      fontWeight: 500,
++      textColor: "#4A4744",
++      bubbleColor: "#C97A57",
++      voiceFollowsBubble: false,
++      voiceColor: "#FFFFFF",
++    });
++    expect(await resetChatAppearance()).toEqual({
++      fontSize: 16,
++      fontWeight: 400,
++      textColor: null,
++      bubbleColor: null,
++      voiceFollowsBubble: true,
++      voiceColor: null,
++    });
++  });
++
++  it("tells every reader at once", async () => {
++    const { setChatAppearance, subscribeChatAppearance, getChatAppearance } = await store();
++    const seen: number[] = [];
++    const stop = subscribeChatAppearance(() => seen.push(getChatAppearance().fontSize));
++    await setChatAppearance({ fontSize: 15 });
++    stop();
++    await setChatAppearance({ fontSize: 14 });
++    expect(seen).toEqual([15]);
++    expect(getChatAppearance().fontSize).toBe(14);
++  });
++});
++
++describe("the bubbles and the voice button", () => {
++  const defaults = {
++    fontSize: 16 as const,
++    fontWeight: 400 as const,
++    textColor: null,
++    bubbleColor: null,
++    voiceFollowsBubble: true,
++    voiceColor: null,
++  };
++
++  it("gives every chat Claude Duet's peach, light and dark", async () => {
++    const { resolveUserBubble } = await store();
++    expect(resolveUserBubble(defaults, "light")).toEqual({
++      background: "#F5D8C6",
++      foreground: "#1A1918",
++    });
++    expect(resolveUserBubble(defaults, "dark")).toEqual({
++      background: "#4A3328",
++      foreground: "#F5EFEA",
++    });
++  });
++
++  it("keeps a custom bubble's words readable whichever colour it is", async () => {
++    const { resolveUserBubble } = await store();
++    expect(resolveUserBubble({ ...defaults, bubbleColor: "#1A1918" }, "light").foreground).toBe(
++      "#FFFFFF",
++    );
++    expect(resolveUserBubble({ ...defaults, bubbleColor: "#F5D8C6" }, "dark").foreground).toBe(
++      "#1A1918",
++    );
++  });
++
++  it("has the voice button follow the bubble until the person says otherwise", async () => {
++    const { resolveVoiceButton } = await store();
++    expect(
++      resolveVoiceButton(defaults, { appearanceMode: "dark", foreground: "#F5EFEA" }),
++    ).toEqual({ fill: "#4A3328", ink: "#F5EFEA" });
++    expect(
++      resolveVoiceButton(
++        { ...defaults, voiceFollowsBubble: false },
++        { appearanceMode: "dark", foreground: "#F5EFEA" },
++      ),
++    ).toEqual({ fill: "#F5EFEA", ink: "#1A1918" });
++    expect(
++      resolveVoiceButton(
++        { ...defaults, voiceFollowsBubble: false },
++        { appearanceMode: "light", foreground: "#1A1918" },
++      ),
++    ).toEqual({ fill: "#1A1918", ink: "#FFFFFF" });
++    expect(
++      resolveVoiceButton(
++        { ...defaults, voiceFollowsBubble: false, voiceColor: "#C97A57" },
++        { appearanceMode: "light", foreground: "#1A1918" },
++      ),
++    ).toEqual({ fill: "#C97A57", ink: "#1A1918" });
++  });
++});
+diff --git a/apps/mobile/lib/appearance/chat-appearance.ts b/apps/mobile/lib/appearance/chat-appearance.ts
+new file mode 100644
+index 000000000..784fe571c
+--- /dev/null
++++ b/apps/mobile/lib/appearance/chat-appearance.ts
+@@ -0,0 +1,246 @@
++import type { ResolvedAppearance } from "@rakazo/ui-tokens";
++import { duetWorkspaceTokens } from "@rakazo/ui-tokens";
++import * as SecureStore from "expo-secure-store";
++import { useSyncExternalStore } from "react";
++
++/**
++ * How the chat draws: its type size and weight, the colour of its words, the user's own bubbles,
++ * and the live-voice button. Every bot's chat reads this one record, so the same person's bubbles
++ * look the same in a conversation with 开发助理, 小猪包 or any other bot.
++ */
++export const CHAT_APPEARANCE_STORAGE_KEY = "rakazo.chat-appearance";
++
++export const CHAT_FONT_SIZES = [14, 15, 16, 17, 18] as const;
++export type ChatFontSize = (typeof CHAT_FONT_SIZES)[number];
++
++export const CHAT_FONT_WEIGHTS = [300, 400, 500, 600, 700] as const;
++export type ChatFontWeight = (typeof CHAT_FONT_WEIGHTS)[number];
++
++/** The prose keeps the 3:2 leading the type scale began with (16 pt over 24 pt). */
++export const CHAT_LINE_HEIGHT_RATIO = 1.5;
++
++export type ChatAppearance = {
++  fontSize: ChatFontSize;
++  fontWeight: ChatFontWeight;
++  /** The chat's words; `null` follows the page's own text colour. */
++  textColor: string | null;
++  /** The user's bubble; `null` is Claude Duet's warm terracotta for the current appearance. */
++  bubbleColor: string | null;
++  /** The live-voice button wears the bubble's colour unless the person gives it one of its own. */
++  voiceFollowsBubble: boolean;
++  /** The voice button's own colour; `null` with the follow switched off is the theme's ink. */
++  voiceColor: string | null;
++};
++
++export const CHAT_APPEARANCE_DEFAULTS: ChatAppearance = {
++  fontSize: 16,
++  fontWeight: 400,
++  textColor: null,
++  bubbleColor: null,
++  voiceFollowsBubble: true,
++  voiceColor: null,
++};
++
++/** The ink handed to text on a fill: white on a dark bubble, near-black ink on a light one. */
++export const CHAT_LIGHT_INK = "#FFFFFF";
++export const CHAT_DARK_INK = "#1A1918";
++
++/** Text colours offered beside the theme's own: ink, graphite, warm clay, and paper for dark. */
++export const CHAT_TEXT_COLOR_PRESETS: readonly { id: string; color: string }[] = [
++  { id: "ink", color: CHAT_DARK_INK },
++  { id: "graphite", color: "#4A4744" },
++  { id: "clay", color: "#6B4A38" },
++  { id: "paper", color: "#F5EFEA" },
++];
++
++/** Bubble colours offered beside Duet's peach: terracotta, clay, ink, and a cool stone. */
++export const CHAT_BUBBLE_COLOR_PRESETS: readonly { id: string; color: string }[] = [
++  { id: "peach", color: "#F5D8C6" },
++  { id: "terracotta", color: "#C97A57" },
++  { id: "clay", color: "#A85B3C" },
++  { id: "ink", color: CHAT_DARK_INK },
++  { id: "stone", color: "#DCD6CC" },
++];
++
++/** Voice-button colours offered beside the bubble: ink and paper, the Duet bar's own contrast. */
++export const CHAT_VOICE_COLOR_PRESETS: readonly { id: string; color: string }[] = [
++  { id: "ink", color: CHAT_DARK_INK },
++  { id: "paper", color: CHAT_LIGHT_INK },
++  { id: "terracotta", color: "#C97A57" },
++];
++
++/** `#abc`, with or without the hash, as `#AABBCC`; anything else is not a colour here. */
++export function parseHexColor(value: string): string | null {
++  const match = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim());
++  if (!match) return null;
++  const digits = (match[1] ?? "").toUpperCase();
++  const expanded = digits.length === 3 ? [...digits].map((digit) => digit + digit).join("") : digits;
++  return `#${expanded}`;
++}
++
++export function chatLineHeight(fontSize: number): number {
++  return Math.round(fontSize * CHAT_LINE_HEIGHT_RATIO);
++}
++
++/** WCAG relative luminance of `#RRGGBB`, so a fill can be asked which ink reads on it. */
++function relativeLuminance(color: string): number {
++  const hex = parseHexColor(color);
++  if (!hex) return 0;
++  const [r, g, b] = [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16));
++  const linear = (channel: number) => {
++    const value = channel / 255;
++    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
++  };
++  return 0.2126 * linear(r ?? 0) + 0.7152 * linear(g ?? 0) + 0.0722 * linear(b ?? 0);
++}
++
++/** How far apart two fills are, 1 to 21: the ratio WCAG reads legibility from. */
++export function contrastRatio(a: string, b: string): number {
++  const first = relativeLuminance(a);
++  const second = relativeLuminance(b);
++  const lighter = Math.max(first, second);
++  const darker = Math.min(first, second);
++  return (lighter + 0.05) / (darker + 0.05);
++}
++
++/** The ink that reads on a fill, measured, so a custom bubble never hides its own words. */
++export function readableInk(background: string): string {
++  const onWhite = contrastRatio(background, CHAT_LIGHT_INK);
++  const onInk = contrastRatio(background, CHAT_DARK_INK);
++  return onWhite >= onInk ? CHAT_LIGHT_INK : CHAT_DARK_INK;
++}
++
++/** The chat prose as the renderer needs it: size, leading, weight and an optional colour. */
++export function chatProseMetrics(appearance: ChatAppearance): {
++  fontSize: number;
++  lineHeight: number;
++  fontWeight: "300" | "400" | "500" | "600" | "700";
++  color: string | null;
++} {
++  return {
++    fontSize: appearance.fontSize,
++    lineHeight: chatLineHeight(appearance.fontSize),
++    fontWeight: String(appearance.fontWeight) as "300" | "400" | "500" | "600" | "700",
++    color: appearance.textColor,
++  };
++}
++
++/** The person's own bubbles, identical in every bot's chat and in groups. */
++export function resolveUserBubble(
++  appearance: ChatAppearance,
++  appearanceMode: ResolvedAppearance,
++): { background: string; foreground: string } {
++  const duet = duetWorkspaceTokens(appearanceMode);
++  if (!appearance.bubbleColor) {
++    return { background: duet.userPeachBubble, foreground: duet.userPeachForeground };
++  }
++  return { background: appearance.bubbleColor, foreground: readableInk(appearance.bubbleColor) };
++}
++
++/**
++ * The live-voice button: the person's bubble colour while it follows, otherwise its own colour or
++ * — with neither — the page's ink, so a light page gives a charcoal key and a dark page a white one.
++ */
++export function resolveVoiceButton(
++  appearance: ChatAppearance,
++  {
++    appearanceMode,
++    foreground,
++  }: {
++    appearanceMode: ResolvedAppearance;
++    foreground: string;
++  },
++): { fill: string; ink: string } {
++  if (appearance.voiceFollowsBubble) {
++    const bubble = resolveUserBubble(appearance, appearanceMode);
++    return { fill: bubble.background, ink: bubble.foreground };
++  }
++  const fill = appearance.voiceColor ?? foreground;
++  return { fill, ink: readableInk(fill) };
++}
++
++function normalizeColor(value: unknown): string | null {
++  return typeof value === "string" ? parseHexColor(value) : null;
++}
++
++function normalizeSize(value: unknown): ChatFontSize {
++  const size = Number(value);
++  return CHAT_FONT_SIZES.find((option) => option === size) ?? CHAT_APPEARANCE_DEFAULTS.fontSize;
++}
++
++function normalizeWeight(value: unknown): ChatFontWeight {
++  const weight = Number(value);
++  return (
++    CHAT_FONT_WEIGHTS.find((option) => option === weight) ?? CHAT_APPEARANCE_DEFAULTS.fontWeight
++  );
++}
++
++/** Anything read back — an old record, a hand-edited one, nothing at all — becomes a valid record. */
++export function normalizeChatAppearance(value: unknown): ChatAppearance {
++  const raw = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
++  return {
++    fontSize: normalizeSize(raw.fontSize),
++    fontWeight: normalizeWeight(raw.fontWeight),
++    textColor: normalizeColor(raw.textColor),
++    bubbleColor: normalizeColor(raw.bubbleColor),
++    voiceFollowsBubble: raw.voiceFollowsBubble !== false,
++    voiceColor: normalizeColor(raw.voiceColor),
++  };
++}
++
++let memoryChatAppearance: ChatAppearance = CHAT_APPEARANCE_DEFAULTS;
++const listeners = new Set<() => void>();
++
++function notifyChatAppearance() {
++  for (const listener of listeners) listener();
++}
++
++export function getChatAppearance(): ChatAppearance {
++  return memoryChatAppearance;
++}
++
++export function subscribeChatAppearance(listener: () => void): () => void {
++  listeners.add(listener);
++  return () => {
++    listeners.delete(listener);
++  };
++}
++
++/** Reactive read of the saved chat appearance; the defaults stand until it has loaded. */
++export function useChatAppearance(): ChatAppearance {
++  return useSyncExternalStore(subscribeChatAppearance, getChatAppearance, getChatAppearance);
++}
++
++/** Reads the saved record once, at startup; anything unreadable leaves the defaults standing. */
++export async function loadChatAppearance(): Promise<ChatAppearance> {
++  try {
++    const stored = await SecureStore.getItemAsync(CHAT_APPEARANCE_STORAGE_KEY);
++    if (stored) memoryChatAppearance = normalizeChatAppearance(JSON.parse(stored));
++  } catch {
++    // A missing or unreadable record keeps the defaults.
++  }
++  notifyChatAppearance();
++  return memoryChatAppearance;
++}
++
++/** Applies a change at once and saves it; the store failing still leaves this run changed. */
++export async function setChatAppearance(
++  patch: Partial<ChatAppearance>,
++): Promise<ChatAppearance> {
++  memoryChatAppearance = normalizeChatAppearance({ ...memoryChatAppearance, ...patch });
++  notifyChatAppearance();
++  try {
++    await SecureStore.setItemAsync(
++      CHAT_APPEARANCE_STORAGE_KEY,
++      JSON.stringify(memoryChatAppearance),
++    );
++  } catch {
++    // The change still stands for this run when the store is unavailable.
++  }
++  return memoryChatAppearance;
++}
++
++/** Back to Duet's own chat: 16 pt at 400, theme ink, terracotta bubbles, voice following them. */
++export async function resetChatAppearance(): Promise<ChatAppearance> {
++  return setChatAppearance(CHAT_APPEARANCE_DEFAULTS);
 +}
 diff --git a/apps/mobile/lib/appearance/color.test.ts b/apps/mobile/lib/appearance/color.test.ts
 index 578584434..4387c648d 100644
@@ -161506,7 +162445,7 @@ index 460e2597b..7bd55dd66 100644
    const contentWidth = Math.max(0, windowWidth - THREAD_COLUMN_GUTTER * 2);
    return Math.min(CARD_MAX_WIDTH, Math.floor(contentWidth * MESSAGE_COLUMN_RATIO));
 diff --git a/apps/mobile/lib/messages/message-row-layout.test.ts b/apps/mobile/lib/messages/message-row-layout.test.ts
-index 0bb244a9d..b36717455 100644
+index 0bb244a9d..7ff4ee049 100644
 --- a/apps/mobile/lib/messages/message-row-layout.test.ts
 +++ b/apps/mobile/lib/messages/message-row-layout.test.ts
 @@ -11,10 +11,27 @@ describe("messageRowLayout", () => {
@@ -161521,7 +162460,7 @@ index 0bb244a9d..b36717455 100644
      expect(layout([{ kind: "text", text: "Hi" }]).menuFullWidth).toBe(false);
    });
 +
-+  it("lets bot messages span 96% while keeping user bubbles capped at 84%", () => {
++  it("lets bot messages span 87% while keeping user bubbles capped at 84%", () => {
 +    const bot = messageRowLayout([{ kind: "text", text: "Hello" }], {
 +      role: "bot",
 +      inGroup: false,
@@ -161532,28 +162471,30 @@ index 0bb244a9d..b36717455 100644
 +      inGroup: false,
 +      columnWidth: 430,
 +    });
-+    expect(bot.maxWidth).toBe("96%");
++    expect(bot.maxWidth).toBe("87%");
 +    expect(user.maxWidth).toBe("84%");
-+    expect(bot.menuMaxWidth).toBeCloseTo(400 * 0.96);
++    expect(bot.menuMaxWidth).toBeCloseTo(400 * 0.87);
 +    expect(user.menuMaxWidth).toBeCloseTo(400 * 0.84);
 +  });
  });
 diff --git a/apps/mobile/lib/messages/message-row-layout.ts b/apps/mobile/lib/messages/message-row-layout.ts
-index 129a9c2d8..a10e3850a 100644
+index 129a9c2d8..c096c925a 100644
 --- a/apps/mobile/lib/messages/message-row-layout.ts
 +++ b/apps/mobile/lib/messages/message-row-layout.ts
-@@ -3,15 +3,26 @@ import type { MobileMessage } from "../api/mobile-types";
+@@ -3,15 +3,28 @@ import type { MobileMessage } from "../api/mobile-types";
  import { isCenteredAgentEvent, THREAD_COLUMN_GUTTER } from "./message-presentation";
  
  const COLUMN_PADDING = THREAD_COLUMN_GUTTER * 2;
 +/**
 + * The share of the chat's column one bubble takes. A long line of text, a file's own card and a
 + * call's card all wear this one number, so their edges line up down the conversation instead of
-+ * each sizing itself to its own words.
++ * each sizing itself to its own words. The bot's column stopped short of the old 96%: at 87% a
++ * paragraph keeps a margin of its own against the trailing edge, as Claude Duet's bubbles do,
++ * instead of running into it as a wall of text.
 + */
-+export const MESSAGE_COLUMN_SHARE = "96%";
++export const MESSAGE_COLUMN_SHARE = "87%";
 +export const USER_MESSAGE_COLUMN_SHARE = "84%";
-+const MESSAGE_COLUMN_RATIO = 0.96;
++const MESSAGE_COLUMN_RATIO = 0.87;
 +const USER_MESSAGE_COLUMN_RATIO = 0.84;
  
  /** Sizes a message's column: wide asks and centered events fill it, minus the avatar gutter. */
@@ -161569,7 +162510,7 @@ index 129a9c2d8..a10e3850a 100644
      activityBotId?: string;
      inGroup: boolean;
      columnWidth: number;
-@@ -29,25 +40,36 @@ export function messageRowLayout(
+@@ -29,25 +42,36 @@ export function messageRowLayout(
        block.kind === "app" ||
        block.kind === "page" ||
        block.kind === "products" ||
@@ -164607,10 +165548,10 @@ index 000000000..311664a2e
 +}
 diff --git a/apps/mobile/lib/phone-connector-socket.test.ts b/apps/mobile/lib/phone-connector-socket.test.ts
 new file mode 100644
-index 000000000..646fc896e
+index 000000000..676a05de1
 --- /dev/null
 +++ b/apps/mobile/lib/phone-connector-socket.test.ts
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,372 @@
 +import { beforeEach, describe, expect, it, vi } from "vitest";
 +
 +const store = vi.hoisted(() => new Map<string, string>());
@@ -164633,8 +165574,8 @@ index 000000000..646fc896e
 +vi.mock("expo-modules-core", () => ({
 +  requireOptionalNativeModule: () => native.module,
 +}));
-+vi.mock("./api", () => ({ currentApiBase: () => "https://rakazo.163ll.com" }));
-+vi.mock("./session", () => ({ loadSessionToken: async () => "session-token" }));
++vi.mock("./api/api", () => ({ currentApiBase: () => "https://rakazo.163ll.com" }));
++vi.mock("./api/session", () => ({ loadSessionToken: async () => "session-token" }));
 +
 +import type { PhoneConnectorState } from "@rakazo/contracts";
 +import { PHONE_CONNECTORS_OFF } from "@rakazo/contracts";
@@ -164663,6 +165604,8 @@ index 000000000..646fc896e
 +  }[] = [];
 +  const timers: { run: () => void; ms: number }[] = [];
 +  const statuses: PhoneSocketStatus[] = [];
++  // A clock the test can move: the socket judges a connection by how long it has been silent.
++  const clock = { at: 1_700_000_000_000 };
 +  let revoked = 0;
 +  const state: PhoneConnectorState = { ...PHONE_CONNECTORS_OFF, ...options.state };
 +  const deps: PhoneSocketDeps = {
@@ -164685,6 +165628,7 @@ index 000000000..646fc896e
 +      return timers.length;
 +    },
 +    clearTimer: () => undefined,
++    now: () => clock.at,
 +    onStatus: (status) => statuses.push(status),
 +    onRevoked: () => {
 +      revoked += 1;
@@ -164692,6 +165636,8 @@ index 000000000..646fc896e
 +  };
 +  return {
 +    socket: new PhoneConnectorSocket(deps),
++    deps,
++    clock,
 +    sent,
 +    sockets,
 +    timers,
@@ -164877,12 +165823,113 @@ index 000000000..646fc896e
 +    expect(first.frame.error).toContain("没有允许");
 +  });
 +});
++
++describe("coming back from the background", () => {
++  it("replaces a socket the system slept under the app, which still looked open", async () => {
++    const path = setup({ state: { alarms: true } });
++    await path.socket.start();
++    path.sockets[0]!.handlers.onOpen();
++    await path.socket.resume({ fromBackground: true });
++    expect(path.sockets[0]!.closed).toBe(true);
++    expect(path.sockets).toHaveLength(2);
++    expect(path.sockets[1]!.headers).toEqual({ authorization: "Bearer tok-1" });
++    path.sockets[1]!.handlers.onOpen();
++    expect(path.socket.current).toBe("connected");
++  });
++
++  it("dials at once instead of waiting out the backoff a drop left counting", async () => {
++    const path = setup({ state: { alarms: true } });
++    await path.socket.start();
++    path.sockets[0]!.handlers.onOpen();
++    path.sockets[0]!.handlers.onClose({ code: 1006 });
++    expect(path.socket.current).toBe("connecting");
++    expect(path.timers).toHaveLength(1);
++    await path.socket.resume({ fromBackground: true });
++    expect(path.sockets).toHaveLength(2);
++    // The wait it dropped can still land, but it belongs to the socket that is gone.
++    path.timers[0]!.run();
++    await tick();
++    expect(path.sockets).toHaveLength(2);
++  });
++
++  it("leaves a live socket alone when one more switch is turned on beside it", async () => {
++    const path = setup({ state: { alarms: true } });
++    await path.socket.start();
++    path.sockets[0]!.handlers.onOpen();
++    await path.socket.resume();
++    expect(path.sockets).toHaveLength(1);
++    expect(path.socket.current).toBe("connected");
++  });
++
++  it("repairs a socket that has gone quiet past the server's ping horizon", async () => {
++    const path = setup({ state: { alarms: true } });
++    await path.socket.start();
++    path.sockets[0]!.handlers.onOpen();
++    path.clock.at += 120_000;
++    await path.socket.resume();
++    expect(path.sockets[0]!.closed).toBe(true);
++    expect(path.sockets).toHaveLength(2);
++  });
++
++  it("keeps a socket it has heard from inside that horizon", async () => {
++    const path = setup({ state: { alarms: true } });
++    await path.socket.start();
++    path.sockets[0]!.handlers.onOpen();
++    path.clock.at += 100_000;
++    path.sockets[0]!.handlers.onMessage(
++      JSON.stringify({ type: "request", id: "req-5", request: { method: "phoneAlarmList" } }),
++    );
++    await tick();
++    path.clock.at += 30_000;
++    await path.socket.resume();
++    expect(path.sockets).toHaveLength(1);
++  });
++
++  it("gives the socket up when the app is paused, and takes it back on the way in", async () => {
++    const path = setup({ state: { alarms: true } });
++    await path.socket.start();
++    path.sockets[0]!.handlers.onOpen();
++    path.socket.suspend();
++    expect(path.sockets[0]!.closed).toBe(true);
++    expect(path.socket.current).toBe("connecting");
++    await path.socket.resume({ fromBackground: true });
++    expect(path.sockets).toHaveLength(2);
++  });
++
++  it("stops on resume when every switch went off while the app was away", async () => {
++    const path = setup({ state: { alarms: true } });
++    await path.socket.start();
++    path.sockets[0]!.handlers.onOpen();
++    (path.socket as unknown as { deps: PhoneSocketDeps }).deps.state = async () => ({
++      ...PHONE_CONNECTORS_OFF,
++    });
++    await path.socket.resume({ fromBackground: true });
++    expect(path.sockets).toHaveLength(1);
++    expect(path.socket.current).toBe("off");
++  });
++
++  it("says the phone is unavailable when its pairing is gone", async () => {
++    const path = setup({ state: { alarms: true } });
++    await path.socket.start();
++    path.sockets[0]!.handlers.onOpen();
++    (path.socket as unknown as { deps: PhoneSocketDeps }).deps.credential = async () => null;
++    await path.socket.resume({ fromBackground: true });
++    expect(path.sockets).toHaveLength(1);
++    expect(path.socket.current).toBe("unavailable");
++  });
++
++  it("opens on resume when the app had never dialed", async () => {
++    const path = setup({ state: { alarms: true } });
++    await path.socket.resume({ fromBackground: true });
++    expect(path.sockets).toHaveLength(1);
++  });
++});
 diff --git a/apps/mobile/lib/phone-connector-socket.ts b/apps/mobile/lib/phone-connector-socket.ts
 new file mode 100644
-index 000000000..07f7e22ba
+index 000000000..d3b694988
 --- /dev/null
 +++ b/apps/mobile/lib/phone-connector-socket.ts
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,367 @@
 +import type { PhoneConnectorKind, PhoneConnectorState, PhoneDeviceMethod } from "@rakazo/contracts";
 +import { currentApiBase } from "./api/api";
 +import {
@@ -164920,6 +165967,8 @@ index 000000000..07f7e22ba
 +  retryMs?: { min: number; max: number };
 +  setTimer?: (run: () => void, ms: number) => unknown;
 +  clearTimer?: (handle: unknown) => void;
++  /** The clock, for tests; wall time in the app. */
++  now?: () => number;
 +  onStatus?: (status: PhoneSocketStatus) => void;
 +  onRevoked?: () => void;
 +};
@@ -164928,6 +165977,16 @@ index 000000000..07f7e22ba
 +  | { type: "request"; id: string; request: { method: string; [key: string]: unknown } }
 +  | { type: "cancel"; id: string }
 +  | { type: "revoked"; reason?: string };
++
++/**
++ * How long a socket may go without hearing from the server before a resume treats it as gone.
++ *
++ * The gateway pings every 25 s and drops a device it has not heard a pong from in 75 s
++ * (`user-device-gateway.ts`), so a socket that has been silent that long is either dead or about to
++ * be closed by the server. React Native answers the server's pings in native code and never
++ * surfaces them here, so this counts the server's own frames and the moment the socket opened.
++ */
++const SOCKET_STALE_MS = 75_000;
 +
 +/** The socket's address for a server: the same host, the device path, over the same security. */
 +export function phoneSocketUrl(apiBase: string): string {
@@ -164950,6 +166009,14 @@ index 000000000..07f7e22ba
 +  private timer: unknown;
 +  private status: PhoneSocketStatus = "off";
 +  private cancelled = new Set<string>();
++  /**
++   * Bumped on every dial and every teardown. A socket or a wait we have already dropped carries an
++   * older number, so its close or its timer can no longer speak for the socket that replaced it.
++   */
++  private generation = 0;
++  /** When the current socket opened, and when the server last spoke on it. */
++  private openedAt: number | null = null;
++  private heardAt: number | null = null;
 +
 +  constructor(private readonly deps: PhoneSocketDeps) {}
 +
@@ -164960,8 +166027,64 @@ index 000000000..07f7e22ba
 +  /** Opens the socket if a switch is on and the phone is paired; otherwise stays off. */
 +  async start(): Promise<void> {
 +    if (!this.stopped) return;
++    await this.open();
++  }
++
++  stop(): void {
++    this.stopped = true;
++    this.drop();
++    this.setStatus("off");
++  }
++
++  /** After a switch changes: opens, closes or repairs the socket as the five switches now say. */
++  async refresh(): Promise<void> {
 +    const state = await this.deps.state();
 +    if (!anyPhoneConnectorOn(state)) {
++      this.stop();
++      return;
++    }
++    if (this.stopped) {
++      await this.open(state);
++      return;
++    }
++    if (!this.healthy()) await this.revive();
++  }
++
++  /**
++   * The app is on screen again — after launch, a focus, or a return from the background. iOS
++   * suspends the process and kills the WebSocket underneath it without a close reaching this
++   * object, so a socket that came back from the background is always replaced, and any other
++   * resume repairs one that has died or is waiting out a backoff. A live socket is left alone.
++   */
++  async resume(options: { fromBackground?: boolean } = {}): Promise<void> {
++    const state = await this.deps.state();
++    if (!anyPhoneConnectorOn(state)) {
++      this.stop();
++      return;
++    }
++    if (this.stopped) {
++      await this.open(state);
++      return;
++    }
++    if (!options.fromBackground && this.healthy()) return;
++    await this.revive();
++  }
++
++  /**
++   * The system is about to pause the app. Give the socket up now: a paused process answers
++   * nothing, so the server should list this phone as offline instead of holding a row for a
++   * connection nobody is behind, and the next resume dials again.
++   */
++  suspend(): void {
++    if (this.stopped) return;
++    this.drop();
++    this.setStatus("connecting");
++  }
++
++  /** Opens if a switch is on and the phone is paired; a phone that never paired stays off. */
++  private async open(state?: PhoneConnectorState): Promise<void> {
++    const current = state ?? (await this.deps.state());
++    if (!anyPhoneConnectorOn(current)) {
 +      this.setStatus("off");
 +      return;
 +    }
@@ -164975,31 +166098,27 @@ index 000000000..07f7e22ba
 +    this.connect(credential.token);
 +  }
 +
-+  stop(): void {
-+    this.stopped = true;
-+    this.cancelled.clear();
-+    if (this.timer !== undefined) {
-+      this.deps.clearTimer?.(this.timer);
-+      this.timer = undefined;
-+    }
-+    const socket = this.socket;
-+    this.socket = undefined;
-+    try {
-+      socket?.close();
-+    } catch {
-+      // Already closed.
-+    }
-+    this.setStatus("off");
-+  }
-+
-+  /** After a switch changes: opens, closes or stays as the five switches now say. */
-+  async refresh(): Promise<void> {
-+    const state = await this.deps.state();
-+    if (!anyPhoneConnectorOn(state)) {
-+      this.stop();
++  /** Dials again at once: drops a dead socket or a wait in progress and resets the backoff. */
++  private async revive(): Promise<void> {
++    this.drop();
++    const credential = await this.deps.credential();
++    if (!credential) {
++      this.stopped = true;
++      this.setStatus("unavailable");
 +      return;
 +    }
-+    if (this.stopped) await this.start();
++    this.connect(credential.token);
++  }
++
++  /** Whether the socket still holds: open, and heard from within the server's ping horizon. */
++  private healthy(): boolean {
++    if (this.stopped || !this.socket || this.status !== "connected") return false;
++    const heard = this.heardAt ?? this.openedAt;
++    return heard !== null && this.now() - heard < SOCKET_STALE_MS;
++  }
++
++  private now(): number {
++    return this.deps.now ? this.deps.now() : Date.now();
 +  }
 +
 +  private setStatus(status: PhoneSocketStatus) {
@@ -165008,15 +166127,37 @@ index 000000000..07f7e22ba
 +    this.deps.onStatus?.(status);
 +  }
 +
++  /** Lets go of the socket and any wait, and retires both for good. */
++  private drop() {
++    this.generation += 1;
++    if (this.timer !== undefined) {
++      this.deps.clearTimer?.(this.timer);
++      this.timer = undefined;
++    }
++    const socket = this.socket;
++    this.socket = undefined;
++    this.cancelled.clear();
++    this.attempt = 0;
++    this.openedAt = null;
++    this.heardAt = null;
++    try {
++      socket?.close();
++    } catch {
++      // Already closed.
++    }
++  }
++
 +  private scheduleRetry() {
 +    if (this.stopped) return;
 +    const retry = this.deps.retryMs ?? { min: 1_000, max: 30_000 };
 +    const ceiling = Math.min(retry.max, retry.min * 2 ** this.attempt);
 +    this.attempt += 1;
 +    const wait = Math.round(retry.min / 2 + Math.random() * ceiling);
++    const generation = this.generation;
 +    const setTimer = this.deps.setTimer ?? ((run, ms) => setTimeout(run, ms));
 +    this.timer = setTimer(() => {
 +      this.timer = undefined;
++      if (generation !== this.generation) return;
 +      void this.reconnect();
 +    }, wait);
 +  }
@@ -165034,21 +166175,30 @@ index 000000000..07f7e22ba
 +
 +  private connect(token: string) {
 +    this.setStatus("connecting");
++    const generation = ++this.generation;
 +    const url = phoneSocketUrl(this.deps.apiBase());
 +    this.socket = this.deps.openSocket(
 +      url,
 +      { authorization: `Bearer ${token}` },
 +      {
 +        onOpen: () => {
++          if (generation !== this.generation) return;
 +          this.attempt = 0;
++          this.openedAt = this.now();
++          this.heardAt = this.openedAt;
 +          this.setStatus("connected");
 +        },
 +        onMessage: (data) => {
++          if (generation !== this.generation) return;
 +          if (typeof data === "string") void this.receive(data);
 +        },
 +        onError: () => undefined,
 +        onClose: () => {
++          // A socket we already dropped closes after its replacement is dialed; it is not news.
++          if (generation !== this.generation) return;
 +          this.socket = undefined;
++          this.openedAt = null;
++          this.heardAt = null;
 +          if (this.stopped) return;
 +          this.setStatus("connecting");
 +          this.scheduleRetry();
@@ -165065,6 +166215,8 @@ index 000000000..07f7e22ba
 +    } catch {
 +      return;
 +    }
++    // Any frame from the server is proof the connection is still there.
++    this.heardAt = this.now();
 +    if (message.type === "revoked") {
 +      this.stopped = true;
 +      await forgetPhoneDeviceCredential();
@@ -165131,9 +166283,19 @@ index 000000000..07f7e22ba
 +  return phoneSocket;
 +}
 +
-+/** Starts the socket if a switch is already on; safe to call on every launch and focus. */
-+export async function resumePhoneConnectorSocket(): Promise<void> {
-+  await phoneConnectorSocket().refresh();
++/**
++ * Starts the socket if a switch is already on; safe to call on every launch and focus. On the way
++ * back from the background pass `fromBackground` so a socket iOS slept under the app is replaced.
++ */
++export async function resumePhoneConnectorSocket(options?: {
++  fromBackground?: boolean;
++}): Promise<void> {
++  await phoneConnectorSocket().resume(options);
++}
++
++/** Gives the socket up while the app is paused, so the server lists this phone as offline. */
++export function suspendPhoneConnectorSocket(): void {
++  phoneConnectorSocket().suspend();
 +}
 diff --git a/apps/mobile/lib/phone-connectors.test.ts b/apps/mobile/lib/phone-connectors.test.ts
 new file mode 100644
@@ -173075,7 +174237,7 @@ index 6941f86d8..4b60c4b4d 100644
    };
  }
 diff --git a/apps/mobile/lib/thread/thread-foreground.test.ts b/apps/mobile/lib/thread/thread-foreground.test.ts
-index 88e36ac63..9b9f015de 100644
+index 88e36ac63..c3373fa21 100644
 --- a/apps/mobile/lib/thread/thread-foreground.test.ts
 +++ b/apps/mobile/lib/thread/thread-foreground.test.ts
 @@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -173086,7 +174248,7 @@ index 88e36ac63..9b9f015de 100644
  import { hapticSuccess } from "../native/haptics";
  import { noteRunCompleted } from "../platform/store-review";
  import type { ThreadJumpAnchor } from "./thread-jump";
-@@ -51,6 +52,102 @@ afterEach(() => {
+@@ -51,6 +52,275 @@ afterEach(() => {
  });
  
  describe("thread foreground subscription", () => {
@@ -173186,10 +174348,183 @@ index 88e36ac63..9b9f015de 100644
 +    expect(vi.mocked(subscribeThread).mock.calls[0]![1]).toBe(50);
 +    act(() => root.unmount());
 +  });
++
++  it("asks the opening read once more when a link the phone just woke up drops it", async () => {
++    vi.mocked(subscribeThread).mockImplementation(async (_target, _cursor, _onEvent, signal) => {
++      await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve()));
++    });
++    const snapshot = {
++      botId: "bot-1",
++      threadId: "thread-1",
++      cursor: 30,
++      messages: [],
++      run: null,
++    } as unknown as MobileSnapshot;
++    // Exactly the 21:33 resume: the first read meets the old HTTP/2 connection being torn down.
++    const refresh = vi
++      .fn()
++      .mockRejectedValueOnce(new TypeError("Network request failed"))
++      .mockResolvedValueOnce(snapshot);
++    const setError = vi.fn();
++    const root = createRoot(document.createElement("div"));
++    function Probe() {
++      useThreadLiveSubscription({
++        botId: "bot-1",
++        foreground: true,
++        focused: false,
++        readOnly: false,
++        sessionEpoch: 1,
++        userId: "user-1",
++        historyEpoch: ref(0),
++        expandedHistoryThread: ref(null),
++        pinnedAroundRef: ref(null),
++        jumpScrollTarget: ref(null),
++        jumpAnchor: ref({ release: vi.fn() } as unknown as ThreadJumpAnchor),
++        snapRef: ref<MobileSnapshot | null>(null),
++        terminalRunIds: ref(new Set<string>()),
++        readVisibleTarget: ref(null),
++        showSavedThread: vi.fn(),
++        refresh,
++        commitSnap: vi.fn(),
++        setError,
++        refreshMentionBots: vi.fn(async () => {}),
++        markReadIfVisible: vi.fn(),
++      });
++      return null;
++    }
++    await act(async () => root.render(createElement(Probe)));
++    await vi.waitFor(() => expect(subscribeThread).toHaveBeenCalledTimes(1), { timeout: 3_000 });
++    expect(refresh).toHaveBeenCalledTimes(2);
++    expect(setError).not.toHaveBeenCalled();
++    expect(vi.mocked(subscribeThread).mock.calls[0]![1]).toBe(30);
++    act(() => root.unmount());
++  });
++
++  it("shows the banner only after the retry fails too", async () => {
++    vi.mocked(subscribeThread).mockImplementation(async (_target, _cursor, _onEvent, signal) => {
++      await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve()));
++    });
++    const refresh = vi.fn().mockRejectedValue(new TypeError("Network request failed"));
++    const setError = vi.fn();
++    const root = createRoot(document.createElement("div"));
++    function Probe() {
++      useThreadLiveSubscription({
++        botId: "bot-1",
++        foreground: true,
++        focused: false,
++        readOnly: false,
++        sessionEpoch: 1,
++        userId: "user-1",
++        historyEpoch: ref(0),
++        expandedHistoryThread: ref(null),
++        pinnedAroundRef: ref(null),
++        jumpScrollTarget: ref(null),
++        jumpAnchor: ref({ release: vi.fn() } as unknown as ThreadJumpAnchor),
++        snapRef: ref<MobileSnapshot | null>(null),
++        terminalRunIds: ref(new Set<string>()),
++        readVisibleTarget: ref(null),
++        showSavedThread: vi.fn(),
++        refresh,
++        commitSnap: vi.fn(),
++        setError,
++        refreshMentionBots: vi.fn(async () => {}),
++        markReadIfVisible: vi.fn(),
++      });
++      return null;
++    }
++    await act(async () => root.render(createElement(Probe)));
++    await vi.waitFor(() => expect(setError).toHaveBeenCalled(), { timeout: 3_000 });
++    expect(refresh).toHaveBeenCalledTimes(2);
++    expect(setError).toHaveBeenCalledTimes(1);
++    expect(String(setError.mock.calls[0]![0])).toContain("Network request failed");
++    act(() => root.unmount());
++  });
++
++  it("does not ask again what the server answered", async () => {
++    vi.mocked(subscribeThread).mockImplementation(async (_target, _cursor, _onEvent, signal) => {
++      await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve()));
++    });
++    const refresh = vi.fn().mockRejectedValue(Object.assign(new Error("Gone"), { status: 404 }));
++    const setError = vi.fn();
++    const root = createRoot(document.createElement("div"));
++    function Probe() {
++      useThreadLiveSubscription({
++        botId: "bot-1",
++        foreground: true,
++        focused: false,
++        readOnly: false,
++        sessionEpoch: 1,
++        userId: "user-1",
++        historyEpoch: ref(0),
++        expandedHistoryThread: ref(null),
++        pinnedAroundRef: ref(null),
++        jumpScrollTarget: ref(null),
++        jumpAnchor: ref({ release: vi.fn() } as unknown as ThreadJumpAnchor),
++        snapRef: ref<MobileSnapshot | null>(null),
++        terminalRunIds: ref(new Set<string>()),
++        readVisibleTarget: ref(null),
++        showSavedThread: vi.fn(),
++        refresh,
++        commitSnap: vi.fn(),
++        setError,
++        refreshMentionBots: vi.fn(async () => {}),
++        markReadIfVisible: vi.fn(),
++      });
++      return null;
++    }
++    await act(async () => root.render(createElement(Probe)));
++    await vi.waitFor(() => expect(setError).toHaveBeenCalled(), { timeout: 2_000 });
++    expect(refresh).toHaveBeenCalledTimes(1);
++    act(() => root.unmount());
++  });
++
++  it("asks a search jump's own page once more too", async () => {
++    vi.mocked(subscribeThread).mockImplementation(async (_target, _cursor, _onEvent, signal) => {
++      await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve()));
++    });
++    vi.mocked(rpc)
++      .mockRejectedValueOnce(new TypeError("Network request failed"))
++      .mockResolvedValueOnce({ cursor: 12, threadId: "thread-1" } as never);
++    const setError = vi.fn();
++    const root = createRoot(document.createElement("div"));
++    function Probe() {
++      useThreadLiveSubscription({
++        botId: "bot-1",
++        messageId: "m-1",
++        foreground: true,
++        focused: false,
++        readOnly: false,
++        sessionEpoch: 1,
++        userId: "user-1",
++        historyEpoch: ref(0),
++        expandedHistoryThread: ref(null),
++        pinnedAroundRef: ref(null),
++        jumpScrollTarget: ref(null),
++        jumpAnchor: ref({ release: vi.fn() } as unknown as ThreadJumpAnchor),
++        snapRef: ref<MobileSnapshot | null>(null),
++        terminalRunIds: ref(new Set<string>()),
++        readVisibleTarget: ref(null),
++        showSavedThread: vi.fn(),
++        refresh: vi.fn(async () => undefined),
++        commitSnap: vi.fn(),
++        setError,
++        refreshMentionBots: vi.fn(async () => {}),
++        markReadIfVisible: vi.fn(),
++      });
++      return null;
++    }
++    await act(async () => root.render(createElement(Probe)));
++    await vi.waitFor(() => expect(subscribeThread).toHaveBeenCalledTimes(1), { timeout: 3_000 });
++    expect(vi.mocked(rpc)).toHaveBeenCalledTimes(2);
++    expect(setError).not.toHaveBeenCalled();
++    expect(vi.mocked(subscribeThread).mock.calls[0]![1]).toBe(12);
++    act(() => root.unmount());
++  });
++
    it("retains a trailing snapshot after a burst and skips it if history opens", async () => {
      const snapshot = { cursor: 10 } as MobileSnapshot;
      let deliver: (event: LiveEvent) => void = () => {};
-@@ -116,6 +213,65 @@ describe("thread foreground subscription", () => {
+@@ -116,6 +386,65 @@ describe("thread foreground subscription", () => {
      act(() => root.unmount());
    });
  
@@ -173255,7 +174590,7 @@ index 88e36ac63..9b9f015de 100644
    it("keeps group member status right in older history, where no refresh corrects it", async () => {
      const actual = await vi.importActual<typeof CoreModule>("@rakazo/core");
      vi.mocked(reduceThreadSnapshot).mockImplementation(actual.reduceThreadSnapshot);
-@@ -500,7 +656,7 @@ describe("thread foreground subscription", () => {
+@@ -500,7 +829,7 @@ describe("thread foreground subscription", () => {
        });
        const first = deferred<never>();
        const retry = deferred<{ cursor: number; threadId: string }>();
@@ -173264,7 +174599,7 @@ index 88e36ac63..9b9f015de 100644
        vi.mocked(rpc)
          .mockImplementationOnce(async () => first.promise)
          .mockImplementation(async () => retry.promise as never);
-@@ -604,22 +760,14 @@ describe("thread foreground subscription", () => {
+@@ -604,22 +933,14 @@ describe("thread foreground subscription", () => {
        (_procedure, _input, options) =>
          new Promise((resolve, reject) => {
            const capturedCursor = headCursor;
@@ -173330,10 +174665,10 @@ index b253e1bf6..d95589db3 100644
  
  function page(seqs: number[]) {
 diff --git a/apps/mobile/lib/thread/thread-live.ts b/apps/mobile/lib/thread/thread-live.ts
-index a4ca41343..0c3741620 100644
+index a4ca41343..9cf8f733a 100644
 --- a/apps/mobile/lib/thread/thread-live.ts
 +++ b/apps/mobile/lib/thread/thread-live.ts
-@@ -1,22 +1,26 @@
+@@ -1,22 +1,27 @@
 +import { useTimeout } from "@rakazo/chat-ui/hooks";
  import {
    abortableDelay,
@@ -173349,6 +174684,7 @@ index a4ca41343..0c3741620 100644
    reduceThreadSnapshot,
    rememberTerminalRun,
 +  requestDeadline,
++  retry,
    retryDelayMs,
  } from "@rakazo/core";
  import { bestEffort } from "@rakazo/logging/best-effort";
@@ -173362,7 +174698,7 @@ index a4ca41343..0c3741620 100644
  import { currentSessionGeneration } from "../api/session";
  import { errorText } from "../api/user-error";
  import { getHapticsEnabled, hapticSuccess } from "../native/haptics";
-@@ -31,6 +35,23 @@ type FeedbackBoundary = {
+@@ -31,6 +36,45 @@ type FeedbackBoundary = {
  };
  
  const FEEDBACK_HEAD_BUDGET_MS = 250;
@@ -173370,6 +174706,28 @@ index a4ca41343..0c3741620 100644
 +const UNFOCUSED_SUSPEND_MS = 5_000;
 +/** Away duration past which foreground resume performs a run-state calibration refresh. */
 +const RESUME_CALIBRATION_MS = 5_000;
++/** How long the read that opens a chat waits before its one retry. */
++const OPENING_RETRY_MS = 600;
++
++/**
++ * The read that opens a chat, asked once more when the phone has just woken up. A resume on a
++ * cellular link meets the old HTTP/2 connection at the moment the radio tears it down, so the first
++ * read fails without an answer and the same read a moment later succeeds on the new path; one quiet
++ * retry keeps that from leaving 「无法刷新」 over a chat that is fine. A failure the server answered
++ * is not asked again (`isRetryableError`), and a cancelled read reports nothing.
++ */
++async function openingRead<T>(
++  read: () => Promise<T>,
++  signal: AbortSignal,
++  report: (error: unknown) => void,
++): Promise<T | null> {
++  try {
++    return await retry(read, { attempts: 2, delayMs: OPENING_RETRY_MS, signal });
++  } catch (error) {
++    if (!signal.aborted) report(error);
++    return null;
++  }
++}
 +
 +function hasActiveSnapshotRun(snapshot: MobileSnapshot | null): boolean {
 +  if (!snapshot) return false;
@@ -173386,7 +174744,7 @@ index a4ca41343..0c3741620 100644
  
  /**
   * Streams the chat's live events while the app is in the foreground. Returning to the same chat
-@@ -41,7 +62,7 @@ export function useThreadLiveSubscription({
+@@ -41,7 +85,7 @@ export function useThreadLiveSubscription({
    botId,
    groupId,
    foreground,
@@ -173395,7 +174753,7 @@ index a4ca41343..0c3741620 100644
    readOnly,
    sessionEpoch,
    userId,
-@@ -79,7 +100,7 @@ export function useThreadLiveSubscription({
+@@ -79,7 +123,7 @@ export function useThreadLiveSubscription({
    snapRef: RefObject<MobileSnapshot | null>;
    terminalRunIds: RefObject<Set<string>>;
    readVisibleTarget: RefObject<string | null>;
@@ -173404,7 +174762,7 @@ index a4ca41343..0c3741620 100644
    refresh: () => Promise<MobileSnapshot | undefined>;
    commitSnap: (next: MobileSnapshot | null) => void;
    setError: (error: string | null) => void;
-@@ -93,7 +114,28 @@ export function useThreadLiveSubscription({
+@@ -93,7 +137,28 @@ export function useThreadLiveSubscription({
    const completedRuns = useRef(new Set<string>());
    const feedbackBoundary = useRef<FeedbackBoundary | null>(null);
    const visible = useRef(false);
@@ -173434,7 +174792,7 @@ index a4ca41343..0c3741620 100644
  
    useEffect(() => {
      liveCursor.current = null;
-@@ -125,10 +167,13 @@ export function useThreadLiveSubscription({
+@@ -125,10 +190,13 @@ export function useThreadLiveSubscription({
        let firstAttempt = true;
        while (current() && getHapticsEnabled()) {
          let failure: unknown;
@@ -173450,7 +174808,7 @@ index a4ca41343..0c3741620 100644
            });
            if (!current()) return;
            boundary.cursor = head.cursor;
-@@ -141,6 +186,7 @@ export function useThreadLiveSubscription({
+@@ -141,6 +209,7 @@ export function useThreadLiveSubscription({
            failure = error;
            boundary.pending.clear();
          } finally {
@@ -173458,7 +174816,7 @@ index a4ca41343..0c3741620 100644
            if (firstAttempt) settleFirst(boundary.cursor);
            firstAttempt = false;
          }
-@@ -161,12 +207,20 @@ export function useThreadLiveSubscription({
+@@ -161,12 +230,20 @@ export function useThreadLiveSubscription({
  
    useEffect(() => {
      // Resume the same chat from its applied cursor so pinned and expanded windows catch up.
@@ -173480,7 +174838,7 @@ index a4ca41343..0c3741620 100644
      // Guards are checked when the queued read starts, not when it was requested.
      const snapshotRefresh = createRefreshCoalescer(async () => {
        if (
-@@ -178,10 +232,22 @@ export function useThreadLiveSubscription({
+@@ -178,25 +255,37 @@ export function useThreadLiveSubscription({
        }
      });
      liveSubscribed.current = false;
@@ -173503,10 +174861,23 @@ index a4ca41343..0c3741620 100644
 +      }
        const next = resuming
          ? null
-         : messageId
-@@ -196,7 +262,12 @@ export function useThreadLiveSubscription({
-               return null;
-             });
+-        : messageId
+-          ? await rpc("threads/get", groupId ? { groupId } : { botId: botId! }).catch(
+-              (err: unknown) => {
+-                setError(errorText(err));
+-                return null;
+-              },
+-            )
+-          : await refresh().catch((err: unknown) => {
+-              setError(errorText(err));
+-              return null;
+-            });
++        : await openingRead(
++            () =>
++              messageId ? rpc("threads/get", groupId ? { groupId } : { botId: botId! }) : refresh(),
++            abort.signal,
++            (err) => setError(errorText(err)),
++          );
        if (abort.signal.aborted || readOnly) return;
 -      let cursor = liveCursor.current ?? next?.cursor ?? -1;
 +      // A failed/empty opening fetch leaves no head cursor. Wait for the saved copy to commit
@@ -173518,7 +174889,7 @@ index a4ca41343..0c3741620 100644
        if (!resuming) liveProjectionFloor.current = next?.cursor ?? -1;
        const projectionFloor = liveProjectionFloor.current;
        if (!resuming) {
-@@ -216,6 +287,11 @@ export function useThreadLiveSubscription({
+@@ -216,6 +305,11 @@ export function useThreadLiveSubscription({
        liveCursor.current = cursor;
        let retryMs = 250;
        while (!abort.signal.aborted && sessionGeneration === currentSessionGeneration()) {
@@ -173530,7 +174901,7 @@ index a4ca41343..0c3741620 100644
          let failure: unknown;
          try {
            liveSubscribed.current = true;
-@@ -223,7 +299,12 @@ export function useThreadLiveSubscription({
+@@ -223,7 +317,12 @@ export function useThreadLiveSubscription({
              groupId ? { groupId } : { botId: botId! },
              cursor,
              (event) => {
@@ -173544,7 +174915,7 @@ index a4ca41343..0c3741620 100644
                const newEvent = (event.seq ?? -1) > cursor;
                cursor = Math.max(cursor, event.seq ?? -1);
                retryMs = 250;
-@@ -259,7 +340,26 @@ export function useThreadLiveSubscription({
+@@ -259,7 +358,26 @@ export function useThreadLiveSubscription({
                  }
                  const previous = snapRef.current;
                  const reduced = reduceThreadSnapshot(previous, event);
@@ -173572,7 +174943,7 @@ index a4ca41343..0c3741620 100644
                }
                if (event.type === "bot.updated") {
                  void refreshMentionBots();
-@@ -274,23 +374,46 @@ export function useThreadLiveSubscription({
+@@ -274,23 +392,46 @@ export function useThreadLiveSubscription({
                if (isRunTerminalEvent(event)) {
                  void refreshMentionBots();
                }
@@ -173622,7 +174993,7 @@ index a4ca41343..0c3741620 100644
          // Ended without the server's answer: most likely closed under it, as a deploy closes
          // every client's stream at once.
          if (errorStatus(failure) === undefined) {
-@@ -315,13 +438,20 @@ export function useThreadLiveSubscription({
+@@ -315,13 +456,20 @@ export function useThreadLiveSubscription({
        }
      })();
      return () => {
@@ -185021,17 +186392,19 @@ index 2f25e9ac2..6578cba4c 100644
    });
  });
 diff --git a/packages/chat-ui/src/markdown.native.tsx b/packages/chat-ui/src/markdown.native.tsx
-index 377a106c0..82ab0fe73 100644
+index 377a106c0..df07cefac 100644
 --- a/packages/chat-ui/src/markdown.native.tsx
 +++ b/packages/chat-ui/src/markdown.native.tsx
-@@ -81,4 +81,5 @@ export { CodeCopyButtonContext, MermaidDiagramContext } from "./native/code";
+@@ -80,5 +80,6 @@ export type { MermaidDiagramProps } from "./native/code";
+ export { CodeCopyButtonContext, MermaidDiagramContext } from "./native/code";
  export { LinkifiedText } from "./native/linkified-text";
  export { useNativeLinkConfirm } from "./native/links";
- export type { MentionLink } from "./native/native-markdown";
-+export { ChatProseWeightContext } from "./native/native-markdown";
+-export type { MentionLink } from "./native/native-markdown";
++export type { ChatProseMetrics, MentionLink } from "./native/native-markdown";
++export { ChatProseMetricsContext, ChatProseWeightContext } from "./native/native-markdown";
  export { MarkdownLongPressContext } from "./native/sideways-scroll";
 diff --git a/packages/chat-ui/src/native/linkified-text.tsx b/packages/chat-ui/src/native/linkified-text.tsx
-index 16d4e8e0d..4861e7ccf 100644
+index 16d4e8e0d..1e6459718 100644
 --- a/packages/chat-ui/src/native/linkified-text.tsx
 +++ b/packages/chat-ui/src/native/linkified-text.tsx
 @@ -1,14 +1,14 @@
@@ -185047,32 +186420,38 @@ index 16d4e8e0d..4861e7ccf 100644
  import { MarkdownPageChip } from "./chips";
  import { contraryDirection } from "./direction";
  import { ISOLATE, LinkFavicon, POP_ISOLATE, useNativeLinkConfirm, WORD_JOINER } from "./links";
-+import { ChatProseWeightContext } from "./native-markdown";
++import { ChatProseMetricsContext, ChatProseWeightContext } from "./native-markdown";
  import { layout } from "./styles";
  
  type LinkifiedTextProps = {
-@@ -61,6 +61,7 @@ export const LinkifiedText = memo(function LinkifiedText({
+@@ -61,6 +61,8 @@ export const LinkifiedText = memo(function LinkifiedText({
    onOpenPage,
  }: LinkifiedTextProps) {
    const openLink = useNativeLinkConfirm();
 +  const proseWeight = useContext(ChatProseWeightContext);
++  const proseMetrics = useContext(ChatProseMetricsContext);
    const labelStyle: TextStyle = {
      color,
      fontWeight: "500",
-@@ -68,7 +69,10 @@ export const LinkifiedText = memo(function LinkifiedText({
+@@ -68,7 +70,15 @@ export const LinkifiedText = memo(function LinkifiedText({
      // Links in a bubble are the bubble's text colour, so the underline is what marks them.
      textDecorationColor: linkColor,
    };
 -  const style = [{ color, ...typeScale.body }, contraryDirection(children) && layout.farSideText];
 +  const style: TextStyle[] = [
-+    { color, fontSize: 16, lineHeight: 24, fontWeight: proseWeight },
++    {
++      color,
++      fontSize: proseMetrics.fontSize,
++      lineHeight: proseMetrics.lineHeight,
++      fontWeight: proseWeight,
++    },
 +    ...(contraryDirection(children) ? [layout.farSideText] : []),
 +  ];
    const paragraph = (text: string, key?: number) => (
      <Text key={key} style={style}>
        {plainTextLinkParts(text).map((part, index) => {
 diff --git a/packages/chat-ui/src/native/native-markdown.tsx b/packages/chat-ui/src/native/native-markdown.tsx
-index 3ab2df4f0..14cb4eadb 100644
+index 3ab2df4f0..567cec01f 100644
 --- a/packages/chat-ui/src/native/native-markdown.tsx
 +++ b/packages/chat-ui/src/native/native-markdown.tsx
 @@ -2,7 +2,7 @@ import { linkLabel } from "@rakazo/contracts";
@@ -185084,7 +186463,7 @@ index 3ab2df4f0..14cb4eadb 100644
  import { Platform } from "react-native";
  import type {
    LinkPillContent,
-@@ -30,8 +30,18 @@ import { CodeFence, MermaidDiagramContext, MermaidFence, ProseFence } from "./co
+@@ -30,8 +30,33 @@ import { CodeFence, MermaidDiagramContext, MermaidFence, ProseFence } from "./co
  import { RemoteMarkdownImage } from "./images";
  import type { FenceStyles } from "./styles";
  
@@ -185100,42 +186479,61 @@ index 3ab2df4f0..14cb4eadb 100644
 +// client's markdown did.
 +const LIST_ITEM_GAP = 5;
 +
-+/** Prose weight synced from app appearance settings (`400` Light / `500` Medium default / `600` Bold). */
-+export const ChatProseWeightContext = createContext<"400" | "500" | "600">("500");
++/**
++ * Prose weight from Appearance settings: `300` Light / `400` Regular (default) / `500` Medium /
++ * `600` Semibold / `700` Bold, drawn in XVF's own static faces with PingFang SC behind them.
++ */
++export const ChatProseWeightContext = createContext<"300" | "400" | "500" | "600" | "700">("400");
++
++/**
++ * The chat's own type size, leading and ink, from Appearance. A null colour follows the palette, so
++ * the chat reads in the theme's ink until the person picks one.
++ */
++export type ChatProseMetrics = { fontSize: number; lineHeight: number; color: string | null };
++
++export const ChatProseMetricsContext = createContext<ChatProseMetrics>({
++  fontSize: PROSE_FONT_SIZE,
++  lineHeight: PROSE_LINE_HEIGHT,
++  color: null,
++});
  const WEBSITE_LINK = "^[Hh][Tt][Tt][Pp][Ss]?://";
  const MENTION_LINK = "^rakazo-mention:";
  const PAGE_LINK = "^page:";
-@@ -50,13 +60,23 @@ function nativeMarkdownStyle(
+@@ -50,13 +75,26 @@ function nativeMarkdownStyle(
    palette: ColorTokens,
    mentionColors: ReadonlyMap<string, string>,
    pagesOpen: boolean,
-+  proseWeight: "400" | "500" | "600",
++  proseWeight: "300" | "400" | "500" | "600" | "700",
++  proseMetrics: ChatProseMetrics,
  ): MarkdownStyle {
    const block = { marginTop: 0, marginBottom: BLOCK_GAP };
 -  const text = { ...block, color: palette.foreground, fontSize: typeScale.body.fontSize };
 +  const fontAttr = PROSE_FONT ? { fontFamily: PROSE_FONT } : {};
++  // Appearance's own ink when it has one, so a chosen colour covers every bot's words alike.
++  const ink = proseMetrics.color ?? palette.foreground;
 +  const text = {
 +    ...block,
 +    ...fontAttr,
-+    color: palette.foreground,
-+    fontSize: PROSE_FONT_SIZE,
++    color: ink,
++    fontSize: proseMetrics.fontSize,
 +    fontWeight: proseWeight,
 +  };
    const minorHeading = {
      ...block,
+-    color: palette.foreground,
 +    ...fontAttr,
-     color: palette.foreground,
++    color: ink,
      fontSize: typeScale.secondary.fontSize,
-+    lineHeight: PROSE_LINE_HEIGHT,
++    lineHeight: proseMetrics.lineHeight,
      fontWeight: String(fontWeight.semibold),
    };
    // The first pattern that matches an address decides its style, so each bot's own color comes
-@@ -81,24 +101,26 @@ function nativeMarkdownStyle(
+@@ -81,24 +119,26 @@ function nativeMarkdownStyle(
      [PAGE_LINK]: { color: palette.foreground, underline: pagesOpen },
    });
    return {
 -    paragraph: { ...text, lineHeight: typeScale.body.lineHeight },
-+    paragraph: { ...text, lineHeight: PROSE_LINE_HEIGHT },
++    paragraph: { ...text, lineHeight: proseMetrics.lineHeight },
      h1: {
        ...block,
 +      ...fontAttr,
@@ -185151,7 +186549,7 @@ index 3ab2df4f0..14cb4eadb 100644
        fontWeight: String(fontWeight.semibold),
      },
 -    h3: { ...text, fontWeight: String(fontWeight.semibold) },
-+    h3: { ...text, lineHeight: PROSE_LINE_HEIGHT, fontWeight: String(fontWeight.semibold) },
++    h3: { ...text, lineHeight: proseMetrics.lineHeight, fontWeight: String(fontWeight.semibold) },
      h4: minorHeading,
      h5: minorHeading,
      h6: minorHeading,
@@ -185160,11 +186558,11 @@ index 3ab2df4f0..14cb4eadb 100644
      strikethrough: { color: palette.foreground },
      link: { color: palette.link, underline: true },
      linkVariants,
-@@ -121,14 +143,22 @@ function nativeMarkdownStyle(
+@@ -121,14 +161,22 @@ function nativeMarkdownStyle(
      },
      blockquote: {
        ...text,
-+      lineHeight: PROSE_LINE_HEIGHT,
++      lineHeight: proseMetrics.lineHeight,
        color: palette.mutedForeground,
        borderColor: palette.faintForeground,
        borderWidth: 3,
@@ -185173,7 +186571,7 @@ index 3ab2df4f0..14cb4eadb 100644
 -    list: { ...text, bulletColor: palette.faintForeground, markerColor: palette.faintForeground },
 +    list: {
 +      ...text,
-+      lineHeight: PROSE_LINE_HEIGHT,
++      lineHeight: proseMetrics.lineHeight,
 +      itemSpacing: LIST_ITEM_GAP,
 +      bulletColor: palette.faintForeground,
 +      markerColor: palette.faintForeground,
@@ -185184,20 +186582,22 @@ index 3ab2df4f0..14cb4eadb 100644
        fontSize: typeScale.caption.fontSize,
        color: palette.mutedForeground,
        headerTextColor: palette.foreground,
-@@ -182,9 +212,10 @@ export function NativeMarkdown({
+@@ -182,9 +230,12 @@ export function NativeMarkdown({
      () => new Map<string, string>(JSON.parse(mentionColorList)),
      [mentionColorList],
    );
 +  const proseWeight = useContext(ChatProseWeightContext);
++  const proseMetrics = useContext(ChatProseMetricsContext);
    const style = useMemo(
 -    () => nativeMarkdownStyle(palette, mentionColors, Boolean(onOpenPage)),
 -    [palette, mentionColors, onOpenPage],
-+    () => nativeMarkdownStyle(palette, mentionColors, Boolean(onOpenPage), proseWeight),
-+    [palette, mentionColors, onOpenPage, proseWeight],
++    () =>
++      nativeMarkdownStyle(palette, mentionColors, Boolean(onOpenPage), proseWeight, proseMetrics),
++    [palette, mentionColors, onOpenPage, proseWeight, proseMetrics],
    );
    const pillContent = useMemo(() => {
      const content: Record<string, LinkPillContent> = {};
-@@ -209,26 +240,24 @@ export function NativeMarkdown({
+@@ -209,26 +260,24 @@ export function NativeMarkdown({
    const Diagram = useContext(MermaidDiagramContext);
    const renderers = useMemo(
      () => ({

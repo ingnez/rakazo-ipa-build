@@ -1,3 +1,30 @@
+# 客户端同步官方 main：阶段 29（Build 16，2026-12-11）
+
+**阶段 29（本提交，Build 16）修好两条真机 Bug——手机连接器切后台后再回前台不重连、5G 唤醒后首次读对话直接弹「无法刷新」——并把全 Bot 的聊天外观统一成 Claude Duet 的一套冷暖配色，新增「设置 → 通用 → 聊天外观」实时调节面板**：
+
+① **手机连接器切回前台强检重连（`PhoneConnectorSocket`）**：根因是 `resumePhoneConnectorSocket()` 只走 `refresh()`，而 `refresh()` 仅在 `this.stopped` 为真时才 `start()`；App 首次连上后 `stopped` 一直是 `false`，iOS 挂起进程杀掉底层 WebSocket 却不会把 close 送到 JS，于是回前台后「看起来连着、实际是死的」，`user_device_connections` 没有在线行，Bot 调 `iphone_connector` 全在 50–100 ms 内报「iPhone 没连上」。现在 [phone-connector-socket.ts](apps/mobile/lib/phone-connector-socket.ts) 增加 `resume({ fromBackground })`、`suspend()` 与连接代次（`generation`）守卫：从后台回来一律丢弃旧 socket / 退避定时器、`attempt` 归零并立刻重拨；其它 resume 遇到「没连上、已死、正在退避」或静默超过服务端 25 s 心跳×3（`SOCKET_STALE_MS = 75 s`）的 socket 也当场重拨，健康的 socket 不动；`AppState` 转入 `background` 时调用 `suspendPhoneConnectorSocket()` 主动交还连接，服务端立刻把手机标成离线而不是留一条死占位。[app/_layout.tsx](apps/mobile/app/_layout.tsx) 在 `useAppForeground` 与 `useAppResume` 两处接上。
+
+② **5G 唤醒后首次读对话自动重试一次（`thread-live.ts`）**：21:33 切回前台打开对话时，休眠后的旧 HTTP/2 连接（`port 27027`）刚被拆掉，`refresh()` 只发一次就 `setError`，弹「无法刷新。正在显示上次加载的消息。」，而 3 秒后新端口（`27254`）建好就正常了。现在进对话/恢复时的首次 `refresh()` 与搜索跳转的 `rpc("threads/get")` 一起走 `openingRead()`：只有 `isRetryableError` 为真且未被取消时，等 `OPENING_RETRY_MS = 600 ms` 再问一次；第一次重试成功不弹黄条，两次都失败才报错，服务端明确答复的 4xx 不再重问。
+
+③ **全 Bot 统一 Duet 配色、400 字重、87% 气泡与底部渐变遮罩（`IMG_3442` / `IMG_3443`）**：
+- 用户气泡不再随 Bot 头像/主题变色（开发助理灰、小猪包棕），[thread-screen.tsx](apps/mobile/components/thread/thread-screen.tsx) 统一读新的外观记录 `resolveUserBubble()`，单聊和群聊都用 Claude Duet 的暖赤陶（浅色 `#F5D8C6`、深色 `#4A3328`），自选色时按对比度自动取黑/白字；
+- 实时语音键同理由 `resolveVoiceButton()` 取色（默认跟随气泡色），不再按 Bot `tint` 变紫/变黄，[thread-composer.tsx](apps/mobile/components/composer/thread-composer.tsx) 里删掉了 `botColor` 这条取色链；
+- 正文字重从 Stage 25 的 `500` Medium 降回 `400` 常规（中文回落 `PingFangSC-Regular`），`ChatProseWeightContext` 默认 `"400"`，并新增 `ChatProseMetricsContext`（字号/行高/文字色）供设置面板实时驱动；
+- Bot 气泡列宽 `96%` → `87%`（[message-row-layout.ts](apps/mobile/lib/messages/message-row-layout.ts)），右侧留出与 Duet 一致的呼吸空白；
+- 底部 `ThreadEdgeFade` 最后一段改为 `tokens.background` 全不透明，并由 [thread-composer-dock.tsx](apps/mobile/components/thread/thread-composer-dock.tsx) 按整个输入栏 + 工作栏的实测高度铺满，滚动消息在底部干净隐没，不再与三栏胶囊叠字。
+
+④ **新增「设置 → 通用 → 聊天外观」实时面板（`(settings)/appearance.tsx`）**：顶部一段「Bot 气泡 + 你的气泡 + 实时语音键」实时预览；可调 **字号 14/15/16/17/18 pt（默认 16，行高按 3:2 缩放）**、**字重 300 细 / 400 常规 / 500 中等 / 600 半粗 / 700 粗体（默认 400）**、**文字颜色（默认随主题 + 4 个预设 + HEX）**、**你的气泡颜色（默认 Duet 暖赤陶 + 5 个预设 + HEX）**、**语音键颜色（默认跟随气泡色，可关闭后单选或填 HEX）**，以及**恢复默认**；全部存本机 `expo-secure-store`（`rakazo.chat-appearance`），一处改动所有 Bot 立刻同刷。通用页原来的「字体字重」分段升级为同一套 5 档并直接写这条记录（同时把 App 其它界面映射到粗粒度的 细/标准/粗），不会出现两套互相打架的字重状态。
+
+## 阶段 29 交付（本提交）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage29-20261211.patch`（累积二进制补丁，含 Stage 1–28 全部内容与 Stage 29 全部前端/共享层改动） |
+| 基准 | 官方 `elie222/rakazo` @ `23e38e36` |
+| 检查与测试 | `biome check` 19 文件 **0 错误**（新增面板零硬编码 hex，色值全部来自 `ui-tokens` 语义 token 或用户输入）；`tsc --noEmit` `apps/mobile` + `packages/chat-ui` **0 错误**；关联 Vitest **374/374 通过**（`chat-appearance` 12、`phone-connector-socket` 21、`thread-foreground` 19、`app-font` 3、`message-row-layout` 3、`packages/chat-ui` 316）；`expo export:embed` 生产 Bundle（4369 模块）`asyncRequire("react-native") = 0` |
+
+# 历史：阶段 26 同步说明（2026-12-11）
+
 # 客户端同步官方 main：阶段 26（Build 13，2026-12-11）
 
 **阶段 26（本提交，Build 13）修复深色切换浅色首页残留黑底 Bug（`IMG_3426`），并完整移植 Claude Duet 1.261208.51 的对话任务卡片流（`IMG_3427`）与三栏原生工作台 / 7 类创作工作室（`IMG_3428`），全面对齐服务端 `local-20261211up44`**：

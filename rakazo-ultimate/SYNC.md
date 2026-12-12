@@ -15,8 +15,8 @@
 | 项 | 值 |
 |---|---|
 | 补丁 | `client-stage34-20261212.patch`（累积二进制补丁，含 Stage 1–33 全部内容与 Stage 34 全套云电脑/远端 Mac 改造，基于上游 `23e38e36`） |
-| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"20"` → `"21"`，`st32src` 提交 `14f661bd0` |
-| 检查与测试 | `biome check` 全部改动 JS/TS/JSON **0 错误**（UI `.tsx` 零硬编码色值）；`tsrs --noEmit`（`@rakazo/contracts` + `@rakazo/mobile`）**0 错误**；Vitest **81 文件 / 1,507/1,507 通过**；`expo export:embed` iOS 生产包（4,468 模块，`asyncRequire("react-native") = 0`）；干净树 `23e38e36` 补丁回放 `git write-tree`（`583a562ca3334a172710592f98b24bf0e55ba61f`）一致且 Stage 1–34 `SKIP_NATIVE=1 build.sh` 静态门禁通过 |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"20"` → `"21"`，`st32src` 提交 `063a0ea07` |
+| 检查与测试 | `biome check` 全部改动 JS/TS/JSON **0 错误**（UI `.tsx` 零硬编码色值）；`tsrs --noEmit`（`@rakazo/contracts` + `@rakazo/mobile`）**0 错误**；Vitest **81 文件 / 1,507/1,507 通过**；`expo export:embed` iOS 生产包（4,468 模块，`asyncRequire("react-native") = 0`）；修复 `RakazoMacAgent.swift`、`RakazoRemoteScreen` Swift `@MainActor`/CoreMedia 签名、`RakazoRemoteScreen.podspec`（`QuartzCore`）及 `contracts/devices/user-devices.ts` 叶子导出；干净树 `23e38e36` 补丁回放 `git write-tree`（`db97606183cd5853f17b2422873a4c05477d9793`）一致且 Stage 1–34 静态断言通过 |
 
 ---
 

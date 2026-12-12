@@ -230146,7 +230146,7 @@ index 000000000..97f13f740
 +}
 diff --git a/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreen.podspec b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreen.podspec
 new file mode 100644
-index 000000000..adcf93cad
+index 000000000..74d264f72
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreen.podspec
 @@ -0,0 +1,18 @@
@@ -230163,17 +230163,17 @@ index 000000000..adcf93cad
 +
 +  s.dependency 'ExpoModulesCore'
 +
-+  s.frameworks = 'AVFoundation', 'AVKit', 'CoreMedia', 'CoreVideo', 'VideoToolbox', 'Network', 'CryptoKit', 'UIKit'
++  s.frameworks = 'AVFoundation', 'AVKit', 'CoreMedia', 'CoreVideo', 'VideoToolbox', 'Network', 'CryptoKit', 'QuartzCore', 'UIKit'
 +
 +  s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
 +  s.source_files = '**/*.swift'
 +end
 diff --git a/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenModule.swift b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenModule.swift
 new file mode 100644
-index 000000000..845ba9636
+index 000000000..0a9af89c5
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenModule.swift
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,225 @@
 +import AVKit
 +import ExpoModulesCore
 +import Foundation
@@ -230295,28 +230295,36 @@ index 000000000..845ba9636
 +
 +    Function("setPrivacyCurtain") { (active: Bool) in
 +      DispatchQueue.main.async {
-+        RakazoRemoteSessionManager.shared.setPrivacyCurtain(active)
++        MainActor.assumeIsolated {
++          RakazoRemoteSessionManager.shared.setPrivacyCurtain(active)
++        }
 +      }
 +    }
 +
 +    Function("setKeyboardFocus") { (focused: Bool, extraInset: Double?) in
 +      DispatchQueue.main.async {
-+        RakazoRemoteSessionManager.shared.setKeyboardFocus(
-+          focused: focused,
-+          extraInset: extraInset ?? 0
-+        )
++        MainActor.assumeIsolated {
++          RakazoRemoteSessionManager.shared.setKeyboardFocus(
++            focused: focused,
++            extraInset: extraInset ?? 0
++          )
++        }
 +      }
 +    }
 +
 +    Function("resetZoom") { () in
 +      DispatchQueue.main.async {
-+        RakazoRemoteSessionManager.shared.resetZoom()
++        MainActor.assumeIsolated {
++          RakazoRemoteSessionManager.shared.resetZoom()
++        }
 +      }
 +    }
 +
 +    Function("restorePipSession") { () in
 +      DispatchQueue.main.async {
-+        RakazoRemoteSessionManager.shared.restorePipSession()
++        MainActor.assumeIsolated {
++          RakazoRemoteSessionManager.shared.restorePipSession()
++        }
 +      }
 +    }
 +
@@ -230326,15 +230334,19 @@ index 000000000..845ba9636
 +
 +    AsyncFunction("startPip") { (promise: Promise) in
 +      DispatchQueue.main.async {
-+        RakazoRemoteSessionManager.shared.startPip { ok in
-+          promise.resolve(ok)
++        MainActor.assumeIsolated {
++          RakazoRemoteSessionManager.shared.startPip { ok in
++            promise.resolve(ok)
++          }
 +        }
 +      }
 +    }
 +
 +    Function("stopPip") { () in
 +      DispatchQueue.main.async {
-+        RakazoRemoteSessionManager.shared.stopPip()
++        MainActor.assumeIsolated {
++          RakazoRemoteSessionManager.shared.stopPip()
++        }
 +      }
 +    }
 +
@@ -230389,10 +230401,10 @@ index 000000000..845ba9636
 +}
 diff --git a/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenView.swift b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenView.swift
 new file mode 100644
-index 000000000..82c61475e
+index 000000000..b8c4e86a9
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenView.swift
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,542 @@
 +import AVFoundation
 +import ExpoModulesCore
 +import QuartzCore
@@ -230713,7 +230725,19 @@ index 000000000..82c61475e
 +        object: nil,
 +        queue: .main
 +      ) { [weak self] note in
-+        self?.handleKeyboardNotification(note, hiding: false)
++        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue
++        let endFrame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
++        if Thread.isMainThread {
++          MainActor.assumeIsolated {
++            self?.handleKeyboardFrameUpdate(duration: duration, endFrame: endFrame, hiding: false)
++          }
++        } else {
++          DispatchQueue.main.async { [weak self] in
++            MainActor.assumeIsolated {
++              self?.handleKeyboardFrameUpdate(duration: duration, endFrame: endFrame, hiding: false)
++            }
++          }
++        }
 +      }
 +    )
 +    keyboardObservers.append(
@@ -230722,7 +230746,18 @@ index 000000000..82c61475e
 +        object: nil,
 +        queue: .main
 +      ) { [weak self] note in
-+        self?.handleKeyboardNotification(note, hiding: true)
++        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue
++        if Thread.isMainThread {
++          MainActor.assumeIsolated {
++            self?.handleKeyboardFrameUpdate(duration: duration, endFrame: nil, hiding: true)
++          }
++        } else {
++          DispatchQueue.main.async { [weak self] in
++            MainActor.assumeIsolated {
++              self?.handleKeyboardFrameUpdate(duration: duration, endFrame: nil, hiding: true)
++            }
++          }
++        }
 +      }
 +    )
 +  }
@@ -230735,14 +230770,11 @@ index 000000000..82c61475e
 +    keyboardObservers.removeAll()
 +  }
 +
-+  private func handleKeyboardNotification(_ note: Notification, hiding: Bool) {
-+    let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?
-+      .doubleValue ?? (hiding ? 0.22 : 0.24)
++  private func handleKeyboardFrameUpdate(duration rawDuration: Double?, endFrame: CGRect?, hiding: Bool) {
++    let duration = rawDuration ?? (hiding ? 0.22 : 0.24)
 +
 +    var overlap: CGFloat = 0
-+    if !hiding,
-+       let endFrame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
-+    {
++    if !hiding, let endFrame {
 +      if let window {
 +        let endInWindow = window.convert(endFrame, from: nil)
 +        let viewBottomInWindow = convert(bounds, to: window).maxY
@@ -230917,10 +230949,10 @@ index 000000000..82c61475e
 +}
 diff --git a/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 new file mode 100644
-index 000000000..183f8c22c
+index 000000000..375196656
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-@@ -0,0 +1,2283 @@
+@@ -0,0 +1,2336 @@
 +import AVFoundation
 +import AVKit
 +import CoreMedia
@@ -231112,7 +231144,23 @@ index 000000000..183f8c22c
 +    super.init()
 +    configureDisplayLayerSyncSafe()
 +    DispatchQueue.main.async { [weak self] in
-+      self?.installObserversOnMain()
++      MainActor.assumeIsolated {
++        self?.installObserversOnMain()
++      }
++    }
++  }
++
++  private func runOnMain(_ block: @escaping @MainActor () -> Void) {
++    if Thread.isMainThread {
++      MainActor.assumeIsolated {
++        block()
++      }
++    } else {
++      DispatchQueue.main.async {
++        MainActor.assumeIsolated {
++          block()
++        }
++      }
 +    }
 +  }
 +
@@ -231135,8 +231183,8 @@ index 000000000..183f8c22c
 +      timebaseOut: &tb
 +    )
 +    if let tb {
-+      CMTimebaseSetTime(tb, time: CMClockGetTime(CMClockGetHostTimeClock()))
-+      CMTimebaseSetRate(tb, rate: 1.0)
++      _ = CMTimebaseSetTime(tb, time: CMClockGetTime(CMClockGetHostTimeClock()))
++      _ = CMTimebaseSetRate(tb, rate: 1.0)
 +      displayLayer.controlTimebase = tb
 +      displayTimebase = tb
 +    }
@@ -231152,7 +231200,9 @@ index 000000000..183f8c22c
 +        object: nil,
 +        queue: .main
 +      ) { [weak self] _ in
-+        self?.handleDidEnterBackground()
++        self?.runOnMain { [weak self] in
++          self?.handleDidEnterBackground()
++        }
 +      }
 +    )
 +    appObservers.append(
@@ -231161,7 +231211,9 @@ index 000000000..183f8c22c
 +        object: nil,
 +        queue: .main
 +      ) { [weak self] _ in
-+        self?.handleWillEnterForeground()
++        self?.runOnMain { [weak self] in
++          self?.handleWillEnterForeground()
++        }
 +      }
 +    )
 +    appObservers.append(
@@ -231170,7 +231222,9 @@ index 000000000..183f8c22c
 +        object: nil,
 +        queue: .main
 +      ) { [weak self] _ in
-+        self?.handleWillEnterForeground()
++        self?.runOnMain { [weak self] in
++          self?.handleWillEnterForeground()
++        }
 +      }
 +    )
 +
@@ -231307,22 +231361,24 @@ index 000000000..183f8c22c
 +    }
 +
 +    DispatchQueue.main.async { [weak self] in
-+      guard let self else { return }
-+      self.pipStartRetryWork?.cancel()
-+      self.pipStartRetryWork = nil
-+      if let pip = self.pipController, pip.isPictureInPictureActive {
-+        pip.stopPictureInPicture()
++      MainActor.assumeIsolated {
++        guard let self else { return }
++        self.pipStartRetryWork?.cancel()
++        self.pipStartRetryWork = nil
++        if let pip = self.pipController, pip.isPictureInPictureActive {
++          pip.stopPictureInPicture()
++        }
++        self.stateLock.lock()
++        self.privacyCurtainActive = false
++        self.videoWidth = 0
++        self.videoHeight = 0
++        self.stateLock.unlock()
++        self.flushDisplayLayer(removingDisplayedImage: true)
++        self.stateLock.lock()
++        self.hasEnqueuedAnyFrame = false
++        self.stateLock.unlock()
++        self.deactivatePlaybackAudioSessionIfOwned()
 +      }
-+      self.stateLock.lock()
-+      self.privacyCurtainActive = false
-+      self.videoWidth = 0
-+      self.videoHeight = 0
-+      self.stateLock.unlock()
-+      self.flushDisplayLayer(removingDisplayedImage: true)
-+      self.stateLock.lock()
-+      self.hasEnqueuedAnyFrame = false
-+      self.stateLock.unlock()
-+      self.deactivatePlaybackAudioSessionIfOwned()
 +    }
 +  }
 +
@@ -231589,7 +231645,9 @@ index 000000000..183f8c22c
 +      return false
 +    }
 +    DispatchQueue.main.async { [weak self] in
-+      self?.startPip(completion: nil)
++      MainActor.assumeIsolated {
++        self?.startPip(completion: nil)
++      }
 +    }
 +    return true
 +  }
@@ -231653,7 +231711,9 @@ index 000000000..183f8c22c
 +      return
 +    }
 +    let work = DispatchWorkItem { [weak self] in
-+      self?.attemptStartPip(remainingAttempts: remainingAttempts - 1, completion: completion)
++      MainActor.assumeIsolated {
++        self?.attemptStartPip(remainingAttempts: remainingAttempts - 1, completion: completion)
++      }
 +    }
 +    pipStartRetryWork = work
 +    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
@@ -231826,7 +231886,9 @@ index 000000000..183f8c22c
 +    stateLock.lock()
 +    isPipActiveState = true
 +    stateLock.unlock()
-+    activeScreenView?.setPipHiddenCursor(true)
++    runOnMain { [weak self] in
++      self?.activeScreenView?.setPipHiddenCursor(true)
++    }
 +    emitPipChange(active: true, possible: pictureInPictureController.isPictureInPicturePossible)
 +  }
 +
@@ -231836,7 +231898,9 @@ index 000000000..183f8c22c
 +    stateLock.lock()
 +    isPipActiveState = true
 +    stateLock.unlock()
-+    activeScreenView?.setPipHiddenCursor(true)
++    runOnMain { [weak self] in
++      self?.activeScreenView?.setPipHiddenCursor(true)
++    }
 +    emitPipChange(active: true, possible: pictureInPictureController.isPictureInPicturePossible)
 +  }
 +
@@ -231847,8 +231911,12 @@ index 000000000..183f8c22c
 +    stateLock.lock()
 +    isPipActiveState = false
 +    stateLock.unlock()
-+    activeScreenView?.setPipHiddenCursor(isPrivacyCurtained)
-+    deactivatePlaybackAudioSessionIfOwned()
++    let curtained = isPrivacyCurtained
++    runOnMain { [weak self] in
++      guard let self else { return }
++      self.activeScreenView?.setPipHiddenCursor(curtained)
++      self.deactivatePlaybackAudioSessionIfOwned()
++    }
 +    emitPipChange(
 +      active: false,
 +      possible: pictureInPictureController.isPictureInPicturePossible,
@@ -231864,17 +231932,21 @@ index 000000000..183f8c22c
 +    stateLock.unlock()
 +    pipWasActiveInBackground = false
 +
-+    activeScreenView?.setPipHiddenCursor(isPrivacyCurtained)
++    let curtained = isPrivacyCurtained
++    runOnMain { [weak self] in
++      guard let self else { return }
++      self.activeScreenView?.setPipHiddenCursor(curtained)
++      self.deactivatePlaybackAudioSessionIfOwned()
++    }
 +    emitPipChange(active: false, possible: pictureInPictureController.isPictureInPicturePossible)
 +
-+    if !isPrivacyCurtained {
++    if !curtained {
 +      flushDisplayLayer(removingDisplayedImage: false)
 +      decodeQueue.async { [weak self] in
 +        self?.needsKeyframeAfterFlush = true
 +      }
 +      requestKeyframe()
 +    }
-+    deactivatePlaybackAudioSessionIfOwned()
 +  }
 +
 +  public func pictureInPictureController(
@@ -232493,7 +232565,9 @@ index 000000000..183f8c22c
 +
 +    foregroundDebounceWork?.cancel()
 +    let work = DispatchWorkItem { [weak self] in
-+      self?.performForegroundRecoveryOnMain()
++      MainActor.assumeIsolated {
++        self?.performForegroundRecoveryOnMain()
++      }
 +    }
 +    foregroundDebounceWork = work
 +    DispatchQueue.main.asyncAfter(deadline: .now() + Self.foregroundDebounceSeconds, execute: work)
@@ -232716,10 +232790,12 @@ index 000000000..183f8c22c
 +        readyEmittedForDimensions = true
 +        let transportName = getTransportSnapshot().rawValue
 +        DispatchQueue.main.async { [weak self] in
-+          guard let self else { return }
-+          self.activeScreenView?.setNeedsLayout()
-+          self.activeScreenView?.notifyFirstFrameIfNeeded(width: width, height: height)
-+          self.onReady?(width, height, transportName)
++          MainActor.assumeIsolated {
++            guard let self else { return }
++            self.activeScreenView?.setNeedsLayout()
++            self.activeScreenView?.notifyFirstFrameIfNeeded(width: width, height: height)
++            self.onReady?(width, height, transportName)
++          }
 +        }
 +      }
 +    }
@@ -232845,14 +232921,21 @@ index 000000000..183f8c22c
 +        }
 +        let pointers: [UnsafePointer<UInt8>] = [spsPtr, ppsPtr]
 +        let sizes: [Int] = [sps.count, pps.count]
-+        return CMVideoFormatDescriptionCreateFromH264ParameterSets(
-+          allocator: kCFAllocatorDefault,
-+          parameterSetCount: 2,
-+          parameterSetPointers: pointers,
-+          parameterSetSizes: sizes,
-+          nalUnitHeaderLength: 4,
-+          formatDescriptionOut: &newFormatDesc
-+        )
++        return pointers.withUnsafeBufferPointer { ptrsBuf in
++          sizes.withUnsafeBufferPointer { sizesBuf in
++            guard let pBase = ptrsBuf.baseAddress, let sBase = sizesBuf.baseAddress else {
++              return kCMFormatDescriptionError_InvalidParameter
++            }
++            return CMVideoFormatDescriptionCreateFromH264ParameterSets(
++              allocator: kCFAllocatorDefault,
++              parameterSetCount: 2,
++              parameterSetPointers: pBase,
++              parameterSetSizes: sBase,
++              nalUnitHeaderLength: 4,
++              formatDescriptionOut: &newFormatDesc
++            )
++          }
++        }
 +      }
 +    }
 +    if status == noErr, let newFormatDesc {
@@ -232887,9 +232970,9 @@ index 000000000..183f8c22c
 +      guard let base = rawBuf.baseAddress else { return kCMBlockBufferBadLengthParameterErr }
 +      return CMBlockBufferReplaceDataBytes(
 +        with: base,
-+        destinationOffset: 0,
-+        dataLength: count,
-+        destination: blockBuffer
++        blockBuffer: blockBuffer,
++        offsetIntoDestination: 0,
++        dataLength: count
 +      )
 +    }
 +    guard status == kCMBlockBufferNoErr else { return nil }
@@ -233118,7 +233201,9 @@ index 000000000..183f8c22c
 +
 +  private func updateCursorOnMain(x: Float, y: Float, kind: UInt8) {
 +    DispatchQueue.main.async { [weak self] in
-+      self?.activeScreenView?.updateCursor(x: x, y: y, kind: kind)
++      MainActor.assumeIsolated {
++        self?.activeScreenView?.updateCursor(x: x, y: y, kind: kind)
++      }
 +    }
 +  }
 +
@@ -233231,10 +233316,10 @@ index 000000000..d7ebfc93c
 +}
 diff --git a/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteTrackpadView.swift b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteTrackpadView.swift
 new file mode 100644
-index 000000000..3ff6a3105
+index 000000000..d8a218825
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteTrackpadView.swift
-@@ -0,0 +1,646 @@
+@@ -0,0 +1,650 @@
 +import ExpoModulesCore
 +import QuartzCore
 +import UIKit
@@ -233248,7 +233333,9 @@ index 000000000..3ff6a3105
 +  }
 +
 +  @objc func step(_ link: CADisplayLink) {
-+    owner?.stepInertialScroll(link)
++    MainActor.assumeIsolated {
++      owner?.stepInertialScroll(link)
++    }
 +  }
 +}
 +
@@ -233723,9 +233810,11 @@ index 000000000..3ff6a3105
 +    lastSingleTapTime = now
 +    lastSingleTapPoint = point
 +    let work = DispatchWorkItem { [weak self] in
-+      guard let self else { return }
-+      self.pendingSingleTapTimer = nil
-+      RakazoRemoteSessionManager.shared.sendMouse(button: 0, action: 2)
++      MainActor.assumeIsolated {
++        guard let self else { return }
++        self.pendingSingleTapTimer = nil
++        RakazoRemoteSessionManager.shared.sendMouse(button: 0, action: 2)
++      }
 +    }
 +    pendingSingleTapTimer = work
 +    DispatchQueue.main.asyncAfter(deadline: .now() + 0.27, execute: work)
@@ -240268,18 +240357,10 @@ index 000000000..9a485897e
 +  launchpad: 8,
 +};
 diff --git a/packages/contracts/src/devices/user-devices.ts b/packages/contracts/src/devices/user-devices.ts
-index 3d30544cf..6a7fc3af6 100644
+index 3d30544cf..9f253860d 100644
 --- a/packages/contracts/src/devices/user-devices.ts
 +++ b/packages/contracts/src/devices/user-devices.ts
-@@ -1,4 +1,7 @@
- import { z } from "zod";
-+import { remoteDesktopPlatformSchema } from "./remote-screen.js";
-+
-+export * from "./remote-screen.js";
- 
- /** Owner-session revoke: DELETE `${USER_DEVICE_PATH}/:deviceId`. Device-token self revoke: DELETE `${USER_DEVICE_PATH}/self`. */
- export const USER_DEVICE_PATH = "/api/devices";
-@@ -9,8 +12,8 @@ export const USER_DEVICE_SESSION_PATH = `${USER_DEVICE_PATH}/self/session`;
+@@ -9,8 +9,8 @@ export const USER_DEVICE_SESSION_PATH = `${USER_DEVICE_PATH}/self/session`;
  
  export const userDevicePairRequest = z.object({
    name: z.string().min(1).max(128),
@@ -240290,14 +240371,14 @@ index 3d30544cf..6a7fc3af6 100644
    /** A random request key reused when a pairing response is lost; never a bearer credential. */
    pairingKey: z
      .string()
-@@ -30,21 +33,31 @@ export interface UserDevicePairResponse {
+@@ -30,21 +30,31 @@ export interface UserDevicePairResponse {
    token: string;
  }
  
 +export const userDeviceSummarySchema = z.object({
 +  deviceId: z.string(),
 +  name: z.string(),
-+  platform: z.union([remoteDesktopPlatformSchema, z.string()]).optional(),
++  platform: z.union([z.enum(["darwin", "win32", "linux"]), z.string()]).optional(),
 +  connected: z.boolean(),
 +  bound: z.boolean().optional(),
 +  screenControlSupported: z.boolean().optional(),
@@ -271025,10 +271106,10 @@ index 000000000..9a1f81178
 +</plist>
 diff --git a/tools/rakazo-mac-agent/RakazoMacAgent.swift b/tools/rakazo-mac-agent/RakazoMacAgent.swift
 new file mode 100644
-index 000000000..19e747294
+index 000000000..e7beadb7b
 --- /dev/null
 +++ b/tools/rakazo-mac-agent/RakazoMacAgent.swift
-@@ -0,0 +1,5273 @@
+@@ -0,0 +1,5276 @@
 +import Foundation
 +import AppKit
 +import ApplicationServices
@@ -271883,7 +271964,7 @@ index 000000000..19e747294
 +                data: nil,
 +                width: edge,
 +                height: edge,
-+                bitsPerSample: 8,
++                bitsPerComponent: 8,
 +                bytesPerRow: edge * 4,
 +                space: colorSpace,
 +                bitmapInfo: bitmapInfo
@@ -272324,7 +272405,7 @@ index 000000000..19e747294
 +            }
 +            self.lock.unlock()
 +
-+            let mask: CGEventMask = [
++            let eventTypes: [CGEventType] = [
 +                .mouseMoved,
 +                .leftMouseDown,
 +                .rightMouseDown,
@@ -272333,7 +272414,10 @@ index 000000000..19e747294
 +                .rightMouseDragged,
 +                .scrollWheel,
 +                .keyDown
-+            ].reduce(0) { $0 | (1 << CGEventMask($1.rawValue)) }
++            ]
++            let mask: CGEventMask = eventTypes.reduce(CGEventMask(0)) { acc, kind in
++                acc | (CGEventMask(1) << CGEventMask(kind.rawValue))
++            }
 +
 +            let userInfo = Unmanaged.passUnretained(self).toOpaque()
 +            guard let port = CGEvent.tapCreate(
@@ -273169,7 +273253,7 @@ index 000000000..19e747294
 +            presentationTimeStamp: pts,
 +            duration: duration,
 +            frameProperties: frameProps,
-+            sourceFrameRefCon: nil,
++            sourceFrameRefcon: nil,
 +            infoFlagsOut: nil
 +        )
 +    }

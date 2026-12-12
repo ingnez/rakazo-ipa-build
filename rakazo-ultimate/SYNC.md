@@ -1,4 +1,24 @@
-# 客户端同步官方 main：阶段 37（Build 24，2026-12-12）
+# 客户端同步官方 main：阶段 38（Build 25，2026-12-13）
+
+**阶段 38（本提交，Build 25）在 Stage 37（Build 24）基础上完成 `vitest.config.ts` 测试桩完善与 72 个存量失效用例修复、补全 16 份本地化 `NSAlarmKitUsageDescription` 权限文案、落地 `thread-gesture-mutex` 统一三层 RNGH 手势互斥（`44pt` 划动提交阈值 / `24pt` 边缘手势区），并在 `build.sh` 接入 8 包 `tsrs` 与 ≥782 文件 Vitest JSON 数值底线硬门禁**：
+
+① **测试桩与 72 项失效用例修复 + 16 语种 `NSAlarmKitUsageDescription`**：更新 `vitest.config.ts` 测试桩配置并修复 72 个存量破损测试，同时为全量 16 份本地化文件（含 [zh-Hans.json](apps/mobile/locales/zh-Hans.json)）补齐 `NSAlarmKitUsageDescription` 权限说明。
+
+② **统一三层 RNGH 手势互斥（`thread-gesture-mutex`）**：新增 [thread-gesture-mutex.ts](apps/mobile/lib/thread/thread-gesture-mutex.ts) 与 [thread-gesture-mutex.test.ts](apps/mobile/lib/thread/thread-gesture-mutex.test.ts)，以 `THREAD_SWIPE_COMMIT_DX = 44` 与 `THREAD_DRAWER_EDGE_BEZEL_WIDTH = 24` 统一协调对话三层手势互斥，移除 [thread-screen.tsx](apps/mobile/components/thread/thread-screen.tsx) 中的 `drawerTouchRef` 与 [message-row.tsx](apps/mobile/components/thread/message-row.tsx) 中的 `startPageX.value <= 88` 冲突判断。
+
+③ **`build.sh` 8 包 `tsrs` + ≥782 文件 Vitest JSON 数值硬门禁**：将 `pnpm install --frozen-lockfile --prefer-offline`、8 份 `tsconfig.json`（`contracts`、`core`、`ui-tokens`、`ui-tokens/scripts`、`chat-ui`、`i18n`、`logging`、`apps/mobile`）的 `pnpm exec tsrs --noEmit`，以及 `vitest run --project isolated --project shared` JSON 数值硬门禁（0 失败、`>= 782` 通过文件与 7 组包级文件数底线、`>= 1500` 套件、`>= 10800` 用例、`<= 15` pending）前置到 `SKIP_NATIVE=1` 之前执行。
+
+## 阶段 38 交付（Build 25）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage38-20261213.patch`（累积二进制补丁，含 Stage 1–37 与 Stage 38 全量升级，基于上游 `23e38e36`） |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"24"` → `"25"`，`CFBundleDisplayName`: `"Pig Bot"`，`st32src` 提交 `ce132e91e` |
+| 检查与测试 | `tsrs --noEmit` 8 包门禁；`vitest run --project isolated --project shared` JSON 数值硬门禁（`>= 782` 文件 / `>= 1500` 套件 / `>= 10800` 用例、`0` 失败、`<= 15` pending）；干净树 `23e38e36` 补丁回放 `git write-tree`（`e72f1e1bdb446528c4d6c17c324a4ea09ef16707`）一致且 Stage 1–38 静态断言与硬门禁全通过 |
+
+---
+
+# 历史：阶段 37（Build 24，2026-12-12）
 
 **阶段 37（本提交，Build 24）在 Stage 36（Build 23）基础上修复前后台跑任务时 Bot 头像卡死单一 `ambient` 动作的问题，并彻底修通云电脑与远程 Mac 全屏页的画面缩放（`100% / 150% / 200%` 与 `− / +`）及 `适合窗口 / 填满窗口` 模式**：
 

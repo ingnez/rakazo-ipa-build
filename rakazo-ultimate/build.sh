@@ -173,8 +173,9 @@ git log -1 --format='upstream %H %s'
 # stage-34's Mosen 1.1.2 Cloud Computer & Remote Mac/Desktop stack (native 60fps H.264 RakazoRemoteScreen + 120Hz CADisplayLink RakazoRemoteTrackpad + persistent root PiP, Dark Cockpit & 中文直输/语音直落, Mac Companion Agent pairing & single-window portrait resize + physical yield, build 21), and
 # stage-35's 1:1 Claude Duet polish + 12-bee audit sweep (48pt header [≡]/[⊞°|I] & 83% tree drawer with plate=false, living autonomous bot avatars + 3-stage tap-to-poke, 80 boiling-ink animated drawings + DuetWelcomeCard, instant sync cold-launch & direct /thread fast-path, pageSheet fix for blank /integrations & /new-bot sheets, per-beat excerpt quote, /task live SSE + Swarm/Make/in-app OAuth, and MRDP 19-byte scroll / [0x11, act, btn] / AlarmKit / LiveActivity native fixes, build 22), and
 # stage-36's Pig Bot rebrand + Claude Duet 1:1 transcript polish (borderless /task lead ABOVE bot reply + curved stem + inline speech-bubble glyph, downward quote arc + borderless 1:1 quote card, natural unforced paragraph cadence up to 5 beats, ~2.6x living avatar motion amplitude, "Pig Bot" workspace/app display name & "主Bot", full user-visible Rakazo brand removal across settings/locales, and swipe-right in chat to open ChannelQuickDrawer, build 23), and
-# stage-37's live foreground & background `/task` avatar action switching (`resolveAvatarToolHint` classifying search/read/computer/write/think/wait steps from `foregroundLiveLine ?? backgroundActivity.line` silently into `ChatHeaderBar -> ChatHeaderHero -> DuetLineAvatar` with `statusLabel={undefined}`, cyclic `BACKGROUND_WORK_CYCLE_MODES` fallback replacing single frozen `ambient`, and `autonomousLife` on all drawer bot avatars) + Cloud Computer & Personal Mac fullscreen zoom (`100%/150%/200%` & `适合窗口/填满窗口` + zoomed/filled panning across native `RakazoRemoteScreenView` `AVSampleBufferDisplayLayer` & fallback WebView, build 24).
-git apply -v "$HERE/client-stage37-20261212.patch"
+# stage-37's live foreground & background `/task` avatar action switching (`resolveAvatarToolHint` classifying search/read/computer/write/think/wait steps from `foregroundLiveLine ?? backgroundActivity.line` silently into `ChatHeaderBar -> ChatHeaderHero -> DuetLineAvatar` with `statusLabel={undefined}`, cyclic `BACKGROUND_WORK_CYCLE_MODES` fallback replacing single frozen `ambient`, and `autonomousLife` on all drawer bot avatars) + Cloud Computer & Personal Mac fullscreen zoom (`100%/150%/200%` & `适合窗口/填满窗口` + zoomed/filled panning across native `RakazoRemoteScreenView` `AVSampleBufferDisplayLayer` & fallback WebView, build 24), and
+# stage-38's unified three-tier thread gesture mutex (`THREAD_SWIPE_COMMIT_DX = 44`, `THREAD_DRAWER_EDGE_BEZEL_WIDTH = 24`, eliminating `drawerTouchRef` / `startPageX.value <= 88` conflicts), 16-locale `NSAlarmKitUsageDescription`, 72 broken test repairs + `vitest.config.ts` stubs, and 8-package `tsrs` + 782-file Vitest JSON numeric floor hard gate (build 25).
+git apply -v "$HERE/client-stage38-20261213.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -763,7 +764,7 @@ grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/fai
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "24") throw new Error("ios.buildNumber is not 24");
+if (String(appJson.ios?.buildNumber) !== "25") throw new Error("ios.buildNumber is not 25");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -896,7 +897,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "24"' apps/mobile/app.json
+grep -q '"buildNumber": "25"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -952,7 +953,7 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
 grep -q 'group.com.rakazo.app' apps/mobile/app.json
-grep -q '"buildNumber": "24"' apps/mobile/app.json
+grep -q '"buildNumber": "25"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -970,7 +971,7 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "24"' apps/mobile/app.json
+grep -q '"buildNumber": "25"' apps/mobile/app.json
 
 # Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
 test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
@@ -997,7 +998,7 @@ test -f apps/mobile/components/thread/duet-welcome-card.tsx
 grep -q 'DuetWelcomeCard' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'var packet = Data(capacity: 19)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 grep -q 'packet.append(act)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-grep -q '"buildNumber": "24"' apps/mobile/app.json
+grep -q '"buildNumber": "25"' apps/mobile/app.json
 
 # Stage 36 checks: Pig Bot rebrand, borderless /task above bot reply, downward quote stem, natural bubbles, boosted living avatars & swipe-right drawer (Build 23).
 grep -q 'statusLinesBeforeOpening' apps/mobile/lib/thread/thread-transcript.ts
@@ -1006,7 +1007,7 @@ grep -q 'quote-below' apps/mobile/components/thread/reply-line.tsx
 grep -q 'Pig Bot' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '"Pig Bot"' apps/mobile/app.json
 ! grep -q 'github\.com/elie222/rakazo' 'apps/mobile/app/(settings)/account.tsx'
-grep -q '"buildNumber": "24"' apps/mobile/app.json
+grep -q '"buildNumber": "25"' apps/mobile/app.json
 
 # Stage 37 checks: live foreground & background `/task` avatar action switching, non-main drawer autonomousLife, and Cloud Computer / Remote Mac zoom + fit/fill controls (Build 24).
 grep -q 'resolveAvatarToolHint' apps/mobile/lib/activity-label.ts
@@ -1016,10 +1017,109 @@ grep -q 'setZoomScale' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemote
 grep -q 'setFitMode' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenModule.swift
 grep -q 'cockpitFitMode' apps/mobile/app/computer.tsx
 grep -q '缩放 \${pct}%' apps/mobile/components/computers/computer-remote-window.tsx
-grep -q '"buildNumber": "24"' apps/mobile/app.json
+grep -q '"buildNumber": "25"' apps/mobile/app.json
 
-npm i -g pnpm@12.18.0
-# Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.
+# Stage 38 checks (Build 25): unified three-tier thread gesture mutex, 16-locale NSAlarmKitUsageDescription, and client test/typecheck hard gates.
+test -f apps/mobile/lib/thread/thread-gesture-mutex.ts
+test -f apps/mobile/lib/thread/thread-gesture-mutex.test.ts
+grep -q 'THREAD_SWIPE_COMMIT_DX = 44' apps/mobile/lib/thread/thread-gesture-mutex.ts
+grep -q 'THREAD_DRAWER_EDGE_BEZEL_WIDTH = 24' apps/mobile/lib/thread/thread-gesture-mutex.ts
+! grep -q 'drawerTouchRef' apps/mobile/components/thread/thread-screen.tsx
+! grep -q 'startPageX.value <= 88' apps/mobile/components/thread/message-row.tsx
+grep -q 'NSAlarmKitUsageDescription' apps/mobile/locales/zh-Hans.json
+grep -q '"buildNumber": "25"' apps/mobile/app.json
+
+if [ -x /root/node24/bin/node ]; then
+  export PATH="/root/node24/bin:$PATH"
+fi
+if [ "$(pnpm --version 2>/dev/null || true)" != "12.18.0" ]; then
+  npm i -g pnpm@12.18.0
+fi
+
+INSTALL_FLAGS=(--frozen-lockfile --prefer-offline)
+if [ "$(uname -s)" = "Linux" ] && [ -n "${SKIP_NATIVE:-}" ]; then
+  # Host 114 provides /root/node24 (v24.11.0) slightly under package.json's ^24.15.0 engine floor.
+  INSTALL_FLAGS=(--config.engine-strict=false --frozen-lockfile --prefer-offline)
+fi
+pnpm install "${INSTALL_FLAGS[@]}"
+
+for tsconfig in \
+  packages/contracts/tsconfig.json \
+  packages/core/tsconfig.json \
+  packages/ui-tokens/tsconfig.json \
+  packages/ui-tokens/scripts/tsconfig.json \
+  packages/chat-ui/tsconfig.json \
+  packages/i18n/tsconfig.json \
+  packages/logging/tsconfig.json \
+  apps/mobile/tsconfig.json; do
+  echo "== tsrs --noEmit -p $tsconfig =="
+  pnpm exec tsrs --noEmit -p "$tsconfig"
+done
+
+VITEST_TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/rakazo-client-vitest-XXXXXX")"
+VITEST_JSON="$VITEST_TMPDIR/report.json"
+trap 'rm -rf "$VITEST_TMPDIR"' EXIT
+env -u EXPO_PUBLIC_API_URL pnpm exec vitest run \
+  --project isolated \
+  --project shared \
+  --reporter=default \
+  --reporter=json \
+  --outputFile.json="$VITEST_JSON" \
+  packages/contracts \
+  packages/core \
+  packages/ui-tokens \
+  packages/chat-ui \
+  packages/i18n \
+  packages/logging \
+  apps/mobile/lib \
+  apps/mobile/components \
+  apps/mobile/plugins
+
+VITEST_JSON="$VITEST_JSON" node -e '
+const fs = require("node:fs");
+const report = JSON.parse(fs.readFileSync(process.env.VITEST_JSON, "utf8"));
+const results = Array.isArray(report.testResults) ? report.testResults : [];
+const passedFiles = results.filter((r) => r.status === "passed");
+const failedFiles = results.filter((r) => r.status !== "passed");
+const pkgFloors = {
+  "packages/contracts/": 65,
+  "packages/core/": 189,
+  "packages/ui-tokens/": 2,
+  "packages/chat-ui/": 20,
+  "packages/i18n/": 13,
+  "packages/logging/": 14,
+  "apps/mobile/": 479,
+};
+console.log(
+  `[vitest-gate] files=${passedFiles.length}/${results.length} suites=${report.numPassedTestSuites}/${report.numTotalTestSuites} tests=${report.numPassedTests}/${report.numTotalTests} failed=${report.numFailedTests} pending=${report.numPendingTests}`
+);
+if (report.success !== true || report.numFailedTests !== 0 || report.numFailedTestSuites !== 0 || failedFiles.length !== 0) {
+  throw new Error(`Vitest hard gate failed: success=${report.success} failedFiles=${failedFiles.length} numFailedTestSuites=${report.numFailedTestSuites} numFailedTests=${report.numFailedTests}`);
+}
+if (passedFiles.length < 782) {
+  throw new Error(`Vitest file floor breached: expected >= 782 passed test files, got ${passedFiles.length}`);
+}
+for (const [prefix, minCount] of Object.entries(pkgFloors)) {
+  const count = passedFiles.filter((r) => String(r.name).replaceAll("\\", "/").includes(`/${prefix}`)).length;
+  if (count < minCount) {
+    throw new Error(`Vitest package floor breached for ${prefix}: expected >= ${minCount}, got ${count}`);
+  }
+}
+if (report.numPassedTestSuites < 1500) {
+  throw new Error(`Vitest suite floor breached: expected >= 1500 passed suites, got ${report.numPassedTestSuites}`);
+}
+if (report.numPassedTests < 10800) {
+  throw new Error(`Vitest test-case floor breached: expected >= 10800 passed tests, got ${report.numPassedTests}`);
+}
+if (report.numPendingTests > 15) {
+  throw new Error(`Too many skipped/pending tests: expected <= 15 platform-conditional skips, got ${report.numPendingTests}`);
+}
+'
+rm -rf "$VITEST_TMPDIR"
+trap - EXIT
+
+# Fast e2e / local verification path: typecheck & full unit test hard gates have passed;
+# skip macOS-only swiftc, CocoaPods, and xcodebuild when SKIP_NATIVE=1.
 if [ -n "${SKIP_NATIVE:-}" ]; then exit 0; fi
 if [ "$(uname -s)" = "Darwin" ]; then
   xcrun --sdk macosx swiftc -O \
@@ -1029,7 +1129,6 @@ if [ "$(uname -s)" = "Darwin" ]; then
     -o /tmp/rakazo-mac-agent-check
   rm -f /tmp/rakazo-mac-agent-check
 fi
-pnpm install --frozen-lockfile
 
 cd apps/mobile
 # The config is dynamic, so a patch-level drift is reported rather than repaired.

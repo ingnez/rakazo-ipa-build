@@ -52,10 +52,11 @@ for root in roots:
                 corpus.add(re.sub(r"\$\{[^}]*\}", "§", s))
         for m in jsx.finditer(text):
             corpus.add(m.group(1))
-po = src / "packages/i18n/locales/en/messages.po"
-if po.exists():
-    for m in re.finditer(r'^msg(?:id|str) "(.*)"$', po.read_text(), re.M):
-        corpus.add(re.sub(r"\{[^}]*\}", "§", m.group(1)))
+for lang in ("en", "zh-CN"):
+    po = src / f"packages/i18n/locales/{lang}/messages.po"
+    if po.exists():
+        for m in re.finditer(r'^msg(?:id|str) "(.*)"$', po.read_text(), re.M):
+            corpus.add(re.sub(r"\{[^}]*\}", "§", m.group(1)))
 test_ids = set()
 
 def testid_expressions(text: str):

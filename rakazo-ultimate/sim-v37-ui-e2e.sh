@@ -71,7 +71,11 @@ fi
 maestro --version | tee "$OUT/maestro-version.txt"
 
 echo "== deps =="
-pnpm install --frozen-lockfile 2>&1 | tee "$OUT/pnpm-install.log" | tail -20
+if [ -f "$SRC/node_modules/.modules.yaml" ]; then
+  echo "node_modules/.modules.yaml present; skipping pnpm install" | tee "$OUT/pnpm-install.log"
+else
+  pnpm install --frozen-lockfile 2>&1 | tee "$OUT/pnpm-install.log" | tail -20
+fi
 
 echo "== simulator =="
 UDID="$(xcrun simctl list devices available -j | python3 -c '
@@ -153,13 +157,22 @@ if ! python3 -c "import yaml" 2>/dev/null; then
     fi
   fi
 fi
-"$FLOWCHECK_PY" "$HERE/e2e-harness/verify-flow-assertions.py" "$SRC" > "$OUT/flow-assertions-static.txt" 2>&1 || true
-tail -n 1 "$OUT/flow-assertions-static.txt" || true
+if "$FLOWCHECK_PY" -c "import yaml" 2>/dev/null; then
+  if ! "$FLOWCHECK_PY" "$HERE/e2e-harness/verify-flow-assertions.py" "$SRC" > "$OUT/flow-assertions-static.txt" 2>&1; then
+    echo "::error::verify-flow-assertions.py failed"
+    cat "$OUT/flow-assertions-static.txt" || true
+    exit 1
+  fi
+  grep -E '^!!' "$OUT/flow-assertions-static.txt" || true
+  tail -n 1 "$OUT/flow-assertions-static.txt" || true
+else
+  echo "::warning::PyYAML unavailable; skipping static flow assertion check" | tee "$OUT/flow-assertions-static.txt"
+fi
 # Sign-in may only pass on a positive signed-in screen (run 47120938436).
 python3 "$HERE/e2e-harness/verify-sign-in-retry.py"   "$SRC/apps/mobile/e2e/ios-screenshots/subflows/sign-in.yaml"   | tee "$OUT/sign-in-retry-check.txt"
 python3 "$HERE/e2e-harness/patch-memory-store.py" "$SRC/apps/mobile/index.ts"
 python3 "$HERE/e2e-harness/patch-seed-run-as-system.py" \
-  "$SRC/packages/testkit/src/cli/ios-screenshot-seed.ts"
+  "$SRC/packages/testkit/src/screenshots/ios-screenshot-seed.ts"
 # The header-layout section (avatar-layout): its flows, hierarchy dumps and long-named bot. After the
 # run-as-system patch, which anchors on the seed's final return.
 [ -n "${AVATAR_E2E:-}" ] && python3 "$HERE/e2e-harness/patch-layout-section.py" "$SRC"
@@ -192,7 +205,7 @@ rm -rf "${TMPDIR:-/tmp}"/metro-* "${TMPDIR:-/tmp}"/haste-map-* node_modules/.cac
 pnpm exec expo export:embed \
   --platform ios \
   --dev false \
-  --entry-file index.js \
+  --entry-file index.ts \
   --bundle-output "$APP/main.jsbundle" \
   --assets-dest "$APP" \
   > "$OUT/bundle-embed.log" 2>&1 || { tail -80 "$OUT/bundle-embed.log"; exit 1; }
@@ -221,17 +234,33 @@ xcrun simctl install "$UDID" "$APP"
 echo "installed Release $BID with embedded API $API_URL" | tee "$OUT/install.txt"
 
 echo "== patch screenshot CLI to skip Metro =="
-SCREEN_TS="$SRC/packages/testkit/src/cli/ios-app-screenshots.ts"
+SCREEN_TS="$SRC/packages/testkit/src/screenshots/ios-app-screenshots.ts"
 test -f "$SCREEN_TS" || { echo "::error::missing $SCREEN_TS"; exit 1; }
 python3 - "$SCREEN_TS" <<'PY'
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 text = path.read_text()
-needle = "  const metro = await startMetro(apiUrl, outDir);"
-repl = """  const metro =
-    process.env.IOS_SCREENSHOT_EMBEDDED === \"1\"
-      ? { stop() {} }
-      : await startMetro(apiUrl, outDir);"""
+needle = """  const metroPort = await freeMetroPort();
+  const metro = await startMetro(apiUrl, outDir, metroPort);
+  const screenRelay = await startScreenRelay(apiUrl, outDir).catch(async (error: unknown) => {
+    metro.stop();
+    await backend.stop();
+    throw error;
+  });
+  try {
+    await pointAppAtMetro(udid, metroPort);"""
+repl = """  const embedded = process.env.IOS_SCREENSHOT_EMBEDDED === "1";
+  const metroPort = embedded ? 0 : await freeMetroPort();
+  const metro = embedded
+    ? { stop() {} }
+    : await startMetro(apiUrl, outDir, metroPort);
+  const screenRelay = await startScreenRelay(apiUrl, outDir).catch(async (error: unknown) => {
+    metro.stop();
+    await backend.stop();
+    throw error;
+  });
+  try {
+    if (!embedded) await pointAppAtMetro(udid, metroPort);"""
 if "IOS_SCREENSHOT_EMBEDDED" in text and needle not in text:
     print("already patched")
 elif needle not in text:
@@ -247,15 +276,21 @@ python3 - "$FL" <<'PY'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1])
 text = p.read_text()
-old = 'visible: "Sign up for Rakazo|Sign in to Rakazo|Account|.*How did you hear about us.*"'
-new = 'visible: "Sign up for Rakazo|Sign in to Rakazo|注册 Rakazo|登录 Rakazo|Create your Rakazo|Welcome back|Email|邮箱|Account|账户|.*How did you hear.*"'
-if old in text:
-    p.write_text(text.replace(old, new, 1))
-    print("broadened", p)
-elif "注册 Rakazo" in text:
+olds = (
+    'visible: "Sign up for Rakazo|Sign in to Rakazo|Account|Settings|.*How did you hear about us.*"',
+    'visible: "Sign up for Rakazo|Sign in to Rakazo|Account|.*How did you hear about us.*"',
+)
+new = 'visible: "Sign up for (Rakazo|Pig Bot)|Sign in to (Rakazo|Pig Bot)|Welcome to (Rakazo|Pig Bot)|注册 (Rakazo|Pig Bot)|登录 (Rakazo|Pig Bot)|Create your (Rakazo|Pig Bot)|Create your account|Welcome back|Email|邮箱|Account|Settings|账户|.*How did you hear.*|开始使用|Get started"'
+if "注册 (Rakazo|Pig Bot)" in text or "注册 Rakazo" in text:
     print("already broadened")
 else:
-    raise SystemExit(f"could not patch first-launch.yaml:\n{text}")
+    for old in olds:
+        if old in text:
+            p.write_text(text.replace(old, new, 1))
+            print("broadened", p)
+            break
+    else:
+        raise SystemExit(f"could not patch first-launch.yaml:\n{text}")
 PY
 
 echo "== dismiss onboarding tour after each launch (sign-in shows TourStage first) =="
@@ -263,7 +298,7 @@ python3 - "$SRC/apps/mobile/e2e/ios-screenshots/subflows" <<'PY'
 import pathlib, sys
 d = pathlib.Path(sys.argv[1])
 block = """- extendedWaitUntil:
-    visible: "开始使用|Get started|Sign up for Rakazo|Sign in to Rakazo|Account"
+    visible: "开始使用|Get started|Sign up for (Rakazo|Pig Bot)|Sign in to (Rakazo|Pig Bot)|Welcome to (Rakazo|Pig Bot)|Account|Settings"
     timeout: 120000
 - tapOn:
     text: "开始使用|Get started"
@@ -272,24 +307,35 @@ block = """- extendedWaitUntil:
 for name in ("first-launch.yaml", "launch-app.yaml"):
     p = d / name
     t = p.read_text()
-    if "开始使用" in t:
-        print("already", name); continue
-    lines = t.split("\n")
-    out, i, done = [], 0, False
-    while i < len(lines):
-        out.append(lines[i])
-        if not done and lines[i].startswith("- launchApp:"):
+    changed = False
+    if name == "launch-app.yaml" and "Sign up for Rakazo|Sign in to Rakazo" in t:
+        t = t.replace(
+            "Sign up for Rakazo|Sign in to Rakazo",
+            "Sign up for (Rakazo|Pig Bot)|Sign in to (Rakazo|Pig Bot)|Welcome to (Rakazo|Pig Bot)",
+        )
+        changed = True
+    if 'text: "开始使用|Get started"' not in t:
+        lines = t.split("\n")
+        out, i, done = [], 0, False
+        while i < len(lines):
+            out.append(lines[i])
+            if not done and lines[i].startswith("- launchApp:"):
+                i += 1
+                while i < len(lines) and lines[i].startswith("    "):
+                    out.append(lines[i]); i += 1
+                out.append(block.rstrip("\n"))
+                done = True
+                continue
             i += 1
-            while i < len(lines) and lines[i].startswith("    "):
-                out.append(lines[i]); i += 1
-            out.append(block.rstrip("\n"))
-            done = True
-            continue
-        i += 1
-    if not done:
-        raise SystemExit("no launchApp in " + name)
-    p.write_text("\n".join(out))
-    print("patched", name)
+        if not done:
+            raise SystemExit("no launchApp in " + name)
+        t = "\n".join(out)
+        changed = True
+    if changed:
+        p.write_text(t)
+        print("patched", name)
+    else:
+        print("already", name)
 PY
 
 echo "== preflight launch (simctl screenshot) =="

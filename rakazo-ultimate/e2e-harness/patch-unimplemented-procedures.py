@@ -28,8 +28,8 @@ else:
     if old not in t:
         raise SystemExit("router.ts os.router needle missing")
     t = t.replace(old, new, 1)
-    old_end = "    ...spendingLimitRoutes(ctx),\n  });\n}"
-    new_end = "    ...spendingLimitRoutes(ctx),\n    }),\n  );\n}"
+    old_end = "    ...credentialProviderRoutes(ctx),\n  });\n}"
+    new_end = "    ...credentialProviderRoutes(ctx),\n    }),\n  );\n}"
     if old_end not in t:
         raise SystemExit("router.ts router end needle missing")
     t = t.replace(old_end, new_end, 1)

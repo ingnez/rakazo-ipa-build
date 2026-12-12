@@ -32,14 +32,20 @@ else:
     raise SystemExit("matchedRoute needle missing in logging/hono.ts")
 
 # Also stamp rpc.procedure + peek 500 body on the /rpc/* handler completion log.
-# Enrich via requestLogging bindings by patching app.ts middleware.
-app_ts = src / "apps/api/src/app.ts"
-at = app_ts.read_text()
-if 'enrichLogContext({ "rpc.procedure"' in at or "rpc.procedure" in at and "c.req.path.replace" in at:
-    print("app.ts rpc.procedure enrich already present")
+# Enrich via requestLogging bindings by patching http/rpc-route.ts middleware.
+rpc_route = src / "apps/api/src/http/rpc-route.ts"
+rt = rpc_route.read_text()
+if "rpc response 500" in rt and "c.req.path.replace" in rt:
+    print("rpc-route.ts rpc.procedure enrich already present")
 else:
-    needle = '''  app.use("/rpc/*", async (c, next) => {
-    const session = await requestSession(c.req.raw);
+    if "getLogger" not in rt:
+        imp_old = 'import { enrichLogContext } from "@rakazo/logging";\n'
+        imp_new = 'import { enrichLogContext, getLogger } from "@rakazo/logging";\n'
+        if imp_old not in rt:
+            raise SystemExit("rpc-route.ts @rakazo/logging import needle missing")
+        rt = rt.replace(imp_old, imp_new, 1)
+
+    needle = '''    const session = await requestSession(c.req.raw);
     const actor = session?.actor ?? null;
     const tooLarge = await limitRpcBody(c, actor !== null);
     if (tooLarge) return tooLarge;
@@ -47,8 +53,7 @@ else:
       enrichLogContext({ "user.id": actor.userId, "space.id": actor.spaceId });
     }
     const { matched, response } = await rpc.handle(c.req.raw, {'''
-    repl = '''  app.use("/rpc/*", async (c, next) => {
-    const session = await requestSession(c.req.raw);
+    repl = '''    const session = await requestSession(c.req.raw);
     const actor = session?.actor ?? null;
     const tooLarge = await limitRpcBody(c, actor !== null);
     if (tooLarge) return tooLarge;
@@ -59,9 +64,9 @@ else:
       enrichLogContext({ "user.id": actor.userId, "space.id": actor.spaceId });
     }
     const { matched, response } = await rpc.handle(c.req.raw, {'''
-    if needle not in at:
-        raise SystemExit("app.ts /rpc/* middleware needle missing")
-    at = at.replace(needle, repl, 1)
+    if needle not in rt:
+        raise SystemExit("rpc-route.ts /rpc/* middleware needle missing")
+    rt = rt.replace(needle, repl, 1)
     # After handle, if 500, log a short body peek (ORPC message / validation text).
     needle2 = '''    if (!matched) return next();
     const reply = c.newResponse(response.body, response);
@@ -94,13 +99,13 @@ else:
     else if (actor && reply.status < 500) databaseOutage.succeeded();
     return reply;
   });'''
-    if needle2 not in at:
-        raise SystemExit("app.ts rpc reply needle missing")
-    if "rpc response 500" not in at:
-        at = at.replace(needle2, repl2, 1)
-        print("patched app.ts rpc 500 body peek")
-    app_ts.write_text(at)
-    print("patched app.ts rpc.procedure enrich")
+    if needle2 not in rt:
+        raise SystemExit("rpc-route.ts rpc reply needle missing")
+    if "rpc response 500" not in rt:
+        rt = rt.replace(needle2, repl2, 1)
+        print("patched rpc-route.ts rpc 500 body peek")
+    rpc_route.write_text(rt)
+    print("patched rpc-route.ts rpc.procedure enrich")
 
 # ---------------------------------------------------------------------------
 # 2) InsetRow a11y: hide decorative leading; stable accessibilityLabel
@@ -206,10 +211,9 @@ else:
 # ---------------------------------------------------------------------------
 account = src / "apps/mobile/app/(settings)/account.tsx"
 ac = account.read_text()
-if 'testID="settings-account-hub"' in ac:
-    print("account testIDs already present")
-else:
-    # ScrollView gets a hub id
+account_changed = False
+
+if 'testID="settings-account-hub"' not in ac:
     old_sv = '''      <ScrollView
         style={sideInsets}
         contentContainerStyle={[styles.content, stacked && styles.compactContent]}
@@ -224,24 +228,35 @@ else:
     if old_sv not in ac:
         raise SystemExit("account ScrollView needle missing")
     ac = ac.replace(old_sv, new_sv, 1)
+    account_changed = True
 
-    old_profile = '''          <SettingsRow
-            key="profile"
-            accessibilityRole="button"
-            chevron="right"
-            detail={me?.email && account.label !== me.email ? me.email : undefined}
-            disabled={signingOut}'''
-    new_profile = '''          <SettingsRow
-            key="profile"
-            testID="settings-row-profile"
-            accessibilityRole="button"
-            chevron="right"
-            detail={me?.email && account.label !== me.email ? me.email : undefined}
-            disabled={signingOut}'''
+if 'testID="settings-row-profile"' not in ac:
+    old_profile = '''              <SettingsRow
+                key="profile"
+                accessibilityRole="button"'''
+    new_profile = '''              <SettingsRow
+                key="profile"
+                testID="settings-row-profile"
+                accessibilityRole="button"'''
     if old_profile not in ac:
         raise SystemExit("account profile SettingsRow needle missing")
     ac = ac.replace(old_profile, new_profile, 1)
+    account_changed = True
 
+if 'testID="settings-row-integrations"' not in ac:
+    old_integrations = '''              <SettingsRow
+                key="integrations"
+                accessibilityRole="button"'''
+    new_integrations = '''              <SettingsRow
+                key="integrations"
+                testID="settings-row-integrations"
+                accessibilityRole="button"'''
+    if old_integrations not in ac:
+        raise SystemExit("account integrations SettingsRow needle missing")
+    ac = ac.replace(old_integrations, new_integrations, 1)
+    account_changed = True
+
+if "settings-row-${" not in ac:
     # settingsLink helper — add testID from href when string
     old_link = '''  const settingsLink = ({ title, href, icon: glyph }: SettingsLink) => (
     <SettingsRow
@@ -265,8 +280,13 @@ else:
     if old_link not in ac:
         raise SystemExit("account settingsLink needle missing")
     ac = ac.replace(old_link, new_link, 1)
+    account_changed = True
+
+if account_changed:
     account.write_text(ac)
     print("patched account.tsx testIDs")
+else:
+    print("account testIDs already present")
 
 # Maestro flow YAML (settings/thread/sign-in) is owned by
 # apply-e2e-flow-overlays.py — never needle-rewrite those files from this script.

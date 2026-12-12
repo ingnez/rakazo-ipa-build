@@ -10,7 +10,7 @@ Only reset the backoff once a snapshot actually arrived.
 import pathlib
 import sys
 
-path = pathlib.Path(sys.argv[1]) / "apps/mobile/lib/incoming-calls.ts"
+path = pathlib.Path(sys.argv[1]) / "apps/mobile/lib/calls/incoming-calls.ts"
 t = path.read_text()
 old = "      retry = 250;\n      failure = undefined;\n    } catch (error) {"
 new = (

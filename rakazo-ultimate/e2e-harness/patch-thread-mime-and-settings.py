@@ -37,9 +37,9 @@ if "sanitizeMessageBlocksForClient" not in t:
 else:
     print("toThreadMessage already wired")
 
-# 3) fixture image mimeType. The screenshot seed moved out of the cli folder upstream; when this
-# tree has no such file the fixture already carries its own mimeType, so there is nothing to patch.
-seed = src / "packages/testkit/src/cli/ios-screenshot-seed.ts"
+# 3) fixture image mimeType. When the seed has no imageIds stack, the fixture already carries its
+# own mimeType, so there is nothing to patch.
+seed = src / "packages/testkit/src/screenshots/ios-screenshot-seed.ts"
 if not seed.exists():
     print("screenshot seed not in this tree; mimeType patch skipped")
     raise SystemExit(0)
@@ -60,6 +60,8 @@ if 'mimeType: "image/png"' in st and "stack-${index + 1}.png" in st and old not 
 elif old in st:
     seed.write_text(st.replace(old, new, 1))
     print("seed mimeType patched")
+elif "imageIds" not in st:
+    print("screenshot seed has no imageIds stack; mimeType patch skipped")
 else:
     raise SystemExit("seed image stack map not found")
 

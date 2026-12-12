@@ -12,14 +12,14 @@ root = pathlib.Path(sys.argv[1])
 
 
 def patch_streaming():
-    stream = root / "packages/adapters/src/run-progress.ts"
+    stream = root / "packages/adapters/src/runs/lifecycle/run-progress.ts"
     t = stream.read_text()
     if "E2E_STREAM_SCRIPTED" not in t:
         a = "    ctx.scripted ||\n    !reply.pendingProgress ||"
         if t.count(a) != 1:
             raise SystemExit(f"patch failed: flushProgress needle in {stream}")
         stream.write_text(t.replace(a, "    (ctx.scripted && !process.env.E2E_STREAM_SCRIPTED) ||\n    !reply.pendingProgress ||", 1))
-    turn = root / "packages/adapters/src/run-turn.ts"
+    turn = root / "packages/adapters/src/runs/turn/run-turn.ts"
     t = turn.read_text()
     if "E2E_STREAM_SCRIPTED" not in t:
         a = "  if (!ctx.scripted && reply.pendingProgress && now - reply.lastProgressAt >= 250) {"
@@ -30,7 +30,7 @@ def patch_streaming():
 
 
 patch_streaming()
-path = root / "packages/adapters/src/scripted-runtime.ts"
+path = root / "packages/adapters/src/runtime/scripted-runtime.ts"
 text = path.read_text()
 MARK = "talk slowly for"
 if MARK in text:

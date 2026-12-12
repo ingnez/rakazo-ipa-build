@@ -11,7 +11,7 @@ cd "$SRC"
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 (pnpm exec lingui extract || npx --no-install lingui extract) 2>&1 | tail -22
 EN="packages/i18n/locales/en/messages.po"
-for msg in '{name}: {detail}' 'Continue in {site}' 'Messages can be up to {limit} characters.' '{calls} 次调用 · 思考 {thinking} · 缓存 {cache}'; do
+for msg in '{name}: {detail}' 'Continue in {site}' 'Messages can be up to {limit} characters.' '{calls} calls, thinking {thinking}, cache {cache}'; do
   grep -qF "msgid \"$msg\"" "$EN" || { echo "::error::message not catalogued after extract: $msg"; exit 1; }
 done
 # Extract adds every new message with an EMPTY translation, and the app then shows the English source

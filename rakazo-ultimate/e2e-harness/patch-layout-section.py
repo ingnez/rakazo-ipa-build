@@ -15,8 +15,8 @@ import pathlib
 import sys
 
 SRC = pathlib.Path(sys.argv[1])
-seed_path = SRC / "packages/testkit/src/cli/ios-screenshot-seed.ts"
-cli_path = SRC / "packages/testkit/src/cli/ios-app-screenshots.ts"
+seed_path = SRC / "packages/testkit/src/screenshots/ios-screenshot-seed.ts"
+cli_path = SRC / "packages/testkit/src/screenshots/ios-app-screenshots.ts"
 FLOWS = ("bot", "keyboard", "long-name", "group")
 
 

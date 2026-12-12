@@ -10,7 +10,7 @@ collection never runs.
 import pathlib
 import sys
 
-path = pathlib.Path(sys.argv[1]) / "packages/testkit/src/cli/ios-app-screenshots.ts"
+path = pathlib.Path(sys.argv[1]) / "packages/testkit/src/screenshots/ios-app-screenshots.ts"
 t = path.read_text()
 old = r"if (!/^\d{2}-[a-z0-9-]+\.png$/i.test(name)) return;"
 new = r"if (!/^(?:\d{2}|[A-Z]\d+[a-z]?)-[a-z0-9-]+\.png$/i.test(name)) return;"

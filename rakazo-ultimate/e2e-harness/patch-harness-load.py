@@ -17,7 +17,7 @@ import sys
 src = pathlib.Path(sys.argv[1])
 
 # 1) key pool size
-client = src / "packages/db/src/client.ts"
+client = src / "packages/db/src/database/client.ts"
 t = client.read_text()
 old = "    max: 2,\n    connectionTimeoutMillis: CHECKOUT_TIMEOUT_MS,\n    idleTimeoutMillis: 30_000,"
 new = (
@@ -33,7 +33,7 @@ else:
     raise SystemExit("db client key pool needle missing")
 
 # 2) log level
-backend = src / "packages/testkit/src/cli/ios-screenshot-backend.ts"
+backend = src / "packages/testkit/src/screenshots/ios-screenshot-backend.ts"
 t = backend.read_text()
 old = '    LOG_LEVEL: "warn",\n'
 new = '    LOG_LEVEL: process.env.IOS_SCREENSHOT_LOG_LEVEL || "warn",\n'
@@ -46,7 +46,7 @@ else:
     raise SystemExit("backend LOG_LEVEL needle missing")
 
 # 3) warm-up
-cli = src / "packages/testkit/src/cli/ios-app-screenshots.ts"
+cli = src / "packages/testkit/src/screenshots/ios-app-screenshots.ts"
 t = cli.read_text()
 needle = "  const { apiUrl, databaseUrl } = backend;\n"
 call = needle + "  await warmBackend(apiUrl);\n"

@@ -175,8 +175,9 @@ git log -1 --format='upstream %H %s'
 # stage-36's Pig Bot rebrand + Claude Duet 1:1 transcript polish (borderless /task lead ABOVE bot reply + curved stem + inline speech-bubble glyph, downward quote arc + borderless 1:1 quote card, natural unforced paragraph cadence up to 5 beats, ~2.6x living avatar motion amplitude, "Pig Bot" workspace/app display name & "主Bot", full user-visible Rakazo brand removal across settings/locales, and swipe-right in chat to open ChannelQuickDrawer, build 23), and
 # stage-37's live foreground & background `/task` avatar action switching (`resolveAvatarToolHint` classifying search/read/computer/write/think/wait steps from `foregroundLiveLine ?? backgroundActivity.line` silently into `ChatHeaderBar -> ChatHeaderHero -> DuetLineAvatar` with `statusLabel={undefined}`, cyclic `BACKGROUND_WORK_CYCLE_MODES` fallback replacing single frozen `ambient`, and `autonomousLife` on all drawer bot avatars) + Cloud Computer & Personal Mac fullscreen zoom (`100%/150%/200%` & `适合窗口/填满窗口` + zoomed/filled panning across native `RakazoRemoteScreenView` `AVSampleBufferDisplayLayer` & fallback WebView, build 24), and
 # stage-38's unified three-tier thread gesture mutex (`THREAD_SWIPE_COMMIT_DX = 44`, `THREAD_DRAWER_EDGE_BEZEL_WIDTH = 24`, eliminating `drawerTouchRef` / `startPageX.value <= 88` conflicts), 16-locale `NSAlarmKitUsageDescription`, 72 broken test repairs + `vitest.config.ts` stubs, and 8-package `tsrs` + 782-file Vitest JSON numeric floor hard gate (build 25), and
-# stage-39's Batch 2 direct `<Svg>` avatar primitives + shared module clock + drawer viewport culling & unified `/task` SSE parser reuse + timeout/reconnect hardening (build 26).
-git apply -v "$HERE/client-stage39-20261213.patch"
+# stage-39's Batch 2 direct `<Svg>` avatar primitives + shared module clock + drawer viewport culling & unified `/task` SSE parser reuse + timeout/reconnect hardening (build 26), and
+# stage-40's full UI/prompt i18n cleanup across ~105 mobile files + linguiZh removal + CallCard tool descriptors + third-party label + 17-locale strict compile + fallbackLocales:en + Fast-Path UI E2E harness (build 27).
+git apply -v "$HERE/client-stage40-20261213.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -625,8 +626,10 @@ if (/prepareImageAttachment\(/.test(branch[1])) throw new Error("a video is prep
 if (/previewUri/.test(branch[1])) throw new Error("a video candidate still carries a picture preview");
 '
 # The composer says a failed album pick for what it is now: photos or videos.
-grep -q '照片或视频没能读出来' apps/mobile/lib/thread/send/thread-attachments.ts
-grep -q '相册没有返回照片或视频' apps/mobile/lib/thread/send/thread-attachments.ts
+grep -q 'Could not read photo or video' apps/mobile/lib/thread/send/thread-attachments.ts
+grep -q 'No photo or video returned from library' apps/mobile/lib/thread/send/thread-attachments.ts
+grep -q 'msgstr "照片或视频没能读出来' packages/i18n/locales/zh-CN/messages.po
+grep -q 'msgstr "相册没有返回照片或视频' packages/i18n/locales/zh-CN/messages.po
 
 # Stage 14/15/16: iOS Share Sheet & Open-In works on both wildcard and single-Bundle-ID certs.
 test -f apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
@@ -675,8 +678,10 @@ grep -q 'botBackgroundModelState' apps/mobile/app/bot-settings.tsx
 grep -q 'botBackgroundModelState' apps/mobile/app/chat-model.tsx
 grep -q 'botBackgroundModelState' apps/mobile/app/bot-model.tsx
 grep -q 'NativeSegmentedControl' apps/mobile/app/chat-model.tsx
-grep -q '前台对话' apps/mobile/app/chat-model.tsx
-grep -q '后台任务' apps/mobile/app/chat-model.tsx
+grep -q 'Foreground chat' apps/mobile/app/chat-model.tsx
+grep -q 'Background tasks' apps/mobile/app/chat-model.tsx
+grep -q 'msgstr "前台对话"' packages/i18n/locales/zh-CN/messages.po
+grep -q 'msgstr "后台任务"' packages/i18n/locales/zh-CN/messages.po
 grep -q 'rpcQuery("bots/get"' apps/mobile/app/bot-settings.tsx
 grep -q 'MODEL_CHIP_MAX_WIDTH = 168' apps/mobile/components/composer/composer-model-chip.tsx
 grep -q 'minWidth: 0,' apps/mobile/components/composer/thread-composer.tsx
@@ -757,7 +762,8 @@ grep -q 'backgroundOnly' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'backgroundOnly' apps/mobile/lib/avatar-stage.ts
 grep -q 'visibleRetry' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
-grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/failed-send-bubble.tsx
+grep -q 'Waiting for network, will send automatically' apps/mobile/components/thread/failed-send-bubble.tsx
+grep -q 'msgstr "等待网络，恢复后自动发送"' packages/i18n/locales/zh-CN/messages.po
 
 # Stage 21/22/23/24/25/26/27/28/29/30/31/32 checks: buildNumber 19 (Stage 32), continuous 120Hz living 3D character choreography,
 # 14 bespoke per-bot archetypes, rotating energy ring + 2.5D parallax props via SvgXml, worklet
@@ -765,7 +771,7 @@ grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/fai
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "26") throw new Error("ios.buildNumber is not 26");
+if (String(appJson.ios?.buildNumber) !== "27") throw new Error("ios.buildNumber is not 27");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -898,7 +904,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "26"' apps/mobile/app.json
+grep -q '"buildNumber": "27"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -917,7 +923,8 @@ grep -q 'bubbleWidth = CHAT_BUBBLE_WIDTH_DEFAULT' apps/mobile/lib/messages/messa
 grep -q 'bubbleWidth: ChatBubbleWidth' apps/mobile/lib/appearance/chat-appearance.ts
 grep -q 'export function chatBubbleShare' apps/mobile/lib/appearance/chat-appearance.ts
 grep -q 'bubbleWidth: normalizeBubbleWidth(raw.bubbleWidth)' apps/mobile/lib/appearance/chat-appearance.ts
-grep -q '气泡宽度' 'apps/mobile/app/(settings)/appearance.tsx'
+grep -q 'Bubble width' 'apps/mobile/app/(settings)/appearance.tsx'
+grep -q 'msgstr "气泡宽度"' packages/i18n/locales/zh-CN/messages.po
 grep -q 'label: bubbleWidthLabels\[width\]' 'apps/mobile/app/(settings)/appearance.tsx'
 grep -q 'bubbleWidth,' apps/mobile/components/thread/message-row.tsx
 grep -q 'chatBubbleShare(useChatAppearance())' apps/mobile/components/calls/VoiceChatCard.tsx
@@ -954,7 +961,7 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
 grep -q 'group.com.rakazo.app' apps/mobile/app.json
-grep -q '"buildNumber": "26"' apps/mobile/app.json
+grep -q '"buildNumber": "27"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -972,7 +979,7 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "26"' apps/mobile/app.json
+grep -q '"buildNumber": "27"' apps/mobile/app.json
 
 # Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
 test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
@@ -999,7 +1006,7 @@ test -f apps/mobile/components/thread/duet-welcome-card.tsx
 grep -q 'DuetWelcomeCard' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'var packet = Data(capacity: 19)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 grep -q 'packet.append(act)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-grep -q '"buildNumber": "26"' apps/mobile/app.json
+grep -q '"buildNumber": "27"' apps/mobile/app.json
 
 # Stage 36 checks: Pig Bot rebrand, borderless /task above bot reply, downward quote stem, natural bubbles, boosted living avatars & swipe-right drawer (Build 23).
 grep -q 'statusLinesBeforeOpening' apps/mobile/lib/thread/thread-transcript.ts
@@ -1008,7 +1015,7 @@ grep -q 'quote-below' apps/mobile/components/thread/reply-line.tsx
 grep -q 'Pig Bot' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '"Pig Bot"' apps/mobile/app.json
 ! grep -q 'github\.com/elie222/rakazo' 'apps/mobile/app/(settings)/account.tsx'
-grep -q '"buildNumber": "26"' apps/mobile/app.json
+grep -q '"buildNumber": "27"' apps/mobile/app.json
 
 # Stage 37 checks: live foreground & background `/task` avatar action switching, non-main drawer autonomousLife, and Cloud Computer / Remote Mac zoom + fit/fill controls (Build 24).
 grep -q 'resolveAvatarToolHint' apps/mobile/lib/activity-label.ts
@@ -1017,8 +1024,9 @@ grep -q 'BACKGROUND_WORK_CYCLE_MODES' apps/mobile/components/bots/duet-line-avat
 grep -q 'setZoomScale' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenModule.swift
 grep -q 'setFitMode' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenModule.swift
 grep -q 'cockpitFitMode' apps/mobile/app/computer.tsx
-grep -q '缩放 \${pct}%' apps/mobile/components/computers/computer-remote-window.tsx
-grep -q '"buildNumber": "26"' apps/mobile/app.json
+grep -q 'Zoom \${ph({ pct })}%' apps/mobile/components/computers/computer-remote-window.tsx
+grep -q 'msgstr "缩放 {pct}%"' packages/i18n/locales/zh-CN/messages.po
+grep -q '"buildNumber": "27"' apps/mobile/app.json
 
 # Stage 38 checks (Build 25): unified three-tier thread gesture mutex, 16-locale NSAlarmKitUsageDescription, and client test/typecheck hard gates.
 test -f apps/mobile/lib/thread/thread-gesture-mutex.ts
@@ -1037,7 +1045,17 @@ grep -q 'AvatarScreenFocus' apps/mobile/components/thread/channel-quick-drawer.t
 grep -q 'SHARED_SSE_DECODER' apps/mobile/lib/api/api-live.ts
 grep -q 'export async function subscribeHelperThread' apps/mobile/lib/api/api-live.ts
 grep -q 'from "../../lib/api/api-live"' apps/mobile/components/tasks/task-subthread-screen.tsx
-grep -q '"buildNumber": "26"' apps/mobile/app.json
+grep -q '"buildNumber": "27"' apps/mobile/app.json
+
+# Stage 40 static checks (Build 27): full i18n cleanup, zero linguiZh calls, CallCard descriptors, third-party label, fallbackLocales=en, bot-look testIDs.
+grep -q 'fallbackLocales:' lingui.config.ts
+grep -q 'TOOL_ACTIVITY_DESCRIPTORS' apps/mobile/components/calls/CallCard.tsx
+grep -q 'OpenAI-compatible (third-party)' apps/mobile/lib/model-provider-label.ts
+grep -q 'msgstr "OpenAI 兼容（第三方）"' packages/i18n/locales/zh-CN/messages.po
+grep -q 'bot-look-shape-' apps/mobile/components/bots/bot-look-picker.tsx
+grep -q 'bot-look-tint-' apps/mobile/components/bots/bot-look-picker.tsx
+! grep -rn 'linguiZh(' apps packages/i18n/src
+python3 "$HERE/i18n/check-i18n.py" .
 
 if [ -x /root/node24/bin/node ]; then
   export PATH="/root/node24/bin:$PATH"
@@ -1052,6 +1070,11 @@ if [ "$(uname -s)" = "Linux" ] && [ -n "${SKIP_NATIVE:-}" ]; then
   INSTALL_FLAGS=(--config.engine-strict=false --frozen-lockfile --prefer-offline)
 fi
 pnpm install "${INSTALL_FLAGS[@]}"
+
+echo "== i18n gate: catalog-gaps check & strict lingui compile =="
+node .agents/skills/translate/catalog-gaps.ts check zh-CN zh-TW
+pnpm exec lingui compile --strict --typescript
+rm -f packages/i18n/locales/*/messages.ts
 
 for tsconfig in \
   packages/contracts/tsconfig.json \

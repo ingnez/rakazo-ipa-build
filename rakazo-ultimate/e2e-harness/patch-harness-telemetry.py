@@ -10,7 +10,7 @@ import pathlib
 import sys
 
 src = pathlib.Path(sys.argv[1])
-cli = src / "packages/testkit/src/cli/ios-app-screenshots.ts"
+cli = src / "packages/testkit/src/screenshots/ios-app-screenshots.ts"
 t = cli.read_text()
 if "startLagMonitor" in t:
     print("lag monitor already present")

@@ -9,7 +9,7 @@ hierarchy-<section>.json next to the screenshots (the screen the flow stopped on
 import pathlib
 import sys
 
-path = pathlib.Path(sys.argv[1]) / "packages/testkit/src/cli/ios-app-screenshots.ts"
+path = pathlib.Path(sys.argv[1]) / "packages/testkit/src/screenshots/ios-app-screenshots.ts"
 t = path.read_text()
 if "dumpHierarchy" in t:
     print("hierarchy dump already present")

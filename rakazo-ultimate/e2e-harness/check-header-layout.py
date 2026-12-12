@@ -27,6 +27,7 @@ PILL_HEIGHT = 28
 PILL_OVERLAP = 10
 PILL_MAX = 220
 BUTTON_LANE = 72
+CAPSULE_BUTTON_LANE = 116
 CUTOUT_SAFE_TOP = 44
 FIRST_TEXT = "Hello layout check"
 GROUP_FIRST_TEXT = "The fixture launch plan is ready"
@@ -131,16 +132,22 @@ def check_dump(tree: dict, kind: str, label: str, keyboard: bool) -> tuple[list[
     if kind == "group" and avatar and not any(n["id"] == "avatar-stage-group" for n in nodes):
         bad.append("a group chat shows no group avatar")
 
-    back = next((n["frame"] for n in nodes if n["id"] == "BackButton" and n["frame"]), None)
-    menu = next(
-        (
-            n["frame"]
-            for n in nodes
-            if n["frame"]
-            and n["frame"][0] > W / 2
-            and n["text"] in ("Chat actions", "Group settings")
-        ),
-        None,
+    back_node = next((n for n in nodes if n["id"] in ("BackButton", "chat-header-drawer") and n["frame"]), None)
+    back = back_node["frame"] if back_node else None
+    drawer_header = bool(back_node and back_node["id"] == "chat-header-drawer")
+    menu_frames = [
+        n["frame"]
+        for n in nodes
+        if n["frame"]
+        and n["frame"][0] > W / 2
+        and (
+            n["id"] in ("chat-header-actions", "chat-header-ledger")
+            or n["text"] in ("Chat actions", "Group settings")
+        )
+    ]
+    menu = menu_frames[0] if menu_frames else None
+    uses_capsule = drawer_header or any(
+        n["id"] in ("chat-header-actions", "chat-header-ledger") for n in nodes if n["frame"]
     )
     # Named separately: the two fail for different reasons (a group whose bar lost the gear is not
     # the same bug as a bot chat that lost Back), and one message for both hid which one it was.
@@ -178,17 +185,22 @@ def check_dump(tree: dict, kind: str, label: str, keyboard: bool) -> tuple[list[
                 f"the pill does not lie {PILL_OVERLAP} pt over the avatar's bottom edge "
                 f"(overlap {avatar[3] - pill[1]:g})"
             )
-        pill_max = max(min(PILL_MAX, W - 2 * BUTTON_LANE), AVATAR)
+        button_lane = CAPSULE_BUTTON_LANE if uses_capsule else BUTTON_LANE
+        pill_max = max(min(PILL_MAX, W - 2 * button_lane), AVATAR)
         if pill[2] - pill[0] > pill_max + TOL:
             bad.append(f"the pill is {pill[2] - pill[0]:g} wide, over its {pill_max:g} maximum")
         if back:
             safe_top = back[1]
-            want_top = safe_top - 10 if safe_top >= CUTOUT_SAFE_TOP else safe_top + 2
+            want_top = (
+                safe_top - 6
+                if drawer_header
+                else (safe_top - 10 if safe_top >= CUTOUT_SAFE_TOP else safe_top + 2)
+            )
             if not near(avatar[1], want_top):
                 bad.append(f"the avatar starts at {avatar[1]:g}, the layout says {want_top:g}")
         if avatar[1] < 0:
             bad.append("the avatar starts above the screen")
-        for name, button in (("back", back), ("menu", menu)):
+        for name, button in [("back", back)] + [("menu", b) for b in menu_frames]:
             if button:
                 for what, frame in (("avatar", avatar), ("pill", pill)):
                     if intersects(frame, button):
@@ -320,20 +332,32 @@ def synthetic(
     frost=False,
     frost_bottom=None,
     under_frost: list | None = None,
+    capsule=False,
 ) -> dict:
     a_top = safe_top - 10 if safe_top >= CUTOUT_SAFE_TOP else safe_top + 2
     a_bot = a_top + AVATAR
     p_top = a_bot - PILL_OVERLAP
     p_bot = p_top + PILL_HEIGHT
-    pill_max = max(min(PILL_MAX, W - 2 * BUTTON_LANE), AVATAR)
+    button_lane = CAPSULE_BUTTON_LANE if capsule else BUTTON_LANE
+    pill_max = max(min(PILL_MAX, W - 2 * button_lane), AVATAR)
     pw = pill_w if pill_w is not None else (pill_max if label == "LONG" else 90)
     shown = LONG_NAME_PREFIX + " Alexander von Hohenzollern" if label == "LONG" else label
     cx = W / 2
     if pill_over_button:
         pw = W  # a pill as wide as the screen runs into both buttons
-    kids = [
-        _node("", "BackButton", (16, safe_top, 60, safe_top + 44)),
-        _node("Chat actions", "", (W - 56, safe_top + 4, W - 20, safe_top + 40)),
+    if capsule:
+        buttons_top = a_top + 6
+        controls = [
+            _node("频道与任务抽屉", "chat-header-drawer", (16, buttons_top, 64, buttons_top + 48)),
+            _node("插件", "chat-header-ledger", (W - 112, buttons_top, W - 64, buttons_top + 48)),
+            _node("设置", "chat-header-actions", (W - 64, buttons_top, W - 16, buttons_top + 48)),
+        ]
+    else:
+        controls = [
+            _node("", "BackButton", (16, safe_top, 60, safe_top + 44)),
+            _node("Chat actions", "", (W - 56, safe_top + 4, W - 20, safe_top + 40)),
+        ]
+    kids = controls + [
         _node("", "avatar-stage-group" if kind == "group" else f"avatar-stage-{avatar_state}", (int(cx - 32), a_top, int(cx + 32), a_bot)),
         _node("进行中", "chat-header-pill", (int(cx - pw / 2), p_top, int(cx + pw / 2), p_bot), [_node(shown, "", (int(cx - pw / 2) + 12, p_top + 5, int(cx + pw / 2) - 12, p_bot - 5))]),
         _node("Message", "chat-composer", (68, H - 90 - (330 if keyboard else 0), 292, H - 68 - (330 if keyboard else 0))),
@@ -369,6 +393,10 @@ def self_test() -> int:
         expect(f"{dev}: a group passes", synthetic(W, H, st, kind="group", label="Launch team"), kind="group", label="Launch team")
         expect(f"{dev}: a message under the pill fails", synthetic(W, H, st, first_top=62 + 40), want_fail="above the pill")
         expect(f"{dev}: a chevron fails", synthetic(W, H, st, chevron=True), want_fail="old stage")
+        expect(f"{dev} (capsule): header passes", synthetic(W, H, st, capsule=True))
+        expect(f"{dev} (capsule): keyboard passes", synthetic(W, H, st, keyboard=True, capsule=True), keyboard=True)
+        expect(f"{dev} (capsule): long name fills lane", synthetic(W, H, st, label="LONG", capsule=True), label="LONG")
+        expect(f"{dev} (capsule): group passes", synthetic(W, H, st, kind="group", label="Launch team", capsule=True), kind="group", label="Launch team")
     expect("a pill as wide as the screen fails", synthetic(pill_over_button=True), want_fail="over its")
     expect("a message across the avatar fails", synthetic(first_top=80), want_fail="intersects the avatar")
     expect("a long name that does not fill the pill fails", synthetic(label="LONG", pill_w=100), label="LONG", want_fail="does not fill")
@@ -443,12 +471,40 @@ def self_test() -> int:
     # The keyboard: only the keyboard scenario requires it up; a bot dump with it up still passes.
     expect("a bot dump with the keyboard up passes", synthetic(keyboard=True))
     expect("the keyboard scenario with the keyboard down fails", synthetic(), keyboard=True, want_fail="the keyboard is down")
-    # Back and the menu are named apart, so a run says which one the bar lost.
+    # Missing menu button & drawer button & capsule overlap checks.
     no_menu = synthetic()
     no_menu["children"][0]["children"] = [
         n for n in no_menu["children"][0]["children"] if n["attributes"].get("accessibilityText") != "Chat actions"
     ]
     expect("a missing menu button names the menu", no_menu, want_fail="the native menu button is not in the dump")
+
+    no_drawer = synthetic(capsule=True)
+    no_drawer["children"][0]["children"] = [
+        n for n in no_drawer["children"][0]["children"] if n["attributes"].get("resource-id") != "chat-header-drawer"
+    ]
+    expect("capsule: missing drawer button names back/drawer", no_drawer, want_fail="the native back button is not in the dump")
+
+    no_capsule = synthetic(capsule=True)
+    no_capsule["children"][0]["children"] = [
+        n for n in no_capsule["children"][0]["children"] if n["attributes"].get("resource-id") not in ("chat-header-actions", "chat-header-ledger")
+    ]
+    expect("capsule: missing right capsule names menu", no_capsule, want_fail="the native menu button is not in the dump")
+
+    ledger_only = synthetic(capsule=True)
+    ledger_only["children"][0]["children"] = [
+        n for n in ledger_only["children"][0]["children"] if n["attributes"].get("resource-id") != "chat-header-actions"
+    ]
+    expect("capsule: ledger segment alone passes as right capsule", ledger_only)
+
+    expect("capsule: oversized pill into 116pt lane fails", synthetic(capsule=True, pill_w=200), want_fail="over its")
+    shifted_drawer = synthetic(capsule=True)
+    shifted_drawer["children"][0]["children"][0] = _node("频道与任务抽屉", "chat-header-drawer", (16, 70, 64, 118))
+    expect("capsule: misaligned drawer top fails", shifted_drawer, want_fail="the avatar starts at")
+    titled_capsule = synthetic(capsule=True)
+    titled_capsule["children"][0]["children"].append(
+        {"attributes": {"accessibilityText": "Writer", "resource-id": "", "bounds": "[176,73][225,94]"}, "children": []}
+    )
+    expect("capsule: a native title in the button row fails", titled_capsule, want_fail="the native bar still draws its title")
     # A message with the same words below the header still fails if it intersects the avatar.
     msg = synthetic(first_top=80)
     expect("a message across the avatar still fails", msg, want_fail="intersects the avatar")
@@ -481,6 +537,20 @@ def self_test() -> int:
     moved["hierarchy-layout-keyboard.json"] = synthetic(keyboard=True, safe_top=80)
     passed = run_dir(moved) != 0
     print(("ok   " if passed else "FAIL ") + "a header that moved with the keyboard fails")
+    ok &= passed
+    good_capsule = {
+        "hierarchy-layout-bot.json": synthetic(capsule=True),
+        "hierarchy-layout-keyboard.json": synthetic(keyboard=True, capsule=True),
+        "hierarchy-layout-long-name.json": synthetic(label="LONG", capsule=True),
+        "hierarchy-layout-group.json": synthetic(kind="group", label="Launch team", capsule=True),
+    }
+    for name, passed in (("capsule: four good dumps pass", run_dir(good_capsule) == 0),):
+        print(("ok   " if passed else "FAIL ") + name)
+        ok &= passed
+    moved_capsule = dict(good_capsule)
+    moved_capsule["hierarchy-layout-keyboard.json"] = synthetic(keyboard=True, safe_top=80, capsule=True)
+    passed = run_dir(moved_capsule) != 0
+    print(("ok   " if passed else "FAIL ") + "capsule: a header that moved with the keyboard fails")
     ok &= passed
     passed = run_dir({k: v for k, v in good.items() if k != "hierarchy-layout-group.json"}) != 0
     print(("ok   " if passed else "FAIL ") + "a missing dump fails")

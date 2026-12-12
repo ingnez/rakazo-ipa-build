@@ -1,4 +1,22 @@
-# 客户端同步官方 main：阶段 39（Build 26，2026-12-13）
+# 客户端同步官方 main：阶段 40（Build 27，2026-12-13）
+
+**阶段 40（本提交，Build 27）在 Stage 39（Build 26）基础上完成 Batch 3 客户端国际化全量补齐、全 17 语种 `.po` 词库对齐与 `lingui compile --strict` 校验，以及 GitHub Actions CI 模拟器快路径 UI E2E 全链路修复（继续完整保留全部既有定制与红线）**：
+
+① **客户端裸中文国际化补齐与 17 语种 `.po` 词库同步**：按 6 大模块将 [apps/mobile](apps/mobile) 约 1,649 条真实 UI/搜索/提示文案、184 处中文源 `t\`...\`` 及 `CallCard` 语音工具状态与 [model-provider-label.ts](apps/mobile/lib/model-provider-label.ts) 第三方标签统一切换为标准英文源串 + Lingui `t\`...\` / msg\`...\``（同时 100% 保留 `lumen-emblems.ts` 内部人设表、`ACTION_VERBS`/`quick-replies` 业务正则、`小猪包`/`主空间` 匹配分支及 `Pig Bot` 品牌覆盖）；`lingui extract --clean` 清除全部 128 个遗留 CJK `msgid` 并对齐全 17 语种 `4,266` 词条，回填全量简/繁译文且在 [lingui.config.ts](lingui.config.ts) 配齐 `fallbackLocales: { default: "en" }` 通过 `lingui compile --strict`。
+
+② **CI 模拟器快路径 UI E2E 全链路修复**：更新 [.github/workflows/rakazo-ultimate.yml](.github/workflows/rakazo-ultimate.yml)、[sim-screens.sh](rakazo-ultimate/sim-screens.sh)、[sim-v37-ui-e2e.sh](rakazo-ultimate/sim-v37-ui-e2e.sh) 与全部 12 个 [patch-*.py](rakazo-ultimate/e2e-harness) 适配上游搬家路径与 `--entry-file index.ts`（在 [patch-seed-connected-app.py](rakazo-ultimate/e2e-harness/patch-seed-connected-app.py) 补回 `Fixture Gmail` seed）；同步更新 12 份 Maestro Overlay、Stage 36–39 抽屉手势/胶囊按钮/Swarm 回归断言、LookPicker 确定性 `testID`（`bot-look-shape-leaf` / `bot-look-tint-sky`）、`verify-sign-in-retry.py` 与 `check-header-layout.py`。
+
+## 阶段 40 交付（Build 27）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage40-20261213.patch`（累积二进制补丁，含 Stage 1–39 与 Stage 40 全量升级，基于上游 `23e38e36`） |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"26"` → `"27"`，`CFBundleDisplayName`: `"Pig Bot"` |
+| 检查与测试 | `lingui compile --strict` 全 17 语种 0 错误；`catalog-gaps.ts check zh-CN zh-TW` 与 `check-i18n.py` 0 漏译；AST 复扫 0 `linguiZh` 与 0 `en` CJK `msgid`；8 包 `tsrs --noEmit` 0 错误；`SKIP_NATIVE=1 build.sh` 全量 Vitest 数值硬门禁通过；全量 E2E 补丁双次幂等通过且快路径模拟器 UI E2E `V37_UI_E2E=PASS` |
+
+---
+
+# 历史：阶段 39（Build 26，2026-12-13）
 
 **阶段 39（本提交，Build 26）在 Stage 38（Build 25）基础上完成 Batch 2 客户端双核心性能与稳定性加固：活体头像直绘 SVG 原语与共享时钟、抽屉可见区裁剪，以及 `/task` SSE 解析器零分配统一复用与超时重连保护（100% 保留 Stage 36 ~2.6× 幅度与 Stage 37 前后台动作切态红线）**：
 

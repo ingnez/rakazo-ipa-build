@@ -15,8 +15,8 @@ OUT="${SCREEN_DIR:-$HERE/sim-screens}"
 mkdir -p "$OUT"
 cd "$HERE/src/apps/mobile"
 
-APP="$PWD/ios/build-sim/Build/Products/Release-iphonesimulator/Rakazo.app"
-if [ ! -d "$APP" ]; then
+ORIG_APP="$PWD/ios/build-sim/Build/Products/Release-iphonesimulator/Rakazo.app"
+if [ ! -d "$ORIG_APP" ]; then
   echo "::error::no simulator build to photograph (sim-crashcheck must run first)"
   exit 1
 fi
@@ -25,11 +25,20 @@ fi
 rm -rf "${TMPDIR:-/tmp}"/metro-* "${TMPDIR:-/tmp}"/haste-map-* node_modules/.cache .expo || true
 export EXPO_PUBLIC_AVATAR_REVIEW=1
 
+# Bundle into a temporary copy so the original Release-iphonesimulator/Rakazo.app packaged into
+# rakazo-sim-app retains its production main.jsbundle.
+REVIEW_DIR="$OUT/review-app"
+APP="$REVIEW_DIR/Rakazo.app"
+rm -rf "$REVIEW_DIR"
+mkdir -p "$REVIEW_DIR"
+cp -R "$ORIG_APP" "$APP"
+trap 'rm -rf "$REVIEW_DIR"' EXIT
+
 BUNDLED=0
 if pnpm exec expo export:embed \
   --platform ios \
   --dev false \
-  --entry-file index.js \
+  --entry-file index.ts \
   --bundle-output "$APP/main.jsbundle" \
   --assets-dest "$APP" \
   > "$OUT/bundle.log" 2>&1; then

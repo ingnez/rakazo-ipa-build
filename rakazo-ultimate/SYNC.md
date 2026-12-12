@@ -1,4 +1,26 @@
-# 客户端同步官方 main：阶段 35（Build 22，2026-12-12）
+# 客户端同步官方 main：阶段 36（Build 23，2026-12-12）
+
+**阶段 36（本提交，Build 23）在 Stage 35（Build 22）基础上 1:1 对标 Claude Duet 完成 8 项体验精修、品牌独立更名「Pig Bot」与全链路去 Rakazo 化（全面对齐服务端 `local-up52c`）**：
+
+① **主聊 `/task` 子线程行 1:1 复刻 Claude Duet（`IMG_3503`–`IMG_3505`）**：[packages/core/src/status-line.ts](packages/core/src/status-line.ts) 新增 `statusLinesBeforeOpening` 并接入 [thread-transcript.ts](apps/mobile/lib/thread/thread-transcript.ts)，[message-bubble.tsx](apps/mobile/components/thread/message-bubble.tsx) 将 `/task` 胶囊固定排在文本段上方（`gap: 2`），[thread-rows.tsx](apps/mobile/components/thread/thread-rows.tsx) 与 [message-row.tsx](apps/mobile/components/thread/message-row.tsx) 通过 `afterTaskLead` 建立 `2pt` 紧耦接；[special-message-card.tsx](apps/mobile/components/thread/special-message-card.tsx) 将 `TaskCapsule` 改为零边框无底框透明行，使用圆形对话框气泡线描图标 `DuetTaskBubbleGlyph` 配合左侧 `╭`（[thread-connector-stem.tsx](apps/mobile/components/thread/thread-connector-stem.tsx)）并与 `#专员` 绿色 `╭` 对齐；[native-markdown.tsx](packages/chat-ui/src/native/native-markdown.tsx) 将正文内联 `/task` 的 `#` 方块替换为 Duet 同款对话框轮廓 SVG。
+
+② **引用气泡与向下连接弧线 1:1 修复（`IMG_3510`–`IMG_3511`）**：[reply-line.tsx](apps/mobile/components/thread/reply-line.tsx) 移除 `1px` 边框与单聊多余的 `↩ 作者` 表头，将缩放引用卡外侧缩进 `12pt`，并在底部外侧改用向下弯曲的 `quote-below`（`╮` / `╭`）[thread-connector-stem.tsx](apps/mobile/components/thread/thread-connector-stem.tsx) 顺滑接入下方回复气泡。
+
+③ **彻底消除固定三段式回复与更自然的分泡节奏（`IMG_3507`–`IMG_3508`）**：配合服务端 `local-up52c` `human-voice.prompt.ts` 与 `小猪包` 指令解除三段式模板并将手绘动态插画 `![](drawing:<id>)` 触发率提升至 `~65–75%`，客户端 [conversational-bubbles.ts](apps/mobile/lib/messages/conversational-bubbles.ts) 移除 4 拆 3 硬折（`MAX_BUBBLES = 5`、`MAX_TOTAL_CHARS = 220`、`MAX_PARAGRAPH_CHARS = 105`）。
+
+④ **Bot 活体头像动作幅度大幅增强 + 右滑进总览抽屉 + 更名「Pig Bot」与彻底去 Rakazo 化（`IMG_3506`/`IMG_3509`/`IMG_3512`/`IMG_3513`）**：[duet-line-avatar.tsx](apps/mobile/components/bots/duet-line-avatar.tsx) 与 [duet-line-avatar.ts](apps/mobile/lib/bots/duet-line-avatar.ts) 将闲置呼吸/微表情幅度提升约 `2.6×`（`42ms` 刷新、`2.3s` 呼吸周期、`0.75s` 首次触发、`2.1–3.8s` 间隔）并增强工作态幅值约 `1.45×`；[thread-screen.tsx](apps/mobile/components/thread/thread-screen.tsx)、[chat-header-bar.tsx](apps/mobile/components/thread/header/chat-header-bar.tsx) 与 [message-row.tsx](apps/mobile/components/thread/message-row.tsx) 支持聊天页左缘与空白区直接右滑展开 [channel-quick-drawer.tsx](apps/mobile/components/thread/channel-quick-drawer.tsx)；全局将主空间/应用显示名改名为「Pig Bot」（[app.json](apps/mobile/app.json) `CFBundleDisplayName: "Pig Bot"`、`ios.buildNumber`: `"23"`）与「主Bot」，删除 `account.tsx` 中 `基于 Rakazo` / `GitHub` 外链与 `支持/评分 Rakazo` 项，并将全部 16 份权限本地化 JSON 与 17 份 Lingui `.po` 译文替换为「Pig Bot」。
+
+## 阶段 36 交付（Build 23）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage36-20261212.patch`（累积二进制补丁，含 Stage 1–35 与 Stage 36 全量升级，基于上游 `23e38e36`） |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"22"` → `"23"`，`CFBundleDisplayName`: `"Pig Bot"`，`st32src` 提交 `0f76b2707` |
+| 检查与测试 | `biome check` 全部改动文件 **0 错误**（UI `.tsx` 零 `#RRGGBB` 硬编码）；`tsrs --noEmit` 5 包 **0 错误**；Vitest 19 文件 **198/198 通过**（含 `status-line`、`markdown.native`、`i18n`、`conversational-bubbles`、`duet-line-avatar`、`with-app-intents`、`with-apple-watch`）+ `with-share-extension` 9/9 通过；Metro `expo export:embed` iOS 生产包（4,469 模块，`asyncRequire("react-native") = 0`）；干净树 `23e38e36` 补丁回放 `git write-tree`（`a16a0cfab0224fa8ba795a452a44dd80ad3d0270`）一致且 Stage 1–36 静态断言全通过 |
+
+---
+
+# 历史：阶段 35（Build 22，2026-12-12）
 
 **阶段 35（本提交，Build 22）全面解决 8 项真机体验与 Claude Duet 1:1 视觉细节问题 + 12 蜜蜂全端深度排障（全面对齐服务端 `local-up52`）**：
 

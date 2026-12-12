@@ -171,8 +171,9 @@ git log -1 --format='upstream %H %s'
 # stage-32's full 14-bee audit sweep (13 PNG paragraph brand icons, CRLF SSE, /task SSE/reconcile, [⊞ | ⓘ] separation, 1/N wizard, Make in-studio picker, PiP isolation, AlarmKit/Notifications/Share native fixes, Settings & Memory upgrades, build 19), and
 # stage-33's full 1:1 Claude Duet transformation (direct-to-main-bot launch, 78%/22% warm-paper tree drawer, [⊞° | I] & searchable Duet settings, 5x8x6 manual avatar studio with 14 calligrapher actions, all 80 animated inline drawings, and 21 Duet PNG icons/splashes/lock-screen & Share Sheet medallions, build 20), and
 # stage-34's Mosen 1.1.2 Cloud Computer & Remote Mac/Desktop stack (native 60fps H.264 RakazoRemoteScreen + 120Hz CADisplayLink RakazoRemoteTrackpad + persistent root PiP, Dark Cockpit & 中文直输/语音直落, Mac Companion Agent pairing & single-window portrait resize + physical yield, build 21), and
-# stage-35's 1:1 Claude Duet polish + 12-bee audit sweep (48pt header [≡]/[⊞°|I] & 83% tree drawer with plate=false, living autonomous bot avatars + 3-stage tap-to-poke, 80 boiling-ink animated drawings + DuetWelcomeCard, instant sync cold-launch & direct /thread fast-path, pageSheet fix for blank /integrations & /new-bot sheets, per-beat excerpt quote, /task live SSE + Swarm/Make/in-app OAuth, and MRDP 19-byte scroll / [0x11, act, btn] / AlarmKit / LiveActivity native fixes, build 22).
-git apply -v "$HERE/client-stage35-20261212.patch"
+# stage-35's 1:1 Claude Duet polish + 12-bee audit sweep (48pt header [≡]/[⊞°|I] & 83% tree drawer with plate=false, living autonomous bot avatars + 3-stage tap-to-poke, 80 boiling-ink animated drawings + DuetWelcomeCard, instant sync cold-launch & direct /thread fast-path, pageSheet fix for blank /integrations & /new-bot sheets, per-beat excerpt quote, /task live SSE + Swarm/Make/in-app OAuth, and MRDP 19-byte scroll / [0x11, act, btn] / AlarmKit / LiveActivity native fixes, build 22), and
+# stage-36's Pig Bot rebrand + Claude Duet 1:1 transcript polish (borderless /task lead ABOVE bot reply + curved stem + inline speech-bubble glyph, downward quote arc + borderless 1:1 quote card, natural unforced paragraph cadence up to 5 beats, ~2.6x living avatar motion amplitude, "Pig Bot" workspace/app display name & "主Bot", full user-visible Rakazo brand removal across settings/locales, and swipe-right in chat to open ChannelQuickDrawer, build 23).
+git apply -v "$HERE/client-stage36-20261212.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -194,7 +195,7 @@ if (p.icon !== "./assets/bot-icon.png") throw new Error("app icon is not the Bot
 if (!font || !font[1].fonts.some((f) => f.endsWith("XVF-Regular.ttf"))) throw new Error("XVF is not in the build");
 if (p.updates.url !== "https://rakazo.163ll.com/ota/manifest") throw new Error("the update channel is not the self-hosted one");
 const ip = p.ios.infoPlist;
-if (ip.CFBundleDisplayName !== "Bot") throw new Error("display name is not Bot");
+if (ip.CFBundleDisplayName !== "Pig Bot") throw new Error("display name is not Pig Bot");
 if (!ip.CADisableMinimumFrameDurationOnPhone) throw new Error("120 Hz is off");
 if (!ip.NSAlarmKitUsageDescription || !ip.NSCalendarsFullAccessUsageDescription) throw new Error("connector permission sentences are gone");
 '
@@ -557,7 +558,7 @@ need(/MAX_TOTAL_CHARS/, "the splitter no longer caps the total reply length");
 need(/MAX_PARAGRAPH_CHARS/, "the splitter no longer caps a single paragraph");
 // Two beats at least (a single paragraph stays one bubble), and never more than three bubbles:
 // a fourth short beat folds into the third.
-need(/MAX_BUBBLES = 3/, "the bubble cap is not three");
+need(/MAX_BUBBLES = 5/, "the bubble cap is not five");
 need(/MAX_RAW_PARAGRAPHS/, "the splitter no longer caps the number of raw paragraphs");
 need(/coalesceDrawingParagraphs\(rawParagraphs\)/, "drawing paragraphs are not coalesced");
 need(/paragraphs\.length < 2/, "a single paragraph is split");
@@ -761,7 +762,7 @@ grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/fai
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "22") throw new Error("ios.buildNumber is not 22");
+if (String(appJson.ios?.buildNumber) !== "23") throw new Error("ios.buildNumber is not 23");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -894,7 +895,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "22"' apps/mobile/app.json
+grep -q '"buildNumber": "23"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -950,7 +951,7 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
 grep -q 'group.com.rakazo.app' apps/mobile/app.json
-grep -q '"buildNumber": "22"' apps/mobile/app.json
+grep -q '"buildNumber": "23"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -968,7 +969,7 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "22"' apps/mobile/app.json
+grep -q '"buildNumber": "23"' apps/mobile/app.json
 
 # Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
 test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
@@ -995,7 +996,16 @@ test -f apps/mobile/components/thread/duet-welcome-card.tsx
 grep -q 'DuetWelcomeCard' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'var packet = Data(capacity: 19)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 grep -q 'packet.append(act)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-grep -q '"buildNumber": "22"' apps/mobile/app.json
+grep -q '"buildNumber": "23"' apps/mobile/app.json
+
+# Stage 36 checks: Pig Bot rebrand, borderless /task above bot reply, downward quote stem, natural bubbles, boosted living avatars & swipe-right drawer (Build 23).
+grep -q 'statusLinesBeforeOpening' apps/mobile/lib/thread/thread-transcript.ts
+grep -q 'DuetTaskBubbleGlyph' apps/mobile/components/thread/special-message-card.tsx
+grep -q 'quote-below' apps/mobile/components/thread/reply-line.tsx
+grep -q 'Pig Bot' apps/mobile/components/thread/channel-quick-drawer.tsx
+grep -q '"Pig Bot"' apps/mobile/app.json
+! grep -q 'github\.com/elie222/rakazo' 'apps/mobile/app/(settings)/account.tsx'
+grep -q '"buildNumber": "23"' apps/mobile/app.json
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.
@@ -1087,7 +1097,7 @@ unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/Info.plist' -d "$IPA_PLIST"
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Regular.ttf'
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Medium.ttf'
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Light.ttf'
-/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx Bot
+/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fx "Pig Bot"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 1.0.24
 unzip -l Rakazo-unsigned.ipa | grep -E 'XVF-(Light|Regular|Medium)\.ttf'
 

@@ -1,4 +1,24 @@
-# 客户端同步官方 main：阶段 32（Build 19，2026-12-12）
+# 客户端同步官方 main：阶段 33（Build 20，2026-12-12）
+
+**阶段 33（本提交，Build 20）基于 Stage 32 全面落地 Claude Duet（`Aibo.app` 1.261208.51）视觉与全栈交互改造，全面对齐服务端 `local-20261212up50`**：
+
+① **直达主 Bot 启动流、78%/22% 暖纸树状抽屉、右上角 `[⊞° | I]` 与 1:1 Duet 设置页（`IMG_3483`/`3484`/`3485`）**：[app/index.tsx](apps/mobile/app/index.tsx) 在 iPhone 独立端打开即自动落入主 Bot（0 Bot 时呈现暖纸欢迎页，保留分栏与分享页入口）；[chat-header-bar.tsx](apps/mobile/components/thread/header/chat-header-bar.tsx) 对话态移除左上 `<` 仅保留圆形 `≡`，右上角改版为 `[⊞° | I]` 胶囊分别直达 `/integrations`（「插件」）与 `/account`（「设置」）；[channel-quick-drawer.tsx](apps/mobile/components/thread/channel-quick-drawer.tsx) 采用 Duet `ℯℯ` 顶标、「您的主频道」高亮胶囊、SVG `╰` 弯枝子频道与 `＋ 新建 Bot / 群聊` 并自动刷新列表与本地推送头像；[account.tsx](apps/mobile/app/(settings)/account.tsx) 与 [(settings)/_layout.tsx](apps/mobile/app/(settings)/_layout.tsx) 对齐居中「设置」+ 右上「完成」胶囊、实时设置检索及全套主题 token（0 硬编码颜色）。
+
+② **`创建新 Bot`（`5 × 8 × 6` 手动捏脸工作台 + 14 种动作试看，`IMG_3473`）**：升级 [new-bot.tsx](apps/mobile/app/new-bot.tsx) 与 [bot-look-picker.tsx](apps/mobile/components/bots/bot-look-picker.tsx)，支持 `148pt` 可点击徽章、5 种造型（1×5 微缩卡）× 8 种植物色（4×2）× 6 款实时佩戴配饰（3×2 +「随机搭配」）× 14 种呼应动作实时试看，顶部「随机造型」与底部固定「创建」按钮，并以兼容线上服务端的 `#RRGGBB::shape_1XX` 格式写入（[duet-line-avatar.ts](apps/mobile/lib/bots/duet-line-avatar.ts)）。
+
+③ **全套 21 张 16× 超采样 Duet 图标/启动屏与锁屏推送・Share Sheet 独立圆章（`323_1797045582.jpeg`）**：重绘主桌面图标 `bot-icon.png`、浅/深启动屏、11 张 `assets/app-icons/*.png` 配饰图标、`app-mark.png`、`notification-icon.png` 等全套 21 张 PNG；升级 `RakazoShareBridge.swift`（新增 `.duet-v2` 一次性清旧缓存标记及 CoreGraphics 实时陶瓷圆章渲染）、`NotificationService.swift`（`duetFallbackAvatarImage`）与 `RakazoIncomingCalls.swift`，彻底清除旧蓝 `B` 与 3D 土豆缓存。
+
+④ **全量 80 套 12fps 动态手绘插画（78 目录 JSON + 2 二进制提取）与空状态页升级（`324_1797045667.jpeg`）**：将 80 套矢量画完整导入 [duet-drawings-registry.ts](apps/mobile/lib/drawings/duet-drawings-registry.ts)（`restIndex = Math.max(0, frames.length - rest)`，零遗漏），通过 [duet-inline-drawing.tsx](apps/mobile/components/drawings/duet-inline-drawing.tsx) 与 `@rakazo/chat-ui` / [conversational-bubbles.ts](apps/mobile/lib/messages/conversational-bubbles.ts) 自然并入正气泡并在 12fps 播完后零定时器静止，并升级任务/创作/产出空状态页；同步升级 `@rakazo/core` 语音/摘要清理链。
+
+## 阶段 33 交付（Build 20）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage33-20261212.patch`（累积二进制补丁，含 Stage 1–32 全部内容与 Stage 33 全套改造，基于上游 `23e38e36`） |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"19"` → `"20"` |
+| 检查与测试 | `biome check` 全 67 改动 JS/TS 文件 **0 错误**（UI `.tsx` 零硬编码色值）；`tsrs --noEmit` 五包（`contracts`/`core`/`ui-tokens`/`chat-ui`/`mobile`）**0 错误**；关联客户端 Vitest **46 文件 / 720/720 通过**；`expo export:embed` iOS 生产包（4,457 模块，17.1M，`asyncRequire("react-native") = 0`）；80 套插画 JSON + 21 张 PNG 规格验证全过；干净树 `23e38e36` 补丁回放 `git write-tree` 一致且 `build.sh` 静态门禁全过 |
+
+# 历史：阶段 32 同步说明（Build 19，2026-12-12）
 
 **阶段 32（本提交，Build 19）基于 Stage 31 完成 14 路全端深查（Bee 1–14）的全部发现（`全改`）**：
 

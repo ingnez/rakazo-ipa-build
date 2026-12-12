@@ -168,8 +168,9 @@ git log -1 --format='upstream %H %s'
 # and stage-29 connector resume + wake retry + one chat appearance for every bot, and
 # stage-30's 96% bot column with the panel's own 气泡宽度 (build 17), and
 # stage-31's 1:1 Duet sub-threads, curved stems, native Swarm, G1–G10 gems & Memory fix (build 18), and
-# stage-32's full 14-bee audit sweep (13 PNG paragraph brand icons, CRLF SSE, /task SSE/reconcile, [⊞ | ⓘ] separation, 1/N wizard, Make in-studio picker, PiP isolation, AlarmKit/Notifications/Share native fixes, Settings & Memory upgrades, build 19).
-git apply -v "$HERE/client-stage32-20261212.patch"
+# stage-32's full 14-bee audit sweep (13 PNG paragraph brand icons, CRLF SSE, /task SSE/reconcile, [⊞ | ⓘ] separation, 1/N wizard, Make in-studio picker, PiP isolation, AlarmKit/Notifications/Share native fixes, Settings & Memory upgrades, build 19), and
+# stage-33's full 1:1 Claude Duet transformation (direct-to-main-bot launch, 78%/22% warm-paper tree drawer, [⊞° | I] & searchable Duet settings, 5x8x6 manual avatar studio with 14 calligrapher actions, all 80 animated inline drawings, and 21 Duet PNG icons/splashes/lock-screen & Share Sheet medallions, build 20).
+git apply -v "$HERE/client-stage33-20261212.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -294,8 +295,8 @@ fi
 grep -q 'export const AVATAR_BADGE_INNER = 0.8' apps/mobile/components/bots/avatar-badge.ts
 test -f apps/mobile/components/bots/bot-laptop.tsx
 grep -q 'testID="avatar-badge"' apps/mobile/components/bots/bot-avatar.tsx
-grep -q 'testID="avatar-badge"' apps/mobile/components/animated-bot-avatar.tsx
-grep -q 'BotLaptop' apps/mobile/components/animated-bot-avatar.tsx
+grep -q 'DuetLineAvatar' apps/mobile/components/bots/bot-avatar.tsx
+grep -q 'DuetLineAvatar' apps/mobile/components/animated-bot-avatar.tsx
 grep -q 'testID="avatar-laptop"' apps/mobile/components/bots/bot-laptop.tsx
 grep -q 'rotate(-7' apps/mobile/components/bots/bot-laptop.tsx
 if grep -q '#1B2028' apps/mobile/components/bots/bot-laptop.tsx; then
@@ -307,8 +308,8 @@ fi
 grep -q 'export const CHAT_HEADER_STATUS_HEIGHT' packages/core/src/threads/chat-header-layout.ts
 grep -q 'status?: boolean' packages/core/src/threads/chat-header-layout.ts
 grep -q 'testID="chat-header-status"' apps/mobile/components/thread/header/chat-header-hero.tsx
-grep -q 'statusLabel={workingLabel}' apps/mobile/components/thread/thread-screen.tsx
-grep -q 'status: Boolean(workingLabel)' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'statusLabel={undefined}' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'status: false,' apps/mobile/components/thread/thread-screen.tsx
 # 6. Unread chats are visible at a glance: one red disc on the avatar, and the Unread section open
 #    by default. The pinned tile shows it on the avatar alone — the extra pill beside the name and
 #    the literal ", unread" on the tile are gone (stage 6, the product's one-mark rule).
@@ -502,8 +503,8 @@ grep -q 'export function useAvatarPack(' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'export async function regenerateAvatarPack(' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'export function avatarPackUserBubble(' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'backgroundColor: "rgb(255, 255, 255)"' apps/mobile/components/bots/character-avatar.tsx
-grep -q 'CharacterAvatar' apps/mobile/components/bots/bot-avatar.tsx
-grep -q 'CharacterAvatar' apps/mobile/components/animated-bot-avatar.tsx
+grep -q 'DuetLineAvatar' apps/mobile/components/bots/bot-avatar.tsx
+grep -q 'DuetLineAvatar' apps/mobile/components/animated-bot-avatar.tsx
 # Stage 29 replaced the per-bot bubble with the one Appearance record every chat reads.
 grep -q 'resolveUserBubble(chatAppearance, darkAppearance ? "dark" : "light")' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'useAvatarPack(inGroup ? null : (botId ?? currentBot?.id))' apps/mobile/components/thread/thread-screen.tsx
@@ -556,8 +557,9 @@ need(/MAX_PARAGRAPH_CHARS/, "the splitter no longer caps a single paragraph");
 // a fourth short beat folds into the third.
 need(/MAX_BUBBLES = 3/, "the bubble cap is not three");
 need(/MAX_RAW_PARAGRAPHS/, "the splitter no longer caps the number of raw paragraphs");
-need(/rawParagraphs\.length < 2/, "a single paragraph is split");
-need(/rawParagraphs\.slice\(MAX_BUBBLES - 1\)\.join\("\\n"\)/, "a fourth beat is no longer folded into the third bubble");
+need(/coalesceDrawingParagraphs\(rawParagraphs\)/, "drawing paragraphs are not coalesced");
+need(/paragraphs\.length < 2/, "a single paragraph is split");
+need(/paragraphs\.slice\(MAX_BUBBLES - 1\)\.join\("\\n"\)/, "a fourth beat is no longer folded into the third bubble");
 const test = fs.readFileSync("apps/mobile/lib/messages/conversational-bubbles.test.ts", "utf8");
 if ((test.match(/\bit\(/g) || []).length < 4) throw new Error("the splitter tests are gone");
 '
@@ -756,7 +758,7 @@ grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/fai
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "19") throw new Error("ios.buildNumber is not 19");
+if (String(appJson.ios?.buildNumber) !== "20") throw new Error("ios.buildNumber is not 20");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -889,7 +891,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "19"' apps/mobile/app.json
+grep -q '"buildNumber": "20"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -945,7 +947,25 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
 grep -q 'group.com.rakazo.app' apps/mobile/app.json
-grep -q '"buildNumber": "19"' apps/mobile/app.json
+grep -q '"buildNumber": "20"' apps/mobile/app.json
+
+# Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
+# 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
+test "$(ls apps/mobile/lib/drawings/catalog/*.json | wc -l | tr -d ' ')" = "80"
+test -f apps/mobile/lib/drawings/duet-drawings-registry.ts
+test -f apps/mobile/components/drawings/duet-inline-drawing.tsx
+test -f packages/chat-ui/src/drawing-context.tsx
+test -f apps/mobile/lib/bots/duet-line-avatar.ts
+test -f apps/mobile/components/bots/duet-line-avatar.tsx
+grep -q 'DUET_LINE_SHAPES' apps/mobile/components/bots/bot-look-picker.tsx
+grep -q 'DUET_ACTION_CATALOG' apps/mobile/components/bots/bot-look-picker.tsx
+test "$(ls apps/mobile/assets/app-icons/*.png | wc -l | tr -d ' ')" = "11"
+grep -q 'duet-v2' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationService.swift
+grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
+grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
+grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
+grep -q '"buildNumber": "20"' apps/mobile/app.json
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.

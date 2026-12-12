@@ -1,4 +1,22 @@
-# 客户端同步官方 main：阶段 38（Build 25，2026-12-13）
+# 客户端同步官方 main：阶段 39（Build 26，2026-12-13）
+
+**阶段 39（本提交，Build 26）在 Stage 38（Build 25）基础上完成 Batch 2 客户端双核心性能与稳定性加固：活体头像直绘 SVG 原语与共享时钟、抽屉可见区裁剪，以及 `/task` SSE 解析器零分配统一复用与超时重连保护（100% 保留 Stage 36 ~2.6× 幅度与 Stage 37 前后台动作切态红线）**：
+
+① **活体头像 JS 线程 SVG 重建性能优化**：[duet-line-avatar.ts](apps/mobile/lib/bots/duet-line-avatar.ts) 预计算静止态与 14 动作静态查表并复用 `Float64Array` 缓冲，导出统一几何引擎 `computeDuetFrameData`；[duet-line-avatar.tsx](apps/mobile/components/bots/duet-line-avatar.tsx) 在完整原生 `react-native-svg` 原语（`Svg`/`G`/`Path`/`Circle`/`Rect`/`Ellipse`）可用时彻底跳过 `<SvgXml>` 字符组装与解析、改走 `React.memo` 静态底盘/身形/配饰 + `<G>` 数值变换 + 动态嘴波路径，并以模块级共享订阅时钟 `subscribeDuetClock` 合并并发实例定时器；[channel-quick-drawer.tsx](apps/mobile/components/thread/channel-quick-drawer.tsx) 接入抽屉滚动视口裁剪（`[scrollY - 120, scrollY + viewportHeight + 120]`），[thread-screen.tsx](apps/mobile/components/thread/thread-screen.tsx) 在抽屉打开时通过 `AvatarScreenFocus` 暂停被遮挡主对话头头像空转。
+
+② **`/task` SSE 解析器零分配复用与超时重连保护**：[api-live.ts](apps/mobile/lib/api/api-live.ts) 复用模块级 `SHARED_SSE_DECODER`、改为单趟无数组分配 `emitFrame` 扫描、超时复位超大 `scratch` 缓冲并导出 `subscribeHelperThread`；[task-subthread-screen.tsx](apps/mobile/components/tasks/task-subthread-screen.tsx) 移除 135 行重复 SSE 解析器并接入 `api-live.ts`（自动继承 `headersTimeoutMs` 握手超时、单次 `attemptAbort`、`28s` `IDLE_TIMEOUT_MS` 读超时、`streamError` 错误码），同时加固 `runStream` 的同步 `lastCursor`、无事件指数退避、重连静默补拉与 `subscribeNetworkPathChange` 切网即醒。
+
+## 阶段 39 交付（Build 26）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage39-20261213.patch`（累积二进制补丁，含 Stage 1–38 与 Stage 39 全量升级，基于上游 `23e38e36`） |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"25"` → `"26"`，`CFBundleDisplayName`: `"Pig Bot"`，`st32src` 提交 `d3ec8138b` |
+| 检查与测试 | `Biome` 0 错误（UI `.tsx` 零硬编码 `#RRGGBB`）；`tsrs --noEmit` 8 包 0 错误；`vitest run --project isolated --project shared` JSON 数值硬门禁（`>= 782` 文件 / `>= 1500` 套件 / `>= 10800` 用例、`0` 失败、`<= 15` pending）；Metro iOS 生产包（`4,474` 模块，`asyncRequire.*react-native = 0`）；干净树 `23e38e36` 补丁回放 `git write-tree`（`659bef7b59e00f1f13d1ff2fe9b66c12b5ec2480`）一致且 Stage 1–39 静态断言与硬门禁全通过 |
+
+---
+
+# 历史：阶段 38（Build 25，2026-12-13）
 
 **阶段 38（本提交，Build 25）在 Stage 37（Build 24）基础上完成 `vitest.config.ts` 测试桩完善与 72 个存量失效用例修复、补全 16 份本地化 `NSAlarmKitUsageDescription` 权限文案、落地 `thread-gesture-mutex` 统一三层 RNGH 手势互斥（`44pt` 划动提交阈值 / `24pt` 边缘手势区），并在 `build.sh` 接入 8 包 `tsrs` 与 ≥782 文件 Vitest JSON 数值底线硬门禁**：
 

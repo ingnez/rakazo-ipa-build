@@ -169,8 +169,9 @@ git log -1 --format='upstream %H %s'
 # stage-30's 96% bot column with the panel's own 气泡宽度 (build 17), and
 # stage-31's 1:1 Duet sub-threads, curved stems, native Swarm, G1–G10 gems & Memory fix (build 18), and
 # stage-32's full 14-bee audit sweep (13 PNG paragraph brand icons, CRLF SSE, /task SSE/reconcile, [⊞ | ⓘ] separation, 1/N wizard, Make in-studio picker, PiP isolation, AlarmKit/Notifications/Share native fixes, Settings & Memory upgrades, build 19), and
-# stage-33's full 1:1 Claude Duet transformation (direct-to-main-bot launch, 78%/22% warm-paper tree drawer, [⊞° | I] & searchable Duet settings, 5x8x6 manual avatar studio with 14 calligrapher actions, all 80 animated inline drawings, and 21 Duet PNG icons/splashes/lock-screen & Share Sheet medallions, build 20).
-git apply -v "$HERE/client-stage33-20261212.patch"
+# stage-33's full 1:1 Claude Duet transformation (direct-to-main-bot launch, 78%/22% warm-paper tree drawer, [⊞° | I] & searchable Duet settings, 5x8x6 manual avatar studio with 14 calligrapher actions, all 80 animated inline drawings, and 21 Duet PNG icons/splashes/lock-screen & Share Sheet medallions, build 20), and
+# stage-34's Mosen 1.1.2 Cloud Computer & Remote Mac/Desktop stack (native 60fps H.264 RakazoRemoteScreen + 120Hz CADisplayLink RakazoRemoteTrackpad + persistent root PiP, Dark Cockpit & 中文直输/语音直落, Mac Companion Agent pairing & single-window portrait resize + physical yield, build 21).
+git apply -v "$HERE/client-stage34-20261212.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -733,7 +734,8 @@ for (const token of [
 for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-document-scanner \
   rakazo-pdf-view rakazo-quick-look photo-picker message-image-actions rakazo-composer-keyboard \
   rakazo-calendar rakazo-list-scroll rakazo-notifications rakazo-file-drop rakazo-fold-regions \
-  rakazo-install-source rakazo-network-cache rakazo-sheet-layout rakazo-app-icon rakazo-app-usage; do
+  rakazo-install-source rakazo-network-cache rakazo-sheet-layout rakazo-app-icon rakazo-app-usage \
+  rakazo-remote-screen; do
   test -f "apps/mobile/modules/${module}/expo-module.config.json" ||
     { echo "::error::native module ${module} is missing from the tree"; exit 1; }
 done
@@ -758,7 +760,7 @@ grep -q '等待网络，恢复后自动发送' apps/mobile/components/thread/fai
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "20") throw new Error("ios.buildNumber is not 20");
+if (String(appJson.ios?.buildNumber) !== "21") throw new Error("ios.buildNumber is not 21");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -891,7 +893,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "20"' apps/mobile/app.json
+grep -q '"buildNumber": "21"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -947,7 +949,7 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
 grep -q 'group.com.rakazo.app' apps/mobile/app.json
-grep -q '"buildNumber": "20"' apps/mobile/app.json
+grep -q '"buildNumber": "21"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -965,11 +967,34 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "20"' apps/mobile/app.json
+grep -q '"buildNumber": "21"' apps/mobile/app.json
+
+# Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
+test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
+grep -q 'RakazoRemoteScreenModule' apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
+grep -q 'RakazoRemoteTrackpadModule' apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
+grep -q 'RakazoRemotePipHostModule' apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
+test -f apps/mobile/lib/computers/native-remote-screen.ts
+test -f apps/mobile/components/computers/computer-remote-window.tsx
+test -f apps/mobile/components/computers/user-computer-section.tsx
+test -f apps/mobile/components/computers/user-computer-remote-modal.tsx
+grep -q 'NativePipHost' apps/mobile/app/_layout.tsx
+test -f tools/rakazo-mac-agent/RakazoMacAgent.swift
+test -f tools/rakazo-mac-agent/Info.plist
+test -f tools/rakazo-mac-agent/install.sh
+bash -n tools/rakazo-mac-agent/install.sh
 
 npm i -g pnpm@12.18.0
 # Fast e2e path: the tree is patched and pnpm is on PATH; the native app comes from an earlier run.
 if [ -n "${SKIP_NATIVE:-}" ]; then exit 0; fi
+if [ "$(uname -s)" = "Darwin" ]; then
+  xcrun --sdk macosx swiftc -O \
+    -target "$(uname -m)-apple-macosx13.0" \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker tools/rakazo-mac-agent/Info.plist \
+    tools/rakazo-mac-agent/RakazoMacAgent.swift \
+    -o /tmp/rakazo-mac-agent-check
+  rm -f /tmp/rakazo-mac-agent-check
+fi
 pnpm install --frozen-lockfile
 
 cd apps/mobile

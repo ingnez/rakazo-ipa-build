@@ -1,4 +1,26 @@
-# 客户端同步官方 main：阶段 33（Build 20，2026-12-12）
+# 客户端同步官方 main：阶段 34（Build 21，2026-12-12）
+
+**阶段 34（本提交，Build 21）严格聚焦移植 Mosen 1.1.2 全栈云电脑与远端 Mac 控屏体验（`IMG_3491`–`IMG_3494`，全面对齐服务端 `local-20261212up51`，零改动非云电脑界面）**：
+
+① **iOS 原生 60fps 硬件级 H.264 解码与双通道传输（[apps/mobile/modules/rakazo-remote-screen](apps/mobile/modules/rakazo-remote-screen)）**：新增 Swift 模块 `RakazoRemoteScreenModule` / `RakazoRemoteSessionManager` / `RakazoRemoteScreenView`，支持 Mac 局域网 `NWConnection` + `AES-256-GCM` 直连（`0.65s` 并发竞速、`4B` 长度帧）、Mac `wss://` 二进制中继（断网自动重连与 `4401`/`4403`/`4408` 过期刷新），以及 Linux 云电脑 `:6080` 原生 60fps H.264 流（`?stream=1`，不可用或 4.5s 首帧超时自动无黑屏回退 noVNC WebView）；`AVSampleBufferDisplayLayer` 配合解码失效 Flush + `0.2s` 节流请求关键帧与 `0.65s/1.5s` 切前台速探彻底消除黑屏。
+
+② **120Hz 原生触控板与持久化两级系统画中画（PiP）**：新增 `RakazoRemoteTrackpadView` + `MosenTrackpadGestureRecognizer` 绕过 JS 桥直通原生发送，实现三段式 C¹ 平滑指针加速曲线、`CADisplayLink`（60–120Hz、`pow(0.055, dt)` 惯性滚动）、`270ms` 点按半拖、三指拖移、双指右键、三/四指系统手势及轻触觉反馈；在 [app/_layout.tsx](apps/mobile/app/_layout.tsx) 根层级挂载持久化 `RakazoRemotePipHostView` 支撑系统 `AVPictureInPictureController`（不破坏语音通话 `.playAndRecord`），并与 [computer-pip-overlay.tsx](apps/mobile/components/computer/computer-pip-overlay.tsx) 实现原生/JS 互斥降级及手动/后台双层隐私幕布。
+
+③ **云电脑概览页、深色全屏驾驶舱、`中文直输` 与长按语音直落（[computer.tsx](apps/mobile/app/computer.tsx)、[computer-remote-window.tsx](apps/mobile/components/computers/computer-remote-window.tsx)）**：概览页对齐 `IMG_3493`（双指 `1..3×` 预览缩放、`你已接管`/`释放控制` 与右上角 iOS 26 玻璃维修菜单 `停止/恢复/重置/更新电脑`）；全屏深色驾驶舱（`#0C0E12`）配备底栏 `[直触 | 右键 | 键盘 | 释放控制]`（`250ms` 长按「键盘」即时语音听写并松手落盘电脑光标）与 `•••` 缩放/适合/填满/粘贴剪贴板/画质/三指拖移弹窗；新增 `RemoteMiniKeyboard`（152pt）与 `RemoteCompactComposeBar`（`直输`/`草稿` 双模拼音替换直输）及 `setKeyboardFocus`（24pt 光标避让动画）。
+
+④ **「我的电脑」单窗口直连、竖屏自适应与 6 位码一键配对（[user-computer-section.tsx](apps/mobile/components/computers/user-computer-section.tsx)、[user-computer-remote-modal.tsx](apps/mobile/components/computers/user-computer-remote-modal.tsx)、[computers.tsx](apps/mobile/app/(settings)/computers.tsx)、[tools/rakazo-mac-agent](tools/rakazo-mac-agent)）**：展示运行中应用卡片图标（最多 10 个）与弹窗底部切换条（最多 14 个），支持 `fitMobile` 竖屏比例（`0.38..0.85`）自适应及断开/退出无损还原、`physicalYield` 物理键鼠优先让权提示横幅，并在「设置 → 电脑」提供优先执行切换（我的电脑 / 云电脑）与 6 位配对码一键复制安装 Mac 伴侣守护程序。
+
+## 阶段 34 交付（Build 21）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage34-20261212.patch`（累积二进制补丁，含 Stage 1–33 全部内容与 Stage 34 全套云电脑/远端 Mac 改造，基于上游 `23e38e36`） |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"20"` → `"21"`，`st32src` 提交 `14f661bd0` |
+| 检查与测试 | `biome check` 全部改动 JS/TS/JSON **0 错误**（UI `.tsx` 零硬编码色值）；`tsrs --noEmit`（`@rakazo/contracts` + `@rakazo/mobile`）**0 错误**；Vitest **81 文件 / 1,507/1,507 通过**；`expo export:embed` iOS 生产包（4,468 模块，`asyncRequire("react-native") = 0`）；干净树 `23e38e36` 补丁回放 `git write-tree`（`583a562ca3334a172710592f98b24bf0e55ba61f`）一致且 Stage 1–34 `SKIP_NATIVE=1 build.sh` 静态门禁通过 |
+
+---
+
+# 历史：阶段 33（Build 20，2026-12-12）
 
 **阶段 33（本提交，Build 20）基于 Stage 32 全面落地 Claude Duet（`Aibo.app` 1.261208.51）视觉与全栈交互改造，全面对齐服务端 `local-20261212up50`**：
 

@@ -1,4 +1,28 @@
-# 客户端同步官方 main：阶段 34（Build 21，2026-12-12）
+# 客户端同步官方 main：阶段 35（Build 22，2026-12-12）
+
+**阶段 35（本提交，Build 22）全面解决 8 项真机体验与 Claude Duet 1:1 视觉细节问题 + 12 蜜蜂全端深度排障（全面对齐服务端 `local-up52`）**：
+
+① **顶栏控件与左侧抽屉 1:1 对齐 Claude Duet（`IMG_3497` / `IMG_3498`）**：[chat-header-layout.ts](packages/core/src/threads/chat-header-layout.ts) 将两侧安全通道拓宽至 `CHAT_HEADER_BUTTON_LANE = 116`（保持 `CHAT_HEADER_AVATAR = 64`）；[chat-header-bar.tsx](apps/mobile/components/thread/header/chat-header-bar.tsx) 升级为 `16pt` 页边距、`48×48pt` 左上角不对称三杠按钮及 `96×48pt` 右上角无竖线一体胶囊（`21pt` 合并内墙 `⊞°` 与悬浮内嵌 `38pt` 用户首字母圆徽章 `16pt`）；[channel-quick-drawer.tsx](apps/mobile/components/thread/channel-quick-drawer.tsx) 扩至 `83%`（上限 `372pt`）、无灰底环 `plate={false}` 头像、完整跑道胶囊主频道、独立 `18×38` `╰` 弯枝线、去除头像重复红点与 `＋ 新建 Bot` 双加号、单行无副标题行收紧及 `48pt` 右侧露边菜单+实色遮缝帘。
+
+② **修复 `/integrations`（`IMG_3499`）与 `/new-bot`（`IMG_3501`）半屏弹窗中段全白盲区 + 顶部关闭按钮**：[app/_layout.tsx](apps/mobile/app/_layout.tsx) 在 iOS 将 `(settings)`、`new-bot`、`server` 从触发 `RNSScreenView` `tryFindDescendantScrollView` KVO 高度覆写 Bug 的 `formSheet` + 小数高度切为原生 `pageSheet`；[(settings)/_layout.tsx](apps/mobile/app/(settings)/_layout.tsx) 在直接从右上角打开非 `account` 根页时提供左上角 `×` 关窗按钮并保留右侧 `+`；[account.tsx](apps/mobile/app/(settings)/account.tsx) 按 `me?.billingEnabled` 门控计费查询并补全 `/profile` 右箭头；[appearance.tsx](apps/mobile/app/(settings)/appearance.tsx) 改用响应式 `useMobileTokens()`。
+
+③ **冷启动首屏秒进主频道（`IMG_3502`）**：[app.json](apps/mobile/app.json) 新增 `"checkAutomatically": "ON_ERROR_RECOVERY"` 与 `"fallbackToCacheTimeout": 0`；[api-server.ts](apps/mobile/lib/api/api-server.ts)、[appearance.ts](apps/mobile/lib/appearance/appearance.ts)、[chat-appearance.ts](apps/mobile/lib/appearance/chat-appearance.ts)、[i18n.ts](apps/mobile/lib/i18n/i18n.ts) 与 [launch-warmup.ts](apps/mobile/lib/launch-warmup.ts) 新增 `SecureStore.getItem` 同步水合与 `rakazo.fast-main-bot.v1` 主 Bot 快照（登出即清）；[app/index.tsx](apps/mobile/app/index.tsx) 首帧直跳 `/thread` 并跳过冗余 Inbox 拉取；[app/_layout.tsx](apps/mobile/app/_layout.tsx) 将头像清缓存延后至首帧后 1.5s 且统一容错启动 Promise。
+
+④ **灵动拟真 Bot 头像 + 全量 80 组会动的手绘插画与欢迎卡（`IMG_3497`）**：新增无 Reanimated 依赖的 [avatar-focus.tsx](apps/mobile/lib/bots/avatar-focus.tsx)；[duet-line-avatar.ts](apps/mobile/lib/bots/duet-line-avatar.ts) 与 [duet-line-avatar.tsx](apps/mobile/components/bots/duet-line-avatar.tsx) 新增 `autonomousLife`（闲置 12fps/85ms 呼吸 + 每 4.5–8s 基于 Bot 造型的微表情，忙碌即刻让位）及 `pokeSignal` 轻点三段互动（挂载于 [chat-header-hero.tsx](apps/mobile/components/thread/header/chat-header-hero.tsx) 等）；[duet-inline-drawing.tsx](apps/mobile/components/drawings/duet-inline-drawing.tsx) 新增画完后末尾 3–4 帧沸墨循环（`idleLoop="boil"`）及流转分泡 4s 去重，[duet-drawings-registry.ts](apps/mobile/lib/drawings/duet-drawings-registry.ts) 加深浅色块 `#DCD8CF` 并扩充 60+ 语义别名；`markdown.ts` / `conversational-bubbles.ts` / `message-text.ts` 兼容全角空格 `\u3000`；[app/_layout.tsx](apps/mobile/app/_layout.tsx) 全局挂载 `InlineDrawingRendererContext`，空对话渲染 [duet-welcome-card.tsx](apps/mobile/components/thread/duet-welcome-card.tsx)；推送扩展与共享容器清旧缓存改用 `.duet-v2` 标记与 `duet:` 配饰完整解析。
+
+⑤ **12 蜜蜂联合全面排障（聊天引用、`/task`、蜂群/Make/OAuth、Swift 硬件控屏/PiP/闹钟/网络）**：[thread-rows.tsx](apps/mobile/components/thread/thread-rows.tsx) 与 [thread-screen.tsx](apps/mobile/components/thread/thread-screen.tsx) 传参完整并清洗 Markdown 实现精准单段引用（`IMG_3472`），[special-message-card.tsx](apps/mobile/components/thread/special-message-card.tsx) 修复 `#专员` 左侧弧线；[task-subthread-screen.tsx](apps/mobile/components/tasks/task-subthread-screen.tsx) 修复 `\r\n` SSE、轮询保流与 `resolved` 清零；[swarm-board-sheet.tsx](apps/mobile/components/tasks/swarm-board-sheet.tsx)、[thread-make-flow.tsx](apps/mobile/components/thread/thread-make-flow.tsx)、[pinned-workspace-pages.ts](apps/mobile/lib/make/pinned-workspace-pages.ts) 与 [use-app-connect.ts](apps/mobile/lib/cards/use-app-connect.ts) / [use-connection-actions.ts](apps/mobile/components/integrations/use-connection-actions.ts) 实现蜂群退场延时、Make 单发防抖、App 内 `WebBrowser.openAuthSessionAsync` 授权及多卡横向滑动互斥；[RakazoRemoteSessionManager.swift](apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift) 与 [app/computer.tsx](apps/mobile/app/computer.tsx) 修复 MRDP `0x11` 鼠标字节序、19 字节 `0x12` 滚轮、`sendKey(2)` 原子按键、退屏前先清 URL 止 403、AVCC 全帧校验与 PiP 保活；[PhoneAlarmKit.swift](apps/mobile/modules/rakazo-connectors/ios/PhoneAlarmKit.swift)、[RakazoWorkActivities.swift](apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift)、[RakazoIncomingCalls.swift](apps/mobile/modules/rakazo-notifications/ios/RakazoIncomingCalls.swift)、[server-headers.ts](apps/mobile/lib/api/server-headers.ts)、[thread-read.ts](apps/mobile/lib/thread/thread-read.ts) 与 [user-error.ts](packages/core/src/primitives/user-error.ts) 补全异步授权校验、灵动岛 `pushType: .token` 替换、后台任务超时防护及断网自动重连。
+
+## 阶段 35 交付（Build 22）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage35-20261212.patch`（累积二进制补丁，含 Stage 1–34 与 Stage 35 全量升级，基于上游 `23e38e36`） |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"21"` → `"22"`，`st32src` 提交 `f53bcc686` |
+| 检查与测试 | `biome check` 92 个改动 TS/TSX/JSON 文件 **0 错误**（UI `.tsx` 零新增硬编码色值）；`tsrs --noEmit` 5 包 **0 错误**；Metro `expo export:embed` iOS 生产包（4,470 模块，`asyncRequire("react-native") = 0`）；`RakazoMacAgent.swift` & `install.sh` 及 `@rakazo/contracts`/`@rakazo/core` 与服务端 `local-up52`（`75768a151`）字节对齐；干净树 `23e38e36` 补丁回放 `git write-tree`（`9aacb3cd7585bbfa7791f3b2c9e6adca2947fc72`）一致且 Stage 1–35 静态断言全通过 |
+
+---
+
+# 历史：阶段 34（Build 21，2026-12-12）
 
 **阶段 34（本提交，Build 21）严格聚焦移植 Mosen 1.1.2 全栈云电脑与远端 Mac 控屏体验（`IMG_3491`–`IMG_3494`，全面对齐服务端 `local-20261212up51`，零改动非云电脑界面）**：
 

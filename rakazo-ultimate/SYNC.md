@@ -1,4 +1,26 @@
-# 客户端同步官方 main：阶段 36（Build 23，2026-12-12）
+# 客户端同步官方 main：阶段 37（Build 24，2026-12-12）
+
+**阶段 37（本提交，Build 24）在 Stage 36（Build 23）基础上修复前后台跑任务时 Bot 头像卡死单一 `ambient` 动作的问题，并彻底修通云电脑与远程 Mac 全屏页的画面缩放（`100% / 150% / 200%` 与 `− / +`）及 `适合窗口 / 填满窗口` 模式**：
+
+① **打通前后台实时工具动作信号源（继续保持名字下方零文字条）**：[thread-screen.tsx](apps/mobile/components/thread/thread-screen.tsx) 将 `liveActivityLine(snap?.messages ?? []) ?? backgroundActivity.line ?? newestOpenLedgerTask?.step ?? newestOpenLedgerTask?.title` 与等待状态（`avatarWaiting`）汇入新 `avatarToolHint`，经 [chat-header-bar.tsx](apps/mobile/components/thread/header/chat-header-bar.tsx) → [chat-header-hero.tsx](apps/mobile/components/thread/header/chat-header-hero.tsx) → [animated-bot-avatar.tsx](apps/mobile/components/animated-bot-avatar.tsx) 透传至活体头像，`statusLabel` 仍维持 `undefined`。
+
+② **补齐 `search / read / web / computer / write / think / wait` 动作映射与后台轮换兜底**：[duet-line-avatar.ts](apps/mobile/lib/bots/duet-line-avatar.ts) 新增 `DuetAvatarToolHint` 联合类型；[activity-label.ts](apps/mobile/lib/activity-label.ts) 新增 `resolveAvatarToolHint`，把中英文工具步骤识别为 6 类工作态并排除通用 `正在处理`；[duet-line-avatar.tsx](apps/mobile/components/bots/duet-line-avatar.tsx) 的 `resolveDuetAvatarMode` 将全套具体工具提示置于 `backgroundOnly` `ambient` 拦截之前，并在后台无明确工具提示时通过 `BACKGROUND_WORK_CYCLE_MODES`（`thinking / reading / searching / writing`，4.2s 节拍）自然切态。
+
+③ **抽屉全部专员 Bot 开启 `autonomousLife` 自主微动**：[channel-quick-drawer.tsx](apps/mobile/components/thread/channel-quick-drawer.tsx) 为非主 Bot 列表项的 `BotAvatar` 同步开启 `autonomousLife`。
+
+④ **云电脑 & 远程 Mac 全屏 `100% / 150% / 200%` 缩放与 `适合窗口 / 填满窗口` 全链路接通**：[RakazoRemoteScreenView.swift](apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenView.swift)、[RakazoRemoteSessionManager.swift](apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift) 与 [RakazoRemoteScreenModule.swift](apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenModule.swift) 新增 `setZoomScale` / `setFitMode` 属性与方法，按 `fit/fill` 计算 `displayLayer.frame = currentVideoRect()` 并打通单双指平移（`viewportPanRecognizer` / `handleDirectScroll`）；[computer-remote-window.tsx](apps/mobile/components/computers/computer-remote-window.tsx) 新增一键 `100% / 150% / 200%` 预设按钮、Reanimated 比例/位置联动与兜底 `WebView` `cockpit-fallback-viewport` 几何尺寸切换；[computer.tsx](apps/mobile/app/computer.tsx) 与 [user-computer-remote-modal.tsx](apps/mobile/components/computers/user-computer-remote-modal.tsx) 完整双向绑定缩放比例与适合/填满模式。
+
+## 阶段 37 交付（Build 24）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage37-20261212.patch`（累积二进制补丁，含 Stage 1–36 与 Stage 37 全量升级，基于上游 `23e38e36`） |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"23"` → `"24"`，`CFBundleDisplayName`: `"Pig Bot"`，`st32src` 提交 `657017761` |
+| 检查与测试 | `biome check` 全部改动文件 **0 错误**（UI `.tsx` 零硬编码 `#RRGGBB`）；`tsrs --noEmit` 5 包 **0 错误**；Vitest 8 套件 **152/152 通过**（含 `computer-cockpit`、`computer-viewport`、`computer-screen`、`activity-label`、`ledger-tasks`、`duet-line-avatar`、`chat-header-hero`、`chat-header-bar`）；Metro `expo export:embed` iOS 生产包（4,469 模块，`asyncRequire("react-native") = 0`）；干净树 `23e38e36` 补丁回放 `git write-tree`（`07319662499e967d873431256b2eb6f8cefa1929`）一致且 Stage 1–37 静态断言全通过 |
+
+---
+
+# 历史：阶段 36（Build 23，2026-12-12）
 
 **阶段 36（本提交，Build 23）在 Stage 35（Build 22）基础上 1:1 对标 Claude Duet 完成 8 项体验精修、品牌独立更名「Pig Bot」与全链路去 Rakazo 化（全面对齐服务端 `local-up52c`）**：
 

@@ -446,7 +446,7 @@ index dd48b59f8..6ca496ece 100644
      before = page.olderCursor ?? undefined;
    } while (before !== undefined);
 diff --git a/apps/mobile/app.json b/apps/mobile/app.json
-index 6f6297a4c..1d2261b98 100644
+index 6f6297a4c..fb201bdf0 100644
 --- a/apps/mobile/app.json
 +++ b/apps/mobile/app.json
 @@ -4,19 +4,34 @@
@@ -553,7 +553,7 @@ index 6f6297a4c..1d2261b98 100644
      "ios": {
        "bundleIdentifier": "com.rakazo.app",
 -      "buildNumber": "1",
-+      "buildNumber": "23",
++      "buildNumber": "24",
        "supportsTablet": true,
 -      "icon": "../../packages/ui-tokens/assets/Rakazo.icon",
 +      "icon": "./assets/bot-icon.png",
@@ -14049,7 +14049,7 @@ index 4ac982a91..5a176b8b6 100644
      />
    );
 diff --git a/apps/mobile/app/computer.tsx b/apps/mobile/app/computer.tsx
-index c653dd30f..627462d4e 100644
+index c653dd30f..daaf0d305 100644
 --- a/apps/mobile/app/computer.tsx
 +++ b/apps/mobile/app/computer.tsx
 @@ -1,7 +1,16 @@
@@ -14122,7 +14122,7 @@ index c653dd30f..627462d4e 100644
  import {
    COMPUTER_LIFECYCLE_TIMEOUT_MS,
    controlLabel,
-@@ -55,23 +73,63 @@ import {
+@@ -55,23 +73,64 @@ import {
    screenPageStatus,
    screenStreamKey,
  } from "../lib/computers/computer";
@@ -14137,6 +14137,7 @@ index c653dd30f..627462d4e 100644
    isComputerKeyboardReadyMessage,
    NATIVE_COMPUTER_KEYBOARD_BOOT,
  } from "../lib/computers/computer-keyboard";
++import type { ViewportFitMode } from "../lib/computers/computer-viewport";
 +import {
 +  cockpitPointerClickScript,
 +  cockpitPointerMoveScript,
@@ -14189,7 +14190,7 @@ index c653dd30f..627462d4e 100644
  export default function Computer() {
    const sideInsets = useSideInsets();
    const { t } = useLingui();
-@@ -80,9 +138,49 @@ export default function Computer() {
+@@ -80,9 +139,49 @@ export default function Computer() {
    const windowSize = useWindowDimensions();
    const stacked = stacksAtTextScale(windowSize.fontScale);
    const folds = useFoldRegions();
@@ -14240,7 +14241,7 @@ index c653dd30f..627462d4e 100644
    const {
      computer,
      setComputer,
-@@ -105,8 +203,20 @@ export default function Computer() {
+@@ -105,8 +204,21 @@ export default function Computer() {
    const [switchingCount, setSwitchingCount] = useState(0);
    const switching = switchingCount > 0;
    const [computerOpen, setComputerOpen] = useState(false);
@@ -14257,12 +14258,13 @@ index c653dd30f..627462d4e 100644
 +  const [nativePipActive, setNativePipActive] = useState(false);
 +  const [threeFingerDrag, setThreeFingerDrag] = useState(false);
 +  const [cockpitScale, setCockpitScale] = useState(1);
++  const [cockpitFitMode, setCockpitFitMode] = useState<ViewportFitMode>("fit");
 +  const hasNativeFirstFrameRef = useRef(false);
 +
    const autoBooted = useRef<string | null>(null);
    const screenWebViewRef = useRef<WebView<object>>(null);
    const keyboardGate = useRef({
-@@ -115,17 +225,17 @@ export default function Computer() {
+@@ -115,17 +227,17 @@ export default function Computer() {
      bridge: createComputerKeyboardBridge(),
    });
    const heldScreenUrl = useRef<string | null>(null);
@@ -14286,7 +14288,7 @@ index c653dd30f..627462d4e 100644
    const unreachableScreen =
      computer?.state === "running" && Boolean(screenUrl) && !embeddedScreenUrl;
  
-@@ -133,7 +243,119 @@ export default function Computer() {
+@@ -133,7 +245,119 @@ export default function Computer() {
      computer?.controlHolder === "user" &&
      computer.controlBotId === botId &&
      !computer.controlledByOther;
@@ -14407,7 +14409,7 @@ index c653dd30f..627462d4e 100644
    const tabletop = hasControl ? tabletopLayout(windowSize.width, windowSize.height, folds) : null;
    const screenVisible =
      computerOpen && computer?.state === "running" && Boolean(embeddedScreenUrl) && !screenError;
-@@ -143,8 +365,6 @@ export default function Computer() {
+@@ -143,8 +367,6 @@ export default function Computer() {
      screenVisible,
    );
    heldScreenUrl.current = loadedScreenUrl;
@@ -14416,7 +14418,7 @@ index c653dd30f..627462d4e 100644
    const keyboardSurfaceKey = `${computerOpen}:${hasControl}:${screenReload}:${loadedScreenUrl ?? ""}`;
    if (keyboardGate.current.key !== keyboardSurfaceKey) {
      keyboardGate.current = {
-@@ -154,15 +374,25 @@ export default function Computer() {
+@@ -154,15 +376,25 @@ export default function Computer() {
      };
    }
    const keyboardSession = String(keyboardGate.current.session);
@@ -14444,7 +14446,7 @@ index c653dd30f..627462d4e 100644
  
    function injectKeyboardCommands(commands: ComputerKeyboardCommand[]) {
      const webView = screenWebViewRef.current;
-@@ -170,11 +400,65 @@ export default function Computer() {
+@@ -170,11 +402,65 @@ export default function Computer() {
      for (const command of commands) webView.injectJavaScript(computerKeyboardScript(command));
    }
  
@@ -14513,7 +14515,7 @@ index c653dd30f..627462d4e 100644
  
    useEffect(() => {
      setComputer(null);
-@@ -192,8 +476,6 @@ export default function Computer() {
+@@ -192,8 +478,6 @@ export default function Computer() {
      return () => refreshController.dispose();
    }, [botId, refreshController]);
  
@@ -14522,7 +14524,7 @@ index c653dd30f..627462d4e 100644
    useEffect(() => {
      if (!botId) return;
      if (foreground) refreshController.resume();
-@@ -216,18 +498,11 @@ export default function Computer() {
+@@ -216,18 +500,11 @@ export default function Computer() {
      await refresh().catch(() => undefined);
      heldScreenUrl.current = null;
      setScreenError(null);
@@ -14542,7 +14544,7 @@ index c653dd30f..627462d4e 100644
    const screenReconnect = useMemo(() => createScreenReconnect(), [botId]);
    const screenReconnectTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
    const screenReconnectWait = useRef<AbortController | null>(null);
-@@ -237,7 +512,6 @@ export default function Computer() {
+@@ -237,7 +514,6 @@ export default function Computer() {
      (state: ScreenPageState) => {
        const next = screenReconnect.report(state);
        if (next !== "reconnect") {
@@ -14550,7 +14552,7 @@ index c653dd30f..627462d4e 100644
          const failed = next === "error";
          setScreenOriginError(failed);
          setScreenError(
-@@ -249,8 +523,6 @@ export default function Computer() {
+@@ -249,8 +525,6 @@ export default function Computer() {
          );
          return;
        }
@@ -14559,7 +14561,7 @@ index c653dd30f..627462d4e 100644
        if (screenReconnecting.current) return;
        screenReconnecting.current = true;
        clearTimeout(screenReconnectTimer.current);
-@@ -260,9 +532,6 @@ export default function Computer() {
+@@ -260,9 +534,6 @@ export default function Computer() {
        const url = currentScreenUrl.current;
        const delay = screenReconnect.delayMs();
        screenReconnectTimer.current = setTimeout(() => {
@@ -14569,7 +14571,7 @@ index c653dd30f..627462d4e 100644
          const probe = url && isProxiedScreenPage(url) ? screenProbeUrl(url) : null;
          void waitForScreenPage(
            async (signal) => (probe ? screenPageStatus(probe, fetch, signal) : 200),
-@@ -282,15 +551,13 @@ export default function Computer() {
+@@ -282,15 +553,13 @@ export default function Computer() {
      screenReconnecting.current = false;
      screenReconnect.loaded();
    }, [screenReconnect]);
@@ -14586,7 +14588,7 @@ index c653dd30f..627462d4e 100644
      [
        botId,
        computerOpen,
-@@ -299,6 +566,19 @@ export default function Computer() {
+@@ -299,6 +568,19 @@ export default function Computer() {
      ],
    );
  
@@ -14606,7 +14608,7 @@ index c653dd30f..627462d4e 100644
    useEffect(() => {
      if (!computerOpen) return;
      let backgrounded = false;
-@@ -313,12 +593,10 @@ export default function Computer() {
+@@ -313,12 +595,10 @@ export default function Computer() {
  
    useEffect(() => {
      if (!botId || !foreground || computer?.state !== "running") return;
@@ -14621,7 +14623,7 @@ index c653dd30f..627462d4e 100644
      const timer = setInterval(
        ping,
        hasControl ? COMPUTER_CONTROL_HEARTBEAT_MS : COMPUTER_HEARTBEAT_MS,
-@@ -327,9 +605,6 @@ export default function Computer() {
+@@ -327,9 +607,6 @@ export default function Computer() {
      return () => clearInterval(timer);
    }, [botId, computer?.state, foreground, hasControl]);
  
@@ -14631,7 +14633,7 @@ index c653dd30f..627462d4e 100644
    const heldBotId = hasControl && computerOpen ? botId : undefined;
    const heldLeaseId = heldBotId ? computer?.controlLeaseId : undefined;
    useEffect(() => {
-@@ -341,9 +616,9 @@ export default function Computer() {
+@@ -341,9 +618,9 @@ export default function Computer() {
      };
    }, [heldBotId, heldLeaseId]);
  
@@ -14642,7 +14644,7 @@ index c653dd30f..627462d4e 100644
      const needsTakeover = takeControl && !hasControl;
      try {
        const opened = await bootComputer({
-@@ -383,8 +658,10 @@ export default function Computer() {
+@@ -383,8 +660,10 @@ export default function Computer() {
      if (!botId || !refreshController.isActive()) return;
      const action = refreshController.beginAction();
      setReleasing(true);
@@ -14654,7 +14656,7 @@ index c653dd30f..627462d4e 100644
        await rpc("computer/release", { botId, reason });
        if (!action.isActive()) return;
        setComputerOpen(false);
-@@ -407,6 +684,9 @@ export default function Computer() {
+@@ -407,6 +686,9 @@ export default function Computer() {
      setError(null);
      try {
        if (hasControl) {
@@ -14664,7 +14666,7 @@ index c653dd30f..627462d4e 100644
          await rpc("computer/release", {
            botId,
            reason: computer?.takeoverRequested ? "skipped" : undefined,
-@@ -428,6 +708,107 @@ export default function Computer() {
+@@ -428,6 +710,107 @@ export default function Computer() {
      }
    }
  
@@ -14772,7 +14774,7 @@ index c653dd30f..627462d4e 100644
    const keyboardBar = hasControl ? (
      <ComputerKeyboardBar
        active={computerOpen && !releasing}
-@@ -436,14 +817,13 @@ export default function Computer() {
+@@ -436,14 +819,13 @@ export default function Computer() {
        }}
      />
    ) : null;
@@ -14788,7 +14790,7 @@ index c653dd30f..627462d4e 100644
    const allowanceUsed = computer?.state !== "running" && isComputerAllowanceUsed(error);
    const canRetry = !allowanceUsed && !bootPending && (bootFailed || computer?.state === "error");
    const screenRetry =
-@@ -456,277 +836,127 @@ export default function Computer() {
+@@ -456,277 +838,127 @@ export default function Computer() {
        prominence="primary"
        size="default"
        onPress={() => {
@@ -14995,6 +14997,8 @@ index c653dd30f..627462d4e 100644
 -        onChange={(mode) => void setComputerMode(mode)}
 -      />
 +          ) : null}
++
++          {retryScreenAction}
  
 -      <Modal
 -        visible={computerOpen}
@@ -15008,8 +15012,6 @@ index c653dd30f..627462d4e 100644
 -            behavior="height"
 -            enabled={!tabletop}
 -            style={{ flex: 1, backgroundColor: tokens.background }}
-+          {retryScreenAction}
-+
 +          {allowanceUsed ? (
 +            <NativeActionButton
 +              label={t`Upgrade`}
@@ -15167,7 +15169,7 @@ index c653dd30f..627462d4e 100644
                    onScreenState={onScreenState}
                    onLoadStart={onScreenLoadStart}
                    onRendererLost={() => void reloadScreen()}
-@@ -739,32 +969,320 @@ export default function Computer() {
+@@ -739,32 +971,330 @@ export default function Computer() {
                    }}
                  />
                ) : (
@@ -15228,7 +15230,13 @@ index c653dd30f..627462d4e 100644
 +                  style={StyleSheet.absoluteFill}
 +                />
 +              ) : null}
-+            </View>
+             </View>
+-            {tabletop ? (
+-              // A fixed lower half, so the keyboard lifts the bar without pushing the desktop.
+-              <View style={{ height: windowSize.height - tabletop.top, paddingTop: tabletop.gap }}>
+-                <KeyboardAvoidingView
+-                  behavior="height"
+-                  style={{ flex: 1, justifyContent: "flex-end" }}
 +
 +            <View
 +              style={{
@@ -15260,13 +15268,7 @@ index c653dd30f..627462d4e 100644
 +                  onPress={() => void openComputer({ takeControl: true })}
 +                />
 +              )}
-             </View>
--            {tabletop ? (
--              // A fixed lower half, so the keyboard lifts the bar without pushing the desktop.
--              <View style={{ height: windowSize.height - tabletop.top, paddingTop: tabletop.gap }}>
--                <KeyboardAvoidingView
--                  behavior="height"
--                  style={{ flex: 1, justifyContent: "flex-end" }}
++            </View>
 +
 +            {computer?.diskFullPercent !== undefined ? (
 +              <View
@@ -15397,7 +15399,15 @@ index c653dd30f..627462d4e 100644
 +          activeMode={activeMode}
 +          onActiveModeChange={handlePointerModeChange}
 +          scale={cockpitScale}
-+          onScaleChange={setCockpitScale}
++          onScaleChange={(next) => {
++            setCockpitScale(next);
++            nativeBindings?.module.setZoomScale?.(next);
++          }}
++          fitMode={cockpitFitMode}
++          onFitModeChange={(mode) => {
++            setCockpitFitMode(mode);
++            nativeBindings?.module.setFitMode?.(mode);
++          }}
 +          onResetZoom={() => nativeBindings?.module.resetZoom()}
 +          nativeStats={nativeStreamActive ? nativeStats : null}
 +          quality={nativeStreamActive ? nativeQuality : undefined}
@@ -15448,6 +15458,8 @@ index c653dd30f..627462d4e 100644
 +              <NativeScreenView
 +                inputMode={activeMode === "touch" ? "direct" : "trackpad"}
 +                showCursor={activeMode === "mouse"}
++                zoomScale={cockpitScale}
++                fitMode={cockpitFitMode}
 +                onFirstFrame={() => {
 +                  hasNativeFirstFrameRef.current = true;
 +                }}
@@ -15506,7 +15518,7 @@ index c653dd30f..627462d4e 100644
      </ScrollView>
    );
  }
-@@ -834,7 +1352,6 @@ function ScreenWebView({
+@@ -834,7 +1364,6 @@ function ScreenWebView({
    useEffect(() => {
      reportStarted.current = false;
    }, [loadedSource, nativeKeyboard]);
@@ -15514,7 +15526,7 @@ index c653dd30f..627462d4e 100644
    const pageLoad = useMemo(() => ({}), [loadedSource, nativeKeyboard]);
    useTimeout(
      () => {
-@@ -846,12 +1363,12 @@ function ScreenWebView({
+@@ -846,12 +1375,12 @@ function ScreenWebView({
    return (
      <WebView
        ref={webViewRef}
@@ -15530,7 +15542,7 @@ index c653dd30f..627462d4e 100644
        }
        injectedJavaScript={
          nativeKeyboard && keyboardSession ? computerKeyboardReadyProbe(keyboardSession) : undefined
-@@ -875,8 +1392,6 @@ function ScreenWebView({
+@@ -875,8 +1404,6 @@ function ScreenWebView({
        }}
        style={{ flex: 1, backgroundColor: tokens.background }}
        pointerEvents={interactive ? "auto" : "none"}
@@ -15539,7 +15551,7 @@ index c653dd30f..627462d4e 100644
        accessibilityElementsHidden={!interactive}
        importantForAccessibility={interactive ? "auto" : "no-hide-descendants"}
        javaScriptEnabled
-@@ -898,5 +1413,77 @@ function ScreenWebView({
+@@ -898,5 +1425,77 @@ function ScreenWebView({
  }
  
  const styles = StyleSheet.create({
@@ -96300,14 +96312,15 @@ index 000000000..c063a5217
 +}
 diff --git a/apps/mobile/components/animated-bot-avatar.tsx b/apps/mobile/components/animated-bot-avatar.tsx
 new file mode 100644
-index 000000000..66db61758
+index 000000000..66f8ed179
 --- /dev/null
 +++ b/apps/mobile/components/animated-bot-avatar.tsx
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,84 @@
 +import type { AvatarStageState, LogoAvatarActivity } from "@rakazo/core";
 +import { memo, useSyncExternalStore } from "react";
 +import { Image, View } from "react-native";
 +import type { SharedValue } from "react-native-reanimated";
++import type { DuetAvatarToolHint } from "../lib/bots/duet-line-avatar";
 +import { mobileLogoAvatarActivity } from "../lib/bots/logo-avatar-activity";
 +import { parseLumenLook } from "../lib/lumen/lumen-avatar";
 +import { DuetLineAvatar } from "./bots/duet-line-avatar";
@@ -96326,7 +96339,7 @@ index 000000000..66db61758
 +  active?: boolean;
 +  backgroundOnly?: boolean;
 +  swarm?: boolean;
-+  toolHint?: "search" | "computer" | "web" | null;
++  toolHint?: DuetAvatarToolHint;
 +  plate?: boolean;
 +  autonomousLife?: boolean;
 +  pokeSignal?: number;
@@ -100748,10 +100761,10 @@ index 000000000..c54612438
 +});
 diff --git a/apps/mobile/components/bots/duet-line-avatar.test.tsx b/apps/mobile/components/bots/duet-line-avatar.test.tsx
 new file mode 100644
-index 000000000..7c4e3cb6c
+index 000000000..7d113b5cf
 --- /dev/null
 +++ b/apps/mobile/components/bots/duet-line-avatar.test.tsx
-@@ -0,0 +1,520 @@
+@@ -0,0 +1,546 @@
 +// @vitest-environment jsdom
 +import { isBotAvatarValue } from "@rakazo/contracts";
 +import type { ReactNode } from "react";
@@ -100968,6 +100981,13 @@ index 000000000..7c4e3cb6c
 +    expect(resolveDuetAvatarMode({ activity: "computer" })).toBe("coding");
 +    expect(resolveDuetAvatarMode({ activity: "writing" })).toBe("writing");
 +    expect(resolveDuetAvatarMode({ backgroundOnly: true })).toBe("ambient");
++    expect(resolveDuetAvatarMode({ backgroundOnly: true, toolHint: "search" })).toBe("searching");
++    expect(resolveDuetAvatarMode({ backgroundOnly: true, toolHint: "read" })).toBe("reading");
++    expect(resolveDuetAvatarMode({ backgroundOnly: true, toolHint: "web" })).toBe("reading");
++    expect(resolveDuetAvatarMode({ backgroundOnly: true, toolHint: "computer" })).toBe("coding");
++    expect(resolveDuetAvatarMode({ backgroundOnly: true, toolHint: "write" })).toBe("writing");
++    expect(resolveDuetAvatarMode({ backgroundOnly: true, toolHint: "think" })).toBe("thinking");
++    expect(resolveDuetAvatarMode({ backgroundOnly: true, toolHint: "wait" })).toBe("waiting");
 +    expect(resolveDuetAvatarMode({ status: "running" })).toBe("thinking");
 +    expect(resolveDuetAvatarMode({ entranceActive: true })).toBe("celebrating");
 +    expect(resolveDuetAvatarMode({ status: "idle" })).toBe("idle");
@@ -101271,13 +101291,32 @@ index 000000000..7c4e3cb6c
 +    const settledSvg = view.querySelector('[data-svgxml="1"]')?.getAttribute("data-xml") ?? "";
 +    expect(settledSvg).toContain(DUET_IDLE_WAVE_PATH);
 +  });
++
++  it("rotates background work poses when autonomousLife and backgroundOnly have no specific toolHint", () => {
++    vi.useFakeTimers();
++    const view = renderAvatar({
++      size: 64,
++      status: "idle",
++      backgroundOnly: true,
++      autonomousLife: true,
++      live: true,
++    });
++    const samples = new Set<string>();
++    for (let step = 0; step < 4; step += 1) {
++      act(() => {
++        vi.advanceTimersByTime(step === 0 ? 120 : 4200);
++      });
++      samples.add(view.querySelector('[data-svgxml="1"]')?.getAttribute("data-xml") ?? "");
++    }
++    expect(samples.size).toBeGreaterThanOrEqual(3);
++  });
 +});
 diff --git a/apps/mobile/components/bots/duet-line-avatar.tsx b/apps/mobile/components/bots/duet-line-avatar.tsx
 new file mode 100644
-index 000000000..3fcbb30d6
+index 000000000..111c1c01f
 --- /dev/null
 +++ b/apps/mobile/components/bots/duet-line-avatar.tsx
-@@ -0,0 +1,568 @@
+@@ -0,0 +1,610 @@
 +import type { AvatarStageState, LogoAvatarActivity } from "@rakazo/core";
 +import { isRunWorking } from "@rakazo/core";
 +import type { ReactNode } from "react";
@@ -101289,6 +101328,7 @@ index 000000000..3fcbb30d6
 +import { useAvatarOnScreen } from "../../lib/bots/avatar-focus";
 +import type {
 +  CanonicalDuetLineMode,
++  DuetAvatarToolHint,
 +  DuetLineMode,
 +  DuetMicroExpression,
 +} from "../../lib/bots/duet-line-avatar";
@@ -101332,7 +101372,7 @@ index 000000000..3fcbb30d6
 +  ringing?: boolean;
 +  entrance?: boolean;
 +  previewMode?: DuetLineMode | null;
-+  toolHint?: "search" | "computer" | "web" | null;
++  toolHint?: DuetAvatarToolHint;
 +  testID?: string;
 +};
 +
@@ -101341,6 +101381,13 @@ index 000000000..3fcbb30d6
 +const FRAME_INTERVAL_MS = 33;
 +const AUTONOMOUS_BREATH_INTERVAL_MS = 42;
 +const AUTONOMOUS_BREATH_CYCLE_MS = 2300;
++const BACKGROUND_WORK_STAGE_MS = 4200;
++const BACKGROUND_WORK_CYCLE_MODES: readonly CanonicalDuetLineMode[] = [
++  "thinking",
++  "reading",
++  "searching",
++  "writing",
++];
 +
 +const WORKING_ACTIVITIES = new Set<string>([
 +  "thinking",
@@ -101406,7 +101453,7 @@ index 000000000..3fcbb30d6
 +  swarm?: boolean;
 +  waiting?: boolean;
 +  ringing?: boolean;
-+  toolHint?: "search" | "computer" | "web" | null;
++  toolHint?: DuetAvatarToolHint;
 +}): DuetLineMode {
 +  if (input.previewMode) return normalizeDuetMode(input.previewMode);
 +  if ((input.pokeCombo ?? 0) >= 2) return "playful";
@@ -101425,16 +101472,24 @@ index 000000000..3fcbb30d6
 +  ) {
 +    return "swarm";
 +  }
-+  if (input.waiting || input.activity === "waiting" || isWaitingStatus(input.status)) {
++  if (
++    input.waiting ||
++    input.toolHint === "wait" ||
++    input.activity === "waiting" ||
++    isWaitingStatus(input.status)
++  ) {
 +    return "waiting";
 +  }
 +  if (input.ringing) return "listening";
 +  if (input.composing || input.stageState === "speaking") return "speaking";
 +  if (input.stageState === "listening") return "listening";
 +  if (input.toolHint === "search") return "searching";
-+  if (input.activity === "reading") return "reading";
++  if (input.activity === "reading" || input.toolHint === "read" || input.toolHint === "web") {
++    return "reading";
++  }
 +  if (input.activity === "computer" || input.toolHint === "computer") return "coding";
-+  if (input.activity === "writing") return "writing";
++  if (input.activity === "writing" || input.toolHint === "write") return "writing";
++  if (input.activity === "thinking" || input.toolHint === "think") return "thinking";
 +  if (input.backgroundOnly) return "ambient";
 +  if (
 +    input.stageState === "thinking" ||
@@ -101571,7 +101626,8 @@ index 000000000..3fcbb30d6
 +    () => resolveDuetLineSpec({ value: color, name, identity, chief }),
 +    [color, name, identity, chief],
 +  );
-+  const mode = normalizeDuetMode(
++  const botSeed = useMemo(() => duetBotSeed({ identity, name, color }), [identity, name, color]);
++  const baseMode = normalizeDuetMode(
 +    resolveDuetAvatarMode({
 +      pokeCombo,
 +      entranceActive,
@@ -101587,6 +101643,33 @@ index 000000000..3fcbb30d6
 +      toolHint,
 +    }),
 +  );
++
++  const canCycleBackgroundWork =
++    autonomousLife &&
++    backgroundOnly &&
++    live &&
++    onScreen &&
++    size >= 18 &&
++    afterFirstPaint &&
++    !reducedMotion &&
++    (baseMode === "ambient" || baseMode === "thinking");
++  const [bgWorkTick, setBgWorkTick] = useState(0);
++
++  useEffect(() => {
++    if (!canCycleBackgroundWork) {
++      setBgWorkTick(0);
++      return;
++    }
++    const timer = setInterval(() => {
++      if (AppState?.currentState === "background") return;
++      setBgWorkTick((tick) => (tick + 1) % BACKGROUND_WORK_CYCLE_MODES.length);
++    }, BACKGROUND_WORK_STAGE_MS);
++    return () => clearInterval(timer);
++  }, [canCycleBackgroundWork]);
++
++  const mode: CanonicalDuetLineMode = canCycleBackgroundWork
++    ? BACKGROUND_WORK_CYCLE_MODES[(botSeed + bgWorkTick) % BACKGROUND_WORK_CYCLE_MODES.length]!
++    : baseMode;
 +
 +  const canAnimate =
 +    live && onScreen && size >= 18 && afterFirstPaint && !reducedMotion && mode !== "idle";
@@ -101625,8 +101708,6 @@ index 000000000..3fcbb30d6
 +    }, FRAME_INTERVAL_MS);
 +    return () => clearInterval(timer);
 +  }, [canAnimate, mode]);
-+
-+  const botSeed = useMemo(() => duetBotSeed({ identity, name, color }), [identity, name, color]);
 +
 +  useEffect(() => {
 +    if (!canRunAutonomous) {
@@ -111237,10 +111318,10 @@ index 000000000..32dfc82f2
 +});
 diff --git a/apps/mobile/components/computers/computer-cockpit.test.tsx b/apps/mobile/components/computers/computer-cockpit.test.tsx
 new file mode 100644
-index 000000000..2d92a7073
+index 000000000..d8ac97ce2
 --- /dev/null
 +++ b/apps/mobile/components/computers/computer-cockpit.test.tsx
-@@ -0,0 +1,787 @@
+@@ -0,0 +1,890 @@
 +// @vitest-environment jsdom
 +import type { ComputerStatus } from "@rakazo/contracts";
 +import { flush } from "@rakazo/core/test-async";
@@ -111273,6 +111354,8 @@ index 000000000..2d92a7073
 +  nativeSendGesture: vi.fn(),
 +  nativeSetQuality: vi.fn(),
 +  nativeResetZoom: vi.fn(),
++  nativeSetZoomScale: vi.fn(),
++  nativeSetFitMode: vi.fn(),
 +  nativeRestorePip: vi.fn(),
 +  nativeListeners: new Map<string, (payload: unknown) => void>(),
 +  setNativeSystemPipActive: vi.fn(),
@@ -111403,6 +111486,7 @@ index 000000000..2d92a7073
 +    const api: Record<string, (...args: unknown[]) => unknown> = {};
 +    for (const method of [
 +      "enabled",
++      "minPointers",
 +      "maxPointers",
 +      "minDuration",
 +      "runOnJS",
@@ -111425,14 +111509,33 @@ index 000000000..2d92a7073
 +  };
 +});
 +
-+vi.mock("react-native-reanimated", () => ({
-+  default: {
-+    View: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
-+  },
-+  useSharedValue: (v: number) => ({ value: v }),
-+  useAnimatedStyle: () => ({}),
-+  withTiming: (v: number) => v,
-+}));
++vi.mock("react-native-reanimated", async () => {
++  const { useRef } = await import("react");
++  return {
++    default: {
++      View: ({
++        children,
++        testID,
++        style,
++      }: {
++        children?: ReactNode;
++        testID?: string;
++        style?: unknown;
++      }) =>
++        createElement(
++          "div",
++          { "data-testid": testID, "data-style": JSON.stringify(style) },
++          children,
++        ),
++    },
++    useSharedValue: (v: number) => {
++      const ref = useRef({ value: v });
++      return ref.current;
++    },
++    useAnimatedStyle: (fn?: () => Record<string, unknown>) => (fn ? fn() : {}),
++    withTiming: (v: number) => v,
++  };
++});
 +
 +vi.mock("react-native-keyboard-controller", () => ({
 +  KeyboardAvoidingView: ({ children }: { children?: ReactNode }) =>
@@ -111573,6 +111676,8 @@ index 000000000..2d92a7073
 +      requestKeyframe: vi.fn(),
 +      setQuality: mocks.nativeSetQuality,
 +      resetZoom: mocks.nativeResetZoom,
++      setZoomScale: mocks.nativeSetZoomScale,
++      setFitMode: mocks.nativeSetFitMode,
 +      startPictureInPicture: mocks.nativeStartPip,
 +      stopPictureInPicture: vi.fn(),
 +      restorePipSession: mocks.nativeRestorePip,
@@ -111586,8 +111691,21 @@ index 000000000..2d92a7073
 +        return { remove: () => mocks.nativeListeners.delete(event) };
 +      },
 +    },
-+    ScreenView: ({ inputMode }: { inputMode?: string }) =>
-+      createElement("div", { "data-testid": "rakazo-remote-screen", "data-mode": inputMode }),
++    ScreenView: ({
++      inputMode,
++      zoomScale,
++      fitMode,
++    }: {
++      inputMode?: string;
++      zoomScale?: number;
++      fitMode?: string;
++    }) =>
++      createElement("div", {
++        "data-testid": "rakazo-remote-screen",
++        "data-mode": inputMode,
++        "data-zoom": zoomScale !== undefined ? String(zoomScale) : undefined,
++        "data-fitmode": fitMode,
++      }),
 +    TrackpadView: () => createElement("div", { "data-testid": "rakazo-remote-trackpad" }),
 +    PipHostView: () => createElement("div", { "data-testid": "rakazo-pip-host" }),
 +  }),
@@ -112027,6 +112145,72 @@ index 000000000..2d92a7073
 +      vi.useRealTimers();
 +    }
 +  });
++
++  it("applies 100%/150%/200% zoom presets and fit/fill mode across callbacks and fallback viewport", async () => {
++    const onScaleChange = vi.fn();
++    const onFitModeChange = vi.fn();
++    const onResetZoom = vi.fn();
++
++    await act(async () =>
++      root.render(
++        createElement(
++          ComputerRemoteWindow,
++          {
++            visible: true,
++            title: "云电脑",
++            hasControl: true,
++            nativeInteractiveSurface: false,
++            remoteWidth: 1280,
++            remoteHeight: 800,
++            onScaleChange,
++            onFitModeChange,
++            onResetZoom,
++            onReleaseControl: vi.fn(),
++            onRightClick: vi.fn(),
++            onSendText: vi.fn(),
++            onSendKey: vi.fn(),
++            onClose: vi.fn(),
++          },
++          createElement("div", { "data-testid": "fallback-surface" }),
++        ),
++      ),
++    );
++
++    const readViewportStyle = () =>
++      JSON.parse(
++        host
++          .querySelector('[data-testid="cockpit-fallback-viewport"]')
++          ?.getAttribute("data-style") ?? "[]",
++      ) as Array<{ width?: number; height?: number; transform?: Array<Record<string, number>> }>;
++
++    const fitStyle = readViewportStyle();
++    expect(fitStyle[0]?.width).toBeCloseTo(390, 1);
++    expect(fitStyle[0]?.height).toBeCloseTo(243.75, 1);
++    expect(fitStyle[1]?.transform?.find((t) => "scale" in t)?.scale).toBe(1);
++
++    await act(async () => button("更多选项")?.click());
++    await act(async () => button("缩放 200%")?.click());
++    expect(onScaleChange).toHaveBeenCalledWith(2);
++    expect(host.textContent).toContain("200%");
++    expect(readViewportStyle()[1]?.transform?.find((t) => "scale" in t)?.scale).toBe(2);
++
++    await act(async () => button("缩放 150%")?.click());
++    expect(onScaleChange).toHaveBeenCalledWith(1.5);
++    expect(host.textContent).toContain("150%");
++
++    await act(async () => button("填满窗口")?.click());
++    expect(onFitModeChange).toHaveBeenCalledWith("fill");
++    const fillStyle = readViewportStyle();
++    expect(fillStyle[0]?.width).toBeGreaterThan(fillStyle[0]?.height ?? 0);
++    expect(fillStyle[0]?.height).toBeCloseTo(844, 1);
++
++    await act(async () => button("适合窗口")?.click());
++    expect(onFitModeChange).toHaveBeenCalledWith("fit");
++
++    await act(async () => button("重置缩放比例")?.click());
++    expect(onResetZoom).toHaveBeenCalledOnce();
++    expect(onScaleChange).toHaveBeenLastCalledWith(1);
++  });
 +});
 diff --git a/apps/mobile/components/computers/computer-maintenance-menu.tsx b/apps/mobile/components/computers/computer-maintenance-menu.tsx
 new file mode 100644
@@ -112314,10 +112498,10 @@ index 000000000..250339cee
 +});
 diff --git a/apps/mobile/components/computers/computer-remote-window.tsx b/apps/mobile/components/computers/computer-remote-window.tsx
 new file mode 100644
-index 000000000..6bbea910e
+index 000000000..48a71126b
 --- /dev/null
 +++ b/apps/mobile/components/computers/computer-remote-window.tsx
-@@ -0,0 +1,1891 @@
+@@ -0,0 +1,1994 @@
 +import type {
 +  RemoteInputKey,
 +  RemoteInputModifier,
@@ -112366,6 +112550,7 @@ index 000000000..6bbea910e
 +
 +export type RemotePointerMode = "touch" | "mouse";
 +export type RemoteKeyboardSheetMode = "closed" | "mini" | "ime";
++const ZOOM_PRESETS = [1, 1.5, 2] as const;
 +
 +export type ComputerRemoteWindowProps = {
 +  visible: boolean;
@@ -112640,6 +112825,51 @@ index 000000000..6bbea910e
 +    onResetZoom?.();
 +  }, [applyZoom, onResetZoom]);
 +
++  useEffect(() => {
++    const clamped = Math.min(
++      MAX_VIEWPORT_SCALE,
++      Math.max(MIN_VIEWPORT_SCALE, Number.isFinite(scale) ? scale : MIN_VIEWPORT_SCALE),
++    );
++    savedScale.value = clamped;
++    animScale.value = withTiming(clamped, { duration: 140 });
++    const clampedLayout = computePortraitRemoteLayout({
++      containerWidth: stageSize.width,
++      containerHeight: stageSize.height,
++      remoteWidth,
++      remoteHeight,
++      fitMode,
++      scale: clamped,
++      panX: savedPanX.value,
++      panY: savedPanY.value,
++    });
++    if (clampedLayout.maxPanX <= 0.5 && clampedLayout.maxPanY <= 0.5) {
++      animPanX.value = withTiming(0, { duration: 140 });
++      animPanY.value = withTiming(0, { duration: 140 });
++      savedPanX.value = 0;
++      savedPanY.value = 0;
++    } else {
++      animPanX.value = withTiming(clampedLayout.panX, { duration: 140 });
++      animPanY.value = withTiming(clampedLayout.panY, { duration: 140 });
++      savedPanX.value = clampedLayout.panX;
++      savedPanY.value = clampedLayout.panY;
++    }
++  }, [
++    animPanX,
++    animPanY,
++    animScale,
++    fitMode,
++    remoteHeight,
++    remoteWidth,
++    savedPanX,
++    savedPanY,
++    savedScale,
++    scale,
++    stageSize.height,
++    stageSize.width,
++  ]);
++
++  const canPanFallback = layout.maxPanX > 0.5 || layout.maxPanY > 0.5;
++
 +  const fallbackGesture = useMemo(() => {
 +    const pinch = Gesture.Pinch()
 +      .enabled(!nativeInteractiveSurface)
@@ -112665,7 +112895,8 @@ index 000000000..6bbea910e
 +      });
 +
 +    const pan = Gesture.Pan()
-+      .enabled(!nativeInteractiveSurface && scale > 1 && activeMode === "touch")
++      .enabled(!nativeInteractiveSurface && canPanFallback)
++      .minPointers(activeMode === "touch" ? 2 : 1)
 +      .maxPointers(2)
 +      .runOnJS(true)
 +      .onUpdate((event) => {
@@ -112705,6 +112936,7 @@ index 000000000..6bbea910e
 +    animPanX,
 +    animPanY,
 +    animScale,
++    canPanFallback,
 +    fitMode,
 +    hasControl,
 +    nativeInteractiveSurface,
@@ -112714,7 +112946,6 @@ index 000000000..6bbea910e
 +    savedPanX,
 +    savedPanY,
 +    savedScale,
-+    scale,
 +    setScale,
 +    stageSize.height,
 +    stageSize.width,
@@ -113108,9 +113339,17 @@ index 000000000..6bbea910e
 +              <View style={styles.stageFill}>{children}</View>
 +            ) : (
 +              <GestureDetector gesture={fallbackGesture}>
-+                <Animated.View style={[styles.stageFill, fallbackAnimatedStyle]}>
-+                  {children}
-+                </Animated.View>
++                <View style={styles.fallbackStageCenter}>
++                  <Animated.View
++                    testID="cockpit-fallback-viewport"
++                    style={[
++                      { width: layout.baseWidth, height: layout.baseHeight },
++                      fallbackAnimatedStyle,
++                    ]}
++                  >
++                    {children}
++                  </Animated.View>
++                </View>
 +              </GestureDetector>
 +            )}
 +
@@ -113277,6 +113516,50 @@ index 000000000..6bbea910e
 +                        +
 +                      </Text>
 +                    </Pressable>
++                  </View>
++
++                  <View
++                    style={[
++                      styles.popoverSegmented,
++                      { backgroundColor: COMPUTER_COCKPIT_THEME.backdrop },
++                    ]}
++                  >
++                    {ZOOM_PRESETS.map((preset) => {
++                      const pct = Math.round(preset * 100);
++                      const active = Math.abs(scale - preset) < 0.03;
++                      return (
++                        <Pressable
++                          key={pct}
++                          testID={`cockpit-zoom-preset-${pct}`}
++                          accessibilityRole="button"
++                          accessibilityLabel={`缩放 ${pct}%`}
++                          accessibilityState={{ selected: active }}
++                          onPress={() => {
++                            hapticSelection();
++                            applyZoom(preset);
++                          }}
++                          style={[
++                            styles.popoverSegOption,
++                            active && {
++                              backgroundColor: COMPUTER_COCKPIT_THEME.surfacePillActive,
++                            },
++                          ]}
++                        >
++                          <Text
++                            style={[
++                              styles.popoverSegText,
++                              {
++                                color: active
++                                  ? COMPUTER_COCKPIT_THEME.inkInverse
++                                  : COMPUTER_COCKPIT_THEME.inkSecondary,
++                              },
++                            ]}
++                          >
++                            {`${pct}%`}
++                          </Text>
++                        </Pressable>
++                      );
++                    })}
 +                  </View>
 +
 +                  <View
@@ -113879,7 +114162,6 @@ index 000000000..6bbea910e
 +              fallbackKeyboardBar
 +            ) : null}
 +          </SafeAreaView>
-+          {layout.scale < 0 ? null : null}
 +        </KeyboardAvoidingView>
 +      </SafeAreaProvider>
 +    </Modal>
@@ -113970,6 +114252,11 @@ index 000000000..6bbea910e
 +  },
 +  stageFill: {
 +    flex: 1,
++  },
++  fallbackStageCenter: {
++    flex: 1,
++    alignItems: "center",
++    justifyContent: "center",
 +  },
 +  curtain: {
 +    alignItems: "center",
@@ -115047,10 +115334,10 @@ index 000000000..62b42cd92
 +});
 diff --git a/apps/mobile/components/computers/user-computer-remote-modal.tsx b/apps/mobile/components/computers/user-computer-remote-modal.tsx
 new file mode 100644
-index 000000000..70db97f26
+index 000000000..804e5c83d
 --- /dev/null
 +++ b/apps/mobile/components/computers/user-computer-remote-modal.tsx
-@@ -0,0 +1,834 @@
+@@ -0,0 +1,842 @@
 +import type {
 +  RemoteInputKey,
 +  RemoteInputModifier,
@@ -115687,10 +115974,16 @@ index 000000000..70db97f26
 +      activeMode={activeMode}
 +      onActiveModeChange={setActiveMode}
 +      scale={scale}
-+      onScaleChange={setScale}
++      onScaleChange={(next) => {
++        setScale(next);
++        bindings?.module.setZoomScale?.(next);
++      }}
 +      onResetZoom={() => bindings?.module.resetZoom()}
 +      fitMode={fitMode}
-+      onFitModeChange={setFitMode}
++      onFitModeChange={(mode) => {
++        setFitMode(mode);
++        bindings?.module.setFitMode?.(mode);
++      }}
 +      nativeStats={nativeStats}
 +      quality={quality}
 +      onQualityChange={handleQualityChange}
@@ -115744,6 +116037,8 @@ index 000000000..70db97f26
 +          <ScreenView
 +            inputMode={activeMode === "touch" ? "direct" : "trackpad"}
 +            showCursor={activeMode === "mouse"}
++            zoomScale={scale}
++            fitMode={fitMode}
 +            onZoomChange={(evt) => setScale(evt.nativeEvent.scale)}
 +            onFirstFrame={(evt) => {
 +              setRemoteSize({ width: evt.nativeEvent.width, height: evt.nativeEvent.height });
@@ -135655,10 +135950,10 @@ index 489208246..ae3d08f33 100644
  });
 diff --git a/apps/mobile/components/thread/channel-quick-drawer.tsx b/apps/mobile/components/thread/channel-quick-drawer.tsx
 new file mode 100644
-index 000000000..30eb629d7
+index 000000000..f53dca279
 --- /dev/null
 +++ b/apps/mobile/components/thread/channel-quick-drawer.tsx
-@@ -0,0 +1,1291 @@
+@@ -0,0 +1,1292 @@
 +import type { MenuAction } from "@expo/ui/community/menu";
 +import { MenuView } from "@expo/ui/community/menu";
 +import { isRunWaitingOnUser, isRunWorking } from "@rakazo/core";
@@ -136299,6 +136594,7 @@ index 000000000..30eb629d7
 +                                        identity={bot.id}
 +                                        size={38}
 +                                        plate={false}
++                                        autonomousLife
 +                                        status={bot.status}
 +                                        surface="home-list"
 +                                        unread={false}
@@ -138853,10 +139149,10 @@ index 000000000..baf78fca5
 +});
 diff --git a/apps/mobile/components/thread/header/chat-header-bar.tsx b/apps/mobile/components/thread/header/chat-header-bar.tsx
 new file mode 100644
-index 000000000..198ceca66
+index 000000000..ed49d7de3
 --- /dev/null
 +++ b/apps/mobile/components/thread/header/chat-header-bar.tsx
-@@ -0,0 +1,682 @@
+@@ -0,0 +1,687 @@
 +import type { MenuAction } from "@expo/ui/community/menu";
 +import { MenuView } from "@expo/ui/community/menu";
 +import { useLingui } from "@lingui/react/macro";
@@ -138869,6 +139165,7 @@ index 000000000..198ceca66
 +import type { MobileMe } from "../../../lib/api/mobile-types";
 +import { useReferral } from "../../../lib/billing/referral";
 +import { confirmDeleteBot } from "../../../lib/bots/bot-lifecycle";
++import type { DuetAvatarToolHint } from "../../../lib/bots/duet-line-avatar";
 +import { setInboxHidden } from "../../../lib/layout/split-view";
 +import { hapticImpact } from "../../../lib/native/haptics";
 +import { showIOSActionSheet } from "../../../lib/native/ios-action-sheet";
@@ -138934,6 +139231,7 @@ index 000000000..198ceca66
 +  parallelCount,
 +  statusLabel: _statusLabel,
 +  backgroundOnly,
++  toolHint,
 +}: {
 +  layout: ChatHeaderLayout;
 +  /** The screen's top inset: the buttons line up with the avatar under it. */
@@ -138972,6 +139270,8 @@ index 000000000..198ceca66
 +  statusLabel?: string;
 +  /** Only background runs are active, so thinking uses the subtle work pose. */
 +  backgroundOnly?: boolean;
++  /** Semantic tool/step hint forwarded silently to the header hero avatar. */
++  toolHint?: DuetAvatarToolHint;
 +}) {
 +  const { t } = useLingui();
 +  const router = useRouter();
@@ -139421,6 +139721,7 @@ index 000000000..198ceca66
 +          parallelCount={parallelCount}
 +          statusLabel={undefined}
 +          backgroundOnly={backgroundOnly}
++          toolHint={toolHint}
 +        />
 +      )}
 +      {!onOpenDrawer ? (
@@ -139732,10 +140033,10 @@ index 000000000..5f251dc7a
 +}
 diff --git a/apps/mobile/components/thread/header/chat-header-hero.test.tsx b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
 new file mode 100644
-index 000000000..06d45b90c
+index 000000000..b7c465ef6
 --- /dev/null
 +++ b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,282 @@
 +// @vitest-environment jsdom
 +
 +import { chatHeaderLayout } from "@rakazo/core";
@@ -139985,20 +140286,53 @@ index 000000000..06d45b90c
 +    expect(mockHapticImpact).toHaveBeenCalledTimes(1);
 +    expect(onAvatarLongPress).toHaveBeenCalledTimes(1);
 +  });
++
++  it("forwards rich toolHint silently to AnimatedBotAvatar even when statusLabel is hidden", () => {
++    mockTitleState.current = {
++      title: {
++        name: "小猪包",
++        opens: { pathname: "/bot-profile" },
++        bot: { id: "bot-main", color: "#C66A4B::shape_100", isMain: true },
++      },
++      members: [],
++      inGroup: false,
++    };
++
++    container = document.createElement("div");
++    document.body.append(container);
++    root = createRoot(container);
++    act(() => {
++      root?.render(
++        <ChatHeaderHero
++          routeKey="chat-1"
++          params={{ botId: "bot-main" }}
++          layout={LAYOUT}
++          state="thinking"
++          backgroundOnly
++          statusLabel={undefined}
++          toolHint="read"
++        />,
++      );
++    });
++
++    expect(container.querySelector('[data-testid="chat-header-status"]')).toBeNull();
++    expect(container.querySelector("[data-state]")?.getAttribute("data-toolhint")).toBe("read");
++  });
 +});
 diff --git a/apps/mobile/components/thread/header/chat-header-hero.tsx b/apps/mobile/components/thread/header/chat-header-hero.tsx
 new file mode 100644
-index 000000000..0ee57fbd7
+index 000000000..6fc95d48f
 --- /dev/null
 +++ b/apps/mobile/components/thread/header/chat-header-hero.tsx
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,245 @@
 +import { useLingui } from "@lingui/react/macro";
 +import type { AvatarStageState, ChatHeaderLayout } from "@rakazo/core";
 +import { CHAT_HEADER_AVATAR, displayName as safeDisplayName } from "@rakazo/core";
 +import { useRouter } from "expo-router";
 +import { useState } from "react";
 +import { Pressable, StyleSheet, Text, View } from "react-native";
-+import { formatWorkingStatus } from "../../../lib/activity-label";
++import { formatWorkingStatus, resolveAvatarToolHint } from "../../../lib/activity-label";
++import type { DuetAvatarToolHint } from "../../../lib/bots/duet-line-avatar";
 +import { hapticImpact, hapticSelection } from "../../../lib/native/haptics";
 +import { useMobileTokens, useThemedStyles } from "../../../lib/native/native";
 +import { AnimatedBotAvatar } from "../../animated-bot-avatar";
@@ -140053,8 +140387,8 @@ index 000000000..0ee57fbd7
 +  onAvatarLongPress?: () => void;
 +  /** Only background runs are active, so thinking uses the subtle work pose. */
 +  backgroundOnly?: boolean;
-+  /** Active tool hint (`search`, `computer`, `web`) so the avatar shows matching live actions. */
-+  toolHint?: "search" | "computer" | "web" | null;
++  /** Active tool hint so the avatar shows matching live actions even when status text is hidden. */
++  toolHint?: DuetAvatarToolHint;
 +}) {
 +  const { t } = useLingui();
 +  const router = useRouter();
@@ -140067,17 +140401,7 @@ index 000000000..0ee57fbd7
 +  const [pokeSignal, setPokeSignal] = useState(0);
 +  const canPoke = !inGroup && Boolean(bot) && !bot?.color?.startsWith("data:image/");
 +  const isChief = Boolean((bot as { isMain?: boolean } | undefined)?.isMain);
-+  const resolvedToolHint: "search" | "computer" | "web" | null =
-+    toolHint ??
-+    (statusLabel
-+      ? /search|搜索|检索|查找/i.test(statusLabel)
-+        ? "search"
-+        : /computer|terminal|shell|命令|电脑/i.test(statusLabel)
-+          ? "computer"
-+          : /web|网页|browser/i.test(statusLabel)
-+            ? "web"
-+            : null
-+      : null);
++  const resolvedToolHint: DuetAvatarToolHint = toolHint ?? resolveAvatarToolHint(statusLabel);
 +  const activeParallel =
 +    parallelCount ?? (statusLabel && (pillBadge ?? 0) >= 2 ? pillBadge : undefined);
 +  const displayStatus = formatWorkingStatus(statusLabel, activeParallel);
@@ -155164,10 +155488,10 @@ index a6d17638b..65ad137ac 100644
        : null;
    return { runError, normalizedRunError, runErrorAction, retry, detailsOpen, setDetailsOpen };
 diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
-index bedb10f84..20c4b71f9 100644
+index bedb10f84..709edd5e1 100644
 --- a/apps/mobile/components/thread/thread-screen.tsx
 +++ b/apps/mobile/components/thread/thread-screen.tsx
-@@ -1,63 +1,114 @@
+@@ -1,63 +1,115 @@
  import { ph } from "@lingui/core/macro";
  import { useLingui } from "@lingui/react/macro";
 -import type { AgentSkillCatalogEntry } from "@rakazo/contracts";
@@ -155233,6 +155557,7 @@ index bedb10f84..20c4b71f9 100644
 -import { useLiveStream } from "../../lib/api/roster-signals";
 -import { errorText } from "../../lib/api/user-error";
 -import { mobileTokens } from "../../lib/appearance/appearance";
++import { resolveAvatarToolHint } from "../../lib/activity-label";
 +import { usePacedActivity } from "../../lib/activity-pacing";
 +import { rpc } from "../../lib/api/api";
 +import { resolveUserBubble, useChatAppearance } from "../../lib/appearance/chat-appearance";
@@ -155308,7 +155633,7 @@ index bedb10f84..20c4b71f9 100644
  import {
    useIncomingShareImport,
    useThreadAttachments,
-@@ -68,10 +119,9 @@ import { useThreadBots } from "../../lib/thread/thread-bots";
+@@ -68,10 +120,9 @@ import { useThreadBots } from "../../lib/thread/thread-bots";
  import { useThreadFocus } from "../../lib/thread/thread-focus";
  import { useThreadSnapshot } from "../../lib/thread/thread-history";
  import { useThreadMentionCatalog } from "../../lib/thread/thread-mention-catalog";
@@ -155320,7 +155645,7 @@ index bedb10f84..20c4b71f9 100644
  import { threadGroupMembers } from "../../lib/thread/thread-snapshot";
  import { useThreadSync } from "../../lib/thread/thread-sync";
  import { useThreadTranscript } from "../../lib/thread/thread-transcript";
-@@ -80,29 +130,113 @@ import {
+@@ -80,29 +131,113 @@ import {
    useSpeakMessages,
    useThreadVoiceCall,
  } from "../../lib/thread/thread-voice";
@@ -155437,7 +155762,7 @@ index bedb10f84..20c4b71f9 100644
  
  /**
   * The chat screen. Hook order is effect order: the snapshot, scroll, sync and send hooks run their
-@@ -110,18 +244,22 @@ const noAgentSkills: AgentSkillCatalogEntry[] = [];
+@@ -110,18 +245,22 @@ const noAgentSkills: AgentSkillCatalogEntry[] = [];
   */
  export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId: string }) {
    useChatOnScreen();
@@ -155465,7 +155790,7 @@ index bedb10f84..20c4b71f9 100644
    const insets = useSafeAreaInsets();
    // An unfolded or tablet window keeps messages and the composer in a centred reading column.
    const columnInsets = readableGutters(windowWidth, {
-@@ -138,6 +276,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -138,6 +277,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      groupId,
      name,
      messageId,
@@ -155473,7 +155798,7 @@ index bedb10f84..20c4b71f9 100644
      threadId,
      readOnly: readOnlyParam,
    } = useLocalSearchParams<{
-@@ -145,32 +284,49 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -145,32 +285,49 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      groupId?: string;
      name?: string;
      messageId?: string;
@@ -155536,7 +155861,7 @@ index bedb10f84..20c4b71f9 100644
    const bottomInset = Math.max(dockHeight, readOnly ? contentBottomInset : 0);
    const activeBotId = useRef(botId);
    activeBotId.current = botId;
-@@ -187,24 +343,42 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -187,24 +344,42 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      markUnreadFrom,
      markReadIfVisible,
    } = useThreadRead({ botId, groupId, focused, readOnly });
@@ -155584,7 +155909,7 @@ index bedb10f84..20c4b71f9 100644
      refreshMentionRoster,
    } = useThreadBots({
      botId,
-@@ -236,31 +410,129 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -236,31 +411,128 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
          : undefined,
      [snap, threadKey],
    );
@@ -155677,12 +156002,11 @@ index bedb10f84..20c4b71f9 100644
 +    () => frontDeskActivity(withLiveHelperSteps(serverTasks, snap?.messages)),
 +    [serverTasks, snap?.messages],
 +  );
-+  const parallelHelperCount = useMemo(
-+    () => runningTasks.filter(ledgerIsOpen).length,
-+    [runningTasks],
-+  );
++  const openLedgerTasks = useMemo(() => runningTasks.filter(ledgerIsOpen), [runningTasks]);
++  const parallelHelperCount = openLedgerTasks.length;
++  const newestOpenLedgerTask = openLedgerTasks[openLedgerTasks.length - 1];
 +  const backgroundRunning =
-+    backgroundActivity.working || (serverTasks === undefined && runningTasks.some(ledgerIsOpen));
++    backgroundActivity.working || (serverTasks === undefined && openLedgerTasks.length > 0);
 +  const newestPages = useMemo(() => newestPageCards(visibleMessages), [visibleMessages]);
 +  const pageBlockCount = useMemo(
 +    () =>
@@ -155763,7 +156087,7 @@ index bedb10f84..20c4b71f9 100644
    const composerPrompt = displayName ? t`Message ${ph({ name: displayName })}` : t`Message…`;
    const notificationThreadId = snap?.threadId ?? requestedThreadId ?? currentBot?.threadId;
    activeThreadId.current = notificationThreadId;
-@@ -300,15 +594,157 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -300,15 +594,176 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      snap && (!showingSaved || error)
        ? snap.run?.status
        : (titleBot?.threadStatus ?? snap?.run?.status);
@@ -155820,7 +156144,26 @@ index bedb10f84..20c4b71f9 100644
 +    speakingAloud,
 +    backgroundOnly,
 +  });
-+  const rawActivityLine = !backgroundOnly ? liveActivityLine(snap?.messages ?? []) : undefined;
++  const foregroundLiveLine = liveActivityLine(snap?.messages ?? []);
++  const avatarWaiting =
++    isRunWaitingOnUser(currentBotStatus) ||
++    openLedgerTasks.some(
++      (task) => task.status === "waiting_input" || task.status === "waiting_takeover",
++    );
++  const avatarActivitySource =
++    foregroundLiveLine ??
++    backgroundActivity.line ??
++    (backgroundRunning ? (newestOpenLedgerTask?.step ?? newestOpenLedgerTask?.title) : undefined);
++  const avatarToolHint = useMemo(
++    () =>
++      avatarWaiting
++        ? ("wait" as const)
++        : botWorking || backgroundRunning
++          ? resolveAvatarToolHint(avatarActivitySource)
++          : null,
++    [avatarWaiting, botWorking, backgroundRunning, avatarActivitySource],
++  );
++  const rawActivityLine = !backgroundOnly ? foregroundLiveLine : undefined;
 +  const activityLine =
 +    rawActivityLine &&
 +    !/^(?:执行命令|运行命令|run(?:ning)? command|execute command|exec|shell|bash)\s*[:：]/i.test(
@@ -155925,7 +156268,7 @@ index bedb10f84..20c4b71f9 100644
    );
    const activeGroupBots = useMemo(() => {
      if (!inGroup) return [];
-@@ -328,15 +764,14 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -328,15 +783,14 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
  
    const speakFinishedReplyRef = useAutoSpeakReply({
      botId,
@@ -155943,7 +156286,7 @@ index bedb10f84..20c4b71f9 100644
    const scroll = useThreadListScroll({
      history,
      threadKey,
-@@ -351,15 +786,59 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -351,15 +805,59 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      ),
    });
  
@@ -156004,7 +156347,7 @@ index bedb10f84..20c4b71f9 100644
    const { isCurrentTarget, refresh, applyMessageJump, showLatest } = useThreadSync({
      history,
      scroll,
-@@ -369,6 +848,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -369,6 +867,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      readOnly,
      foreground,
      focused,
@@ -156013,7 +156356,7 @@ index bedb10f84..20c4b71f9 100644
      sessionEpoch,
      userId,
      activeBotId,
-@@ -381,6 +862,62 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -381,6 +881,62 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      markReadIfVisible,
    });
  
@@ -156076,7 +156419,7 @@ index bedb10f84..20c4b71f9 100644
    const paging = useThreadPaging({
      history,
      scroll,
-@@ -395,6 +932,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -395,6 +951,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    const composer = useThreadSend({
      botId,
      groupId,
@@ -156084,7 +156427,7 @@ index bedb10f84..20c4b71f9 100644
      readOnly,
      threadKey,
      history,
-@@ -408,10 +946,48 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -408,10 +965,48 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      refresh,
      showLatest,
      markCaughtUp,
@@ -156134,7 +156477,7 @@ index bedb10f84..20c4b71f9 100644
    // A reply tapped on one of this chat's pages, full screen, lands in the composer unsent.
    useFocusEffect(composer.receivePageReply);
    useIncomingShareImport({
-@@ -453,86 +1029,97 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -453,86 +1048,97 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    });
  
    const { runError, normalizedRunError, runErrorAction, retry, detailsOpen, setDetailsOpen } =
@@ -156297,7 +156640,7 @@ index bedb10f84..20c4b71f9 100644
      dismissChoice: transcript.dismissChoice,
      openPeerChat: (peer) => {
        if (!botId) return;
-@@ -547,15 +1134,174 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -547,15 +1153,174 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
          },
        });
      },
@@ -156474,7 +156817,7 @@ index bedb10f84..20c4b71f9 100644
      botId,
      groupId,
      inGroup,
-@@ -570,18 +1316,265 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -570,18 +1335,265 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      readSeq: readBoundary?.visit === readVisit.current.visit ? readBoundary.seq : null,
      markedUnreadMessageId,
      highlightedMessageId: scroll.highlightedMessageId,
@@ -156743,7 +157086,7 @@ index bedb10f84..20c4b71f9 100644
            },
          ]
        : inGroup
-@@ -593,26 +1586,101 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -593,26 +1605,101 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
              status: bot.status,
            }))
          : [];
@@ -156861,7 +157204,7 @@ index bedb10f84..20c4b71f9 100644
      ) : null;
  
    const failedSendBubbles = feedback.unsentSends.map((attempt) => (
-@@ -628,6 +1696,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -628,6 +1715,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
  
    // Fetch failures stay visible at either paging edge; provider recovery belongs to the live end.
    const visibleRunError = liveEndRunError(normalizedRunError, scroll.pinnedNewerCursor);
@@ -156869,7 +157212,7 @@ index bedb10f84..20c4b71f9 100644
    const visibleRetry = visibleRunError && !readOnly ? retry : null;
    const errorNotice = (
      <ThreadErrorNotice
-@@ -641,121 +1710,534 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -641,121 +1729,535 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    );
  
    return (
@@ -157437,6 +157780,7 @@ index bedb10f84..20c4b71f9 100644
 +          parallelCount={parallelHelperCount}
 +          statusLabel={undefined}
 +          backgroundOnly={backgroundOnly}
++          toolHint={avatarToolHint}
 +          onShowLedger={undefined}
 +          ledgerBadge={undefined}
 +        />
@@ -157516,7 +157860,7 @@ index bedb10f84..20c4b71f9 100644
          ) : null}
          <RunErrorSheet
            details={detailsOpen ? runError : null}
-@@ -767,14 +2249,61 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -767,14 +2269,61 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
          {quoteTarget ? (
            <QuoteSheet
              message={quoteTarget}
@@ -162904,12 +163248,17 @@ index 5373b0a1f..4607cfca6 100644
 +}
 diff --git a/apps/mobile/lib/activity-label.test.ts b/apps/mobile/lib/activity-label.test.ts
 new file mode 100644
-index 000000000..5d25c6c55
+index 000000000..436e95626
 --- /dev/null
 +++ b/apps/mobile/lib/activity-label.test.ts
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,236 @@
 +import { describe, expect, it } from "vitest";
-+import { activityStep, formatWorkingStatus, needsYouStep } from "./activity-label";
++import {
++  activityStep,
++  formatWorkingStatus,
++  needsYouStep,
++  resolveAvatarToolHint,
++} from "./activity-label";
 +
 +describe("activityStep", () => {
 +  it("names the work in a phrase instead of the tool", () => {
@@ -163112,13 +163461,41 @@ index 000000000..5d25c6c55
 +    );
 +  });
 +});
++
++describe("resolveAvatarToolHint", () => {
++  it("classifies foreground tool lines and background Chinese/English task steps into avatar actions", () => {
++    expect(resolveAvatarToolHint(undefined)).toBeNull();
++    expect(resolveAvatarToolHint("正在处理")).toBeNull();
++    expect(resolveAvatarToolHint("Working…")).toBeNull();
++
++    expect(resolveAvatarToolHint("Web search: OpenAI 6.3a")).toBe("search");
++    expect(resolveAvatarToolHint("Searching 医院排班")).toBe("search");
++    expect(resolveAvatarToolHint("正在四处查找资料")).toBe("search");
++
++    expect(resolveAvatarToolHint("Web fetch: https://example.com")).toBe("read");
++    expect(resolveAvatarToolHint("Read file apps/mobile/app.json")).toBe("read");
++    expect(resolveAvatarToolHint("正在读网页内容")).toBe("read");
++    expect(resolveAvatarToolHint("查看 OpenAI 帮助中心文档")).toBe("read");
++
++    expect(resolveAvatarToolHint("Shell: pnpm test")).toBe("computer");
++    expect(resolveAvatarToolHint("执行命令: git status")).toBe("computer");
++    expect(resolveAvatarToolHint("正在你的电脑上操作")).toBe("computer");
++
++    expect(resolveAvatarToolHint("Write file /tmp/report.md")).toBe("write");
++    expect(resolveAvatarToolHint("正在创建对比报告页面")).toBe("write");
++
++    expect(resolveAvatarToolHint("分析对比 6.3 模型测评")).toBe("think");
++    expect(resolveAvatarToolHint("需要你确认后继续")).toBe("wait");
++  });
++});
 diff --git a/apps/mobile/lib/activity-label.ts b/apps/mobile/lib/activity-label.ts
 new file mode 100644
-index 000000000..79e4c94dc
+index 000000000..c76d2960b
 --- /dev/null
 +++ b/apps/mobile/lib/activity-label.ts
-@@ -0,0 +1,698 @@
+@@ -0,0 +1,773 @@
 +import { t } from "@lingui/core/macro";
++import type { DuetAvatarToolHint } from "./bots/duet-line-avatar";
 +
 +/**
 + * What the working line says, in the reference app's words: one short phrase for what a bot is
@@ -163815,6 +164192,80 @@ index 000000000..79e4c94dc
 +    return activityStep(text)?.label ?? t`正在处理`;
 +  }
 +  return text;
++}
++
++const WAIT_HINT_RE =
++  /需要你|等待你|等你确认|待确认|waiting for (?:you|input|approval)|request takeover|\btakeover\b|接管/i;
++const SEARCH_HINT_RE =
++  /\b(?:search|find|lookup|query|grep|glob)\b|搜索|检索|查找|查询|四处查找|搜一[下搜]|找一[下找]|翻查|查一[下查]|调研/i;
++const COMPUTER_HINT_RE =
++  /\b(?:computer|terminal|shell|bash|exec|command|code|compile|pytest|vitest|xcodebuild|docker|git|npm|pnpm|python|swift)\b|命令|终端|电脑|屏幕|代码|编译|脚本|运行测试|执行/i;
++const WRITE_HINT_RE =
++  /\b(?:write|edit|patch|create|generate|draft|render|sketch|draw|save|compose)\b|写入|写文件|编辑|修改|创建|生成|起草|撰写|画图|绘制|制作|记笔记|保存|排版/i;
++const READ_HINT_RE =
++  /\b(?:read|fetch|browse|web|page|url|open|view|inspect|list|scan)\b|https?:\/\/|读取|读网页|打开网页|网页|浏览|抓取|读文件|翻看|查看|阅读|读邮件|详情/i;
++const THINK_HINT_RE =
++  /\b(?:think|analy[sz]e?|plan|reason|summari[sz]e?|compare|evaluat(?:e|ing))\b|思考|分析|推理|规划|汇总|总结|对比|整理思路|评估/i;
++
++/**
++ * Classifies a foreground progress line or background helper step/title into a semantic
++ * `DuetAvatarToolHint` so the header avatar acts out live tool phases without rendering text.
++ */
++export function resolveAvatarToolHint(line: string | undefined): DuetAvatarToolHint {
++  const text = line?.replace(/\s+/g, " ").trim();
++  if (!text) return null;
++  if (WAIT_HINT_RE.test(text)) return "wait";
++
++  const step = activityStep(text);
++  const key = step?.key;
++  if (key === "needs-you") return "wait";
++  if (key === "search" || key === "find-tool" || key === "history") return "search";
++  if (key === "shell" || key === "its-computer" || key === "your-computer") return "computer";
++  if (
++    key === "write-file" ||
++    key === "draw" ||
++    key === "video" ||
++    key === "mail-send" ||
++    key === "memory" ||
++    key === "ticket" ||
++    key === "organize" ||
++    key === "bot-setup" ||
++    key === "schedule" ||
++    key === "settings"
++  ) {
++    return "write";
++  }
++  if (
++    key === "read-web" ||
++    key === "open-web" ||
++    key === "use-web" ||
++    key === "read-file" ||
++    key === "list-files" ||
++    key === "attach-file" ||
++    key === "memory-read" ||
++    key === "mail-read" ||
++    key === "skill" ||
++    key === "fleet" ||
++    key === "usage" ||
++    key === "vault"
++  ) {
++    return "read";
++  }
++  if (
++    key === "peer" ||
++    key === "connector" ||
++    key === "helper-progress" ||
++    key === "steer-helper"
++  ) {
++    return "think";
++  }
++
++  if (SEARCH_HINT_RE.test(text)) return "search";
++  if (COMPUTER_HINT_RE.test(text)) return "computer";
++  if (WRITE_HINT_RE.test(text)) return "write";
++  if (READ_HINT_RE.test(text)) return "read";
++  if (THINK_HINT_RE.test(text)) return "think";
++  return null;
 +}
 diff --git a/apps/mobile/lib/activity-pacing.test.ts b/apps/mobile/lib/activity-pacing.test.ts
 new file mode 100644
@@ -173857,10 +174308,10 @@ index 000000000..14fddae52
 +}
 diff --git a/apps/mobile/lib/bots/duet-line-avatar.ts b/apps/mobile/lib/bots/duet-line-avatar.ts
 new file mode 100644
-index 000000000..086e5ffd5
+index 000000000..ad7e92360
 --- /dev/null
 +++ b/apps/mobile/lib/bots/duet-line-avatar.ts
-@@ -0,0 +1,1174 @@
+@@ -0,0 +1,1184 @@
 +/**
 + * 1:1 Claude Duet (`AiboExpressionEngine` + `InkMascotFigure` + `InkMascotLine` + `AiboLineHaloDrawer`)
 + * living calligraphy medallion system.
@@ -173909,6 +174360,16 @@ index 000000000..086e5ffd5
 +  | "error";
 +
 +export type CanonicalDuetLineMode = Exclude<DuetLineMode, "happy">;
++
++export type DuetAvatarToolHint =
++  | "search"
++  | "computer"
++  | "web"
++  | "read"
++  | "write"
++  | "think"
++  | "wait"
++  | null;
 +
 +export type DuetMicroExpression =
 +  | "curious_tilt"
@@ -184154,7 +184615,7 @@ index 000000000..f5f1a444e
 +  subtleTileBorder: "rgba(12, 14, 18, 0.08)",
 +} as const;
 diff --git a/apps/mobile/lib/computers/computer-screen.test.tsx b/apps/mobile/lib/computers/computer-screen.test.tsx
-index 350989857..cc18d59b0 100644
+index 350989857..a594d15b7 100644
 --- a/apps/mobile/lib/computers/computer-screen.test.tsx
 +++ b/apps/mobile/lib/computers/computer-screen.test.tsx
 @@ -12,6 +12,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -184245,7 +184706,7 @@ index 350989857..cc18d59b0 100644
          disabled: props.disabled,
          onClick: () => props.onPress?.(),
        },
-@@ -93,24 +114,213 @@ vi.mock("react-native", () => {
+@@ -93,24 +114,216 @@ vi.mock("react-native", () => {
    return {
      ActivityIndicator: (props: { size?: string }) =>
        createElement("progress", { "data-size": props.size }),
@@ -184280,6 +184741,7 @@ index 350989857..cc18d59b0 100644
 +    const api: Record<string, (...args: unknown[]) => unknown> = {};
 +    for (const m of [
 +      "enabled",
++      "minPointers",
 +      "maxPointers",
 +      "minDuration",
 +      "runOnJS",
@@ -184349,6 +184811,8 @@ index 350989857..cc18d59b0 100644
 +            requestKeyframe: vi.fn(),
 +            setQuality: vi.fn(),
 +            resetZoom: vi.fn(),
++            setZoomScale: vi.fn(),
++            setFitMode: vi.fn(),
 +            startPictureInPicture: vi.fn(() => true),
 +            stopPictureInPicture: vi.fn(),
 +            restorePipSession: vi.fn(),
@@ -184460,7 +184924,7 @@ index 350989857..cc18d59b0 100644
  }));
  vi.mock("react-native-keyboard-controller", () => ({
    KeyboardAvoidingView: ({ children, enabled }: { children: ReactNode; enabled?: boolean }) =>
-@@ -154,15 +364,23 @@ vi.mock("react-native-safe-area-context", () => {
+@@ -154,15 +367,23 @@ vi.mock("react-native-safe-area-context", () => {
      initialWindowMetrics: null,
      SafeAreaProvider: Passthrough,
      SafeAreaView: Passthrough,
@@ -184487,7 +184951,7 @@ index 350989857..cc18d59b0 100644
  }));
  
  vi.mock("../layout/fold-regions", () => ({ useFoldRegions: () => folds.regions }));
-@@ -231,7 +449,9 @@ vi.mock("../native/native", () => ({
+@@ -231,7 +452,9 @@ vi.mock("../native/native", () => ({
      primary: "primary",
      destructive: "destructive",
      success: "success",
@@ -184497,7 +184961,7 @@ index 350989857..cc18d59b0 100644
  }));
  
  vi.mock("../native/native-controls", () => ({ iosAtLeast: () => false }));
-@@ -273,6 +493,13 @@ describe("computer screen", () => {
+@@ -273,6 +496,13 @@ describe("computer screen", () => {
    beforeEach(() => {
      rpc.mockReset();
      routeParams.botId = "bot-1";
@@ -184511,7 +184975,7 @@ index 350989857..cc18d59b0 100644
      textScale.fontScale = 1;
      picker.mounts = 0;
      picker.props = undefined;
-@@ -565,13 +792,13 @@ describe("computer screen", () => {
+@@ -565,13 +795,13 @@ describe("computer screen", () => {
      expect(screens[0]?.getAttribute("data-elements-hidden")).toBe("true");
      expect(screens[0]?.getAttribute("data-important")).toBe("no-hide-descendants");
      const buttons = takeControlButtons(view);
@@ -184530,7 +184994,7 @@ index 350989857..cc18d59b0 100644
      await settle();
  
      expect(calls("computer/takeover")).toEqual([["computer/takeover", { botId: "bot-1" }]]);
-@@ -811,9 +1038,7 @@ describe("computer screen", () => {
+@@ -811,9 +1041,7 @@ describe("computer screen", () => {
      const fullWindow = view.querySelector("section");
      const bar = () => fullWindow?.querySelector<HTMLElement>("[data-keyboard-bar]");
      expect(bar()?.dataset.active).toBe("true");
@@ -184541,7 +185005,7 @@ index 350989857..cc18d59b0 100644
      await act(async () => release?.click());
      expect(calls("computer/release")).toHaveLength(1);
      expect(bar()?.dataset.active).toBe("false");
-@@ -891,9 +1116,9 @@ describe("computer screen", () => {
+@@ -891,9 +1119,9 @@ describe("computer screen", () => {
      const view = await render();
      await act(async () => preview(view).click());
      await settle();
@@ -184554,7 +185018,7 @@ index 350989857..cc18d59b0 100644
      await act(async () => handBack?.click());
      await settle();
      expect(calls("computer/release")[0]).toEqual(["computer/release", { botId: "bot-1" }]);
-@@ -1445,4 +1670,54 @@ describe("computer screen", () => {
+@@ -1445,4 +1673,54 @@ describe("computer screen", () => {
        }
      });
    });
@@ -185364,10 +185828,10 @@ index 3eb1701fc..413e552c7 100644
 +});
 diff --git a/apps/mobile/lib/computers/native-remote-screen.ts b/apps/mobile/lib/computers/native-remote-screen.ts
 new file mode 100644
-index 000000000..b7daa3960
+index 000000000..8f5a6fec5
 --- /dev/null
 +++ b/apps/mobile/lib/computers/native-remote-screen.ts
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,179 @@
 +import type { RemoteStreamQuality, RemoteTrackpadGesture } from "@rakazo/contracts";
 +import { MAC_NATIVE_CHAR_KEY_CODES, MAC_NATIVE_KEY_CODES } from "@rakazo/contracts";
 +import type { ComponentType } from "react";
@@ -185417,6 +185881,8 @@ index 000000000..b7daa3960
 +  showCursor?: boolean;
 +  keyboardFocused?: boolean;
 +  keyboardExtraInset?: number;
++  zoomScale?: number;
++  fitMode?: "fit" | "fill";
 +  onKeyboardHeightChange?: (event: { nativeEvent: { height: number } }) => void;
 +  onZoomChange?: (event: { nativeEvent: { scale: number } }) => void;
 +  onFirstFrame?: (event: { nativeEvent: { width: number; height: number } }) => void;
@@ -185458,6 +185924,8 @@ index 000000000..b7daa3960
 +  setPrivacyCurtain(active: boolean): void;
 +  setKeyboardFocus(focused: boolean, extraInset?: number): void;
 +  resetZoom(): void;
++  setZoomScale?(scale: number): void;
++  setFitMode?(mode: "fit" | "fill"): void;
 +  restorePipSession(): void;
 +  startPictureInPicture(): boolean;
 +  startPip(): Promise<boolean>;
@@ -234934,10 +235402,10 @@ index 000000000..74d264f72
 +end
 diff --git a/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenModule.swift b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenModule.swift
 new file mode 100644
-index 000000000..1be09829d
+index 000000000..7b1093240
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenModule.swift
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,251 @@
 +import AVKit
 +import ExpoModulesCore
 +import Foundation
@@ -235084,6 +235552,22 @@ index 000000000..1be09829d
 +      }
 +    }
 +
++    Function("setZoomScale") { (scale: Double) in
++      DispatchQueue.main.async {
++        MainActor.assumeIsolated {
++          RakazoRemoteSessionManager.shared.setZoomScale(scale)
++        }
++      }
++    }
++
++    Function("setFitMode") { (mode: String) in
++      DispatchQueue.main.async {
++        MainActor.assumeIsolated {
++          RakazoRemoteSessionManager.shared.setFitMode(mode)
++        }
++      }
++    }
++
 +    Function("restorePipSession") { () in
 +      DispatchQueue.main.async {
 +        MainActor.assumeIsolated {
@@ -235160,15 +235644,25 @@ index 000000000..1be09829d
 +          view.setKeyboardFocus(focused: view.isKeyboardFocusedValue, extraInset: inset)
 +        }
 +      }
++
++      Prop("zoomScale") { (view: RakazoRemoteScreenView, scale: Double?) in
++        if let scale {
++          view.setZoomScale(scale, animated: true)
++        }
++      }
++
++      Prop("fitMode") { (view: RakazoRemoteScreenView, mode: String?) in
++        view.setFitMode(mode ?? "fit", animated: true)
++      }
 +    }
 +  }
 +}
 diff --git a/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenView.swift b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenView.swift
 new file mode 100644
-index 000000000..b8c4e86a9
+index 000000000..b55ed6d6a
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteScreenView.swift
-@@ -0,0 +1,542 @@
+@@ -0,0 +1,646 @@
 +import AVFoundation
 +import ExpoModulesCore
 +import QuartzCore
@@ -235214,10 +235708,12 @@ index 000000000..b8c4e86a9
 +    updateDirectTouchEnabled()
 +  }
 +
++  private var fitModeValue: String = "fit"
 +  private var zoomScale: CGFloat = 1.0
 +  private var pinchStartScale: CGFloat = 1.0
 +  private var zoomPanOffset: CGPoint = .zero
 +  private var lastPanTranslation: CGPoint = .zero
++  private var lastViewportPanTranslation: CGPoint = .zero
 +
 +  private var keyboardFocused: Bool = false
 +  private var keyboardExtraInset: CGFloat = 0
@@ -235273,6 +235769,14 @@ index 000000000..b8c4e86a9
 +    return rec
 +  }()
 +
++  private lazy var viewportPanRecognizer: UIPanGestureRecognizer = {
++    let rec = UIPanGestureRecognizer(target: self, action: #selector(handleViewportPan(_:)))
++    rec.minimumNumberOfTouches = 1
++    rec.maximumNumberOfTouches = 2
++    rec.delegate = self
++    return rec
++  }()
++
 +  private var lastScrollTranslation: CGPoint = .zero
 +
 +  public required init(appContext: AppContext? = nil) {
@@ -235299,6 +235803,7 @@ index 000000000..b8c4e86a9
 +    addGestureRecognizer(twoFingerTapRecognizer)
 +    addGestureRecognizer(directDragRecognizer)
 +    addGestureRecognizer(directScrollRecognizer)
++    addGestureRecognizer(viewportPanRecognizer)
 +    updateDirectTouchEnabled()
 +  }
 +
@@ -235336,11 +235841,13 @@ index 000000000..b8c4e86a9
 +    CATransaction.begin()
 +    CATransaction.setDisableActions(true)
 +    if let layer = attachedDisplayLayer, layer.superlayer === videoContainerView.layer {
-+      layer.frame = videoContainerView.bounds
++      layer.frame = currentVideoRect()
 +    }
 +    positionCursorLayer()
 +    CATransaction.commit()
 +    updateCursorVisibility()
++    clampZoomPanOffset()
++    updateDirectTouchEnabled()
 +
 +    applyKeyboardViewportTransform(animated: false, duration: 0)
 +  }
@@ -235353,7 +235860,7 @@ index 000000000..b8c4e86a9
 +      displayLayer.removeFromSuperlayer()
 +      videoContainerView.layer.insertSublayer(displayLayer, below: cursorLayer)
 +    }
-+    displayLayer.frame = videoContainerView.bounds
++    displayLayer.frame = currentVideoRect()
 +    CATransaction.commit()
 +    updateCursorVisibility()
 +    setNeedsLayout()
@@ -235387,6 +235894,16 @@ index 000000000..b8c4e86a9
 +    if emittedFirstFrameWidth != width || emittedFirstFrameHeight != height {
 +      emittedFirstFrameWidth = width
 +      emittedFirstFrameHeight = height
++      CATransaction.begin()
++      CATransaction.setDisableActions(true)
++      if let layer = attachedDisplayLayer, layer.superlayer === videoContainerView.layer {
++        layer.frame = currentVideoRect()
++      }
++      positionCursorLayer()
++      CATransaction.commit()
++      clampZoomPanOffset()
++      updateDirectTouchEnabled()
++      applyKeyboardViewportTransform(animated: false, duration: 0)
 +      onFirstFrame(["width": width, "height": height])
 +    }
 +  }
@@ -235394,8 +235911,36 @@ index 000000000..b8c4e86a9
 +  public func resetZoom() {
 +    zoomScale = 1.0
 +    zoomPanOffset = .zero
++    clampZoomPanOffset()
++    updateDirectTouchEnabled()
 +    applyKeyboardViewportTransform(animated: true, duration: 0.22)
 +    onZoomChange(["scale": 1.0])
++  }
++
++  public func setZoomScale(_ scale: Double, animated: Bool = true) {
++    let clamped = CGFloat(min(4.0, max(1.0, scale.isFinite ? scale : 1.0)))
++    let normalized = clamped <= 1.005 ? CGFloat(1.0) : clamped
++    guard abs(normalized - zoomScale) >= 0.002 else { return }
++    zoomScale = normalized
++    clampZoomPanOffset()
++    updateDirectTouchEnabled()
++    applyKeyboardViewportTransform(animated: animated, duration: 0.18)
++  }
++
++  public func setFitMode(_ mode: String, animated: Bool = true) {
++    let normalized = (mode == "fill") ? "fill" : "fit"
++    guard normalized != fitModeValue else { return }
++    fitModeValue = normalized
++    CATransaction.begin()
++    CATransaction.setDisableActions(true)
++    if let layer = attachedDisplayLayer, layer.superlayer === videoContainerView.layer {
++      layer.frame = currentVideoRect()
++    }
++    positionCursorLayer()
++    CATransaction.commit()
++    clampZoomPanOffset()
++    updateDirectTouchEnabled()
++    applyKeyboardViewportTransform(animated: animated, duration: 0.18)
 +  }
 +
 +  public func setKeyboardFocus(focused: Bool, extraInset: Double) {
@@ -235415,7 +235960,9 @@ index 000000000..b8c4e86a9
 +    guard bounds.width > 0, bounds.height > 0 else { return .zero }
 +    guard videoSize.width > 0, videoSize.height > 0 else { return bounds }
 +
-+    let scale = min(bounds.width / videoSize.width, bounds.height / videoSize.height)
++    let scaleX = bounds.width / videoSize.width
++    let scaleY = bounds.height / videoSize.height
++    let scale = (fitModeValue == "fill") ? max(scaleX, scaleY) : min(scaleX, scaleY)
 +    let drawW = videoSize.width * scale
 +    let drawH = videoSize.height * scale
 +    return CGRect(
@@ -235424,6 +235971,30 @@ index 000000000..b8c4e86a9
 +      width: drawW,
 +      height: drawH
 +    )
++  }
++
++  private func maxPanOffsets() -> CGPoint {
++    let rect = currentVideoRect()
++    guard bounds.width > 0, bounds.height > 0, rect.width > 0, rect.height > 0 else {
++      return .zero
++    }
++    let maxX = max(0, (rect.width * zoomScale - bounds.width) * 0.5)
++    let maxY = max(0, (rect.height * zoomScale - bounds.height) * 0.5)
++    return CGPoint(x: maxX, y: maxY)
++  }
++
++  private func clampZoomPanOffset() {
++    let maxOffsets = maxPanOffsets()
++    if maxOffsets.x <= 0.5 {
++      zoomPanOffset.x = 0
++    } else {
++      zoomPanOffset.x = min(maxOffsets.x, max(-maxOffsets.x, zoomPanOffset.x))
++    }
++    if maxOffsets.y <= 0.5 {
++      zoomPanOffset.y = 0
++    } else {
++      zoomPanOffset.y = min(maxOffsets.y, max(-maxOffsets.y, zoomPanOffset.y))
++    }
 +  }
 +
 +  private func positionCursorLayer() {
@@ -235601,25 +236172,18 @@ index 000000000..b8c4e86a9
 +      pinchStartScale = zoomScale
 +    case .changed:
 +      let nextScale = min(4.0, max(1.0, pinchStartScale * recognizer.scale))
-+      zoomScale = nextScale
-+      if nextScale <= 1.01 {
-+        zoomScale = 1.0
-+        zoomPanOffset = .zero
-+      } else {
-+        let maxOffsetX = bounds.width * (zoomScale - 1.0) * 0.5
-+        let maxOffsetY = bounds.height * (zoomScale - 1.0) * 0.5
-+        zoomPanOffset.x = min(maxOffsetX, max(-maxOffsetX, zoomPanOffset.x))
-+        zoomPanOffset.y = min(maxOffsetY, max(-maxOffsetY, zoomPanOffset.y))
-+      }
++      zoomScale = nextScale <= 1.01 ? 1.0 : nextScale
++      clampZoomPanOffset()
 +      applyKeyboardViewportTransform(animated: false, duration: 0)
 +    case .ended, .cancelled, .failed:
++      updateDirectTouchEnabled()
 +      onZoomChange(["scale": Double(zoomScale)])
 +    default:
 +      break
 +    }
 +  }
 +
-+  // MARK: - Direct Touch Input
++  // MARK: - Direct Touch & Viewport Pan Input
 +
 +  private func updateDirectTouchEnabled() {
 +    singleTapRecognizer.isEnabled = interactive
@@ -235627,6 +236191,39 @@ index 000000000..b8c4e86a9
 +    twoFingerTapRecognizer.isEnabled = interactive
 +    directDragRecognizer.isEnabled = interactive
 +    directScrollRecognizer.isEnabled = interactive
++    let maxOffsets = maxPanOffsets()
++    viewportPanRecognizer.isEnabled = !interactive && (maxOffsets.x > 0.5 || maxOffsets.y > 0.5)
++  }
++
++  private func applyViewportPanDelta(dx: CGFloat, dy: CGFloat) {
++    let maxOffsets = maxPanOffsets()
++    guard maxOffsets.x > 0.5 || maxOffsets.y > 0.5 else { return }
++    if maxOffsets.x > 0.5 {
++      zoomPanOffset.x = min(maxOffsets.x, max(-maxOffsets.x, zoomPanOffset.x + dx))
++    } else {
++      zoomPanOffset.x = 0
++    }
++    if maxOffsets.y > 0.5 {
++      zoomPanOffset.y = min(maxOffsets.y, max(-maxOffsets.y, zoomPanOffset.y + dy))
++    } else {
++      zoomPanOffset.y = 0
++    }
++    applyKeyboardViewportTransform(animated: false, duration: 0)
++  }
++
++  @objc private func handleViewportPan(_ recognizer: UIPanGestureRecognizer) {
++    switch recognizer.state {
++    case .began:
++      lastViewportPanTranslation = recognizer.translation(in: self)
++    case .changed:
++      let cur = recognizer.translation(in: self)
++      let dx = cur.x - lastViewportPanTranslation.x
++      let dy = cur.y - lastViewportPanTranslation.y
++      lastViewportPanTranslation = cur
++      applyViewportPanDelta(dx: dx, dy: dy)
++    default:
++      break
++    }
 +  }
 +
 +  private func normalizedVideoPoint(for location: CGPoint) -> (Float, Float)? {
@@ -235682,16 +236279,13 @@ index 000000000..b8c4e86a9
 +      lastScrollTranslation = recognizer.translation(in: videoContainerView)
 +      lastPanTranslation = recognizer.translation(in: self)
 +    case .changed:
-+      if zoomScale > 1.02 {
++      let maxOffsets = maxPanOffsets()
++      if zoomScale > 1.02 || maxOffsets.x > 0.5 || maxOffsets.y > 0.5 {
 +        let curSelf = recognizer.translation(in: self)
 +        let panDx = curSelf.x - lastPanTranslation.x
 +        let panDy = curSelf.y - lastPanTranslation.y
 +        lastPanTranslation = curSelf
-+        let maxOffsetX = bounds.width * (zoomScale - 1.0) * 0.5
-+        let maxOffsetY = bounds.height * (zoomScale - 1.0) * 0.5
-+        zoomPanOffset.x = min(maxOffsetX, max(-maxOffsetX, zoomPanOffset.x + panDx))
-+        zoomPanOffset.y = min(maxOffsetY, max(-maxOffsetY, zoomPanOffset.y + panDy))
-+        applyKeyboardViewportTransform(animated: false, duration: 0)
++        applyViewportPanDelta(dx: panDx, dy: panDy)
 +        return
 +      }
 +      let cur = recognizer.translation(in: videoContainerView)
@@ -235708,15 +236302,19 @@ index 000000000..b8c4e86a9
 +    _ gestureRecognizer: UIGestureRecognizer,
 +    shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
 +  ) -> Bool {
-+    false
++    if (gestureRecognizer === pinchRecognizer && otherGestureRecognizer === viewportPanRecognizer) ||
++       (gestureRecognizer === viewportPanRecognizer && otherGestureRecognizer === pinchRecognizer) {
++      return true
++    }
++    return false
 +  }
 +}
 diff --git a/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 new file mode 100644
-index 000000000..9d3a469ad
+index 000000000..0e906bcf0
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-@@ -0,0 +1,2409 @@
+@@ -0,0 +1,2419 @@
 +import AVFoundation
 +import AVKit
 +import CoreMedia
@@ -236403,6 +237001,16 @@ index 000000000..9d3a469ad
 +  @MainActor
 +  public func resetZoom() {
 +    activeScreenView?.resetZoom()
++  }
++
++  @MainActor
++  public func setZoomScale(_ scale: Double) {
++    activeScreenView?.setZoomScale(scale, animated: true)
++  }
++
++  @MainActor
++  public func setFitMode(_ mode: String) {
++    activeScreenView?.setFitMode(mode, animated: true)
 +  }
 +
 +  @MainActor

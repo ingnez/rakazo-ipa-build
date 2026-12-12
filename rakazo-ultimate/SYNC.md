@@ -13,8 +13,8 @@
 | 项 | 值 |
 |---|---|
 | 补丁 | `client-stage38-20261213.patch`（累积二进制补丁，含 Stage 1–37 与 Stage 38 全量升级，基于上游 `23e38e36`） |
-| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"24"` → `"25"`，`CFBundleDisplayName`: `"Pig Bot"`，`st32src` 提交 `ce132e91e` |
-| 检查与测试 | `tsrs --noEmit` 8 包门禁；`vitest run --project isolated --project shared` JSON 数值硬门禁（`>= 782` 文件 / `>= 1500` 套件 / `>= 10800` 用例、`0` 失败、`<= 15` pending）；干净树 `23e38e36` 补丁回放 `git write-tree`（`e72f1e1bdb446528c4d6c17c324a4ea09ef16707`）一致且 Stage 1–38 静态断言与硬门禁全通过 |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"24"` → `"25"`，`CFBundleDisplayName`: `"Pig Bot"`，`st32src` 提交 `b761aaaa0` |
+| 检查与测试 | `tsrs --noEmit` 8 包门禁；`vitest run --project isolated --project shared` JSON 数值硬门禁（`>= 782` 文件 / `>= 1500` 套件 / `>= 10800` 用例、`0` 失败、`<= 15` pending）；干净树 `23e38e36` 补丁回放 `git write-tree`（`a0a6bd2dc7774be3c4353bf913866e9a7130d042`）一致且 Stage 1–38 静态断言与硬门禁全通过 |
 
 ---
 

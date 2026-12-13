@@ -1089,6 +1089,19 @@ for tsconfig in \
   pnpm exec tsrs --noEmit -p "$tsconfig"
 done
 
+echo "== E2E backend tsrs + tsx runtime import gate =="
+pnpm --filter @rakazo/db generate
+pnpm exec tsrs --noEmit -p packages/db/tsconfig.json
+pnpm exec tsx -e '(async () => {
+  await import("./packages/db/src/index.ts");
+  await import("./packages/adapters/src/index.ts");
+  await import("./apps/api/src/app.ts");
+  await import("./packages/testkit/src/screenshots/ios-screenshot-backend.ts");
+  await import("./packages/testkit/src/screenshots/ios-screenshot-seed.ts");
+  console.log("[tsx-e2e-import-gate] ok");
+})().catch((err) => { console.error(err); process.exit(1); });'
+rm -rf packages/db/src/generated
+
 VITEST_TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/rakazo-client-vitest-XXXXXX")"
 VITEST_JSON="$VITEST_TMPDIR/report.json"
 trap 'rm -rf "$VITEST_TMPDIR"' EXIT

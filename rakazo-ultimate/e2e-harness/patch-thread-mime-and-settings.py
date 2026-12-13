@@ -37,8 +37,10 @@ if "sanitizeMessageBlocksForClient" not in t:
 else:
     print("toThreadMessage already wired")
 
-# 3) fixture image mimeType. When the seed has no imageIds stack, the fixture already carries its
-# own mimeType, so there is nothing to patch.
+# 3) fixture image stack + mimeType. Upstream 23e38e36 moved cli/ios-screenshot-seed.ts ->
+# screenshots/ios-screenshot-seed.ts and dropped ensureImageStackMessage ("Fixture picture stack"),
+# which flows/thread.yaml needs for 04b-image-stack and 04c-image-viewer-paged. Restore it idempotently
+# with mimeType: "image/png" intact (or patch mimeType if an inline imageIds stack already exists).
 seed = src / "packages/testkit/src/screenshots/ios-screenshot-seed.ts"
 if not seed.exists():
     print("screenshot seed not in this tree; mimeType patch skipped")
@@ -55,13 +57,63 @@ new = """      ...input.imageIds.map((artifactId, index) => ({
         name: `stack-${index + 1}.png`,
         mimeType: "image/png",
       })),"""
-if 'mimeType: "image/png"' in st and "stack-${index + 1}.png" in st and old not in st:
-    print("seed mimeType already present")
+if 'mimeType: "image/png"' in st and "stack-${index + 1}.png" in st and "Fixture picture stack" in st and old not in st:
+    print("seed ensureImageStackMessage + mimeType already present")
 elif old in st:
     seed.write_text(st.replace(old, new, 1))
     print("seed mimeType patched")
-elif "imageIds" not in st:
-    print("screenshot seed has no imageIds stack; mimeType patch skipped")
+elif "Fixture picture stack" not in st:
+    upload_anchor = '  const image = await upload(IMAGE_NAME, "image/png", chartPng());\n'
+    upload_extra = '  const imageTwo = await upload("launch-chart-2.png", "image/png", chartPng());\n'
+    call_anchor = "    await ensureRequestCards(db.prisma, { threadId: support.threadId, botId: support.id });\n"
+    call_extra = """    await ensureImageStackMessage(db.prisma, {
+      threadId: researcher.threadId,
+      botId: researcher.id,
+      imageIds: [image.id, imageTwo.id],
+    });
+"""
+    fn_anchor = "export async function seedIosScreenshotFixture("
+    fn_def = '''async function ensureImageStackMessage(
+  prisma: ReturnType<typeof createDb>["prisma"],
+  input: { threadId: string; botId: string; imageIds: string[] },
+) {
+  const marker = "Fixture picture stack";
+  const messages = await prisma.message.findMany({
+    where: { threadId: input.threadId },
+    select: { blocks: true },
+  });
+  if (messages.some((message) => JSON.stringify(message.blocks).includes(marker))) return;
+  await createThreadMessage(prisma, {
+    threadId: input.threadId,
+    role: "bot",
+    botId: input.botId,
+    blocks: [
+      { kind: "text", text: marker },
+      ...input.imageIds.map((artifactId, index) => ({
+        kind: "image" as const,
+        artifactId,
+        name: `stack-${index + 1}.png`,
+        mimeType: "image/png",
+      })),
+    ],
+  });
+}
+
+'''
+    if upload_anchor not in st:
+        raise SystemExit("seed image upload anchor not found")
+    if call_anchor not in st:
+        raise SystemExit("seed ensureRequestCards call anchor not found")
+    if fn_anchor not in st:
+        raise SystemExit("seedIosScreenshotFixture fn anchor not found")
+    if "launch-chart-2.png" not in st:
+        st = st.replace(upload_anchor, upload_anchor + upload_extra, 1)
+    if "ensureImageStackMessage(" not in st:
+        st = st.replace(call_anchor, call_anchor + call_extra, 1)
+    if "async function ensureImageStackMessage(" not in st:
+        st = st.replace(fn_anchor, fn_def + fn_anchor, 1)
+    seed.write_text(st)
+    print("seed ensureImageStackMessage + mimeType patched")
 else:
     raise SystemExit("seed image stack map not found")
 

@@ -27,8 +27,8 @@ def ensure_open_after_links(text: str) -> str:
         # Shorthand: - openLink: "..."
         if re.match(r'^- openLink:\s+"', line) or re.match(r"^- openLink:\s+'", line):
             # Avoid double-patch
-            nxt = lines[i + 1] if i + 1 < len(lines) else ""
-            if 'text: "Open"' not in nxt:
+            lookahead = "\n".join(lines[i + 1 : i + 5])
+            if 'text: "Open"' not in lookahead:
                 out.append(OPEN)
             i += 1
             continue
@@ -39,7 +39,7 @@ def ensure_open_after_links(text: str) -> str:
                 out.append(lines[i])
                 i += 1
             # peek if Open already follows
-            if i < len(lines) and 'text: "Open"' in lines[i]:
+            if 'text: "Open"' in "\n".join(lines[i : i + 4]):
                 continue
             out.append(OPEN)
             continue
@@ -47,7 +47,7 @@ def ensure_open_after_links(text: str) -> str:
     return "\n".join(out)
 
 def patch_launch(text: str) -> str:
-    if 'text: "Open"' in text and "Open in" in text:
+    if '- launchApp:\n    stopApp: true\n- tapOn:\n    text: "Open"' in text:
         return text
     # After launchApp block, dismiss Open-in-Bot if present
     needle = "- launchApp:\n    stopApp: true\n"

@@ -206,6 +206,26 @@ else:
     inset.write_text(it)
     print("patched InsetRow leading a11y + accessibilityLabel")
 
+# SettingsRow leading a11y: hide decorative glyphs so row labels match exact titles cleanly
+sg = src / "apps/mobile/components/settings/settings-group.tsx"
+sgt = sg.read_text()
+sg_old = "      {leading}\n      <View style={styles.titleColumn}>"
+sg_new = (
+    "      {leading ? (\n"
+    '        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">\n'
+    "          {leading}\n"
+    "        </View>\n"
+    "      ) : null}\n"
+    "      <View style={styles.titleColumn}>"
+)
+if 'importantForAccessibility="no-hide-descendants">\n          {leading}' in sgt:
+    print("SettingsRow leading a11y already patched")
+elif sg_old in sgt:
+    sg.write_text(sgt.replace(sg_old, sg_new, 1))
+    print("patched SettingsRow leading a11y")
+else:
+    raise SystemExit("SettingsRow leading needle missing")
+
 # ---------------------------------------------------------------------------
 # 3) Account hub testIDs for Maestro
 # ---------------------------------------------------------------------------

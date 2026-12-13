@@ -36,6 +36,12 @@ EDITS = {
         ('            accessibilityLabel={t`Language`}\n            accessibilityValue',
          '            accessibilityLabel={t`Language`}\n            testID="settings-language-row"\n            accessibilityValue'),
     ],
+    "components/thread/channel-quick-drawer.tsx": [
+        ('        <View\n          testID="channel-quick-drawer"\n          pointerEvents={visible ? "auto" : "none"}',
+         '        <View\n          pointerEvents={visible ? "auto" : "none"}'),
+        ('                      <ScrollView\n                        style={styles.scroll}',
+         '                      <ScrollView\n                        testID="channel-quick-drawer"\n                        style={styles.scroll}'),
+    ],
 }
 for rel, pairs in EDITS.items():
     path = src / rel

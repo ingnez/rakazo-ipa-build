@@ -18,6 +18,7 @@ export CI=1
 export EXPO_NO_TELEMETRY=1
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 export IOS_SCREENSHOT_EMBEDDED=1
+export MAESTRO_DRIVER_STARTUP_TIMEOUT="${MAESTRO_DRIVER_STARTUP_TIMEOUT:-180000}"
 
 API_URL="http://127.0.0.1:3110"
 export EXPO_PUBLIC_API_URL="$API_URL"
@@ -27,11 +28,11 @@ export EXPO_PUBLIC_API_URL="$API_URL"
 export EXPO_PUBLIC_E2E_MEMORY_STORE=1
 # Screenshot API fan-out (me/usage/billing/thread) saturates the default pool
 # (max=4 → db.pool.saturated). Harness-only bump; not a prod change.
-export DB_POOL_MAX="${DB_POOL_MAX:-16}"
+export DB_POOL_MAX="${DB_POOL_MAX:-24}"
 # Same for the API-keys pool (packages/db hard-codes max=2; sign-in checks keys on every
 # request, so with 2 slots the app's 8s request timeout fires under startup load).
 # Applied by patch-harness-load.py; production keeps its own value.
-export DB_KEY_POOL_MAX="${DB_KEY_POOL_MAX:-8}"
+export DB_KEY_POOL_MAX="${DB_KEY_POOL_MAX:-12}"
 # info instead of the backend's pinned warn: db.pool.saturated / rpc.procedure lines in logs.
 export IOS_SCREENSHOT_LOG_LEVEL="${IOS_SCREENSHOT_LOG_LEVEL:-info}"
 
@@ -433,6 +434,14 @@ record_stop() {
   wait "$REC_PID" 2>/dev/null || true
   REC_PID=""
 }
+reset_persist_store() {
+  [ "$1" = "persist" ] || return 0
+  local app_data
+  app_data="$(xcrun simctl get_app_container "$UDID" com.rakazo.app data 2>/dev/null || true)"
+  if [ -n "$app_data" ] && [ -d "$app_data/Documents" ]; then
+    rm -f "$app_data/Documents/e2e-secure-store.ephemeral" "$app_data/Documents/e2e-secure-store.json"
+  fi
+}
 for ENTRY in ${E2E_SECTIONS:-persist settings thread compose}; do
   SECTION="${ENTRY%@*}"
   TAG="$SECTION"
@@ -446,6 +455,7 @@ for ENTRY in ${E2E_SECTIONS:-persist settings thread compose}; do
   fi
   quit_unrelated
   settle_load "$TAG"
+  reset_persist_store "$SECTION"
   record_start "$TAG"
   T0="$(date +%s)"
   pnpm ios:screenshots -- --section "$SECTION" > "$OUT/screenshots-$TAG.log" 2>&1
@@ -462,6 +472,7 @@ for ENTRY in ${E2E_SECTIONS:-persist settings thread compose}; do
     echo "$SECTION rc=$R first try; see screenshots-$TAG.log" >> "$OUT/RETRIES.txt"
     quit_unrelated
     settle_load "$TAG retry"
+    reset_persist_store "$SECTION"
     record_start "$TAG-retry"
     T0="$(date +%s)"
     pnpm ios:screenshots -- --section "$SECTION" > "$OUT/screenshots-$TAG-retry.log" 2>&1

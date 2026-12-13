@@ -52,7 +52,7 @@ MARKERS = {
         'id: "composer-swarm-toggle"',
         'id: "composer-swarm-pin"',
         'longPressOn:\n    id: "chat-header-actions"',
-        "direction: UP\n    timeout: 60000\n    visibilityPercentage: 80\n    speed: 20\n    centerElement: true",
+        "direction: UP\n    timeout: 90000\n    visibilityPercentage: 75\n    speed: 35",
         'element: ".*The fixture workspace is ready.*"\n    direction: UP',
         'visible: ".*The fixture workspace is ready.*"',
         "takeScreenshot: 01-thread",

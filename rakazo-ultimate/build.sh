@@ -176,8 +176,9 @@ git log -1 --format='upstream %H %s'
 # stage-37's live foreground & background `/task` avatar action switching (`resolveAvatarToolHint` classifying search/read/computer/write/think/wait steps from `foregroundLiveLine ?? backgroundActivity.line` silently into `ChatHeaderBar -> ChatHeaderHero -> DuetLineAvatar` with `statusLabel={undefined}`, cyclic `BACKGROUND_WORK_CYCLE_MODES` fallback replacing single frozen `ambient`, and `autonomousLife` on all drawer bot avatars) + Cloud Computer & Personal Mac fullscreen zoom (`100%/150%/200%` & `适合窗口/填满窗口` + zoomed/filled panning across native `RakazoRemoteScreenView` `AVSampleBufferDisplayLayer` & fallback WebView, build 24), and
 # stage-38's unified three-tier thread gesture mutex (`THREAD_SWIPE_COMMIT_DX = 44`, `THREAD_DRAWER_EDGE_BEZEL_WIDTH = 24`, eliminating `drawerTouchRef` / `startPageX.value <= 88` conflicts), 16-locale `NSAlarmKitUsageDescription`, 72 broken test repairs + `vitest.config.ts` stubs, and 8-package `tsrs` + 782-file Vitest JSON numeric floor hard gate (build 25), and
 # stage-39's Batch 2 direct `<Svg>` avatar primitives + shared module clock + drawer viewport culling & unified `/task` SSE parser reuse + timeout/reconnect hardening (build 26), and
-# stage-40's full UI/prompt i18n cleanup across ~105 mobile files + linguiZh removal + CallCard tool descriptors + third-party label + 17-locale strict compile + fallbackLocales:en + Fast-Path UI E2E harness (build 27).
-git apply -v "$HERE/client-stage40-20261213.patch"
+# stage-40's full UI/prompt i18n cleanup across ~105 mobile files + linguiZh removal + CallCard tool descriptors + third-party label + 17-locale strict compile + fallbackLocales:en + Fast-Path UI E2E harness (build 27), and
+# stage-41's 1:1 Claude Duet (`Aibo.app` + `IMG_3547`) Light/Dark dual-theme Settings & Chat visual polish (Update button removal, `#F6F5F1`/`#FFFFFF` & `#141414`/`#21201F` white-card Settings with flat monochrome `DuetSwitch`, `#EAE8E2` Done pill, `sheetGrabberVisible`, `22pt` pill search bar & text-indented dividers, natural CJK `formatTimeUntil`, `20x20` `1.25pt` emerald/grey curved stems, `#F3CCBC` user bubble, clean `+` attach icon, bubble-following default voice disc, floating `⌄` & `🐝` clearance, and 260 original monoline hand-drawn creatures bringing total animated drawings to 340, build 28).
+git apply -v "$HERE/client-stage41-20261214.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.
@@ -771,7 +772,7 @@ grep -q 'msgstr "等待网络，恢复后自动发送"' packages/i18n/locales/zh
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "27") throw new Error("ios.buildNumber is not 27");
+if (String(appJson.ios?.buildNumber) !== "28") throw new Error("ios.buildNumber is not 28");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -904,7 +905,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "27"' apps/mobile/app.json
+grep -q '"buildNumber": "28"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -961,7 +962,7 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
 grep -q 'group.com.rakazo.app' apps/mobile/app.json
-grep -q '"buildNumber": "27"' apps/mobile/app.json
+grep -q '"buildNumber": "28"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -979,7 +980,7 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "27"' apps/mobile/app.json
+grep -q '"buildNumber": "28"' apps/mobile/app.json
 
 # Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
 test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
@@ -1006,7 +1007,7 @@ test -f apps/mobile/components/thread/duet-welcome-card.tsx
 grep -q 'DuetWelcomeCard' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'var packet = Data(capacity: 19)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 grep -q 'packet.append(act)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-grep -q '"buildNumber": "27"' apps/mobile/app.json
+grep -q '"buildNumber": "28"' apps/mobile/app.json
 
 # Stage 36 checks: Pig Bot rebrand, borderless /task above bot reply, downward quote stem, natural bubbles, boosted living avatars & swipe-right drawer (Build 23).
 grep -q 'statusLinesBeforeOpening' apps/mobile/lib/thread/thread-transcript.ts
@@ -1015,7 +1016,7 @@ grep -q 'quote-below' apps/mobile/components/thread/reply-line.tsx
 grep -q 'Pig Bot' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '"Pig Bot"' apps/mobile/app.json
 ! grep -q 'github\.com/elie222/rakazo' 'apps/mobile/app/(settings)/account.tsx'
-grep -q '"buildNumber": "27"' apps/mobile/app.json
+grep -q '"buildNumber": "28"' apps/mobile/app.json
 
 # Stage 37 checks: live foreground & background `/task` avatar action switching, non-main drawer autonomousLife, and Cloud Computer / Remote Mac zoom + fit/fill controls (Build 24).
 grep -q 'resolveAvatarToolHint' apps/mobile/lib/activity-label.ts
@@ -1026,7 +1027,7 @@ grep -q 'setFitMode' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSc
 grep -q 'cockpitFitMode' apps/mobile/app/computer.tsx
 grep -q 'Zoom \${ph({ pct })}%' apps/mobile/components/computers/computer-remote-window.tsx
 grep -q 'msgstr "缩放 {pct}%"' packages/i18n/locales/zh-CN/messages.po
-grep -q '"buildNumber": "27"' apps/mobile/app.json
+grep -q '"buildNumber": "28"' apps/mobile/app.json
 
 # Stage 38 checks (Build 25): unified three-tier thread gesture mutex, 16-locale NSAlarmKitUsageDescription, and client test/typecheck hard gates.
 test -f apps/mobile/lib/thread/thread-gesture-mutex.ts
@@ -1045,7 +1046,7 @@ grep -q 'AvatarScreenFocus' apps/mobile/components/thread/channel-quick-drawer.t
 grep -q 'SHARED_SSE_DECODER' apps/mobile/lib/api/api-live.ts
 grep -q 'export async function subscribeHelperThread' apps/mobile/lib/api/api-live.ts
 grep -q 'from "../../lib/api/api-live"' apps/mobile/components/tasks/task-subthread-screen.tsx
-grep -q '"buildNumber": "27"' apps/mobile/app.json
+grep -q '"buildNumber": "28"' apps/mobile/app.json
 
 # Stage 40 static checks (Build 27): full i18n cleanup, zero linguiZh calls, CallCard descriptors, third-party label, fallbackLocales=en, bot-look testIDs.
 grep -q 'fallbackLocales:' lingui.config.ts
@@ -1055,6 +1056,19 @@ grep -q 'msgstr "OpenAI 兼容（第三方）"' packages/i18n/locales/zh-CN/mess
 grep -q 'bot-look-shape-' apps/mobile/components/bots/bot-look-picker.tsx
 grep -q 'bot-look-tint-' apps/mobile/components/bots/bot-look-picker.tsx
 ! grep -rn 'linguiZh(' apps packages/i18n/src
+
+# Stage 41 static checks (Build 28): IMG_3547 Settings pixel alignment, Light/Dark dual-theme tokens, DuetSwitch, CJK reset duration, 20x20 curved stems, bubble-following default voice disc, and 260 original monoline creatures (340 total drawings).
+! grep -q 'storeUpdateAvailable' 'apps/mobile/app/(settings)/account.tsx'
+grep -q 'settingsPageBackground: "#F6F5F1"' packages/ui-tokens/src/index.ts
+grep -q 'settingsSwitchOnTrack: "#1A1A1A"' packages/ui-tokens/src/index.ts
+grep -q 'userPeachBubble: "#F3CCBC"' packages/ui-tokens/src/index.ts
+grep -q 'stemChannelStroke: "#2E9B4E"' packages/ui-tokens/src/index.ts
+grep -q 'voiceButtonStyle: "coral"' apps/mobile/lib/appearance/chat-appearance.ts
+test -f apps/mobile/components/settings/duet-switch.ios.tsx
+test -f apps/mobile/lib/drawings/duet-original-creatures.ts
+grep -q 'DUET_MONOLINE_STYLE_GUIDE' apps/mobile/lib/drawings/duet-original-creatures.ts
+grep -q '"buildNumber": "28"' apps/mobile/app.json
+
 python3 "$HERE/i18n/check-i18n.py" .
 
 if [ -x /root/node24/bin/node ]; then

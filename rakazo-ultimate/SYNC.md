@@ -1,4 +1,33 @@
-# 客户端同步官方 main：阶段 40（Build 27，2026-12-13）
+# 客户端同步官方 main：阶段 41（Build 28，2026-12-14）
+
+**阶段 41（本提交，Build 28）在 Stage 40（Build 27 / `ee710e34` E2E 全绿基线）基础上解剖本地 Claude Duet 客户端（`Aibo.app` `1.261208.51`）并对照实机截图 `IMG_3547`，全面落地 Light / Dark 双主题语义 Token 的设置页与聊天页视觉精修、自然中文重置倒计时格式化，以及严格遵循 Duet 单线手绘参数规范的 260 个原创动态小活物/小物件（总计 340 个轻量矢量动效，完整保留模型配置、思考档位、96% 宽气泡、外观自定义面板及跟随气泡配色的默认语音圆钮）**：
+
+① **移除设置页底部「更新」按钮**：移除 [account.tsx](apps/mobile/app/(settings)/account.tsx) 底部 `storeUpdateAvailable` 渲染的 `Update` 按钮与无用回调，完整保留 `<AppMark />`、`1.0.24 (28)` 版本号与 `Pig Bot` 标识及 E2E 锚点。
+
+② **设置页 1:1 对齐 Claude Duet 实机图 `IMG_3547`（Light / Dark 双主题语义 Token）+ 自然中文倒计时修复**：
+- 在 [ui-tokens/src/index.ts](packages/ui-tokens/src/index.ts) 与 [native.ts](apps/mobile/lib/native/native.ts) 定义 `settingsPageBackground`（亮 `#F6F5F1` / 暗 `#141414`）、`settingsCardSurface`（亮 `#FFFFFF` / 暗 `#21201F`）、极克制细边框 `settingsCardBorder`、顶栏浅暖灰「完成」胶囊 `settingsDonePillSurface`（亮 `#EAE8E2` / 暗 `#2A2926`）与开关双态 Token，并在 [app/_layout.tsx](apps/mobile/app/_layout.tsx) 开启 `sheetGrabberVisible: true` 顶部居中下拉短条；
+- 新增 [duet-switch.ios.tsx](apps/mobile/components/settings/duet-switch.ios.tsx) / [duet-switch.tsx](apps/mobile/components/settings/duet-switch.tsx) 复刻 `AiboAccountFormSwitchStyle` 扁平现代胶囊开关（亮色开启深炭黑 `#1A1A1A` + 纯白实心正圆滑块、关闭浅暖灰 `#E3E1DB` + 纯白正圆滑块；暗黑模式对应高对比反色 `#F2F0EA` + `#141414` 滑块 / `#353431` + `#D8D5CE` 滑块）；
+- 升级 [account.tsx](apps/mobile/app/(settings)/account.tsx) `22pt` 全宽纯白药丸搜索栏、[settings-group.tsx](apps/mobile/components/settings/settings-group.tsx) 文字左边缘缩进分隔线（带前导图标行 `48pt` 缩进、普通行 `16pt` 缩进，绝不顶头）及 [row-accessories.tsx](apps/mobile/components/ui/row-accessories.tsx) `13pt` 细单线 `>` / `↕` 指示符；
+- 修复 [format-time-until.ts](packages/core/src/primitives/format-time-until.ts) 与 [computer-usage.ts](packages/i18n/src/computer-usage.ts) 在 iOS Hermes `NSMeasurementFormatter` 下把小时转成 `10,800秒` 且缺失 `day` 中文化导致 `1 day 10,800秒后重置` 的问题，统一输出 `1天3小时后重置`、`2小时30分钟后重置`、`25分钟后重置`。
+
+③ **聊天页对齐 Claude Duet 视觉细节（Light / Dark 双主题）**：
+- **引线弧度与颜色**：对照 `Aibo.app` `AiboThreadConnector`（`20×20 pt`）升级 [thread-connector-stem.tsx](apps/mobile/components/thread/thread-connector-stem.tsx) 圆弧贝塞尔半径（`r = 12`、`strokeWidth = 1.25`），频道流转与已完成任务使用清透翠绿（亮 `#2E9B4E` / 暗 `#3CC166`），普通状态使用柔灰（亮 `#B0ACA5` / 暗 `#8E8A83`）；
+- **气泡、主按钮、`+` 号与语音按钮**：用户气泡默认改为浅暖杏粉 `#F3CCBC` 配 `#1A1A1A` 深黑字（暗黑 `#4A3328` 配 `#F5EFEA` 暖白字，对比度均 > 8.9:1）；主行动按钮采用 `#1A1A1A` / 暗黑反白；[thread-composer.tsx](apps/mobile/components/composer/thread-composer.tsx) 左侧 `+` 号移除灰色填充圆底改为干净纯黑/暗黑反白 `+`；右侧语音圆钮保持默认跟随气泡/主题色逻辑（`voiceButtonStyle: "coral"`，非纯黑）；
+- **悬浮遮挡避让**：优化 [thread-edge-fade.tsx](apps/mobile/components/thread/thread-edge-fade.tsx)、[thread-message-list.tsx](apps/mobile/components/thread/thread-message-list.tsx) 与右置紧凑 `36pt` 回底圆钮 [scroll-to-bottom-button.ios.tsx](apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx)，彻底避免压住文件卡片标题或左下 `🐝 蜂群` 胶囊。
+
+④ **自创 260 个同风格轻量手绘单线动态小插画（总计 340 个插画）**：解剖 `Aibo.app` `aibo_morning_drawings.json`（`320×320`、`12fps`、`~5.8` 笔宽、沸墨尾帧），建立 [duet-original-creatures.ts](apps/mobile/lib/drawings/duet-original-creatures.ts) 参数化单线手绘规范 `DUET_MONOLINE_STYLE_GUIDE`（纯单色语义墨水 `#0B0B0B` / `#F0EFEC` + 可选淡石纸印记 `#DCD8CF` / `#454442`，零彩色渐变、零贴图膨胀，总代码体积 < 36 KB 且按需 LRU 生成），覆盖 26 类造型 × 10 种尾巴/极简线条表情与呼吸眨眼微动 = 260 个原创小活物/小物件，接入左上角对齐的 [duet-welcome-card.tsx](apps/mobile/components/thread/duet-welcome-card.tsx)（支持轻点切换同伴）及任务/创作/制品/设置搜索空态。
+
+## 阶段 41 交付（Build 28）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage41-20261214.patch`（累积二进制补丁，含 Stage 1–40 与 Stage 41 全量升级，基于上游 `23e38e36`） |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"27"` → `"28"`，`CFBundleDisplayName`: `"Pig Bot"`，`st32src` 提交 `75958d166` |
+| 检查与测试 | `Biome` 0 错误（UI `.tsx` 零硬编码 `#RRGGBB`）；17 语种 `lingui compile --strict` 与 `check-i18n.py` 0 错误；8 包 `tsrs --noEmit` 0 错误；`SKIP_NATIVE=1 build.sh` 端到端全量 Vitest 数值硬门禁（`784/784` 文件、`2,176/2,176` 套件、`11,493/11,495` 用例、`0` 失败、`2` skipped）；干净树 `23e38e36` 补丁回放 `git write-tree`（`dbaf839bd715f13c5e926a159d477f286c28664f`）精确一致；全 16 个 E2E 补丁双次幂等校验 `130 unique selectors, 0 MISSING/BADREGEX`；触发全量 `rakazo-ultimate.yml` IPA 出包 |
+
+---
+
+# 历史：阶段 40（Build 27，2026-12-13）
 
 **阶段 40（本提交，Build 27）在 Stage 39（Build 26）基础上完成 Batch 3 客户端国际化全量补齐、全 17 语种 `.po` 词库对齐与 `lingui compile --strict` 校验，以及 GitHub Actions CI 模拟器快路径 UI E2E 全链路修复（继续完整保留全部既有定制与红线）**：
 

@@ -38,7 +38,7 @@ EDITS = {
     ],
     "components/thread/channel-quick-drawer.tsx": [
         ('        <View\n          testID="channel-quick-drawer"\n          pointerEvents={visible ? "auto" : "none"}',
-         '        <View\n          pointerEvents={visible ? "auto" : "none"}'),
+         '<View pointerEvents={visible ? "auto" : "none"}'),
         ('                      <ScrollView\n                        style={styles.scroll}',
          '                      <ScrollView\n                        testID="channel-quick-drawer"\n                        style={styles.scroll}'),
     ],

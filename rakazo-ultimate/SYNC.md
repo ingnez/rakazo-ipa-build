@@ -1,4 +1,47 @@
-# 客户端同步官方 main：阶段 41（Build 28，2026-12-14）
+# 客户端同步官方 main：阶段 42（Build 29，2026-12-14）
+
+**阶段 42（本提交，Build 29）在 Stage 41（Build 28 / `75958d166`）基础上完成全端 20 蜜蜂无死角审计与优化重构，重点打通实机反馈（`IMG_3551` 跨 Bot 等待阻塞与内联任务卡、`IMG_3552` 锁屏 Live Activity「验模员 / 需要你输入」进不去与看不到接管卡），并全面升级网络建连、120Hz 对话流畅度、Markdown/代码高亮、`/task` 子线程与设置/云电脑体验**：
+
+① **通知直达与接管可见性（`IMG_3552` 彻底闭环）**：
+- 修复 [notification-open.ts](apps/mobile/lib/notifications/notification-open.ts)、[+native-intent.tsx](apps/mobile/app/+native-intent.tsx) 与 [open-notification.ts](apps/mobile/lib/notifications/open-notification.ts)，让 `notificationOpenTargetFromLink` 同时支持 `rakazobot://`（Live Activity）与 `rakazo://`，补充 `openNotificationLink` 冷/热启动去重跳链并始终保留聊天列表为返回根页；
+- 修复 [work-activity.ts](apps/mobile/lib/notifications/work-activity.ts) 新启本地 Live Activity 后补发 `updateWorkActivity(waiting, stage)` 以立即刷新「需要你」角标与阶段文案；
+- 在 [thread-screen.tsx](apps/mobile/components/thread/thread-screen.tsx) 底部输入框上方新增接管横幅 `thread-takeover-banner`（`需要你接管屏幕` + `跳过` / `打开电脑`），无论接管卡片是否被后续消息顶出可视区都能一键处理，同步修复 `MobileSnapshot.computer.takeoverRequested` 类型声明；配合服务端 `up68` 对跨 Bot `bot_message` 保留 `computer`/`mcp_approval` 卡片并禁止无人值守/跨 Bot 擅自触发 `request_takeover`。
+
+② **网络、冷启、语音与手机连接器稳定性（Bee C1）**：
+- 重构 [api-live.ts](apps/mobile/lib/api/api-live.ts) 消除 SSE 重连 499 抖动、升级首帧同步冷启与推送去重；
+- 升级 [phone-connector-socket.ts](apps/mobile/lib/phone-connector-socket.ts) 25s 心跳与 `4002` 断线自愈、FNV-1a 分享防重落盘及 [CallCard.tsx](apps/mobile/components/calls/CallCard.tsx) / [voice-player-bar.tsx](apps/mobile/components/calls/voice-player-bar.tsx) / 原生 Swift 模块稳定性。
+
+③ **120Hz 对话体验、发件箱与审批流（Bee C2）**：
+- 补齐 `threads/stop` 1:1 乐观停止（<16ms 响应）、引用跳转 `y=0` 修复与 0ms `scrollToIndex`；
+- 落地 120Hz `retainMap`/`retainSet` 流式渲染隔离、键盘抬升避让、UI Worklet 左滑引用、[thread-pins.ts](apps/mobile/components/thread/thread-pins.ts) 置顶消息栏与线程内消息搜索（`↑/↓` 导航）；
+- 新增 [approval-conflict.ts](apps/mobile/lib/thread/send/approval-conflict.ts) 处理 `409 revision_conflict` 与 `Always allow on any site`，并完善 `AskWizardProvider` 与 `(apiBase, userId)` 多账号隔离发件箱。
+
+④ **Duet 视觉系统、原生表格/代码高亮与 340 个手绘动效（Bee C3 + ui-tokens）**：
+- 扩展 [ui-tokens/src/index.ts](packages/ui-tokens/src/index.ts) `duetPrismTheme` 暖色语法高亮主题与语义表面 Token，实现零硬编码 `#hex` 清理；
+- 新增 [NativeMarkdownTable](packages/chat-ui/src/native/table.tsx) 支持横向平滑滚动与 TSV/CSV 一键复制，升级 `32pt` `XVFMono` `FenceHeader` 代码块，优化 CJK 中英文混排间距；
+- 修复 `links/preview` 仅对稳态链接触发、`340` 个小动物动效共享 `subscribeDuetClock` 与 `idleLoop="none"`，精修 [chat-header-frost.tsx](apps/mobile/components/thread/header/chat-header-frost.tsx) 顶部毛玻璃渐隐并加强 [special-message-card.tsx](apps/mobile/components/thread/special-message-card.tsx) `/task` 内联脉冲胶囊。
+
+⑤ **`/task` 子线程、蜂群看板、频道抽屉与 Bot 工坊（Bee C4）**：
+- 升级 [task-subthread-screen.tsx](apps/mobile/components/tasks/task-subthread-screen.tsx)（兼容 `threads/taskSteps` 降级、实时 SSE 步骤流、[OutgoingDraftCard.tsx](apps/mobile/components/cards/OutgoingDraftCard.tsx) 草稿修改/拒发附言、`AskWizardProvider` 审批、独立停止、Duet 失败横幅与转交跳转）及 [swarm-board-sheet.tsx](apps/mobile/components/tasks/swarm-board-sheet.tsx)（去重、全部停止、单卡重试）；
+- 修复 [channel-quick-drawer.tsx](apps/mobile/components/thread/channel-quick-drawer.tsx) `writeFastMainBot` 竞态并加入筛选/排序，完善 `5-MCP` 图标本地化、[chat-header-bar.tsx](apps/mobile/components/thread/header/chat-header-bar.tsx) 搜索与 `/chat-model` 快捷切换、[bot-look-picker.tsx](apps/mobile/components/bots/bot-look-picker.tsx) 头像装配及 [bot-settings.tsx](apps/mobile/app/bot-settings.tsx) Quick-Peek。
+
+⑥ **例行任务、设置搜索、记忆容量、云电脑 PiP 与制品库（Bee C5）**：
+- 升级 [routines.tsx](apps/mobile/app/routines.tsx) 与 [routine.tsx](apps/mobile/app/routine.tsx) 展示活跃运行 `includeActiveRuns`、`Last run failed` 错误详情弹窗 `RunErrorSheet` 与立即运行，支持空间级 `/routines`；
+- 在 [account-search.ts](apps/mobile/lib/settings/account-search.ts) 提供全中文搜索词匹配，修复 [model-connection.tsx](apps/mobile/app/(settings)/model-connection.tsx) `reconnectRequired` 并增强思考深度选择器，[memory.tsx](apps/mobile/app/(settings)/memory.tsx) 加入乐观更新与 `MemoryCapacityBar`，[mcp-server.tsx](apps/mobile/app/(settings)/mcp-server.tsx) 分组权限与 OAuth 状态；
+- 优化 [use-computer-boot.ts](apps/mobile/lib/computers/use-computer-boot.ts) 单一 `screenUrl` 状态与 PiP 隐私遮罩及 `⌥` 修饰键，增强 [artifacts.tsx](apps/mobile/app/artifacts.tsx) 类型筛选/PPTX-SVG 预览与 QuickLook，以及 [thread-make-flow.tsx](apps/mobile/components/thread/thread-make-flow.tsx) `↑ 上一级` DOM 元素选择器；
+- 完成 Stage 42 新增全部 **169** 条简/繁 Lingui 译文与 `translations.json` 同步（`check-i18n.py`、`catalog-gaps.ts check zh-CN zh-TW`、`lingui compile --strict` 全 17 语种 0 错误）。
+
+## 阶段 42 交付（Build 29）
+
+| 项 | 值 |
+|---|---|
+| 补丁 | `client-stage42-20261214.patch`（累积二进制补丁，含 Stage 1–41 与 Stage 42 全量升级，基于上游 `23e38e36`） |
+| 基准与构建号 | 官方 `elie222/rakazo` @ `23e38e36`，`ios.buildNumber`: `"28"` → `"29"`，`CFBundleDisplayName`: `"Pig Bot"`，`st32src` 提交 `5faeabd7` |
+| 回放与门禁树 | 干净树 `23e38e36` 补丁回放 `git write-tree` = `63cb55990f74069b2b884155163d125a8381aca1` |
+
+---
+
+# 历史：阶段 41（Build 28，2026-12-14）
 
 **阶段 41（本提交，Build 28）在 Stage 40（Build 27 / `ee710e34` E2E 全绿基线）基础上解剖本地 Claude Duet 客户端（`Aibo.app` `1.261208.51`）并对照实机截图 `IMG_3547`，全面落地 Light / Dark 双主题语义 Token 的设置页与聊天页视觉精修、自然中文重置倒计时格式化，以及严格遵循 Duet 单线手绘参数规范的 260 个原创动态小活物/小物件（总计 340 个轻量矢量动效，完整保留模型配置、思考档位、96% 宽气泡、外观自定义面板及跟随气泡配色的默认语音圆钮）**：
 

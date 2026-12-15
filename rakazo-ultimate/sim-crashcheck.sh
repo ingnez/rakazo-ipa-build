@@ -6,7 +6,8 @@
 # fresh, and as an upgrade over an earlier bundle's data (same container, data kept).
 # The native binary and Info.plist of v23 and v24 are identical, so swapping main.jsbundle on one
 # simulator build reproduces each release exactly. A run passes when the app is still alive 30 s
-# after launch; crash reports and the app's log go to the artifact.
+# after launch and has left the launch screen (splash-check.py); crash reports and the app's log
+# go to the artifact.
 set -uxo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -64,9 +65,18 @@ launch_check() { # label
   pid="$(xcrun simctl launch "$UDID" "$BID" | awk '{print $NF}')"
   sleep 30
   if ps -p "$pid" >/dev/null 2>&1; then alive=ALIVE; else alive=CRASHED; fi
+  xcrun simctl io "$UDID" screenshot "$OUT/$label.png" || true
+  # Alive is not enough: Build 34 stayed alive on the logo for good. 30 s after launch the app
+  # must have drawn a screen of its own (splash-check.py, calibrated on both cases).
+  if [ "$alive" = ALIVE ]; then
+    if sips -s format bmp "$OUT/$label.png" --out "$OUT/$label.bmp" >/dev/null 2>&1 &&
+      ! python3 "$HERE/splash-check.py" "$OUT/$label.bmp"; then
+      alive=SPLASH
+    fi
+    rm -f "$OUT/$label.bmp"
+  fi
   # Only this tree's own bundle gates the step; an earlier release seeding data may crash itself.
   case "$label" in fresh-tree|relaunch-tree|upgrade-*-to-tree) [ "$alive" = ALIVE ] || FAIL=1 ;; esac
-  xcrun simctl io "$UDID" screenshot "$OUT/$label.png" || true
   xcrun simctl spawn "$UDID" log show --start "$start" --predicate 'process == "Rakazo"' --style compact \
     > "$OUT/$label.log" 2>/dev/null || true
   grep -iE 'exception|fatal|TypeError|ReferenceError|invariant|RCTFatal|abort' "$OUT/$label.log" | head -40 \

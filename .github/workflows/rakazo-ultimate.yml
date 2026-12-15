@@ -45,13 +45,18 @@ jobs:
           mkdir -p "$DEST"
           ditto -x -k "$D/Rakazo-sim.zip" "$DEST"
           test -f "$DEST/Rakazo.app/Info.plist"
-      - { if: always(), uses: actions/upload-artifact@v4, with: { name: rakazo-ultimate-ipa, path: rakazo-ultimate/Rakazo-unsigned.ipa, if-no-files-found: warn, retention-days: 30 } }
       - { if: always(), uses: actions/upload-artifact@v4, with: { name: rakazo-ultimate-log, path: rakazo-ultimate/xcodebuild.log, if-no-files-found: warn, retention-days: 30 } }
       - name: Simulator launch check
+        id: launch
         if: ${{ inputs.reuse_sim_app_run == '' }}
         timeout-minutes: 150
         run: bash rakazo-ultimate/sim-crashcheck.sh
         env: { GH_TOKEN: "${{ github.token }}", BUNDLE_RELEASES: "${{ inputs.bundle_releases }}" }
+      # The installable .ipa is published only once this tree's bundle has launched past the logo
+      # on a simulator. Build 34 was uploaded before its check ran and reached a phone that never
+      # left the launch screen; a build that fails the check keeps its .ipa under a name that says so.
+      - { if: "${{ always() && steps.launch.outcome == 'success' }}", uses: actions/upload-artifact@v4, with: { name: rakazo-ultimate-ipa, path: rakazo-ultimate/Rakazo-unsigned.ipa, if-no-files-found: warn, retention-days: 30 } }
+      - { if: "${{ always() && steps.launch.outcome != 'success' }}", uses: actions/upload-artifact@v4, with: { name: rakazo-ultimate-ipa-UNVERIFIED-do-not-install, path: rakazo-ultimate/Rakazo-unsigned.ipa, if-no-files-found: ignore, retention-days: 7 } }
       - name: Package simulator app (for the fast path)
         if: ${{ inputs.reuse_sim_app_run == '' && steps.build.outcome == 'success' }}
         run: |

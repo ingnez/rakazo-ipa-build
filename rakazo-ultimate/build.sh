@@ -1138,11 +1138,10 @@ if [ "$(pnpm --version 2>/dev/null || true)" != "12.18.0" ]; then
   npm i -g pnpm@12.18.0
 fi
 
-INSTALL_FLAGS=(--frozen-lockfile --prefer-offline)
-if [ "$(uname -s)" = "Linux" ] && [ -n "${SKIP_NATIVE:-}" ]; then
-  # Host 114 provides /root/node24 (v24.11.0) slightly under package.json's ^24.15.0 engine floor.
-  INSTALL_FLAGS=(--config.engine-strict=false --frozen-lockfile --prefer-offline)
-fi
+# Upstream 98484648 raises package.json's node floor to ^24.24.0 (was ^24.15.0) and neither host
+# meets it yet: host 114 ships /root/node24 v24.11.0, the macOS runner v24.22.3. The engine check
+# is relaxed for the install instead of pinning node, so the lockfile stays authoritative.
+INSTALL_FLAGS=(--config.engine-strict=false --frozen-lockfile --prefer-offline)
 pnpm install "${INSTALL_FLAGS[@]}"
 
 echo "== i18n gate: catalog-gaps check & strict lingui compile =="

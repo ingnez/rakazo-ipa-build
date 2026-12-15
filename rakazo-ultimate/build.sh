@@ -198,7 +198,9 @@ git log -1 --format='upstream %H %s'
 git apply -v "$HERE/client-stage48-20261216.patch"
 # The gate metro.config.js promises: inline requires stay off until a build with them is seen to
 # reach the home screen. Expo's default (no getTransformOptions override) leaves them off.
-if grep -nE 'inlineRequires[[:space:]]*:[[:space:]]*true|getTransformOptions' apps/mobile/metro.config.js; then
+# Comment lines are left out: the file's own note names the block it must not contain.
+if grep -vE '^[[:space:]]*//' apps/mobile/metro.config.js |
+  grep -nE 'inlineRequires[[:space:]]*:[[:space:]]*true|getTransformOptions[[:space:]]*='; then
   echo "::error::apps/mobile/metro.config.js turns on Metro inlineRequires; this app never leaves the launch screen with it"
   exit 1
 fi

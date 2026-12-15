@@ -135,7 +135,7 @@ set -euxo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The upstream tree this patch set was made against.
 UPSTREAM="elie222/rakazo"
-BASE="23e38e36"
+BASE="98484648"
 
 # The server baked into the JS bundle (EXPO_PUBLIC_API_URL); the login screen can still point the
 # app at another server at runtime.
@@ -153,7 +153,7 @@ else
 fi
 cd src
 git checkout "$BASE"
-test "$(git rev-parse HEAD)" = 23e38e365be76036bca372144c90ac47f0b95f16
+test "$(git rev-parse HEAD)" = 98484648bca9f9ebc9216aafa77c4d0daed1a4ac
 git log -1 --format='upstream %H %s'
 
 # The whole client: identity, the self-drawn chat header, every feature of the fork with the
@@ -190,7 +190,7 @@ git log -1 --format='upstream %H %s'
 # Stage 44 adds per-bot native Codex, account-specific efforts and public run summaries (build 31).
 # Stage 45 adds opt-in native background effort, independent service tiers and live work status (build 32).
 # Stage 46 pins native relay models to their selected compatible connection (build 33).
-git apply -v "$HERE/client-stage46-20261215.patch"
+git apply -v "$HERE/client-stage47-20261216.patch"
 
 # The app's own identity: the Bot mark and splash, the XVF typeface, the display name, the
 # self-hosted update channel, and the permission sentences the interface shows.

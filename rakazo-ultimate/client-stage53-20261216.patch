@@ -137898,10 +137898,10 @@ index 0000000..78f09ba
 +});
 diff --git a/apps/mobile/components/tasks/task-subthread-helpers.ts b/apps/mobile/components/tasks/task-subthread-helpers.ts
 new file mode 100644
-index 0000000..2e8d946
+index 0000000..6aac457
 --- /dev/null
 +++ b/apps/mobile/components/tasks/task-subthread-helpers.ts
-@@ -0,0 +1,381 @@
+@@ -0,0 +1,399 @@
 +import type {
 +  MessageBlock,
 +  TaskStep,
@@ -138282,6 +138282,24 @@ index 0000000..2e8d946
 +    canRetry: !isUnauthorizedOrigin && (Boolean(failedRun?.id) || runErrorOffersRetry(normalized)),
 +    failedRunId: failedRun?.id,
 +  };
++}
++
++/** A running task idle this long shows how long it has been quiet. */
++const QUIET_TASK_MS = 2 * 60_000;
++
++/**
++ * What the running task's status line adds: a message from the person still waiting for the
++ * task's next step, or how many minutes the task has gone without a new step.
++ */
++export function taskActivityNote(
++  steps: Pick<TaskSteps, "pendingSteering" | "lastActivityAt"> | null | undefined,
++  nowMs: number,
++): { kind: "pending" } | { kind: "quiet"; minutes: number } | undefined {
++  if (!steps) return undefined;
++  if ((steps.pendingSteering ?? 0) > 0) return { kind: "pending" };
++  const last = steps.lastActivityAt ? Date.parse(steps.lastActivityAt) : Number.NaN;
++  if (!Number.isFinite(last) || nowMs - last < QUIET_TASK_MS) return undefined;
++  return { kind: "quiet", minutes: Math.floor((nowMs - last) / 60_000) };
 +}
 diff --git a/apps/mobile/components/tasks/task-subthread-screen.test.tsx b/apps/mobile/components/tasks/task-subthread-screen.test.tsx
 new file mode 100644
@@ -139816,10 +139834,10 @@ index 0000000..4ef0847
 +});
 diff --git a/apps/mobile/components/tasks/task-subthread-screen.tsx b/apps/mobile/components/tasks/task-subthread-screen.tsx
 new file mode 100644
-index 0000000..ef5bd90
+index 0000000..7edb108
 --- /dev/null
 +++ b/apps/mobile/components/tasks/task-subthread-screen.tsx
-@@ -0,0 +1,4215 @@
+@@ -0,0 +1,4232 @@
 +import { i18n } from "@lingui/core";
 +import { msg, ph, plural } from "@lingui/core/macro";
 +import { useLingui } from "@lingui/react/macro";
@@ -139975,6 +139993,7 @@ index 0000000..ef5bd90
 +  resolveSubthreadDraftScope,
 +  resolveSubthreadFailure,
 +  subthreadParentAsk,
++  taskActivityNote,
 +  writeRetainedSubthreadAttachments,
 +} from "./task-subthread-helpers";
 +
@@ -141314,6 +141333,8 @@ index 0000000..ef5bd90
 +      }),
 +    [rawStatus, snapshot?.run?.status, snapshot?.activeRuns],
 +  );
++  // Re-read with each poll while running, so the quiet minutes move with it.
++  const activityNote = taskActivityNote(stepsData, Date.now());
 +
 +  useEffect(() => {
 +    if (!isRunning || !isFocused || !foreground) return;
@@ -143259,6 +143280,16 @@ index 0000000..ef5bd90
 +                  </Text>
 +                </View>
 +              ) : null}
++              {isRunning && activityNote ? (
++                <Text
++                  maxFontSizeMultiplier={MAX_FONT_SCALE}
++                  style={[styles.activityNoteText, { color: tokens.mutedForeground }]}
++                >
++                  {activityNote.kind === "pending"
++                    ? t`Your message reaches the task at its next step`
++                    : t`No new step for ${activityNote.minutes} min`}
++                </Text>
++              ) : null}
 +
 +              {/* Quick Reply Pills at stream bottom when settled */}
 +              {quickReplies.length > 0 ? (
@@ -143910,6 +143941,10 @@ index 0000000..ef5bd90
 +  },
 +  streamingStatusText: {
 +    fontSize: 13.5,
++  },
++  activityNoteText: {
++    fontSize: 12.5,
++    paddingLeft: 15,
 +  },
 +  transferRow: {
 +    flexDirection: "row",
@@ -274100,7 +274135,7 @@ index 6829d14..0bd79ed 100644
    clientNonce: z.string().min(1).max(200).optional(),
    /** The chat the client shows; the send is refused when the bot's chat for this person moved. */
 diff --git a/packages/contracts/src/threads/thread.ts b/packages/contracts/src/threads/thread.ts
-index c381886..eee3c6b 100644
+index c381886..f3be439 100644
 --- a/packages/contracts/src/threads/thread.ts
 +++ b/packages/contracts/src/threads/thread.ts
 @@ -3,6 +3,12 @@ import { ComputerStatusSchema } from "../computers/computer.js";
@@ -274125,7 +274160,7 @@ index c381886..eee3c6b 100644
  
  /**
   * One chat message's text. Far above anything the composer produces, but bounded so one
-@@ -52,6 +58,242 @@ export const ThreadMessagePageSchema = z.object({
+@@ -52,6 +58,246 @@ export const ThreadMessagePageSchema = z.object({
  });
  export type ThreadMessagePage = z.infer<typeof ThreadMessagePageSchema>;
  
@@ -274292,6 +274327,10 @@ index c381886..eee3c6b 100644
 +  result: z.string().nullable().optional(),
 +  createdAt: z.string(),
 +  completedAt: z.string().nullable().optional(),
++  /** The person's mid-task messages the running task has not taken in yet. */
++  pendingSteering: z.number().int().nonnegative().optional(),
++  /** When the task last did something (its latest step or progress). */
++  lastActivityAt: z.string().optional(),
 +});
 +export type TaskSteps = z.infer<typeof TaskStepsSchema>;
 +
@@ -274368,7 +274407,7 @@ index c381886..eee3c6b 100644
  export const ThreadSnapshotSchema = z.object({
    threadId: Id,
    spaceId: Id.optional(),
-@@ -64,8 +306,29 @@ export const ThreadSnapshotSchema = z.object({
+@@ -64,8 +310,29 @@ export const ThreadSnapshotSchema = z.object({
    members: z.array(GroupMemberSchema).optional(),
    run: RunSchema.nullable(),
    activeRuns: z.array(RunSchema).optional(),

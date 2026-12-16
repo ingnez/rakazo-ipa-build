@@ -621,14 +621,16 @@ need(/paragraphs\.slice\(MAX_BUBBLES - 1\)\.join\("\\n"\)/, "a fourth beat is no
 const test = fs.readFileSync("apps/mobile/lib/messages/conversational-bubbles.test.ts", "utf8");
 if ((test.match(/\bit\(/g) || []).length < 4) throw new Error("the splitter tests are gone");
 '
-# The bubble card splits only a finished bot message: a reply still streaming must not jump between
-# bubbles as it grows, and the person\u2019s own message is never split.
+# The bubble card splits a bot message into beats. While it streams, only finished paragraphs are let
+# out (paragraph-reveal), so the bubbles already shown never change; the person\u2019s own message is
+# never split.
 node -e '
 const fs = require("fs");
 const src = fs.readFileSync("apps/mobile/components/thread/message-bubble.tsx", "utf8");
 if (!/import \{ splitConversationalBubbles \} from "\.\.\/\.\.\/lib\/messages\/conversational-bubbles"/.test(src)) throw new Error("the bubble card no longer imports the splitter");
-if (!/!outgoing && message\.role === "bot" && !streaming/.test(src)) throw new Error("the bubble card splits messages that are outgoing, not a bot\u2019s, or still streaming");
-if (!/\? splitConversationalBubbles\(contentText\)\s*:\s*\[contentText\];/.test(src)) throw new Error("the bubble card has no single-bubble fallback");
+if (!/!outgoing && message\.role === "bot" && \(!streaming \|\| liveText\)/.test(src)) throw new Error("the bubble card splits messages that are outgoing or not a bot\u2019s");
+if (!/const visibleText = liveText \? paced\.shown : contentText;/.test(src)) throw new Error("a streaming reply is no longer let out a paragraph at a time");
+if (!/\? splitConversationalBubbles\(visibleText\)\s*:\s*\[visibleText\];/.test(src)) throw new Error("the bubble card has no single-bubble fallback");
 // The stacked bubbles are the same message: the first keeps its whole top-left corner and the last
 // its bottom-left one, the ones between are joined, and every bubble keeps the long-press menu and
 // the message\u2019s accessibility actions.

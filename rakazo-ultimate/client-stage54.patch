@@ -11,6 +11,65 @@ index f2c2ef6..65fbb06 100644
        "supportsTablet": true,
        "icon": "./assets/bot-icon.png",
        "config": {
+diff --git a/apps/mobile/app/(settings)/import-memory.tsx b/apps/mobile/app/(settings)/import-memory.tsx
+index c3656bd..7e0d226 100644
+--- a/apps/mobile/app/(settings)/import-memory.tsx
++++ b/apps/mobile/app/(settings)/import-memory.tsx
+@@ -18,8 +18,8 @@ import { hapticError, hapticSuccess } from "../../lib/native/haptics";
+ import { native, useThemedStyles } from "../../lib/native/native";
+ import {
+   BOT_MEMORY_MAX_BYTES,
++  memoryImport,
+   SHARED_MEMORY_MAX_BYTES,
+-  utf8ByteLength,
+ } from "../../lib/settings/memory-capacity";
+ 
+ function errorCode(error: unknown): unknown {
+@@ -56,6 +56,7 @@ One item per line, starting with "- ", written in English. Output only this list
+   const [document, setDocument] = useState<MemoryDocument | null>(null);
+   const [state, setState] = useState<"loading" | "ready" | "missing" | "failed">("loading");
+   const [draft, setDraft] = useState("");
++  const section = t`## Imported from another AI (${ph({ date: todayKey() })})`;
+   const [busy, setBusy] = useState(false);
+   const [error, setError] = useState<string | null>(null);
+   const [saved, setSaved] = useState<string | null>(null);
+@@ -119,19 +120,17 @@ One item per line, starting with "- ", written in English. Output only this list
+           setState("missing");
+           throw new Error(t`Could not load memory`);
+         }
+-        const existing = current.content.trimEnd();
+-        const section = t`## Imported from another AI (${ph({ date: todayKey() })})`;
+-        const next = `${existing ? `${existing}\n\n` : ""}${section}\n${addition}`;
+-        if (utf8ByteLength(next) > maxBytes) {
++        const next = memoryImport(current.content, section, addition);
++        if (next.usedBytes > maxBytes) {
+           const limit = botId
+-            ? t`This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import.`
+-            : t`Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import.`;
++            ? t`This Bot's memory is full (${ph({ max: maxBytes / 1024 })} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import.`
++            : t`Shared memory is full (${ph({ max: maxBytes / 1024 })} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import.`;
+           throw new Error(limit);
+         }
+         try {
+           const updated = await rpc("memory/update", {
+             documentId: current.id,
+-            content: next,
++            content: next.content,
+             expectedRevision: current.revision,
+           });
+           setDocument(updated);
+@@ -228,10 +227,7 @@ One item per line, starting with "- ", written in English. Output only this list
+                 style={styles.editor}
+               />
+               <MemoryCapacityBar
+-                usedBytes={
+-                  utf8ByteLength(document?.content ?? "") +
+-                  (draft.trim() ? utf8ByteLength(draft.trim()) : 0)
+-                }
++                usedBytes={memoryImport(document?.content ?? "", section, draft).usedBytes}
+                 maxBytes={maxBytes}
+                 compact
+               />
 diff --git a/apps/mobile/app/bot-settings.tsx b/apps/mobile/app/bot-settings.tsx
 index b2efda5..9ae7b61 100644
 --- a/apps/mobile/app/bot-settings.tsx
@@ -2655,6 +2714,47 @@ index 48737f9..78a3df2 100644
        ...(task.cardMessageId ? { cardMessageId: task.cardMessageId } : {}),
        ...(task.botId ? { botId: task.botId } : {}),
        ...(task.groupId ? { groupId: task.groupId } : {}),
+diff --git a/apps/mobile/lib/settings/memory-capacity.test.ts b/apps/mobile/lib/settings/memory-capacity.test.ts
+new file mode 100644
+index 0000000..36e1a97
+--- /dev/null
++++ b/apps/mobile/lib/settings/memory-capacity.test.ts
+@@ -0,0 +1,14 @@
++import { expect, it } from "vitest";
++import { memoryImport } from "./memory-capacity";
++
++it("counts the dated section and UTF-8 text that will be saved, including a newer revision", () => {
++  const heading = "## 导入";
++  const draft = "   🧭\n";
++  const note = "旧\n";
++  const preview = memoryImport(note, heading, draft);
++  expect(preview).toEqual({ content: "旧\n\n## 导入\n🧭", usedBytes: 19 });
++  const retried = memoryImport("旧\n新\n", heading, draft);
++  expect(retried).toEqual({ content: "旧\n新\n\n## 导入\n🧭", usedBytes: 23 });
++  expect(memoryImport("", heading, draft)).toEqual({ content: "## 导入\n🧭", usedBytes: 14 });
++  expect(memoryImport(note, heading, "   ")).toEqual({ content: note, usedBytes: 4 });
++});
+diff --git a/apps/mobile/lib/settings/memory-capacity.ts b/apps/mobile/lib/settings/memory-capacity.ts
+index b458eba..b1b64d9 100644
+--- a/apps/mobile/lib/settings/memory-capacity.ts
++++ b/apps/mobile/lib/settings/memory-capacity.ts
+@@ -1,7 +1,14 @@
+ import { ph, t } from "@lingui/core/macro";
+ 
+-export const BOT_MEMORY_MAX_BYTES = 4 * 1024;
+-export const SHARED_MEMORY_MAX_BYTES = 14 * 1024;
++export { BOT_MEMORY_MAX_BYTES, SHARED_MEMORY_MAX_BYTES } from "@rakazo/contracts";
++
++/** Count the exact UTF-8 payload including the dated heading and separators, also after a conflict. */
++export function memoryImport(existing: string, heading: string, draft: string) {
++  const addition = draft.trim();
++  const before = existing.trimEnd();
++  const content = addition ? `${before ? `${before}\n\n` : ""}${heading}\n${addition}` : existing;
++  return { content, usedBytes: utf8ByteLength(content) };
++}
+ 
+ /** UTF-8 byte length without `TextEncoder`, which Hermes does not guarantee. */
+ export function utf8ByteLength(text?: string | null): number {
 diff --git a/apps/mobile/lib/thread/send/awaiting-reply.test.tsx b/apps/mobile/lib/thread/send/awaiting-reply.test.tsx
 new file mode 100644
 index 0000000..ba4f5d8
@@ -3295,6 +3395,19 @@ index 33d6d66..6c63e07 100644
    const afterDeliveredRef = useRef(afterDelivered);
    afterDeliveredRef.current = afterDelivered;
    useEffect(() => subscribeDelivered((attempt) => afterDeliveredRef.current(attempt)), []);
+diff --git a/packages/contracts/src/bots/bot-memory.ts b/packages/contracts/src/bots/bot-memory.ts
+index dd4388e..bd34533 100644
+--- a/packages/contracts/src/bots/bot-memory.ts
++++ b/packages/contracts/src/bots/bot-memory.ts
+@@ -59,7 +59,7 @@ export const MEMORY_INDEX_PATH = "MEMORY.md";
+ /** Where memory entries go once their end date passes; kept out of the prompt and read via read_memory_archive. */
+ export const MEMORY_ARCHIVE_PATH = "ARCHIVE.md";
+ /** What a bot may write to its memory. People can still write more by hand. */
+-export const BOT_MEMORY_MAX_BYTES = 12 * 1024;
++export const BOT_MEMORY_MAX_BYTES = 24 * 1024;
+ /** What the Space's shared long-term memory document may hold; every bot in the Space reads it. */
+ export const SHARED_MEMORY_MAX_BYTES = 14 * 1024;
+ /** The Space's shared long-term memory documents a daily review merges into. */
 diff --git a/packages/contracts/src/bots/bot.ts b/packages/contracts/src/bots/bot.ts
 index 4cc20d0..b0bf5d0 100644
 --- a/packages/contracts/src/bots/bot.ts
@@ -3501,6 +3614,26 @@ index 187137c..80c042d 100644
      throw new AiConsentBlocked(error instanceof Error ? error.message : AI_CONSENT_REQUIRED, error);
    }
  }
+diff --git a/packages/core/src/node/bot-memory-limit.ts b/packages/core/src/node/bot-memory-limit.ts
+index 55903f3..6db266f 100644
+--- a/packages/core/src/node/bot-memory-limit.ts
++++ b/packages/core/src/node/bot-memory-limit.ts
+@@ -1,8 +1,12 @@
++import { BOT_MEMORY_MAX_BYTES } from "@rakazo/contracts";
++
+ /**
+  * What a bot may write to its memory: `RAKAZO_BOT_MEMORY_MAX_KB` kilobytes when it is a positive
+- * integer, else 4 KB. People can still write more by hand.
++ * integer, else the shared default. People can still write more by hand.
+  */
+ export function botMemoryMaxBytes(): number {
+-  const kilobytes = Number(process.env.RAKAZO_BOT_MEMORY_MAX_KB?.trim() || 4);
+-  return (Number.isSafeInteger(kilobytes) && kilobytes >= 1 ? kilobytes : 4) * 1024;
++  const kilobytes = Number(process.env.RAKAZO_BOT_MEMORY_MAX_KB?.trim());
++  return Number.isSafeInteger(kilobytes) && kilobytes >= 1
++    ? kilobytes * 1024
++    : BOT_MEMORY_MAX_BYTES;
+ }
 diff --git a/packages/core/src/threads/thread-snapshot-events.test.ts b/packages/core/src/threads/thread-snapshot-events.test.ts
 index 008c746..4ad9df0 100644
 --- a/packages/core/src/threads/thread-snapshot-events.test.ts
@@ -3581,6 +3714,480 @@ index ca3c991..feaab92 100644
        run: prev.groupId && prev.run?.status === "failed" && prev.run.id !== run.id ? prev.run : run,
        activeRuns,
      };
+diff --git a/packages/i18n/locales/ar/messages.po b/packages/i18n/locales/ar/messages.po
+index 620e05d..aa97bca 100644
+--- a/packages/i18n/locales/ar/messages.po
++++ b/packages/i18n/locales/ar/messages.po
+@@ -19589,7 +19589,7 @@ msgid "Shared memory"
+ msgstr "الذاكرة المشتركة"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/app/(settings)/bot-template.tsx
+@@ -21698,7 +21698,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "يعمل هذا البوت على هذا الحاسوب، وليس على سطح مكتب Linux. تستخدم الطرفية والملفات مجلدك الرئيسي."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/de/messages.po b/packages/i18n/locales/de/messages.po
+index 760e558..f787ed4 100644
+--- a/packages/i18n/locales/de/messages.po
++++ b/packages/i18n/locales/de/messages.po
+@@ -19785,7 +19785,7 @@ msgid "Shared memory"
+ msgstr "Geteilte Erinnerungen"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21927,7 +21927,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "Dieser Bot wird auf diesem Computer und nicht auf einem Linux-Desktop ausgeführt. Shell und Dateien verwenden deinen persönlichen Ordner."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/en/messages.po b/packages/i18n/locales/en/messages.po
+index 9e14750..195696f 100644
+--- a/packages/i18n/locales/en/messages.po
++++ b/packages/i18n/locales/en/messages.po
+@@ -19785,8 +19785,8 @@ msgid "Shared memory"
+ msgstr "Shared memory"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+-msgstr "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgstr "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ #~ msgid "Shared notes"
+@@ -21935,8 +21935,8 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "This bot runs on this computer, not a Linux desktop. Shell and files use your home folder."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+-msgstr "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgstr "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+ msgid "This Bot's own memory"
+diff --git a/packages/i18n/locales/es/messages.po b/packages/i18n/locales/es/messages.po
+index 49b7be4..d5ed334 100644
+--- a/packages/i18n/locales/es/messages.po
++++ b/packages/i18n/locales/es/messages.po
+@@ -19785,7 +19785,7 @@ msgid "Shared memory"
+ msgstr "Memoria compartida"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21927,7 +21927,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "Este bot se ejecuta en esta computadora, no en un escritorio Linux. El shell y los archivos usan tu carpeta de inicio."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/fr/messages.po b/packages/i18n/locales/fr/messages.po
+index 81a4823..f4beed3 100644
+--- a/packages/i18n/locales/fr/messages.po
++++ b/packages/i18n/locales/fr/messages.po
+@@ -19785,7 +19785,7 @@ msgid "Shared memory"
+ msgstr "Mémoire partagée"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21927,7 +21927,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "Ce bot s'exécute sur cet ordinateur, pas sur un bureau Linux. Le shell et les fichiers utilisent votre dossier personnel."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/he/messages.po b/packages/i18n/locales/he/messages.po
+index 8d3aeac..46f35c2 100644
+--- a/packages/i18n/locales/he/messages.po
++++ b/packages/i18n/locales/he/messages.po
+@@ -19785,7 +19785,7 @@ msgid "Shared memory"
+ msgstr "זיכרון משותף"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21927,7 +21927,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "הבוט הזה פועל על המחשב הזה, לא על שולחן עבודה של Linux. המעטפת והקבצים משתמשים בתיקיית הבית."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/hi/messages.po b/packages/i18n/locales/hi/messages.po
+index 507f448..b9b2990 100644
+--- a/packages/i18n/locales/hi/messages.po
++++ b/packages/i18n/locales/hi/messages.po
+@@ -19785,7 +19785,7 @@ msgid "Shared memory"
+ msgstr "साझा मेमोरी"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21927,7 +21927,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "यह बॉट इसी कंप्यूटर पर चलता है, किसी Linux डेस्कटॉप पर नहीं। शेल और फ़ाइलें आपके होम फ़ोल्डर का उपयोग करती हैं।"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/id/messages.po b/packages/i18n/locales/id/messages.po
+index c5e239e..eb8602e 100644
+--- a/packages/i18n/locales/id/messages.po
++++ b/packages/i18n/locales/id/messages.po
+@@ -19583,7 +19583,7 @@ msgid "Shared memory"
+ msgstr "Memori bersama"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/app/(settings)/bot-template.tsx
+@@ -21692,7 +21692,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "Bot ini berjalan di komputer ini, bukan di desktop Linux. Shell dan file menggunakan folder beranda Anda."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/it/messages.po b/packages/i18n/locales/it/messages.po
+index 2a20a90..183cf7d 100644
+--- a/packages/i18n/locales/it/messages.po
++++ b/packages/i18n/locales/it/messages.po
+@@ -19583,7 +19583,7 @@ msgid "Shared memory"
+ msgstr "Memoria condivisa"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/app/(settings)/bot-template.tsx
+@@ -21692,7 +21692,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "Questo bot gira su questo computer, non su un desktop Linux. Shell e file usano la tua cartella home."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/ja/messages.po b/packages/i18n/locales/ja/messages.po
+index 42b8f2e..4cba6cd 100644
+--- a/packages/i18n/locales/ja/messages.po
++++ b/packages/i18n/locales/ja/messages.po
+@@ -19785,7 +19785,7 @@ msgid "Shared memory"
+ msgstr "共有メモリ"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21927,7 +21927,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "このボットはLinuxデスクトップではなく、このコンピューター上で動作します。シェルとファイルはホームフォルダーを使用します。"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/ko/messages.po b/packages/i18n/locales/ko/messages.po
+index 51946ef..530cdb6 100644
+--- a/packages/i18n/locales/ko/messages.po
++++ b/packages/i18n/locales/ko/messages.po
+@@ -19785,7 +19785,7 @@ msgid "Shared memory"
+ msgstr "공유 기억"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21927,7 +21927,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "이 Bot은 별도 Linux 화면이 아니라 현재 컴퓨터에서 실행됩니다. 터미널과 파일 작업은 홈 폴더를 사용합니다."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/nl/messages.po b/packages/i18n/locales/nl/messages.po
+index 1f7d78c..294f33c 100644
+--- a/packages/i18n/locales/nl/messages.po
++++ b/packages/i18n/locales/nl/messages.po
+@@ -19785,7 +19785,7 @@ msgid "Shared memory"
+ msgstr "Gedeeld geheugen"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21927,7 +21927,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "Deze bot draait op deze computer, niet op een Linux-desktop. Shell en bestanden gebruiken je thuismap."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/pl/messages.po b/packages/i18n/locales/pl/messages.po
+index e0ee6e1..4014d8b 100644
+--- a/packages/i18n/locales/pl/messages.po
++++ b/packages/i18n/locales/pl/messages.po
+@@ -19785,7 +19785,7 @@ msgid "Shared memory"
+ msgstr "Pamięć współdzielona"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21927,7 +21927,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "Ten bot działa na tym komputerze, bez pulpitu Linuksa. Powłoka i pliki korzystają z Twojego folderu domowego."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/pt-BR/messages.po b/packages/i18n/locales/pt-BR/messages.po
+index 5b0f629..2f854b9 100644
+--- a/packages/i18n/locales/pt-BR/messages.po
++++ b/packages/i18n/locales/pt-BR/messages.po
+@@ -19785,7 +19785,7 @@ msgid "Shared memory"
+ msgstr "Memória compartilhada"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21927,7 +21927,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "Este bot é executado neste computador, não em um desktop Linux. Shell e arquivos usam sua pasta inicial."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/ru/messages.po b/packages/i18n/locales/ru/messages.po
+index fb66ba2..5afc586 100644
+--- a/packages/i18n/locales/ru/messages.po
++++ b/packages/i18n/locales/ru/messages.po
+@@ -19785,7 +19785,7 @@ msgid "Shared memory"
+ msgstr "Общая память"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21927,7 +21927,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "Этот бот работает на этом компьютере, а не на рабочем столе Linux. Оболочка и файлы используют вашу домашнюю папку."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/th/messages.po b/packages/i18n/locales/th/messages.po
+index 9ce0284..da3dc6b 100644
+--- a/packages/i18n/locales/th/messages.po
++++ b/packages/i18n/locales/th/messages.po
+@@ -19779,7 +19779,7 @@ msgid "Shared memory"
+ msgstr "ความจำที่แชร์"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21921,7 +21921,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "บอทนี้รันบนคอมพิวเตอร์นี้ ไม่ใช่เดสก์ท็อป Linux โดย Shell และไฟล์จะใช้โฟลเดอร์ home ของคุณ"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/tr/messages.po b/packages/i18n/locales/tr/messages.po
+index f4ca3be..3684d50 100644
+--- a/packages/i18n/locales/tr/messages.po
++++ b/packages/i18n/locales/tr/messages.po
+@@ -19785,7 +19785,7 @@ msgid "Shared memory"
+ msgstr "Ortak hafıza"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21927,7 +21927,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "Bu bot bir Linux masaüstünde değil, bu bilgisayarda çalışır. Kabuk ve dosyalar senin kullanıcı klasörünü kullanır."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/uk/messages.po b/packages/i18n/locales/uk/messages.po
+index 91bb62d..4ab201a 100644
+--- a/packages/i18n/locales/uk/messages.po
++++ b/packages/i18n/locales/uk/messages.po
+@@ -19584,7 +19584,7 @@ msgid "Shared memory"
+ msgstr "Спільна пам'ять"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/app/(settings)/bot-template.tsx
+@@ -21693,7 +21693,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "Цей бот працює на цьому комп'ютері, а не на робочому столі Linux. Оболонка й файли використовують вашу домашню теку."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/vi/messages.po b/packages/i18n/locales/vi/messages.po
+index 90b5d23..1efb881 100644
+--- a/packages/i18n/locales/vi/messages.po
++++ b/packages/i18n/locales/vi/messages.po
+@@ -19785,7 +19785,7 @@ msgid "Shared memory"
+ msgstr "Bộ nhớ dùng chung"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+@@ -21927,7 +21927,7 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "Trợ lý này chạy trên máy tính này, không phải máy Linux. Shell và tệp dùng thư mục home của bạn."
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+diff --git a/packages/i18n/locales/zh-CN/messages.po b/packages/i18n/locales/zh-CN/messages.po
+index c221418..92331c8 100644
+--- a/packages/i18n/locales/zh-CN/messages.po
++++ b/packages/i18n/locales/zh-CN/messages.po
+@@ -19785,8 +19785,8 @@ msgid "Shared memory"
+ msgstr "共享记忆"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+-msgstr "共享记忆满了（上限 14 KB）。先去 MEMORY.md 合并或删掉几行，再回来导入。"
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgstr "共享记忆满了（上限 {max} KB）。先去 MEMORY.md 合并或删掉几行，再回来导入。"
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ #~ msgid "Shared notes"
+@@ -21935,8 +21935,8 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "此 Bot 运行在这台电脑上，而不是 Linux 桌面。Shell 和文件使用你的主目录。"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+-msgstr "这个 Bot 的记忆满了（上限 4 KB）。先去 MEMORY.md 合并或删掉几行，再回来导入。"
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgstr "这个 Bot 的记忆满了（上限 {max} KB）。先去 MEMORY.md 合并或删掉几行，再回来导入。"
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+ msgid "This Bot's own memory"
+diff --git a/packages/i18n/locales/zh-TW/messages.po b/packages/i18n/locales/zh-TW/messages.po
+index edd3f20..e2453ce 100644
+--- a/packages/i18n/locales/zh-TW/messages.po
++++ b/packages/i18n/locales/zh-TW/messages.po
+@@ -19786,8 +19786,8 @@ msgid "Shared memory"
+ msgstr "共享記憶"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "Shared memory is full (14 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+-msgstr "共享記憶滿了（上限 14 KB）。先去 MEMORY.md 合併或刪掉幾行，再回來匯入。"
++msgid "Shared memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgstr "共享記憶滿了（上限 {max} KB）。先去 MEMORY.md 合併或刪掉幾行，再回來匯入。"
+ 
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ #~ msgid "Shared notes"
+@@ -21936,8 +21936,8 @@ msgid "This bot runs on this computer, not a Linux desktop. Shell and files use
+ msgstr "此機器人執行在這臺電腦上，而不是 Linux 桌面。Shell 和檔案使用你的主目錄。"
+ 
+ #: apps/mobile/app/(settings)/import-memory.tsx
+-msgid "This Bot's memory is full (4 KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
+-msgstr "這個 Bot 的記憶滿了（上限 4 KB）。先去 MEMORY.md 合併或刪掉幾行，再回來匯入。"
++msgid "This Bot's memory is full ({max} KB limit). Go to MEMORY.md to merge or delete a few lines first, then come back to import."
++msgstr "這個 Bot 的記憶滿了（上限 {max} KB）。先去 MEMORY.md 合併或刪掉幾行，再回來匯入。"
+ 
+ #: apps/mobile/components/thread/memory-run-sheet.tsx
+ msgid "This Bot's own memory"
 diff --git a/scripts/checks/ratchets/async/no-silent-catch.baseline.json b/scripts/checks/ratchets/async/no-silent-catch.baseline.json
 index a7aea68..d5ea8c2 100644
 --- a/scripts/checks/ratchets/async/no-silent-catch.baseline.json

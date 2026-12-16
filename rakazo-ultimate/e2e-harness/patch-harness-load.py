@@ -19,10 +19,10 @@ src = pathlib.Path(sys.argv[1])
 # 1) key pool size
 client = src / "packages/db/src/database/client.ts"
 t = client.read_text()
-old = "    max: 2,\n    connectionTimeoutMillis: CHECKOUT_TIMEOUT_MS,\n    idleTimeoutMillis: 30_000,"
+old = "    max: 2,\n    connectionTimeoutMillis: CHECKOUT_TIMEOUT_MS,"
 new = (
     "    max: Number.parseInt(process.env.DB_KEY_POOL_MAX ?? \"\", 10) || 2,\n"
-    "    connectionTimeoutMillis: CHECKOUT_TIMEOUT_MS,\n    idleTimeoutMillis: 30_000,"
+    "    connectionTimeoutMillis: CHECKOUT_TIMEOUT_MS,"
 )
 if "DB_KEY_POOL_MAX" in t:
     print("key pool already configurable")

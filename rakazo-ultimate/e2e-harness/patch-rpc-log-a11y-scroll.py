@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Harness: log real /rpc path + 500 body; InsetRow a11y; account testIDs.
+"""Harness: verify procedure logging; InsetRow a11y; account testIDs.
 
 Maestro flow YAML is owned by apply-e2e-flow-overlays.py — not this script.
 """
@@ -9,105 +9,13 @@ import sys
 src = pathlib.Path(sys.argv[1])  # .../rakazo-ultimate/src
 
 # ---------------------------------------------------------------------------
-# 1) logging: matchedRoute must not collapse /rpc/threads/get → /rpc/*
-# ---------------------------------------------------------------------------
-hono = src / "packages/logging/src/hono.ts"
-ht = hono.read_text()
-old_mr = '''function matchedRoute(path: string, routePath: string): string {
-  if (routePath && routePath !== "/*") return routePath;
-  return path;
-}'''
-new_mr = '''function matchedRoute(path: string, routePath: string): string {
-  // Wildcard mounts like /rpc/* hide the procedure name; keep the real path so a
-  // 500 is searchable as /rpc/threads/get (and friends), not an opaque /rpc/*.
-  if (routePath && routePath !== "/*" && !routePath.endsWith("/*")) return routePath;
-  return path;
-}'''
-if "routePath.endsWith(\"/*\")" in ht or "routePath.endsWith('/*')" in ht:
-    print("matchedRoute already prefers real path for /* mounts")
-elif old_mr in ht:
-    hono.write_text(ht.replace(old_mr, new_mr, 1))
-    print("patched matchedRoute in logging/hono.ts")
-else:
-    raise SystemExit("matchedRoute needle missing in logging/hono.ts")
+# 1) The pinned upstream resolves registered procedures before logging. Keep the route
+# template for unmatched requests, and never log a response body from the harness.
+rt = (src / "apps/api/src/http/rpc-route.ts").read_text()
+if 'enrichLogContext({ "rpc.procedure": procedure })' not in rt or 'isProcedure(getRouter(' not in rt:
+    raise SystemExit("registered RPC procedure logging is missing")
+print("upstream already enriches registered RPC procedures")
 
-# Also stamp rpc.procedure + peek 500 body on the /rpc/* handler completion log.
-# Enrich via requestLogging bindings by patching http/rpc-route.ts middleware.
-rpc_route = src / "apps/api/src/http/rpc-route.ts"
-rt = rpc_route.read_text()
-if "rpc response 500" in rt and "c.req.path.replace" in rt:
-    print("rpc-route.ts rpc.procedure enrich already present")
-else:
-    if "getLogger" not in rt:
-        imp_old = 'import { enrichLogContext } from "@rakazo/logging";\n'
-        imp_new = 'import { enrichLogContext, getLogger } from "@rakazo/logging";\n'
-        if imp_old not in rt:
-            raise SystemExit("rpc-route.ts @rakazo/logging import needle missing")
-        rt = rt.replace(imp_old, imp_new, 1)
-
-    needle = '''    const session = await requestSession(c.req.raw);
-    const actor = session?.actor ?? null;
-    const tooLarge = await limitRpcBody(c, actor !== null);
-    if (tooLarge) return tooLarge;
-    if (actor) {
-      enrichLogContext({ "user.id": actor.userId, "space.id": actor.spaceId });
-    }
-    const { matched, response } = await rpc.handle(c.req.raw, {'''
-    repl = '''    const session = await requestSession(c.req.raw);
-    const actor = session?.actor ?? null;
-    const tooLarge = await limitRpcBody(c, actor !== null);
-    if (tooLarge) return tooLarge;
-    // Procedure path for logs: Hono's route is /rpc/*, which otherwise hides the name.
-    const rpcProcedure = c.req.path.replace(/^\\/rpc\\/?/, "") || "*";
-    enrichLogContext({ "rpc.procedure": rpcProcedure, "http.target": c.req.path });
-    if (actor) {
-      enrichLogContext({ "user.id": actor.userId, "space.id": actor.spaceId });
-    }
-    const { matched, response } = await rpc.handle(c.req.raw, {'''
-    if needle not in rt:
-        raise SystemExit("rpc-route.ts /rpc/* middleware needle missing")
-    rt = rt.replace(needle, repl, 1)
-    # After handle, if 500, log a short body peek (ORPC message / validation text).
-    needle2 = '''    if (!matched) return next();
-    const reply = c.newResponse(response.body, response);
-    if (requestHitDatabaseOutage())
-      reply.headers.set("Retry-After", String(DATABASE_RETRY_AFTER_SECONDS));
-    // A signed-in request that went through reached the database, so any outage is over.
-    else if (actor && reply.status < 500) databaseOutage.succeeded();
-    return reply;
-  });'''
-    repl2 = '''    if (!matched) return next();
-    if (response.status >= 500) {
-      let peek = "";
-      try {
-        peek = (await response.clone().text()).slice(0, 800);
-      } catch {
-        peek = "";
-      }
-      getLogger().error("rpc response 500", {
-        "rpc.procedure": rpcProcedure,
-        "http.target": c.req.path,
-        "http.status": response.status,
-        "error.message": peek || `HTTP ${response.status}`,
-        "error.report": true,
-      });
-    }
-    const reply = c.newResponse(response.body, response);
-    if (requestHitDatabaseOutage())
-      reply.headers.set("Retry-After", String(DATABASE_RETRY_AFTER_SECONDS));
-    // A signed-in request that went through reached the database, so any outage is over.
-    else if (actor && reply.status < 500) databaseOutage.succeeded();
-    return reply;
-  });'''
-    if needle2 not in rt:
-        raise SystemExit("rpc-route.ts rpc reply needle missing")
-    if "rpc response 500" not in rt:
-        rt = rt.replace(needle2, repl2, 1)
-        print("patched rpc-route.ts rpc 500 body peek")
-    rpc_route.write_text(rt)
-    print("patched rpc-route.ts rpc.procedure enrich")
-
-# ---------------------------------------------------------------------------
 # 2) InsetRow a11y: hide decorative leading; stable accessibilityLabel
 #    Real VoiceOver issue: SF Symbol / icon names leak into the row label.
 # ---------------------------------------------------------------------------
@@ -251,13 +159,13 @@ if 'testID="settings-account-hub"' not in ac:
     account_changed = True
 
 if 'testID="settings-row-profile"' not in ac:
-    old_profile = '''              <SettingsRow
-                key="profile"
-                accessibilityRole="button"'''
-    new_profile = '''              <SettingsRow
-                key="profile"
-                testID="settings-row-profile"
-                accessibilityRole="button"'''
+    old_profile = '''                <SettingsRow
+                  key="profile"
+                  accessibilityRole="button"'''
+    new_profile = '''                <SettingsRow
+                  key="profile"
+                  testID="settings-row-profile"
+                  accessibilityRole="button"'''
     if old_profile not in ac:
         raise SystemExit("account profile SettingsRow needle missing")
     ac = ac.replace(old_profile, new_profile, 1)

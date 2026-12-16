@@ -22,10 +22,6 @@ EDITS = {
         ('              accessibilityLabel={t`Edit avatar`}\n',
          '              accessibilityLabel={t`Edit avatar`}\n              testID="bot-settings-avatar"\n'),
     ],
-    "components/thread/file-attachment-card.tsx": [
-        ('        accessibilityLabel={t`${ph({ name })}: ${ph({ detail })}`}\n',
-         '        accessibilityLabel={t`${ph({ name })}: ${ph({ detail })}`}\n        testID="file-attachment-card"\n'),
-    ],
     "app/bot-profile.tsx": [
         ('          key="routines"\n', '          key="routines"\n          testID="bot-profile-routines"\n'),
     ],
@@ -33,8 +29,8 @@ EDITS = {
         ('            title={t`Delete account`}\n', '            testID="profile-delete-account"\n            title={t`Delete account`}\n'),
     ],
     "app/(settings)/general.tsx": [
-        ('            accessibilityLabel={t`Language`}\n            accessibilityValue',
-         '            accessibilityLabel={t`Language`}\n            testID="settings-language-row"\n            accessibilityValue'),
+        ('          accessibilityLabel={t`Language`}\n          accessibilityValue',
+         '          accessibilityLabel={t`Language`}\n          testID="settings-language-row"\n          accessibilityValue'),
     ],
     "components/thread/channel-quick-drawer.tsx": [
         ('        <View\n          testID="channel-quick-drawer"\n          pointerEvents={visible ? "auto" : "none"}',

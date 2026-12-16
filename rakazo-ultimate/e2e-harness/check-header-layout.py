@@ -24,7 +24,7 @@ import sys
 
 AVATAR = 64
 PILL_HEIGHT = 28
-PILL_OVERLAP = 10
+PILL_OVERLAP = 14
 PILL_MAX = 220
 BUTTON_LANE = 72
 CAPSULE_BUTTON_LANE = 116
@@ -194,7 +194,7 @@ def check_dump(tree: dict, kind: str, label: str, keyboard: bool) -> tuple[list[
             want_top = (
                 safe_top - 6
                 if drawer_header
-                else (safe_top - 10 if safe_top >= CUTOUT_SAFE_TOP else safe_top + 2)
+                else (safe_top + 3 if safe_top >= CUTOUT_SAFE_TOP else safe_top + 2)
             )
             if not near(avatar[1], want_top):
                 bad.append(f"the avatar starts at {avatar[1]:g}, the layout says {want_top:g}")
@@ -334,7 +334,7 @@ def synthetic(
     under_frost: list | None = None,
     capsule=False,
 ) -> dict:
-    a_top = safe_top - 10 if safe_top >= CUTOUT_SAFE_TOP else safe_top + 2
+    a_top = safe_top + 3 if safe_top >= CUTOUT_SAFE_TOP else safe_top + 2
     a_bot = a_top + AVATAR
     p_top = a_bot - PILL_OVERLAP
     p_bot = p_top + PILL_HEIGHT
@@ -391,7 +391,7 @@ def self_test() -> int:
         expect(f"{dev}: keyboard open passes", synthetic(W, H, st, keyboard=True), keyboard=True)
         expect(f"{dev}: a long name fills the pill", synthetic(W, H, st, label="LONG"), label="LONG")
         expect(f"{dev}: a group passes", synthetic(W, H, st, kind="group", label="Launch team"), kind="group", label="Launch team")
-        expect(f"{dev}: a message under the pill fails", synthetic(W, H, st, first_top=62 + 40), want_fail="above the pill")
+        expect(f"{dev}: a message under the pill fails", synthetic(W, H, st, first_top=st + 40), want_fail="above the pill")
         expect(f"{dev}: a chevron fails", synthetic(W, H, st, chevron=True), want_fail="old stage")
         expect(f"{dev} (capsule): header passes", synthetic(W, H, st, capsule=True))
         expect(f"{dev} (capsule): keyboard passes", synthetic(W, H, st, keyboard=True, capsule=True), keyboard=True)
@@ -498,7 +498,7 @@ def self_test() -> int:
 
     expect("capsule: oversized pill into 116pt lane fails", synthetic(capsule=True, pill_w=200), want_fail="over its")
     shifted_drawer = synthetic(capsule=True)
-    shifted_drawer["children"][0]["children"][0] = _node("频道与任务抽屉", "chat-header-drawer", (16, 70, 64, 118))
+    shifted_drawer["children"][0]["children"][0] = _node("频道与任务抽屉", "chat-header-drawer", (16, 55, 64, 103))
     expect("capsule: misaligned drawer top fails", shifted_drawer, want_fail="the avatar starts at")
     titled_capsule = synthetic(capsule=True)
     titled_capsule["children"][0]["children"].append(

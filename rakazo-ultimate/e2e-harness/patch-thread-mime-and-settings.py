@@ -20,7 +20,7 @@ print("installed sanitize-message-blocks.ts")
 pages = api / "threads/thread-message-pages.ts"
 t = pages.read_text()
 if "sanitizeMessageBlocksForClient" not in t:
-    old = 'import { MessageBlock as MessageBlockSchema } from "@rakazo/contracts";\n'
+    old = 'import { MessageBlock as MessageBlockSchema, peerReceiptMarksUnread } from "@rakazo/contracts";\n'
     if old not in t:
         raise SystemExit("thread-message-pages import needle missing")
     t = t.replace(

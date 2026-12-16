@@ -1,5 +1,5 @@
 diff --git a/apps/mobile/app.json b/apps/mobile/app.json
-index bc7ae55..f3adcf3 100644
+index bc7ae55..00b7474 100644
 --- a/apps/mobile/app.json
 +++ b/apps/mobile/app.json
 @@ -4,19 +4,34 @@
@@ -106,7 +106,7 @@ index bc7ae55..f3adcf3 100644
      "ios": {
        "bundleIdentifier": "com.rakazo.app",
 -      "buildNumber": "1",
-+      "buildNumber": "39",
++      "buildNumber": "40",
        "supportsTablet": true,
 -      "icon": "../../packages/ui-tokens/assets/Rakazo.icon",
 +      "icon": "./assets/bot-icon.png",
@@ -152494,10 +152494,10 @@ index 0000000..1a0b890
 +});
 diff --git a/apps/mobile/components/thread/link-preview-card.tsx b/apps/mobile/components/thread/link-preview-card.tsx
 new file mode 100644
-index 0000000..495b1ca
+index 0000000..ab50d0d
 --- /dev/null
 +++ b/apps/mobile/components/thread/link-preview-card.tsx
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,275 @@
 +import { ph } from "@lingui/core/macro";
 +import { useLingui } from "@lingui/react/macro";
 +import type { Bot } from "@rakazo/contracts";
@@ -152532,11 +152532,8 @@ index 0000000..495b1ca
 + * A link whose page is a form to fill in or an authorization to confirm (a sign-in, a device code,
 + * a page that asks the person to continue) is the one thing here a person must act on, so it is
 + * drawn the way the reference app draws it: a `🌐 表单` line, the page's title, and one `继续`
-+ * button. A link with no picture to show stays the single quiet line it is now: it is a
-+ * reference, not a page to read in the chat, and an empty frame would be worse than a line.
-+ *
-+ * It sits outside the bubble, so it reads as the page rather than as something the speaker said.
-+ * A link with nothing to show draws no card at all: the text already carries it.
++ * button. A page without a cover keeps its link in the message body.
++ * Only a rich preview or a dedicated action needs a separate card.
 + */
 +export const LinkPreviewCard = memo(function LinkPreviewCard({
 +  url,
@@ -152552,7 +152549,7 @@ index 0000000..495b1ca
 +  if (isFormLink(resolvedUrl)) return <FormCard url={resolvedUrl} title={title} site={site} />;
 +  if (!preview) return null;
 +  const cover = linkPreviewCover(preview);
-+  if (!cover) return <LinkLine url={preview.url} title={title} site={site} />;
++  if (!cover) return null;
 +  return (
 +    <LinkCard
 +      url={preview.url}
@@ -152678,32 +152675,6 @@ index 0000000..495b1ca
 +  );
 +}
 +
-+/** Any other link: one line with its title and its site. Nothing to fill in, nothing to cover. */
-+function LinkLine({ url, title, site }: { url: string; title: string; site: string }) {
-+  const { t } = useLingui();
-+  const tokens = useMobileTokens();
-+  return (
-+    <Pressable
-+      accessibilityRole="link"
-+      accessibilityLabel={t`Open ${ph({ title })}`}
-+      testID="link-line"
-+      onPress={() => openExternalLink(url)}
-+      style={({ pressed }) => [
-+        styles.line,
-+        { backgroundColor: tokens.muted, opacity: pressed ? 0.7 : 1 },
-+      ]}
-+    >
-+      <NativeSymbol ios="link" android="link-outline" size={12} color={tokens.mutedForeground} />
-+      <Text numberOfLines={1} style={[styles.lineTitle, { color: tokens.foreground }]}>
-+        {title}
-+      </Text>
-+      <Text numberOfLines={1} style={[styles.lineSite, { color: tokens.mutedForeground }]}>
-+        {site}
-+      </Text>
-+    </Pressable>
-+  );
-+}
-+
 +/** A public Grok Bot share: the same compact card, with the one action it carries. */
 +function BotShare({ url, title }: { url: string; title: string }) {
 +  const { t } = useLingui();
@@ -152801,18 +152772,6 @@ index 0000000..495b1ca
 +  cardDescription: { fontSize: 13, lineHeight: 18 },
 +  cardSiteRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 },
 +  cardSite: { fontSize: 12, flexShrink: 1 },
-+  line: {
-+    marginTop: 6,
-+    flexDirection: "row",
-+    alignItems: "center",
-+    gap: 6,
-+    borderRadius: 12,
-+    borderCurve: "continuous",
-+    paddingHorizontal: 10,
-+    paddingVertical: 7,
-+  },
-+  lineTitle: { fontSize: 12.5, fontWeight: "500", flexShrink: 1 },
-+  lineSite: { fontSize: 11.5, flexShrink: 1 },
 +});
 diff --git a/apps/mobile/components/thread/mcp-app-card.tsx b/apps/mobile/components/thread/mcp-app-card.tsx
 index 0d30b70..fa4d5e3 100644
@@ -225393,7 +225352,7 @@ index 0000000..9932e19
 +}
 diff --git a/apps/mobile/lib/link-preview-card.test.tsx b/apps/mobile/lib/link-preview-card.test.tsx
 new file mode 100644
-index 0000000..3d90b93
+index 0000000..21d3484
 --- /dev/null
 +++ b/apps/mobile/lib/link-preview-card.test.tsx
 @@ -0,0 +1,180 @@
@@ -225552,15 +225511,15 @@ index 0000000..3d90b93
 +  }
 +});
 +
-+it("keeps a page with no picture as the single quiet line it was", () => {
-+  state.preview = { url: GITHUB, title: "ingnez/rakazo-ipa-build" };
-+  render(GITHUB);
-+
-+  expect(container.querySelector('[data-testid="link-card"]')).toBeNull();
-+  expect(container.querySelector('[data-testid="link-card-cover"]')).toBeNull();
-+  const line = container.querySelector('[data-testid="link-line"]') as HTMLElement;
-+  expect(line).not.toBeNull();
-+  expect(container.textContent).toContain("github.com");
++it.each([
++  { url: "https://flights.ctrip.com/" },
++  { url: "https://flights.ctrip.com/search", title: "flights.ctrip.com" },
++  { url: GITHUB, title: "ingnez/rakazo-ipa-build" },
++])("leaves coverless links in the message with no extra domain row for $url", (preview) => {
++  state.preview = preview;
++  render(preview.url);
++  expect(container.childElementCount).toBe(0);
++  expect(container.textContent).toBe("");
 +});
 +
 +it("opens the page itself when the card is pressed", async () => {

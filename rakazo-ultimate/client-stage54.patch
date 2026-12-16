@@ -11,6 +11,86 @@ index f2c2ef6..65fbb06 100644
        "supportsTablet": true,
        "icon": "./assets/bot-icon.png",
        "config": {
+diff --git a/apps/mobile/app/bot-settings.tsx b/apps/mobile/app/bot-settings.tsx
+index b2efda5..9ae7b61 100644
+--- a/apps/mobile/app/bot-settings.tsx
++++ b/apps/mobile/app/bot-settings.tsx
+@@ -620,9 +620,7 @@ function BotSettings() {
+   }
+ 
+   const modelChanged = !lockedModel && Boolean(bot && modelKey !== botModelKey(bot));
+-  const backgroundModelChanged = Boolean(
+-    bot && backgroundModelKey !== botBackgroundModelKey(bot),
+-  );
++  const backgroundModelChanged = Boolean(bot && backgroundModelKey !== botBackgroundModelKey(bot));
+   const backgroundEffortChanged = backgroundCodexEffort !== (bot?.backgroundCodexEffort ?? null);
+   const tierChanged = codexServiceTier !== (bot?.codexServiceTier ?? null);
+   const backgroundTierChanged =
+@@ -1277,29 +1275,32 @@ function BotSettings() {
+                 value={fleetManagement}
+               />
+             </SettingsGroup>
+-            <SettingsGroup label={t`Folder lead`}>
+-              {bot?.sectionId ? (
+-                <>
+-                  <SettingsSwitch
+-                    label={t`Set as folder lead`}
+-                    disabled={!canEdit}
+-                    value={leadSectionId === bot?.sectionId}
+-                    onChange={(value) => {
+-                      if (!botId) return;
+-                      setError(null);
+-                      leadSave.update(value ? (bot?.sectionId ?? null) : null);
+-                    }}
+-                  />
++            {/* Only servers that return the field can save a lead. Null means unassigned. */}
++            {bot?.leadSectionId !== undefined ? (
++              <SettingsGroup label={t`Folder lead`}>
++                {bot?.sectionId ? (
++                  <>
++                    <SettingsSwitch
++                      label={t`Set as folder lead`}
++                      disabled={!canEdit}
++                      value={leadSectionId === bot?.sectionId}
++                      onChange={(value) => {
++                        if (!botId) return;
++                        setError(null);
++                        leadSave.update(value ? (bot?.sectionId ?? null) : null);
++                      }}
++                    />
++                    <Text style={[styles.hint, { color: tokens.mutedForeground }]}>
++                      {t`A folder lead can coordinate bots in this folder, create new ones, and delegate directly. To act on bots in other folders, submit a request to the main Bot first.`}
++                    </Text>
++                  </>
++                ) : (
+                   <Text style={[styles.hint, { color: tokens.mutedForeground }]}>
+-                    {t`A folder lead can coordinate bots in this folder, create new ones, and delegate directly. To act on bots in other folders, submit a request to the main Bot first.`}
++                    {t`Move this Bot into a folder first to make it the folder lead.`}
+                   </Text>
+-                </>
+-              ) : (
+-                <Text style={[styles.hint, { color: tokens.mutedForeground }]}>
+-                  {t`Move this Bot into a folder first to make it the folder lead.`}
+-                </Text>
+-              )}
+-            </SettingsGroup>
++                )}
++              </SettingsGroup>
++            ) : null}
+             <SettingsGroup label={t`Replies`}>
+               <MenuPicker
+                 choices={[
+@@ -1331,9 +1332,7 @@ function BotSettings() {
+                 }}
+               >
+                 <SettingsLabel>{t`Instructions`}</SettingsLabel>
+-                {canEdit &&
+-                bot?.instructionHistory?.length &&
+-                instructions === bot.instructions ? (
++                {canEdit && bot?.instructionHistory?.length && instructions === bot.instructions ? (
+                   <View style={{ width: 44 }}>
+                     <MenuPickerMenu
+                       label={t`Instruction history`}
 diff --git a/apps/mobile/components/composer/thread-composer.test.tsx b/apps/mobile/components/composer/thread-composer.test.tsx
 index 1d4ed31..67a16d4 100644
 --- a/apps/mobile/components/composer/thread-composer.test.tsx
@@ -193,6 +273,21 @@ index 0a12aca..56ff6fc 100644
              {/* While dictation listens the bar takes the capsule: stop, the way to cancel, send. */}
              {dictation.status === "listening" ? (
                <ComposerDictationBar
+diff --git a/apps/mobile/components/inbox/bot-organize-modal.tsx b/apps/mobile/components/inbox/bot-organize-modal.tsx
+index 63a59e3..7bfeff6 100644
+--- a/apps/mobile/components/inbox/bot-organize-modal.tsx
++++ b/apps/mobile/components/inbox/bot-organize-modal.tsx
+@@ -164,8 +164,8 @@ export function BotOrganizeModal({
+           </Text>
+         </Pressable>
+       ) : null}
+-      {/* A folder lead runs the bots inside its own folder; a bot outside any folder has none. */}
+-      {currentSection ? (
++      {/* Older servers omit this field and discard an assignment. Null means unassigned. */}
++      {currentSection && bot.leadSectionId !== undefined ? (
+         <Pressable
+           accessibilityRole="button"
+           disabled={saving}
 diff --git a/apps/mobile/components/mini-window/mini-window.tsx b/apps/mobile/components/mini-window/mini-window.tsx
 index 7589ee5..304ef13 100644
 --- a/apps/mobile/components/mini-window/mini-window.tsx
@@ -3200,6 +3295,19 @@ index 33d6d66..6c63e07 100644
    const afterDeliveredRef = useRef(afterDelivered);
    afterDeliveredRef.current = afterDelivered;
    useEffect(() => subscribeDelivered((attempt) => afterDeliveredRef.current(attempt)), []);
+diff --git a/packages/contracts/src/bots/bot.ts b/packages/contracts/src/bots/bot.ts
+index 4cc20d0..b0bf5d0 100644
+--- a/packages/contracts/src/bots/bot.ts
++++ b/packages/contracts/src/bots/bot.ts
+@@ -285,7 +285,7 @@ export const UpdateBotInput = z
+     name: z.string().trim().min(1).max(BOT_NAME_MAX_LENGTH).optional(),
+     description: z.string().trim().max(BOT_DESCRIPTION_MAX_LENGTH).optional(),
+     instructions: z.string().trim().max(BOT_INSTRUCTIONS_MAX_LENGTH).optional(),
+-    soul: z.string().trim().max(BOT_SOUL_MAX_LENGTH).nullable().optional(),
++    soul: z.string().trim().max(BOT_SOUL_MAX_LENGTH).optional(),
+     expectedInstructions: z.string().max(BOT_INSTRUCTIONS_MAX_LENGTH).optional(),
+     /** Ignored; installed mobile apps may still send it. */
+     selfUpdateInstructions: z.boolean().optional(),
 diff --git a/packages/core/src/account/ai-consent.test.ts b/packages/core/src/account/ai-consent.test.ts
 index 2e5d746..d9ca844 100644
 --- a/packages/core/src/account/ai-consent.test.ts

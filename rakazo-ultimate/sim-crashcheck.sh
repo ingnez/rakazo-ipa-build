@@ -114,6 +114,9 @@ grep -q "tree.*ALIVE" "$OUT/RESULTS.txt" || FAIL=1
 # the team, the seven states, the palette, the appearance picker and a bot list, in light and dark.
 # It runs before the exit above so its pictures land in the artifact this check uploads.
 SCREEN_DIR="$OUT" bash "$HERE/sim-screens.sh" || echo "::warning::avatar page screenshots skipped"
+# Stage 49: where a cold start's time goes (launch marks and the slowest modules), on a diagnostic
+# copy of this tree's bundle. Numbers only, in the same artifact; it never fails this check.
+SCREEN_DIR="$OUT" bash "$HERE/sim-launch-profile.sh" || echo "::warning::launch profile skipped"
 
 exit "$FAIL"
 

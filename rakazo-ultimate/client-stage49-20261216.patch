@@ -1,5 +1,5 @@
 diff --git a/apps/mobile/app.json b/apps/mobile/app.json
-index bc7ae55..606bc6e 100644
+index bc7ae55..ffc4e60 100644
 --- a/apps/mobile/app.json
 +++ b/apps/mobile/app.json
 @@ -4,19 +4,34 @@
@@ -106,7 +106,7 @@ index bc7ae55..606bc6e 100644
      "ios": {
        "bundleIdentifier": "com.rakazo.app",
 -      "buildNumber": "1",
-+      "buildNumber": "35",
++      "buildNumber": "36",
        "supportsTablet": true,
 -      "icon": "../../packages/ui-tokens/assets/Rakazo.icon",
 +      "icon": "./assets/bot-icon.png",
@@ -11104,10 +11104,12 @@ index 9d2e8e0..fc8e97d 100644
 +  return "/share";
  }
 diff --git a/apps/mobile/app/_layout.tsx b/apps/mobile/app/_layout.tsx
-index 525dcdb..a47a3ed 100644
+index 525dcdb..5d2d655 100644
 --- a/apps/mobile/app/_layout.tsx
 +++ b/apps/mobile/app/_layout.tsx
-@@ -1,11 +1,22 @@
+@@ -1,11 +1,24 @@
++// First: with "layout-module" below, the launch timing sees this file's import graph.
++import "../lib/platform/launch-mark-layout";
 +import { i18n } from "@lingui/core";
  import { I18nProvider } from "@lingui/react";
  import { useLingui } from "@lingui/react/macro";
@@ -11131,7 +11133,7 @@ index 525dcdb..a47a3ed 100644
    RemoteImagesContext,
  } from "@rakazo/chat-ui/native";
  import { analyticsScreen } from "@rakazo/core";
-@@ -24,29 +35,33 @@ import * as SplashScreen from "expo-splash-screen";
+@@ -24,29 +37,33 @@ import * as SplashScreen from "expo-splash-screen";
  import { StatusBar } from "expo-status-bar";
  import type { ReactNode } from "react";
  import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -11168,7 +11170,7 @@ index 525dcdb..a47a3ed 100644
  import {
    currentApiBase,
    rpc,
-@@ -57,7 +72,42 @@ import {
+@@ -57,7 +74,42 @@ import {
    subscribeSpaceSelection,
  } from "../lib/api/api";
  import { loadApiBase } from "../lib/api/api-server";
@@ -11212,7 +11214,7 @@ index 525dcdb..a47a3ed 100644
  import {
    currentReadySessionGeneration,
    currentSessionGeneration,
-@@ -66,20 +116,17 @@ import {
+@@ -66,20 +118,17 @@ import {
    sessionOnlyInMemory,
    subscribeSessionGeneration,
  } from "../lib/api/session";
@@ -11237,7 +11239,7 @@ index 525dcdb..a47a3ed 100644
  import { ThreadDockHeightContext } from "../lib/layout/content-bottom-inset";
  import { InboxBesideContext } from "../lib/layout/side-insets";
  import {
-@@ -87,22 +134,27 @@ import {
+@@ -87,23 +136,30 @@ import {
    closesSplitPane,
    inboxPaneWidthDuringDrag,
    loadInboxWidth,
@@ -11268,9 +11270,12 @@ index 525dcdb..a47a3ed 100644
 +} from "../lib/phone-connector-socket";
 +import { useAppForeground, useAppResume } from "../lib/platform/app-foreground";
  import { analyticsAppVersion } from "../lib/platform/app-version";
++import { writeLaunchProfile } from "../lib/platform/launch-profile";
++import { finishLaunchTiming, markLaunch } from "../lib/platform/launch-timing";
  import { setMobileMonitoringScreen } from "../lib/platform/monitoring";
  import {
-@@ -131,9 +183,13 @@ import {
+   completeMobileStartup,
+@@ -131,9 +187,14 @@ import {
  import { startUnsentSends } from "../lib/thread/send/unsent-sends";
  import { InboxPane } from "./index";
  
@@ -11283,11 +11288,12 @@ index 525dcdb..a47a3ed 100644
 +// set up after the first frame instead (`firstFrame` below): neither shapes a pixel, and both
 +// pulled their modules' setup ahead of the screen the splash is waiting for (`IMG_3002`).
 +console.info("[launch] layout module");
++markLaunch("layout-module");
 +applyAppFont();
  registerSessionDiskCache(clearSavedChats);
  registerSessionDiskCache(clearQueries);
  keepSavedReads(queryClient);
-@@ -143,12 +199,15 @@ subscribeAiConsentGranted(() => void resetRpcQueries("aiConsent/status"));
+@@ -143,12 +204,15 @@ subscribeAiConsentGranted(() => void resetRpcQueries("aiConsent/status"));
  registerSessionDiskCache((sameAccount) => {
    if (!sameAccount) return clearLastBot();
  });
@@ -11304,7 +11310,7 @@ index 525dcdb..a47a3ed 100644
  // Critically-damped spring matching iOS split-view sidebar motion without overshoot.
  const SIDEBAR_SPRING = { damping: 34, stiffness: 340, mass: 0.9 };
  // Screens that take the whole window even when it is wide enough for the chat list beside them.
-@@ -161,6 +220,16 @@ const FULL_WINDOW_ROUTES = new Set([
+@@ -161,6 +225,16 @@ const FULL_WINDOW_ROUTES = new Set([
    "/share",
  ]);
  
@@ -11321,7 +11327,7 @@ index 525dcdb..a47a3ed 100644
  /** On a wide window the chat list stays on the left and the stack shows the open chat beside it. */
  function SplitFrame({ children }: { children: ReactNode }) {
    const pathname = usePathname();
-@@ -175,11 +244,15 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -175,11 +249,15 @@ function SplitFrame({ children }: { children: ReactNode }) {
    }, [routeKey]);
    const { split, inboxShown, inboxWidth, foldGap, foldActive, windowWidth } = useSplitView();
    const tokens = useMobileTokens();
@@ -11338,7 +11344,7 @@ index 525dcdb..a47a3ed 100644
    // Dragging resizes the list natively; the width is kept when the finger lifts.
    const paneWidth = useSharedValue(inboxWidth);
    const openProgress = useSharedValue(showsInbox ? 1 : 0);
-@@ -259,8 +332,7 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -259,8 +337,7 @@ function SplitFrame({ children }: { children: ReactNode }) {
        </View>
        {canShowInbox && !foldActive ? (
          <GestureDetector gesture={resize}>
@@ -11348,7 +11354,7 @@ index 525dcdb..a47a3ed 100644
            <Animated.View
              accessible={false}
              collapsable={false}
-@@ -272,13 +344,20 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -272,13 +349,20 @@ function SplitFrame({ children }: { children: ReactNode }) {
                  bottom: 0,
                  width: DIVIDER_GRAB_WIDTH,
                  alignItems: "center",
@@ -11370,7 +11376,7 @@ index 525dcdb..a47a3ed 100644
              />
            </Animated.View>
          </GestureDetector>
-@@ -287,6 +366,20 @@ function SplitFrame({ children }: { children: ReactNode }) {
+@@ -287,6 +371,20 @@ function SplitFrame({ children }: { children: ReactNode }) {
    );
  }
  
@@ -11391,7 +11397,7 @@ index 525dcdb..a47a3ed 100644
  function LinkGlobe() {
    const tokens = useMobileTokens();
    return (
-@@ -294,6 +387,35 @@ function LinkGlobe() {
+@@ -294,6 +392,35 @@ function LinkGlobe() {
    );
  }
  
@@ -11427,7 +11433,7 @@ index 525dcdb..a47a3ed 100644
  function ChatContentProviders({
    loadRemoteImages,
    threadDockHeight,
-@@ -316,6 +438,11 @@ function ChatContentProviders({
+@@ -316,6 +443,11 @@ function ChatContentProviders({
      (pageId: string) => router.push({ pathname: "/page", params: { pageId } }),
      [router],
    );
@@ -11439,7 +11445,7 @@ index 525dcdb..a47a3ed 100644
    useEffect(() => {
      void loadTrustedLinkSites().catch(() => undefined);
    }, [endpoint, session]);
-@@ -331,17 +458,21 @@ function ChatContentProviders({
+@@ -331,17 +463,21 @@ function ChatContentProviders({
        trustedSites={trustedSites}
        trustSite={trustLinkSite}
      >
@@ -11472,7 +11478,7 @@ index 525dcdb..a47a3ed 100644
      </MarkdownLinkPromptProvider>
    );
  }
-@@ -352,15 +483,15 @@ function LayoutContent() {
+@@ -352,15 +488,15 @@ function LayoutContent() {
    const bottomControlsHeight = useSharedValue(0);
    const threadDockHeight = useSharedValue(0);
    const call = useCallActive();
@@ -11490,7 +11496,7 @@ index 525dcdb..a47a3ed 100644
    useNotificationResponses(ready);
    useDeviceRuntime();
    useEffect(() => {
-@@ -374,8 +505,6 @@ function LayoutContent() {
+@@ -374,8 +510,6 @@ function LayoutContent() {
        const generation = currentSessionGeneration();
        if (generation !== currentReadySessionGeneration()) return;
        void loadSessionToken().then((token) => {
@@ -11499,7 +11505,7 @@ index 525dcdb..a47a3ed 100644
          if (active && token && generation === currentSessionGeneration() && !sessionOnlyInMemory())
            invalidateWatchChat("sessionReady");
        });
-@@ -390,6 +519,31 @@ function LayoutContent() {
+@@ -390,6 +524,31 @@ function LayoutContent() {
      subscribeSessionGeneration,
      currentReadySessionGeneration,
    );
@@ -11531,7 +11537,7 @@ index 525dcdb..a47a3ed 100644
    useEffect(() => {
      if (!ready) return;
      return startIncomingCalls();
-@@ -414,13 +568,13 @@ function LayoutContent() {
+@@ -414,13 +573,13 @@ function LayoutContent() {
    }, [ready, screen]);
    const [appearanceReady, setAppearanceReady] = useState(false);
    const resolved = useResolvedAppearance();
@@ -11546,7 +11552,7 @@ index 525dcdb..a47a3ed 100644
      return {
        ...DarkTheme,
        dark: resolved === "dark",
-@@ -434,7 +588,21 @@ function LayoutContent() {
+@@ -434,13 +593,55 @@ function LayoutContent() {
          notification: tokens.foreground,
        },
      };
@@ -11568,11 +11574,27 @@ index 525dcdb..a47a3ed 100644
 +  );
  
    useEffect(() => {
-     if (appearanceReady && ready)
-@@ -443,6 +611,23 @@ function LayoutContent() {
-         .catch(() => undefined);
-   }, [appearanceReady, ready]);
- 
+-    if (appearanceReady && ready)
+-      void SplashScreen.hideAsync()
+-        .then(completeMobileStartup)
+-        .catch(() => undefined);
++    if (!appearanceReady || !ready) return;
++    markLaunch("hide");
++    void SplashScreen.hideAsync()
++      .then(() => {
++        markLaunch("hidden");
++        completeMobileStartup();
++      })
++      .catch(() => undefined);
++    // What the first screens do right after the logo (the chat's first frame, its first reads)
++    // still belongs to the launch; after that the marks are sent with the next request.
++    const settle = setTimeout(() => {
++      finishLaunchTiming();
++      writeLaunchProfile();
++    }, 4_000);
++    return () => clearTimeout(settle);
++  }, [appearanceReady, ready]);
++
 +  useEffect(() => {
 +    if (!appearanceReady || !ready) return;
 +    let cancelled = false;
@@ -11588,12 +11610,10 @@ index 525dcdb..a47a3ed 100644
 +      cancelAnimationFrame(rafId);
 +      if (timer) clearTimeout(timer);
 +    };
-+  }, [appearanceReady, ready]);
-+
+   }, [appearanceReady, ready]);
+ 
    useEffect(() => {
-     if (!ready) return;
-     // A session revoked or expired on the server ends here, from whichever screen noticed it.
-@@ -460,50 +645,163 @@ function LayoutContent() {
+@@ -460,50 +661,171 @@ function LayoutContent() {
      return startWorkActivities();
    }, [ready]);
  
@@ -11705,6 +11725,7 @@ index 525dcdb..a47a3ed 100644
 +    // Only what the first frame is drawn with holds the native splash: the server its requests go
 +    // to, the appearance its pixels are mixed in, and the language its words are in.
 +    console.info("[launch] mounted");
++    markLaunch("mounted");
 +    const server = trackMobileStartup(
 +      "server",
 +      loadApiBase().catch(() => ""),
@@ -11727,12 +11748,16 @@ index 525dcdb..a47a3ed 100644
 +        loadAppearancePreference().catch(() => undefined),
 +      ).finally(() => {
 +        console.info("[launch] appearance");
++        markLaunch("appearance");
 +        setAppearanceReady(true);
 +      }),
 +      trackMobileStartup(
 +        "language",
 +        bootstrapI18n().catch(() => undefined),
-+      ).finally(() => console.info("[launch] language")),
++      ).finally(() => {
++        console.info("[launch] language");
++        markLaunch("language");
++      }),
 +    ]).catch(() => undefined);
 +    let serverSettled = false;
 +    void server
@@ -11747,6 +11772,7 @@ index 525dcdb..a47a3ed 100644
 -          .catch(() => undefined);
 +        serverSettled = true;
 +        console.info("[launch] server");
++        markLaunch("server");
        })
 -      .finally(() => setReady(true));
 +      .catch(() => {
@@ -11757,12 +11783,14 @@ index 525dcdb..a47a3ed 100644
 +    const failsafe = setTimeout(() => {
 +      failsafeTriggered = true;
 +      console.info("[launch] failsafe", { serverSettled });
++      markLaunch("failsafe");
 +      setAppearanceReady(true);
 +      setReady(true);
 +    }, LAUNCH_FAILSAFE_MS);
 +    void firstFrame.then(() => {
 +      clearTimeout(failsafe);
 +      console.info(failsafeTriggered ? "[launch] ready (post-failsafe)" : "[launch] ready");
++      markLaunch("ready");
 +      setReady(true);
 +      if (failsafeTriggered && Platform.OS === "ios") {
 +        void resumePhoneConnectorSocket({ fromBackground: true }).catch(() => undefined);
@@ -11793,7 +11821,7 @@ index 525dcdb..a47a3ed 100644
    }, []);
  
    return (
-@@ -514,284 +812,330 @@ function LayoutContent() {
+@@ -514,284 +836,330 @@ function LayoutContent() {
              loadRemoteImages={loadRemoteImages}
              threadDockHeight={threadDockHeight}
            >
@@ -11840,16 +11868,6 @@ index 525dcdb..a47a3ed 100644
 -                          sheetAllowedDetents: [1],
 -                          sheetGrabberVisible: false,
 -                          sheetExpandsWhenScrolledToEdge: false,
--                        }}
--                      />
--                      <Stack.Screen name="share" options={{ headerShown: false }} />
--                      <Stack.Screen name="sign-in" options={{ headerShown: false }} />
--                      <Stack.Screen
--                        name="paywall"
--                        options={{
--                          headerShown: false,
--                          presentation: "fullScreenModal",
--                          gestureEnabled: false,
 -                        }}
 +            <OpenTaskContext.Provider value={openTaskHandlers}>
 +              <OpenTaskLinkContext.Provider value={openTaskDeepLink}>
@@ -12167,6 +12185,16 @@ index 525dcdb..a47a3ed 100644
 +                        target={swarmBoardTarget}
 +                        onClose={() => setSwarmBoardTarget(null)}
                        />
+-                      <Stack.Screen name="share" options={{ headerShown: false }} />
+-                      <Stack.Screen name="sign-in" options={{ headerShown: false }} />
+-                      <Stack.Screen
+-                        name="paywall"
+-                        options={{
+-                          headerShown: false,
+-                          presentation: "fullScreenModal",
+-                          gestureEnabled: false,
+-                        }}
+-                      />
 -                      <Stack.Screen
 -                        name="(settings)"
 -                        options={{
@@ -12401,7 +12429,7 @@ index 525dcdb..a47a3ed 100644
            </ChatContentProviders>
          ) : (
            <View style={{ flex: 1, backgroundColor: String(native.page) }} />
-@@ -801,12 +1145,15 @@ function LayoutContent() {
+@@ -801,12 +1169,15 @@ function LayoutContent() {
    );
  }
  
@@ -18251,7 +18279,7 @@ index 20153c7..f75762e 100644
      </SafeAreaProvider>
    );
 diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
-index e888044..4f5ce2a 100644
+index e888044..0d97d2c 100644
 --- a/apps/mobile/app/index.tsx
 +++ b/apps/mobile/app/index.tsx
 @@ -1,10 +1,18 @@
@@ -18349,7 +18377,7 @@ index e888044..4f5ce2a 100644
  import type { CreateAction } from "../lib/inbox/create-chooser";
  import { onInboxChanged, onOpenChatFromInbox } from "../lib/inbox/inbox-changes";
  import { retainInboxValue } from "../lib/inbox/inbox-retention";
-@@ -79,30 +98,56 @@ import {
+@@ -79,30 +98,57 @@ import {
    spaceInboxItems,
  } from "../lib/inbox/inbox-spaces";
  import { applyUnreadOverrides, withoutArchiving } from "../lib/inbox/inbox-swipe";
@@ -18398,6 +18426,7 @@ index e888044..4f5ce2a 100644
  import { registerPushToken } from "../lib/notifications/push";
 -import { loadActivityMode, saveActivityMode } from "../lib/preferences/activity-mode";
 +import { useAppResume } from "../lib/platform/app-foreground";
++import { markLaunch } from "../lib/platform/launch-timing";
 +import { INBOX_SIGNALLED_POLL_INTERVAL_MS } from "../lib/poll-cadence";
 +import { saveActivityMode } from "../lib/preferences/activity-mode";
 +import { allowPreloadAfterFirstPaint, inboxChats, preloadChats } from "../lib/preload-chats";
@@ -18413,7 +18442,15 @@ index e888044..4f5ce2a 100644
  
  /** A row counts as on screen as soon as any of it shows. */
  const AVATAR_VIEWABILITY = { itemVisiblePercentThreshold: 1 };
-@@ -127,6 +172,7 @@ type InboxPaneProps = {
+@@ -118,6 +164,7 @@ async function openMobileSpace(spaceId: string | undefined, open: () => void) {
+ }
+ 
+ export default function HomeRoute() {
++  useEffect(() => markLaunch("home"), []);
+   const { split } = useSplitView();
+   return split ? <PickChatPane /> : <HomeSession />;
+ }
+@@ -127,6 +174,7 @@ type InboxPaneProps = {
    visible?: boolean;
    onSelectSpace?: (spaceId: string) => void;
    onShareSelect?: (bot: MobileBot | SpaceBot) => void;
@@ -18421,7 +18458,7 @@ index e888044..4f5ce2a 100644
  };
  
  export function InboxPane(props: InboxPaneProps) {
-@@ -138,6 +184,7 @@ export function HomeSession({
+@@ -138,6 +186,7 @@ export function HomeSession({
    visible = true,
    onSelectSpace,
    onShareSelect,
@@ -18429,7 +18466,7 @@ index e888044..4f5ce2a 100644
  }: InboxPaneProps & { embedded?: boolean }) {
    const generation = useSyncExternalStore(subscribeSessionGeneration, currentSessionGeneration);
    const ready = useSyncExternalStore(subscribeSessionGeneration, currentReadySessionGeneration);
-@@ -152,6 +199,7 @@ export function HomeSession({
+@@ -152,6 +201,7 @@ export function HomeSession({
        visible={visible}
        onSelectSpace={onSelectSpace}
        onShareSelect={onShareSelect}
@@ -18437,7 +18474,7 @@ index e888044..4f5ce2a 100644
      />
    );
  }
-@@ -161,15 +209,34 @@ function Home({
+@@ -161,15 +211,34 @@ function Home({
    visible: sidebarVisible = true,
    onSelectSpace,
    onShareSelect,
@@ -18476,7 +18513,7 @@ index e888044..4f5ce2a 100644
    const spaceActionRef = useRef<{ busy: boolean; recoveryId: string | null }>({
      busy: false,
      recoveryId: null,
-@@ -194,41 +261,98 @@ function Home({
+@@ -194,41 +263,98 @@ function Home({
      badgeLoad,
      inboxRequestId,
      inboxLoaded,
@@ -18597,7 +18634,7 @@ index e888044..4f5ce2a 100644
  
    useEffect(() => {
      const subscription = AppState.addEventListener("change", (state) => {
-@@ -237,26 +361,38 @@ function Home({
+@@ -237,26 +363,38 @@ function Home({
      return () => subscription.remove();
    }, []);
  
@@ -18645,7 +18682,7 @@ index e888044..4f5ce2a 100644
        if (cancelled || !saved || inboxLoaded.current) return;
        setBots(saved.bots);
        setBotSections(saved.botSections);
-@@ -267,19 +403,30 @@ function Home({
+@@ -267,19 +405,30 @@ function Home({
      return () => {
        cancelled = true;
      };
@@ -18682,7 +18719,7 @@ index e888044..4f5ce2a 100644
    const {
      unreadOverrides,
      archiving,
-@@ -292,7 +439,6 @@ function Home({
+@@ -292,7 +441,6 @@ function Home({
      editSectionFromMenu,
      deleteSection,
      promptCreateSection,
@@ -18690,7 +18727,7 @@ index e888044..4f5ce2a 100644
      snoozeChat,
    } = useInboxChatActions({
      confirmationActive: inboxShown,
-@@ -304,9 +450,9 @@ function Home({
+@@ -304,9 +452,9 @@ function Home({
  
    const { activity, activityStatus, clearActivity, activityRequestId, loadActivity } =
      useSpaceActivity({
@@ -18702,7 +18739,7 @@ index e888044..4f5ce2a 100644
        spaceActionRef,
      });
  
-@@ -319,6 +465,24 @@ function Home({
+@@ -319,6 +467,24 @@ function Home({
        withoutArchiving("group", applyUnreadOverrides("group", groups, unreadOverrides), archiving),
      [groups, unreadOverrides, archiving],
    );
@@ -18727,7 +18764,7 @@ index e888044..4f5ce2a 100644
    const shownSpaces = useMemo(
      () =>
        archiving.size === 0
-@@ -335,7 +499,7 @@ function Home({
+@@ -335,7 +501,7 @@ function Home({
        shownSpaces.length > 0
          ? shownSpaces.map((space) =>
              space.id === me?.spaceId
@@ -18736,7 +18773,7 @@ index e888044..4f5ce2a 100644
                : space,
            )
          : me
-@@ -345,29 +509,45 @@ function Home({
+@@ -345,29 +511,45 @@ function Home({
                  name: t`Personal`,
                  isDefault: true,
                  hasContent: true,
@@ -18787,7 +18824,7 @@ index e888044..4f5ce2a 100644
        return spaceInboxItems(
          inboxSpaces
            .filter((space) => space.bots.length > 0)
-@@ -376,10 +556,11 @@ function Home({
+@@ -376,10 +558,11 @@ function Home({
          undefined,
          snoozeNow,
        );
@@ -18801,7 +18838,7 @@ index e888044..4f5ce2a 100644
          .filter((bot) => bot.pinned && !chatSnoozed(bot, snoozeNow))
          .map((bot) => ({ kind: "bot" as const, bot })),
        ...[...visibleGroups, ...otherSpaces.flatMap((space) => space.groups)]
-@@ -389,31 +570,43 @@ function Home({
+@@ -389,31 +572,43 @@ function Home({
      // A snoozed pin waits under Snoozed rather than in the tiles.
      const sidebarSpaces = inboxSpaces.map((space) => ({
        ...space,
@@ -18853,7 +18890,7 @@ index e888044..4f5ce2a 100644
            groups: space.groups.filter((group) => !chatSnoozed(group, snoozeNow)),
          })),
        )
-@@ -444,15 +637,10 @@ function Home({
+@@ -444,15 +639,10 @@ function Home({
    const inboxLayoutWidth = embedded ? inboxWidth : windowWidth;
    const columnInsets = readableGutters(inboxLayoutWidth, inboxInsets);
    // Liquid Glass uses the native bar: glass bar items and a native menu.
@@ -18873,7 +18910,7 @@ index e888044..4f5ce2a 100644
    const topBarInset = useTopBarInset();
    const listRef = useRef<FlatList<InboxItem>>(null);
    const jumpSignals = useSyncExternalStore(
-@@ -479,9 +667,10 @@ function Home({
+@@ -479,9 +669,10 @@ function Home({
      signals: jumpSignals,
      keys: jumpKeys,
      listRef,
@@ -18887,7 +18924,7 @@ index e888044..4f5ce2a 100644
    });
    const router = useRouter();
    const pathname = usePathname();
-@@ -658,20 +847,21 @@ function Home({
+@@ -658,20 +849,21 @@ function Home({
      [newBot, openCreate, promptCreateSection, spaces.length],
    );
  
@@ -18914,7 +18951,7 @@ index e888044..4f5ce2a 100644
        void openMobileSpace(bot.spaceId, () => {
          if (onShareSelect) onShareSelect(bot);
          else openChat({ pathname: "/thread", params: { botId: bot.id, name: bot.name } });
-@@ -679,14 +869,68 @@ function Home({
+@@ -679,14 +871,68 @@ function Home({
      },
      [openChat, onShareSelect],
    );
@@ -18987,7 +19024,7 @@ index e888044..4f5ce2a 100644
    );
    const organize = useCallback(
      async (kind: "bot" | "group", chat: MobileBot | MobileGroup | SpaceBot | SpaceGroup) => {
-@@ -733,6 +977,21 @@ function Home({
+@@ -733,6 +979,21 @@ function Home({
    const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) =>
      avatarViewport.update(viewableItems.map((token) => token.key)),
    ).current;
@@ -19009,7 +19046,7 @@ index e888044..4f5ce2a 100644
    const renderItem = useInboxRenderItem({
      appearance,
      botAction,
-@@ -742,7 +1001,7 @@ function Home({
+@@ -742,7 +1003,7 @@ function Home({
      day,
      now: snoozeNow,
      deleteSection,
@@ -19018,7 +19055,7 @@ index e888044..4f5ce2a 100644
      editSectionFromMenu,
      groupAction,
      spaceId: me?.spaceId,
-@@ -757,13 +1016,33 @@ function Home({
+@@ -757,13 +1018,33 @@ function Home({
      sharing: !!onShareSelect,
      spaces: spaceSections,
      toggleCollapsed,
@@ -19053,7 +19090,7 @@ index e888044..4f5ce2a 100644
    if (!ready) {
      return (
        <View style={[styles.screen, styles.centered]}>
-@@ -775,20 +1054,173 @@ function Home({
+@@ -775,20 +1056,173 @@ function Home({
    // With nothing to show, the failure takes the screen; over saved chats it stays one line.
    // Headings of empty saved Spaces are not chats, so they do not hide the failure.
    const showLoadFailure = Boolean(loadFailure) && inboxHasNoChats(listData);
@@ -19230,7 +19267,7 @@ index e888044..4f5ce2a 100644
        {inlineError ? <Text style={styles.error}>{inlineError}</Text> : null}
        {spaceRecoveryId ? (
          <Pressable
-@@ -817,58 +1249,156 @@ function Home({
+@@ -817,58 +1251,156 @@ function Home({
          />
        ) : null}
        {showActivity ? (
@@ -19417,7 +19454,7 @@ index e888044..4f5ce2a 100644
  
        <SelectedChatContext.Provider value={embedded ? selectedChatId : null}>
          <CompactRowsContext.Provider value={compactRows}>
-@@ -886,6 +1416,7 @@ function Home({
+@@ -886,6 +1418,7 @@ function Home({
                      (!onShareSelect && (item.type === "bot" || item.type === "group"))
                    }
                    header={hasListHeader ? listHeader : null}
@@ -19425,7 +19462,7 @@ index e888044..4f5ce2a 100644
                    headerKey={showChecklist ? checklist.layoutKey : undefined}
                    empty={listEmpty}
                    footer={listFooter}
-@@ -895,7 +1426,7 @@ function Home({
+@@ -895,7 +1428,7 @@ function Home({
                    onRefresh={refreshInbox}
                    signals={jumpSignals}
                    showJumpPills={!onShareSelect && !refreshing && !inboxHasNoChats(rows)}
@@ -19434,7 +19471,7 @@ index e888044..4f5ce2a 100644
                    bottomBar={bottomBarRoom}
                  />
                ) : (
-@@ -913,14 +1444,19 @@ function Home({
+@@ -913,14 +1446,19 @@ function Home({
                    indicatorStyle={appearance === "dark" ? "white" : "black"}
                    contentContainerStyle={[
                      styles.list,
@@ -19456,7 +19493,7 @@ index e888044..4f5ce2a 100644
                        tintColor={native.secondaryLabel}
                        colors={[tokens.mutedForeground]}
                        progressBackgroundColor={tokens.muted}
-@@ -939,23 +1475,30 @@ function Home({
+@@ -939,23 +1477,30 @@ function Home({
            </View>
          </CompactRowsContext.Provider>
        </SelectedChatContext.Provider>
@@ -19498,7 +19535,7 @@ index e888044..4f5ce2a 100644
            onClose={() => {
              organizeRequestId.current += 1;
              setOrganizeTarget(null);
-@@ -975,6 +1518,25 @@ function Home({
+@@ -975,6 +1520,25 @@ function Home({
            }}
          />
        ) : null}
@@ -168533,10 +168570,10 @@ index a6d1763..a131666 100644
        : null;
    return { runError, normalizedRunError, runErrorAction, retry, detailsOpen, setDetailsOpen };
 diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
-index d09b4fd..08a3003 100644
+index d09b4fd..89b1b9e 100644
 --- a/apps/mobile/components/thread/thread-screen.tsx
 +++ b/apps/mobile/components/thread/thread-screen.tsx
-@@ -1,112 +1,280 @@
+@@ -1,131 +1,305 @@
 -import { ph } from "@lingui/core/macro";
 +import type { MessageDescriptor } from "@lingui/core";
 +import { msg, ph } from "@lingui/core/macro";
@@ -168681,6 +168718,7 @@ index d09b4fd..08a3003 100644
  import { useAppForeground } from "../../lib/platform/app-foreground";
 -import { rpcQuery, useSave } from "../../lib/query/query";
 -import { useScreenQuery } from "../../lib/query/screen-query";
++import { markLaunch } from "../../lib/platform/launch-timing";
 +import { queryClient, rpcQuery } from "../../lib/query/query";
 +import { saveBotRoutine } from "../../lib/routines/routine-store";
  import { useInboxBot } from "../../lib/search/search-inbox";
@@ -168847,9 +168885,11 @@ index d09b4fd..08a3003 100644
  
  /**
   * The chat screen. Hook order is effect order: the snapshot, scroll, sync and send hooks run their
-@@ -114,18 +282,21 @@ const noAgentSkills: AgentSkillCatalogEntry[] = [];
+  * effects at the positions the screen ran them before they were split out.
   */
  export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId: string }) {
++  // The chat a cold start opens on: its first committed frame (only the first one counts).
++  useEffect(() => markLaunch("thread"), []);
    useChatOnScreen();
 -  const tokens = mobileTokens();
 +  const tokens = useMobileTokens();
@@ -168875,7 +168915,7 @@ index d09b4fd..08a3003 100644
    const insets = useSafeAreaInsets();
    // An unfolded or tablet window keeps messages and the composer in a centred reading column.
    const columnInsets = readableGutters(windowWidth, {
-@@ -142,6 +313,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -142,6 +316,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      groupId,
      name,
      messageId,
@@ -168883,7 +168923,7 @@ index d09b4fd..08a3003 100644
      threadId,
      readOnly: readOnlyParam,
    } = useLocalSearchParams<{
-@@ -149,18 +321,109 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -149,18 +324,109 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      groupId?: string;
      name?: string;
      messageId?: string;
@@ -168995,7 +169035,7 @@ index d09b4fd..08a3003 100644
    // The composer floats over the list, which scrolls underneath; this keeps the newest message
    // clear of it. A read-only chat has no composer.
    const [dockHeight, setDockHeight] = useState(0);
-@@ -172,17 +435,18 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -172,17 +438,18 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
        activeDockHeight.value = 0;
      };
    }, [activeDockHeight, dockHeight, focused]);
@@ -169020,7 +169060,7 @@ index d09b4fd..08a3003 100644
    const history = useThreadSnapshot(uploadConfig?.chatPreferences?.streamReplies);
    const { snap, composingBots, showingSaved } = history;
    // Highest sequence actually rendered. The read ack is capped here so a cached snapshot cannot
-@@ -219,13 +483,28 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -219,13 +486,28 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      displayedSeq,
      snapshotReady: snap !== null,
    });
@@ -169050,7 +169090,7 @@ index d09b4fd..08a3003 100644
  
    const {
      mentionBots,
-@@ -267,7 +546,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -267,7 +549,19 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      () => composerDraftScope(userId, botId, groupId, shownThreadId),
      [userId, botId, groupId, shownThreadId],
    );
@@ -169071,7 +169111,7 @@ index d09b4fd..08a3003 100644
    const echoed = useMemo(
      () =>
        snap && (snap.groupId ?? snap.botId) === threadKey
-@@ -279,31 +570,185 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -279,31 +573,185 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
          : undefined,
      [snap, threadKey],
    );
@@ -169265,7 +169305,7 @@ index d09b4fd..08a3003 100644
          })),
          groups: mentionGroups.map((group) => ({ id: group.id, name: group.name })),
          routines: mentionRoutines.map((routine) => ({
-@@ -327,27 +772,215 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -327,27 +775,215 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
        mentionRoutines,
      ],
    );
@@ -169487,7 +169527,7 @@ index d09b4fd..08a3003 100644
    );
    const activeGroupBots = useMemo(() => {
      if (!inGroup) return [];
-@@ -364,19 +997,34 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -364,19 +1000,34 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    // A bot waiting on the user (an ask card, a computer takeover) can still be stopped, but its
    // card is the state: no typing dots under it.
    const workingGroupBots = activeGroupBots.filter((bot) => isRunWorking(bot.status));
@@ -169526,7 +169566,7 @@ index d09b4fd..08a3003 100644
    const scroll = useThreadListScroll({
      history,
      threadKey,
-@@ -388,9 +1036,27 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -388,9 +1039,27 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
        latestMessage?.id ?? null,
        feedback.unsentSends.map((attempt) => attempt.clientNonce),
        isOwnThreadMessage(latestMessage, userId),
@@ -169554,7 +169594,7 @@ index d09b4fd..08a3003 100644
    useThreadFocus({
      botId,
      readOnly,
-@@ -405,6 +1071,61 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -405,6 +1074,61 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      if (!inGroup) void refreshMentionGroups();
    }, [inGroup, onMentionRequested, refreshMentionGroups]);
  
@@ -169616,7 +169656,7 @@ index d09b4fd..08a3003 100644
    const { isCurrentTarget, refresh, applyMessageJump, showLatest } = useThreadSync({
      history,
      scroll,
-@@ -415,6 +1136,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -415,6 +1139,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      readOnly,
      foreground,
      focused,
@@ -169625,7 +169665,7 @@ index d09b4fd..08a3003 100644
      sessionEpoch,
      userId,
      activeBotId,
-@@ -427,6 +1150,55 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -427,6 +1153,55 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      markReadIfVisible,
    });
  
@@ -169681,7 +169721,7 @@ index d09b4fd..08a3003 100644
    const paging = useThreadPaging({
      history,
      scroll,
-@@ -441,6 +1213,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -441,6 +1216,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    const composer = useThreadSend({
      botId,
      groupId,
@@ -169689,7 +169729,7 @@ index d09b4fd..08a3003 100644
      readOnly,
      threadKey,
      history,
-@@ -454,11 +1227,52 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -454,11 +1230,52 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      refresh,
      showLatest,
      markCaughtUp,
@@ -169743,7 +169783,7 @@ index d09b4fd..08a3003 100644
    // A reply tapped on one of this chat's pages, full screen, lands in the composer unsent.
    useFocusEffect(composer.receivePageReply);
    useIncomingShareImport({
-@@ -470,6 +1284,27 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -470,6 +1287,27 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      uploadConfig,
    });
  
@@ -169771,7 +169811,7 @@ index d09b4fd..08a3003 100644
    const openBot = useCallback(
      (id: string, botName: string) =>
        router.push({ pathname: "/thread", params: { botId: id, name: botName } }),
-@@ -477,8 +1312,11 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -477,8 +1315,11 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    );
  
    const openComputer = useCallback(
@@ -169785,7 +169825,7 @@ index d09b4fd..08a3003 100644
      [router],
    );
  
-@@ -501,90 +1339,150 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -501,90 +1342,150 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    });
  
    const { runError, normalizedRunError, runErrorAction, retry, detailsOpen, setDetailsOpen } =
@@ -170000,7 +170040,7 @@ index d09b4fd..08a3003 100644
      dismissChoice: transcript.dismissChoice,
      openPeerChat: (peer) => {
        if (!botId) return;
-@@ -603,12 +1501,276 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -603,12 +1504,276 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      layout: scroll.layoutJumpRow,
    });
  
@@ -170279,7 +170319,7 @@ index d09b4fd..08a3003 100644
      botId,
      groupId,
      inGroup,
-@@ -623,18 +1785,369 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -623,18 +1788,369 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      readSeq: readBoundary?.visit === readVisit.current.visit ? readBoundary.seq : null,
      markedUnreadMessageId,
      highlightedMessageId: scroll.highlightedMessageId,
@@ -170652,7 +170692,7 @@ index d09b4fd..08a3003 100644
            },
          ]
        : inGroup
-@@ -646,26 +2159,126 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -646,26 +2162,126 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
              status: bot.status,
            }))
          : [];
@@ -170795,7 +170835,7 @@ index d09b4fd..08a3003 100644
      ) : null;
  
    const failedSendBubbles = feedback.unsentSends.map((attempt) => (
-@@ -681,6 +2294,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -681,6 +2297,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
  
    // Fetch failures stay visible at either paging edge; provider recovery belongs to the live end.
    const visibleRunError = liveEndRunError(normalizedRunError, scroll.pinnedNewerCursor);
@@ -170803,7 +170843,7 @@ index d09b4fd..08a3003 100644
    const visibleRetry = visibleRunError && !readOnly ? retry : null;
    const errorNotice = (
      <ThreadErrorNotice
-@@ -694,124 +2308,861 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -694,124 +2311,861 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    );
  
    return (
@@ -175236,6 +175276,29 @@ index b70e0c8..b34a3b7 100644
  - openLink: "rakazo:///thread?botId=${RAKAZO_SCREENSHOT_BOT_ID}&name=Researcher"
  - scrollUntilVisible:
      element: ".*launch-notes.txt.*"
+diff --git a/apps/mobile/index.ts b/apps/mobile/index.ts
+index 3c359e7..cf613f3 100644
+--- a/apps/mobile/index.ts
++++ b/apps/mobile/index.ts
+@@ -1,11 +1,18 @@
++// First: the launch timing marks see the time the entry's own imports take.
++import "./lib/platform/launch-mark-entry";
+ import { installConsoleLogger } from "@rakazo/logging/console-logger";
++import { markLaunch } from "./lib/platform/launch-timing";
+ import { installMobileEarlyErrorReporting } from "./lib/platform/monitoring";
+ 
++markLaunch("index");
++
+ // So failures handed to `bestEffort` show in the development console instead of vanishing.
+ // Release builds keep the logger off: nobody reads a device's console there.
+ if (__DEV__) installConsoleLogger("mobile");
+ installMobileEarlyErrorReporting(require("expo-secure-store"), require("expo-application"));
+ require("./lib/platform/startup").startMobileStartupWatchdog();
+ require("./lib/platform/monitoring-bootstrap").startMobileMonitoring();
++markLaunch("monitoring");
+ // Expo's entry registers the root component after the early error handler exists.
+ require("expo-router/entry");
++markLaunch("router");
 diff --git a/apps/mobile/ios-intents/RakazoIntents.swift b/apps/mobile/ios-intents/RakazoIntents.swift
 index 4584205..cd7411c 100644
 --- a/apps/mobile/ios-intents/RakazoIntents.swift
@@ -176356,6 +176419,54 @@ index 09fa2b7..0f733db 100644
    private func working(size: CGFloat) -> some View {
      Image(systemName: "ellipsis").font(.system(size: size, weight: .bold))
        .foregroundStyle(Color.muted)
+diff --git a/apps/mobile/launch-profile-polyfill.js b/apps/mobile/launch-profile-polyfill.js
+new file mode 100644
+index 0000000..8b79ca8
+--- /dev/null
++++ b/apps/mobile/launch-profile-polyfill.js
+@@ -0,0 +1,42 @@
++// Diagnostic launch builds only (EXPO_PUBLIC_LAUNCH_PROFILE=1, see metro.config.js); never in the
++// shipped bundle. Metro runs polyfills after its module system and before any module is defined,
++// so wrapping `__d` here times every module's first evaluation: [self ms, total ms, start ms], by
++// module id. lib/platform/launch-profile.ts writes the table out once the launch has settled.
++(function (g) {
++  var key =
++    (typeof __METRO_GLOBAL_PREFIX__ === "string" ? __METRO_GLOBAL_PREFIX__ : "") + "__d";
++  var define = g[key];
++  if (typeof define !== "function") return;
++  var now =
++    typeof g.nativePerformanceNow === "function"
++      ? function () {
++          return g.nativePerformanceNow();
++        }
++      : function () {
++          return Date.now();
++        };
++  var origin = typeof __BUNDLE_START_TIME__ === "number" ? __BUNDLE_START_TIME__ : now();
++  var times = {};
++  var stack = [];
++  g.__RAKAZO_MODULE_TIMES__ = times;
++  g[key] = function (factory, moduleId) {
++    var args = Array.prototype.slice.call(arguments);
++    args[0] = function () {
++      var start = now();
++      stack.push(0);
++      try {
++        return factory.apply(this, arguments);
++      } finally {
++        var total = now() - start;
++        var children = stack.pop();
++        if (stack.length) stack[stack.length - 1] += total;
++        times[moduleId] = [
++          Math.round((total - children) * 10) / 10,
++          Math.round(total * 10) / 10,
++          Math.round(start - origin),
++        ];
++      }
++    };
++    return define.apply(this, args);
++  };
++})(typeof globalThis !== "undefined" ? globalThis : this);
 diff --git a/apps/mobile/lib/account/account-screen.test.tsx b/apps/mobile/lib/account/account-screen.test.tsx
 index f36180b..e14a99c 100644
 --- a/apps/mobile/lib/account/account-screen.test.tsx
@@ -180212,10 +180323,18 @@ index 4bf94d5..5744d51 100644
  vi.mock("../notifications/live-notifications.js", () => ({
    resumeLiveNotifications: vi.fn(async () => undefined),
 diff --git a/apps/mobile/lib/api/api.ts b/apps/mobile/lib/api/api.ts
-index f4c6288..ae88a88 100644
+index f4c6288..f3a93cb 100644
 --- a/apps/mobile/lib/api/api.ts
 +++ b/apps/mobile/lib/api/api.ts
-@@ -108,9 +108,30 @@ export function queueEndpointChange(
+@@ -22,6 +22,7 @@ import {
+   syncMobileAvatarSession,
+ } from "../bots/logo-avatar-activity";
+ import { resumeLiveNotifications } from "../notifications/live-notifications";
++import { takeLaunchTimingHeader } from "../platform/launch-timing";
+ import { reportMobileError } from "../platform/monitoring";
+ import { clearUnsentSends } from "../thread/send/thread-feedback";
+ import type { EndpointResult } from "./endpoint";
+@@ -108,9 +109,30 @@ export function queueEndpointChange(
    endpointChangeQueue = result.catch(() => undefined);
    return result;
  }
@@ -180248,7 +180367,16 @@ index f4c6288..ae88a88 100644
  }
  let serverReachable = true;
  const serverReachableListeners = new Set<() => void>();
-@@ -287,7 +308,7 @@ async function withMobileResponse<T>(
+@@ -171,6 +193,8 @@ export async function authHeaders(
+   const token = await loadSessionToken();
+   return {
+     ...clientBuild.headers(),
++    // Once per cold start, after it settled: where its time went (launch-timing.ts).
++    ...takeLaunchTimingHeader(),
+     ...(token ? { authorization: `Bearer ${token}` } : {}),
+     ...(spaceId ? { "x-rakazo-space-id": spaceId } : {}),
+   };
+@@ -287,7 +311,7 @@ async function withMobileResponse<T>(
    read: (response: Response, signal: AbortSignal) => Promise<T>,
  ): Promise<T> {
    const controller = new AbortController();
@@ -180257,7 +180385,7 @@ index f4c6288..ae88a88 100644
    try {
      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
      const originalHeaders =
-@@ -531,7 +552,7 @@ async function reconcileProvisionalSignOuts(): Promise<void> {
+@@ -531,7 +555,7 @@ async function reconcileProvisionalSignOuts(): Promise<void> {
  export async function sendAsSession(
    record: { apiBase: string; token: string; headers: Record<string, string> },
    path: string,
@@ -180266,7 +180394,7 @@ index f4c6288..ae88a88 100644
    const url = `${record.apiBase}${path}`;
    const controller = new AbortController();
    const timer = setTimeout(() => controller.abort(), RPC_TIMEOUT_MS);
-@@ -571,7 +592,8 @@ export async function sendAsSession(
+@@ -571,7 +595,8 @@ export async function sendAsSession(
      } else if (response.redirected) {
        return "retry";
      }
@@ -180276,7 +180404,7 @@ index f4c6288..ae88a88 100644
    } catch {
      return "retry";
    } finally {
-@@ -597,7 +619,8 @@ export function deliverSignOutRecord(record: PendingSignOut, persisted = true):
+@@ -597,7 +622,8 @@ export function deliverSignOutRecord(record: PendingSignOut, persisted = true):
              (candidate) => samePendingSignOut(candidate, record) && !candidate.provisional,
            )
          : record;
@@ -234685,6 +234813,212 @@ index d574f78..1f5c3f8 100644
    resolveTypeScriptSource: (
      context: { originModulePath?: string },
      moduleName: string,
+diff --git a/apps/mobile/lib/platform/launch-mark-entry.ts b/apps/mobile/lib/platform/launch-mark-entry.ts
+new file mode 100644
+index 0000000..9cd7698
+--- /dev/null
++++ b/apps/mobile/lib/platform/launch-mark-entry.ts
+@@ -0,0 +1,4 @@
++// Imported first by index.ts: the first mark of a cold start, before the entry's other imports run.
++import { markLaunch } from "./launch-timing";
++
++markLaunch("entry");
+diff --git a/apps/mobile/lib/platform/launch-mark-layout.ts b/apps/mobile/lib/platform/launch-mark-layout.ts
+new file mode 100644
+index 0000000..9907607
+--- /dev/null
++++ b/apps/mobile/lib/platform/launch-mark-layout.ts
+@@ -0,0 +1,5 @@
++// Imported first by app/_layout.tsx: with "layout-module" at the end of its imports, the two marks
++// say how long the root layout's import graph takes to evaluate.
++import { markLaunch } from "./launch-timing";
++
++markLaunch("layout-start");
+diff --git a/apps/mobile/lib/platform/launch-profile.ts b/apps/mobile/lib/platform/launch-profile.ts
+new file mode 100644
+index 0000000..5533323
+--- /dev/null
++++ b/apps/mobile/lib/platform/launch-profile.ts
+@@ -0,0 +1,27 @@
++import { File, Paths } from "expo-file-system";
++import { launchTimingSnapshot } from "./launch-timing";
++
++/** Where a diagnostic launch build leaves its numbers, in the app's Documents folder. */
++export const LAUNCH_PROFILE_FILE = "launch-profile.json";
++
++/**
++ * Only the simulator's diagnostic bundle (sim-launch-profile.sh builds it with
++ * EXPO_PUBLIC_LAUNCH_PROFILE=1) writes anything; the shipped app never does.
++ */
++export function launchProfileEnabled(): boolean {
++  return process.env.EXPO_PUBLIC_LAUNCH_PROFILE === "1";
++}
++
++/** The launch marks and, from launch-profile-polyfill.js, each module's first evaluation time. */
++export function writeLaunchProfile(): void {
++  if (!launchProfileEnabled()) return;
++  try {
++    const modules =
++      (globalThis as { __RAKAZO_MODULE_TIMES__?: unknown }).__RAKAZO_MODULE_TIMES__ ?? null;
++    const file = new File(Paths.document, LAUNCH_PROFILE_FILE);
++    file.create({ overwrite: true });
++    file.writeSync(JSON.stringify({ ...launchTimingSnapshot(), modules }));
++  } catch {
++    // A diagnostic that cannot write leaves the check without numbers, never the app broken.
++  }
++}
+diff --git a/apps/mobile/lib/platform/launch-timing.test.ts b/apps/mobile/lib/platform/launch-timing.test.ts
+new file mode 100644
+index 0000000..a007436
+--- /dev/null
++++ b/apps/mobile/lib/platform/launch-timing.test.ts
+@@ -0,0 +1,62 @@
++import { describe, expect, it } from "vitest";
++import { createLaunchTiming, LAUNCH_TIMING_HEADER } from "./launch-timing";
++
++function timing(start = 1_000) {
++  let now = start;
++  const advance = (ms: number) => {
++    now += ms;
++  };
++  const launch = createLaunchTiming(
++    () => now,
++    start,
++    () => 1_797_376_492_000 + (now - start),
++  );
++  return { launch, advance };
++}
++
++describe("launch timing", () => {
++  it("marks each step once, in ms since the bundle started", () => {
++    const { launch, advance } = timing();
++    advance(40);
++    launch.mark("index");
++    advance(4_960);
++    launch.mark("layout-module");
++    launch.mark("index");
++    expect(launch.snapshot().marks).toEqual({ index: 40, "layout-module": 5_000 });
++  });
++
++  it("sends the header once, only after the launch has finished", () => {
++    const { launch, advance } = timing();
++    advance(12);
++    launch.mark("index");
++    expect(launch.takeHeader()).toEqual({});
++    launch.finish();
++    launch.mark("late");
++    expect(launch.takeHeader()).toEqual({
++      [LAUNCH_TIMING_HEADER]: "w=1797376492000;index=12",
++    });
++    expect(launch.takeHeader()).toEqual({});
++  });
++
++  it("keeps only fixed step names, so nothing else can reach the header", () => {
++    const { launch } = timing();
++    launch.mark("Bad Name");
++    launch.mark("x".repeat(40));
++    launch.mark("a=b;c");
++    launch.finish();
++    expect(launch.takeHeader()).toEqual({});
++  });
++
++  it("dates the bundle start on the wall clock even when marks come later", () => {
++    const { launch, advance } = timing(500);
++    advance(2_000);
++    const late = createLaunchTiming(
++      () => 2_500,
++      500,
++      () => 10_000,
++    );
++    late.mark("ready");
++    expect(late.snapshot()).toEqual({ wallStart: 8_000, marks: { ready: 2_000 } });
++    expect(launch.snapshot().wallStart).toBe(1_797_376_492_000);
++  });
++});
+diff --git a/apps/mobile/lib/platform/launch-timing.ts b/apps/mobile/lib/platform/launch-timing.ts
+new file mode 100644
+index 0000000..be18170
+--- /dev/null
++++ b/apps/mobile/lib/platform/launch-timing.ts
+@@ -0,0 +1,78 @@
++/**
++ * Where a cold start's time goes on the phone itself, read from the server's access log instead of
++ * guessed at. Every build from 5 to 33 spent 5–6 s between the native launch and the app's first
++ * request (Caddy log, 2026-12-07 → 12-16), with nothing on the device saying which part.
++ *
++ * Each step marks the milliseconds since the JS bundle started (Metro's `__BUNDLE_START_TIME__`, on
++ * the same clock as `nativePerformanceNow`). Once the launch has settled, the marks travel once, in
++ * the `x-rakazo-launch` header of the next request, with the bundle's wall-clock start (`w`) so the
++ * server log can line them up with the native launch request. Nothing in it names the account, a
++ * chat or a screen's content: fixed step names and numbers only.
++ *
++ * No imports: the entry file and the root layout import this before anything else, so the marks
++ * see the time their own imports take.
++ */
++
++declare const __BUNDLE_START_TIME__: number | undefined;
++
++type MarkClock = () => number;
++
++const MARK_NAME = /^[a-z][a-z0-9-]{0,23}$/;
++const MAX_MARKS = 32;
++export const LAUNCH_TIMING_HEADER = "x-rakazo-launch";
++
++function nativeClock(): number {
++  const g = globalThis as { nativePerformanceNow?: () => number };
++  return typeof g.nativePerformanceNow === "function" ? g.nativePerformanceNow() : Date.now();
++}
++
++export type LaunchTiming = {
++  mark(name: string): void;
++  /** No more marks; the header can be sent. */
++  finish(): void;
++  /** The header to add to one request, once, after `finish`; empty otherwise. */
++  takeHeader(): Record<string, string>;
++  /** The marks so far, for a diagnostic build's own file. */
++  snapshot(): { wallStart: number; marks: Record<string, number> };
++};
++
++export function createLaunchTiming(
++  clock: MarkClock = nativeClock,
++  bundleStart: number | undefined = typeof __BUNDLE_START_TIME__ === "number"
++    ? __BUNDLE_START_TIME__
++    : undefined,
++  wallNow: () => number = Date.now,
++): LaunchTiming {
++  const origin = bundleStart ?? clock();
++  const wallStart = Math.round(wallNow() - (clock() - origin));
++  const marks = new Map<string, number>();
++  let state: "collecting" | "finished" | "sent" = "collecting";
++  return {
++    mark(name) {
++      if (state !== "collecting" || marks.has(name) || marks.size >= MAX_MARKS) return;
++      if (!MARK_NAME.test(name)) return;
++      marks.set(name, Math.max(0, Math.round(clock() - origin)));
++    },
++    finish() {
++      if (state === "collecting") state = "finished";
++    },
++    takeHeader(): Record<string, string> {
++      if (state !== "finished" || marks.size === 0) return {};
++      state = "sent";
++      const value = [`w=${wallStart}`, ...[...marks].map(([name, ms]) => `${name}=${ms}`)].join(
++        ";",
++      );
++      return { [LAUNCH_TIMING_HEADER]: value };
++    },
++    snapshot() {
++      return { wallStart, marks: Object.fromEntries(marks) };
++    },
++  };
++}
++
++const launch = createLaunchTiming();
++
++export const markLaunch = (name: string): void => launch.mark(name);
++export const finishLaunchTiming = (): void => launch.finish();
++export const takeLaunchTimingHeader = (): Record<string, string> => launch.takeHeader();
++export const launchTimingSnapshot = () => launch.snapshot();
 diff --git a/apps/mobile/lib/platform/startup.ts b/apps/mobile/lib/platform/startup.ts
 index 6da3c32..9ba7dc8 100644
 --- a/apps/mobile/lib/platform/startup.ts
@@ -252793,10 +253127,10 @@ index 5e2c293..53b61bb 100644
    }
  }
 diff --git a/apps/mobile/metro.config.js b/apps/mobile/metro.config.js
-index 1cf13a0..cea07de 100644
+index 1cf13a0..d466a69 100644
 --- a/apps/mobile/metro.config.js
 +++ b/apps/mobile/metro.config.js
-@@ -7,13 +7,18 @@ const config = getSentryExpoConfig(projectRoot);
+@@ -7,13 +7,43 @@ const config = getSentryExpoConfig(projectRoot);
  // through Sentry's transformer as before.
  process.env.RAKAZO_UPSTREAM_BABEL_TRANSFORMER = config.transformer.babelTransformerPath;
  config.transformer.babelTransformerPath = require.resolve("./metro-transformer");
@@ -252807,6 +253141,31 @@ index 1cf13a0..cea07de 100644
 -  },
 -});
  config.resolver.sourceExts = [...config.resolver.sourceExts, "po"];
++// Diagnostic launch builds only (sim-launch-profile.sh): time every module's first evaluation and
++// keep a module id -> path table beside the bundle. The shipped bundle never sets the flag.
++if (process.env.EXPO_PUBLIC_LAUNCH_PROFILE === "1") {
++  const path = require("node:path");
++  const fs = require("node:fs");
++  const polyfills = config.serializer.getPolyfills;
++  config.serializer.getPolyfills = (options) => [
++    ...(polyfills ? polyfills(options) : []),
++    path.join(projectRoot, "launch-profile-polyfill.js"),
++  ];
++  const mapFile = process.env.RAKAZO_LAUNCH_PROFILE_MAP;
++  const idFactory = config.serializer.createModuleIdFactory;
++  if (mapFile && idFactory) {
++    const names = {};
++    process.on("exit", () => fs.writeFileSync(mapFile, JSON.stringify(names)));
++    config.serializer.createModuleIdFactory = () => {
++      const idOf = idFactory();
++      return (modulePath, ...rest) => {
++        const id = idOf(modulePath, ...rest);
++        names[id] = path.relative(path.join(projectRoot, "..", ".."), modulePath);
++        return id;
++      };
++    };
++  }
++}
 +// Inline requires (Metro's `inlineRequires` transform option) would stop the
 +// launch from evaluating every linked module before the first frame, and it is what this round
 +// tried first. It does not run on this app: two builds with it never left the launch screen in the

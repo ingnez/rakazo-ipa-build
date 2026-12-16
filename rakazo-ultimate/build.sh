@@ -202,6 +202,7 @@ git log -1 --format='upstream %H %s'
 # artwork lives behind the avatar-art subpath. No geometry solver ships.
 git apply -v "$HERE/client-stage53-20261216.patch"
 git apply -v "$HERE/client-stage54.patch"
+git apply -v "$HERE/client-stage55.patch"
 test ! -e scripts/generate-avatar-bodies.ts
 # Keep the active graphics and notification paths, and reject accidental reintroduction
 # of the synchronous geometry solver or unused native renderers.
@@ -573,7 +574,7 @@ grep -q 'resolveUserBubble(chatAppearance, darkAppearance ? "dark" : "light")' a
 grep -q 'useAvatarPack(inGroup ? null : (botId ?? currentBot?.id))' apps/mobile/components/thread/thread-screen.tsx
 # 2. A new bot has its pack before its first message, and its profile can draw a new look.
 grep -q 'refreshAvatarPacks' apps/mobile/app/new-bot.tsx
-grep -q 'regenerateAvatarPack' apps/mobile/app/bot-profile.tsx
+grep -q 'BotLookPicker' apps/mobile/app/bot-settings.tsx
 # 3. Settings -> Model carries the avatar generation row, and the screen it opens configures the
 #    relay model: the page saves, and it can test the relay's models before saving.
 test -f 'apps/mobile/app/(settings)/avatar-generation.tsx'
@@ -634,7 +635,7 @@ const fs = require("fs");
 const src = fs.readFileSync("apps/mobile/components/thread/message-bubble.tsx", "utf8");
 if (!/import \{ splitConversationalBubbles \} from "\.\.\/\.\.\/lib\/messages\/conversational-bubbles"/.test(src)) throw new Error("the bubble card no longer imports the splitter");
 if (!/!outgoing && message\.role === "bot" && \(!streaming \|\| liveText\)/.test(src)) throw new Error("the bubble card splits messages that are outgoing or not a bot\u2019s");
-if (!/const visibleText = liveText \? paced\.shown : contentText;/.test(src)) throw new Error("a streaming reply is no longer let out a paragraph at a time");
+if (!/const visibleText = liveText \? typed\.shown : contentText;/.test(src)) throw new Error("a streaming reply is no longer let out a paragraph at a time");
 if (!/\? splitConversationalBubbles\(visibleText\)\s*:\s*\[visibleText\];/.test(src)) throw new Error("the bubble card has no single-bubble fallback");
 // The stacked bubbles are the same message: the first keeps its whole top-left corner and the last
 // its bottom-left one, the ones between are joined, and every bubble keeps the long-press menu and
@@ -826,7 +827,7 @@ grep -q 'msgstr "等待网络，恢复后自动发送"' packages/i18n/locales/zh
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "43") throw new Error("ios.buildNumber is not 43");
+if (String(appJson.ios?.buildNumber) !== "44") throw new Error("ios.buildNumber is not 44");
 '
 grep -q 'character: pack.character ?? null' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'stageState={props.state}' apps/mobile/components/animated-bot-avatar.tsx
@@ -842,7 +843,7 @@ grep -q 'savedReady' apps/mobile/lib/thread/thread-live.ts
 grep -q 'retainThreadItem' apps/mobile/components/thread/thread-rows.tsx
 grep -q 'directPresets' 'apps/mobile/app/(settings)/integrations.tsx'
 grep -q 'IphoneConnectorGroup' 'apps/mobile/app/(settings)/integrations.tsx'
-grep -q 'regenerateAvatarPack' apps/mobile/app/bot-profile.tsx
+grep -q 'BotLookPicker' apps/mobile/app/bot-settings.tsx
 grep -q 'backgroundThinkingLevel' apps/mobile/app/bot-settings.tsx
 
 # Stage 23 checks: extreme group chat UX (up42 parity) & 3D push notification avatars.
@@ -923,7 +924,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "100%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "43"' apps/mobile/app.json
+grep -q '"buildNumber": "44"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -999,7 +1000,7 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
 grep -q 'group.com.rakazo.app' apps/mobile/app.json
-grep -q '"buildNumber": "43"' apps/mobile/app.json
+grep -q '"buildNumber": "44"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -1017,7 +1018,7 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "43"' apps/mobile/app.json
+grep -q '"buildNumber": "44"' apps/mobile/app.json
 
 # Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
 test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
@@ -1044,7 +1045,7 @@ test -f apps/mobile/components/thread/duet-welcome-card.tsx
 grep -q 'DuetWelcomeCard' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'var packet = Data(capacity: 19)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 grep -q 'packet.append(act)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-grep -q '"buildNumber": "43"' apps/mobile/app.json
+grep -q '"buildNumber": "44"' apps/mobile/app.json
 
 # Stage 36 checks: Pig Bot rebrand, borderless /task above bot reply, downward quote stem, natural bubbles, boosted living avatars & swipe-right drawer (Build 23).
 grep -q 'statusLinesBeforeOpening' apps/mobile/lib/thread/thread-transcript.ts
@@ -1053,7 +1054,7 @@ grep -q 'quote-below' apps/mobile/components/thread/reply-line.tsx
 grep -q 'Pig Bot' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '"Pig Bot"' apps/mobile/app.json
 ! grep -q 'github\.com/elie222/rakazo' 'apps/mobile/app/(settings)/account.tsx'
-grep -q '"buildNumber": "43"' apps/mobile/app.json
+grep -q '"buildNumber": "44"' apps/mobile/app.json
 
 # Stage 37 checks: live foreground & background `/task` avatar action switching, non-main drawer autonomousLife, and Cloud Computer / Remote Mac zoom + fit/fill controls (Build 24).
 grep -q 'resolveAvatarToolHint' apps/mobile/lib/activity-label.ts
@@ -1064,7 +1065,7 @@ grep -q 'setFitMode' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSc
 grep -q 'cockpitFitMode' apps/mobile/app/computer.tsx
 grep -q 'Zoom \${ph({ pct })}%' apps/mobile/components/computers/computer-remote-window.tsx
 grep -q 'msgstr "缩放 {pct}%"' packages/i18n/locales/zh-CN/messages.po
-grep -q '"buildNumber": "43"' apps/mobile/app.json
+grep -q '"buildNumber": "44"' apps/mobile/app.json
 
 # Stage 38 checks (Build 25): unified three-tier thread gesture mutex, 16-locale NSAlarmKitUsageDescription, and client test/typecheck hard gates.
 test -f apps/mobile/lib/thread/thread-gesture-mutex.ts
@@ -1083,7 +1084,7 @@ grep -q 'AvatarScreenFocus' apps/mobile/components/thread/channel-quick-drawer.t
 grep -q 'SHARED_SSE_DECODER' apps/mobile/lib/api/api-live.ts
 grep -q 'export async function subscribeHelperThread' apps/mobile/lib/api/api-live.ts
 grep -q 'from "../../lib/api/api-live"' apps/mobile/components/tasks/task-subthread-screen.tsx
-grep -q '"buildNumber": "43"' apps/mobile/app.json
+grep -q '"buildNumber": "44"' apps/mobile/app.json
 
 # Stage 40 static checks (Build 27): full i18n cleanup, zero linguiZh calls, CallCard descriptors, third-party label, fallbackLocales=en, bot-look testIDs.
 grep -q 'fallbackLocales:' lingui.config.ts
@@ -1106,7 +1107,7 @@ test -f apps/mobile/lib/drawings/duet-original-creatures.ts
 grep -q 'DUET_MONOLINE_STYLE_GUIDE' apps/mobile/lib/drawings/duet-original-creatures.ts
 
 # Stage 42 static checks (Build 29): 20-bee full-client optimization + IMG_3551/IMG_3552 Live Activity rakazobot:// routing, bottom takeover banner, 120Hz thread polish, duetPrismTheme & NativeMarkdownTable.
-grep -q '"buildNumber": "43"' apps/mobile/app.json
+grep -q '"buildNumber": "44"' apps/mobile/app.json
 grep -q 'openNotificationLink' apps/mobile/lib/notifications/open-notification.ts
 grep -q 'rakazobot:' apps/mobile/lib/notifications/notification-open.ts
 grep -q 'thread-takeover-banner' apps/mobile/components/thread/thread-screen.tsx
@@ -1120,7 +1121,6 @@ grep -q 'answerableAskMessageIds' packages/core/src/asks/answerable-ask.ts
 # Stage 44 keeps the foreground switch in both entry points and summaries out of message text.
 grep -q 'name="chat-model"' apps/mobile/app/_layout.tsx
 grep -q '<ChatRuntimePicker' apps/mobile/app/chat-model.tsx
-grep -q '<ChatRuntimePicker' apps/mobile/app/bot-settings.tsx
 grep -q 'codexRuntimes' packages/core/src/bots/bot-model.ts
 grep -q 'keepStopWhileTyping' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ThreadReasoningPayloadSchema' packages/core/src/threads/thread-snapshot-events.ts
@@ -1134,7 +1134,7 @@ grep -q 'backgroundThinkingLevels' packages/contracts/src/models/model-connectio
 grep -q 'serviceTiers' packages/contracts/src/models/model-connections.ts
 grep -q 'backgroundCodexServiceTier' packages/contracts/src/bots/bot.ts
 grep -q 'canSetBackgroundCodexEffort' packages/core/src/bots/bot-model.ts
-for screen in apps/mobile/app/chat-model.tsx apps/mobile/app/bot-settings.tsx; do
+for screen in apps/mobile/app/chat-model.tsx; do
   grep -q 'backgroundThinkingMenu' "$screen"
   grep -q 'guardedModelUpdate' "$screen"
   grep -q '<CodexServiceTierPicker' "$screen"
@@ -1149,11 +1149,11 @@ grep -q 'pinCompatibleModels' packages/core/src/models/model-providers.ts
 grep -q 'NativeRelayEffortSchema' packages/contracts/src/bots/bot.ts
 grep -q 'selected third-party provider processes conversation and tool context' apps/mobile/components/models/chat-runtime-picker.tsx
 grep -q 'canSetBackgroundCodexEffort: pinCodex' apps/mobile/app/bot-model.tsx
-for screen in apps/mobile/app/chat-model.tsx apps/mobile/app/bot-settings.tsx; do
+for screen in apps/mobile/app/chat-model.tsx; do
   grep -q '<BackgroundRelayPicker' "$screen"
 done
 grep -q 'binds the chosen relay' apps/mobile/components/models/chat-runtime-picker.test.tsx
-grep -q 'saves a named relay' apps/mobile/lib/models/chat-model-picker.test.tsx
+grep -q 'requires an explicit background relay mode' apps/mobile/components/models/chat-runtime-picker.test.tsx
 python3 "$HERE/i18n/check-i18n.py" .
 
 if [ -x /root/node24/bin/node ]; then

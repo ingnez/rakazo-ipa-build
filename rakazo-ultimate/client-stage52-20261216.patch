@@ -16002,7 +16002,7 @@ index 081b388..453647f 100644
      />
    );
 diff --git a/apps/mobile/app/computer.tsx b/apps/mobile/app/computer.tsx
-index 3f55501..aee1903 100644
+index 3f55501..6b3c28f 100644
 --- a/apps/mobile/app/computer.tsx
 +++ b/apps/mobile/app/computer.tsx
 @@ -1,7 +1,16 @@
@@ -16146,7 +16146,7 @@ index 3f55501..aee1903 100644
  export default function Computer() {
    const sideInsets = useSideInsets();
    const { t } = useLingui();
-@@ -80,14 +142,61 @@ export default function Computer() {
+@@ -80,14 +142,63 @@ export default function Computer() {
    const windowSize = useWindowDimensions();
    const stacked = stacksAtTextScale(windowSize.fontScale);
    const folds = useFoldRegions();
@@ -16155,11 +16155,13 @@ index 3f55501..aee1903 100644
 +    botId,
 +    name: nameParam,
 +    takeoverRunId,
++    watch,
 +    deviceId,
 +  } = useLocalSearchParams<{
 +    botId?: string;
 +    name?: string;
 +    takeoverRunId?: string;
++    watch?: string;
 +    deviceId?: string;
 +  }>();
    const name = displayName(nameParam, t`Bot`);
@@ -16209,7 +16211,7 @@ index 3f55501..aee1903 100644
      error,
      setError,
      readyBotId,
-@@ -98,15 +207,31 @@ export default function Computer() {
+@@ -98,15 +209,33 @@ export default function Computer() {
      setBootFailed,
      refreshController,
      bootComputer,
@@ -16223,6 +16225,8 @@ index 3f55501..aee1903 100644
    const switching = switchingCount > 0;
    const [computerOpen, setComputerOpen] = useState(false);
 -  // The keyboard closes on the Hand back tap, not when the server answers.
++  const watchingFromChat = watch === "1" && !takeoverRunId && !deviceId;
++  const openedWatch = useRef<string | null>(null);
 +  const [activeMode, setActiveMode] = useState<RemotePointerMode>("touch");
 +  const [detailsOpen, setDetailsOpen] = useState(false);
    const [releasing, setReleasing] = useState(false);
@@ -16243,7 +16247,7 @@ index 3f55501..aee1903 100644
    const autoBooted = useRef<string | null>(null);
    const screenWebViewRef = useRef<WebView<object>>(null);
    const keyboardGate = useRef({
-@@ -115,17 +240,17 @@ export default function Computer() {
+@@ -115,17 +244,17 @@ export default function Computer() {
      bridge: createComputerKeyboardBridge(),
    });
    const heldScreenUrl = useRef<string | null>(null);
@@ -16267,7 +16271,7 @@ index 3f55501..aee1903 100644
    const unreachableScreen =
      computer?.state === "running" && Boolean(screenUrl) && !embeddedScreenUrl;
  
-@@ -133,7 +258,143 @@ export default function Computer() {
+@@ -133,7 +262,143 @@ export default function Computer() {
      computer?.controlHolder === "user" &&
      computer.controlBotId === botId &&
      !computer.controlledByOther;
@@ -16412,7 +16416,7 @@ index 3f55501..aee1903 100644
    const tabletop = hasControl ? tabletopLayout(windowSize.width, windowSize.height, folds) : null;
    const screenVisible =
      computerOpen && computer?.state === "running" && Boolean(embeddedScreenUrl) && !screenError;
-@@ -143,8 +404,6 @@ export default function Computer() {
+@@ -143,8 +408,6 @@ export default function Computer() {
      screenVisible,
    );
    heldScreenUrl.current = loadedScreenUrl;
@@ -16421,7 +16425,7 @@ index 3f55501..aee1903 100644
    const keyboardSurfaceKey = `${computerOpen}:${hasControl}:${screenReload}:${loadedScreenUrl ?? ""}`;
    if (keyboardGate.current.key !== keyboardSurfaceKey) {
      keyboardGate.current = {
-@@ -154,15 +413,25 @@ export default function Computer() {
+@@ -154,15 +417,25 @@ export default function Computer() {
      };
    }
    const keyboardSession = String(keyboardGate.current.session);
@@ -16449,7 +16453,7 @@ index 3f55501..aee1903 100644
  
    function injectKeyboardCommands(commands: ComputerKeyboardCommand[]) {
      const webView = screenWebViewRef.current;
-@@ -170,15 +439,75 @@ export default function Computer() {
+@@ -170,15 +443,75 @@ export default function Computer() {
      for (const command of commands) webView.injectJavaScript(computerKeyboardScript(command));
    }
  
@@ -16528,8 +16532,11 @@ index 3f55501..aee1903 100644
      setScreenError(null);
      setScreenOriginError(false);
      setError(null);
-@@ -190,10 +519,20 @@ export default function Computer() {
+@@ -188,12 +521,23 @@ export default function Computer() {
+     setSwitchingCount(0);
+     setComputerOpen(false);
      autoBooted.current = null;
++    openedWatch.current = null;
      if (botId) refreshController.start();
      return () => refreshController.dispose();
 -  }, [botId, refreshController]);
@@ -16552,11 +16559,44 @@ index 3f55501..aee1903 100644
    useEffect(() => {
      if (!botId) return;
      if (foreground) refreshController.resume();
-@@ -202,12 +541,17 @@ export default function Computer() {
+@@ -201,33 +545,62 @@ export default function Computer() {
+   }, [botId, foreground, refreshController]);
  
    useEffect(() => {
-     if (!botId || readyBotId !== botId || switching) return;
+-    if (!botId || readyBotId !== botId || switching) return;
 -    if (computer?.state === "booting" || computer?.state === "suspended") return;
++    // Enter the existing viewer directly from the chat's live card. Watching
++    // a task that just finished must never boot a computer or take its lease.
++    if (
++      !watchingFromChat ||
++      !botId ||
++      readyBotId !== botId ||
++      !foreground ||
++      switching ||
++      openedWatch.current === botId ||
++      computer?.botId !== botId ||
++      computer.state !== "running" ||
++      computer.controlHolder === "user" ||
++      computer.controlledByOther ||
++      computer.runsOnUserMachine ||
++      !(embeddedScreenUrl || nativeRelayUrl)
++    )
++      return;
++    openedWatch.current = botId;
++    setComputerOpen(true);
++  }, [
++    watchingFromChat,
++    botId,
++    readyBotId,
++    foreground,
++    switching,
++    computer,
++    embeddedScreenUrl,
++    nativeRelayUrl,
++  ]);
++
++  useEffect(() => {
++    if (!botId || readyBotId !== botId || switching || watchingFromChat) return;
 +    if (
 +      computer?.state === "running" ||
 +      computer?.state === "booting" ||
@@ -16571,8 +16611,10 @@ index 3f55501..aee1903 100644
 +      showProgress: true,
        force: true,
      }).catch(() => undefined);
-   }, [readyBotId, botId, computer?.state, switching]);
-@@ -216,18 +560,11 @@ export default function Computer() {
+-  }, [readyBotId, botId, computer?.state, switching]);
++  }, [readyBotId, botId, computer?.state, switching, watchingFromChat]);
+ 
+   const reloadScreen = useCallback(async () => {
      await refresh().catch(() => undefined);
      heldScreenUrl.current = null;
      setScreenError(null);
@@ -16592,7 +16634,7 @@ index 3f55501..aee1903 100644
    const screenReconnect = useMemo(() => createScreenReconnect(), [botId]);
    const screenReconnectTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
    const screenReconnectWait = useRef<AbortController | null>(null);
-@@ -237,7 +574,6 @@ export default function Computer() {
+@@ -237,7 +610,6 @@ export default function Computer() {
      (state: ScreenPageState) => {
        const next = screenReconnect.report(state);
        if (next !== "reconnect") {
@@ -16600,7 +16642,7 @@ index 3f55501..aee1903 100644
          const failed = next === "error";
          setScreenOriginError(failed);
          setScreenError(
-@@ -249,8 +585,6 @@ export default function Computer() {
+@@ -249,8 +621,6 @@ export default function Computer() {
          );
          return;
        }
@@ -16609,7 +16651,7 @@ index 3f55501..aee1903 100644
        if (screenReconnecting.current) return;
        screenReconnecting.current = true;
        clearTimeout(screenReconnectTimer.current);
-@@ -260,9 +594,6 @@ export default function Computer() {
+@@ -260,9 +630,6 @@ export default function Computer() {
        const url = currentScreenUrl.current;
        const delay = screenReconnect.delayMs();
        screenReconnectTimer.current = setTimeout(() => {
@@ -16619,7 +16661,7 @@ index 3f55501..aee1903 100644
          const probe = url && isProxiedScreenPage(url) ? screenProbeUrl(url) : null;
          void waitForScreenPage(
            async (signal) => (probe ? screenPageStatus(probe, fetch, signal) : 200),
-@@ -282,15 +613,13 @@ export default function Computer() {
+@@ -282,15 +649,13 @@ export default function Computer() {
      screenReconnecting.current = false;
      screenReconnect.loaded();
    }, [screenReconnect]);
@@ -16636,7 +16678,7 @@ index 3f55501..aee1903 100644
      [
        botId,
        computerOpen,
-@@ -299,6 +628,19 @@ export default function Computer() {
+@@ -299,6 +664,19 @@ export default function Computer() {
      ],
    );
  
@@ -16656,7 +16698,7 @@ index 3f55501..aee1903 100644
    useEffect(() => {
      if (!computerOpen) return;
      let backgrounded = false;
-@@ -311,26 +653,36 @@ export default function Computer() {
+@@ -311,26 +689,36 @@ export default function Computer() {
      return () => subscription.remove();
    }, [computerOpen, reloadScreen]);
  
@@ -16712,7 +16754,7 @@ index 3f55501..aee1903 100644
    const heldLeaseId = heldBotId ? computer?.controlLeaseId : undefined;
    useEffect(() => {
      if (!heldBotId || !heldLeaseId) return;
-@@ -341,9 +693,9 @@ export default function Computer() {
+@@ -341,9 +729,9 @@ export default function Computer() {
      };
    }, [heldBotId, heldLeaseId]);
  
@@ -16723,7 +16765,7 @@ index 3f55501..aee1903 100644
      const needsTakeover = takeControl && !hasControl;
      try {
        const opened = await bootComputer({
-@@ -383,18 +735,27 @@ export default function Computer() {
+@@ -383,18 +771,27 @@ export default function Computer() {
      if (!botId || !refreshController.isActive()) return;
      const action = refreshController.beginAction();
      setReleasing(true);
@@ -16753,7 +16795,7 @@ index 3f55501..aee1903 100644
        setReleasing(false);
        action.finish();
      }
-@@ -407,9 +768,13 @@ export default function Computer() {
+@@ -407,9 +804,13 @@ export default function Computer() {
      setError(null);
      try {
        if (hasControl) {
@@ -16767,7 +16809,7 @@ index 3f55501..aee1903 100644
          });
        }
        if (!action.isActive()) return;
-@@ -423,11 +788,132 @@ export default function Computer() {
+@@ -423,11 +824,132 @@ export default function Computer() {
        if (!action.isActive()) return;
        setError(errorText(err, t`Could not switch computer`));
      } finally {
@@ -16900,7 +16942,7 @@ index 3f55501..aee1903 100644
    const keyboardBar = hasControl ? (
      <ComputerKeyboardBar
        active={computerOpen && !releasing}
-@@ -436,14 +922,13 @@ export default function Computer() {
+@@ -436,14 +958,13 @@ export default function Computer() {
        }}
      />
    ) : null;
@@ -16916,7 +16958,7 @@ index 3f55501..aee1903 100644
    const allowanceUsed = computer?.state !== "running" && isComputerAllowanceUsed(error);
    const canRetry = !allowanceUsed && !bootPending && (bootFailed || computer?.state === "error");
    const screenRetry =
-@@ -456,317 +941,477 @@ export default function Computer() {
+@@ -456,317 +977,478 @@ export default function Computer() {
        prominence="primary"
        size="default"
        onPress={() => {
@@ -17577,6 +17619,7 @@ index 3f55501..aee1903 100644
 +              refreshController.invalidateScreen();
 +            }
 +            setComputerOpen(false);
++            if (watchingFromChat) router.back();
 +          }}
 +        >
 +          {nativeStreamActive && NativeScreenView ? (
@@ -17671,7 +17714,7 @@ index 3f55501..aee1903 100644
      </ScrollView>
    );
  }
-@@ -839,7 +1484,6 @@ function ScreenWebView({
+@@ -839,7 +1521,6 @@ function ScreenWebView({
    useEffect(() => {
      reportStarted.current = false;
    }, [loadedSource, nativeKeyboard]);
@@ -17679,7 +17722,7 @@ index 3f55501..aee1903 100644
    const pageLoad = useMemo(() => ({}), [loadedSource, nativeKeyboard]);
    useTimeout(
      () => {
-@@ -851,12 +1495,12 @@ function ScreenWebView({
+@@ -851,12 +1532,12 @@ function ScreenWebView({
    return (
      <WebView
        ref={webViewRef}
@@ -17695,7 +17738,7 @@ index 3f55501..aee1903 100644
        }
        injectedJavaScript={
          nativeKeyboard && keyboardSession ? computerKeyboardReadyProbe(keyboardSession) : undefined
-@@ -880,8 +1524,6 @@ function ScreenWebView({
+@@ -880,8 +1561,6 @@ function ScreenWebView({
        }}
        style={{ flex: 1, backgroundColor: tokens.background }}
        pointerEvents={interactive ? "auto" : "none"}
@@ -17704,7 +17747,7 @@ index 3f55501..aee1903 100644
        accessibilityElementsHidden={!interactive}
        importantForAccessibility={interactive ? "auto" : "no-hide-descendants"}
        javaScriptEnabled
-@@ -903,5 +1545,77 @@ function ScreenWebView({
+@@ -903,5 +1582,77 @@ function ScreenWebView({
  }
  
  const styles = StyleSheet.create({
@@ -169479,7 +169522,7 @@ index 0000000..2633b49
 +  openText: { fontSize: 15, fontWeight: "600" },
 +});
 diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
-index d09b4fd..d85dcc3 100644
+index d09b4fd..471fb3e 100644
 --- a/apps/mobile/components/thread/thread-screen.tsx
 +++ b/apps/mobile/components/thread/thread-screen.tsx
 @@ -1,131 +1,304 @@
@@ -171516,7 +171559,7 @@ index d09b4fd..d85dcc3 100644
            },
          ]
        : inGroup
-@@ -646,26 +2054,166 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -646,26 +2054,171 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
              status: bot.status,
            }))
          : [];
@@ -171612,7 +171655,12 @@ index d09b4fd..d85dcc3 100644
 +          step={
 +            snap?.run?.userFacingProgress ?? (activityLine ? pacedActivity.baseLabel : undefined)
 +          }
-+          onOpen={() => openComputer(preview.botId, titleName ?? t`Bot`)}
++          onOpen={() =>
++            router.push({
++              pathname: "/computer",
++              params: { botId: preview.botId, name: titleName ?? t`Bot`, watch: "1" },
++            })
++          }
 +        />
 +      ) : null}
 +      {!preview || liveSummary ? (
@@ -171699,7 +171747,7 @@ index d09b4fd..d85dcc3 100644
      ) : null;
  
    const failedSendBubbles = feedback.unsentSends.map((attempt) => (
-@@ -681,6 +2229,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -681,6 +2234,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
  
    // Fetch failures stay visible at either paging edge; provider recovery belongs to the live end.
    const visibleRunError = liveEndRunError(normalizedRunError, scroll.pinnedNewerCursor);
@@ -171707,7 +171755,7 @@ index d09b4fd..d85dcc3 100644
    const visibleRetry = visibleRunError && !readOnly ? retry : null;
    const errorNotice = (
      <ThreadErrorNotice
-@@ -694,124 +2243,878 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -694,124 +2248,878 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    );
  
    return (
@@ -181472,7 +181520,7 @@ index d3f3d8c..f6dcb90 100644
      expect(
        blockText(
 diff --git a/apps/mobile/lib/api/mobile-types.ts b/apps/mobile/lib/api/mobile-types.ts
-index 8fcb7fb..d84532d 100644
+index 8fcb7fb..53b080a 100644
 --- a/apps/mobile/lib/api/mobile-types.ts
 +++ b/apps/mobile/lib/api/mobile-types.ts
 @@ -33,13 +33,18 @@ export type MobileBot = Pick<
@@ -181515,7 +181563,7 @@ index 8fcb7fb..d84532d 100644
  export type MobileSpace = Space;
  export type MobileSpaceNavigation = SpaceNavigation;
  /**
-@@ -102,17 +111,34 @@ export type MobileSpaceNavigation = SpaceNavigation;
+@@ -102,17 +111,40 @@ export type MobileSpaceNavigation = SpaceNavigation;
   */
  export type MobileSnapshot = Omit<
    ThreadSnapshot,
@@ -181531,7 +181579,13 @@ index 8fcb7fb..d84532d 100644
      ComputerStatus,
      "state" | "controlHolder" | "screenAvailable" | "mode" | "busyBotName"
 -  >;
-+  > & { takeoverRequested?: boolean };
++  > &
++    Partial<
++      Pick<
++        ComputerStatus,
++        "botId" | "controlBotId" | "controlledByOther" | "runsOnUserMachine" | "takeoverRequested"
++      >
++    >;
  };
 +/** The foreground run may change while the original run is still waiting for its owner. */
 +export function waitingTakeoverRunId(
@@ -200116,7 +200170,7 @@ index 1d8a749..91ef007 100644
            // Keep the last URL after a failed read; a successful null clears it.
          }
 diff --git a/apps/mobile/lib/computers/computer-screen.test.tsx b/apps/mobile/lib/computers/computer-screen.test.tsx
-index e8d8d92..1bf5e59 100644
+index e8d8d92..f8b51e1 100644
 --- a/apps/mobile/lib/computers/computer-screen.test.tsx
 +++ b/apps/mobile/lib/computers/computer-screen.test.tsx
 @@ -12,6 +12,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -200440,7 +200494,7 @@ index e8d8d92..1bf5e59 100644
  }));
  vi.mock("react-native-keyboard-controller", () => ({
    KeyboardAvoidingView: ({ children, enabled }: { children: ReactNode; enabled?: boolean }) =>
-@@ -154,15 +382,25 @@ vi.mock("react-native-safe-area-context", () => {
+@@ -154,15 +382,27 @@ vi.mock("react-native-safe-area-context", () => {
      initialWindowMetrics: null,
      SafeAreaProvider: Passthrough,
      SafeAreaView: Passthrough,
@@ -200453,6 +200507,7 @@ index e8d8d92..1bf5e59 100644
 +  botId: "bot-1" as string | undefined,
 +  deviceId: undefined as string | undefined,
 +  takeoverRunId: undefined as string | undefined,
++  watch: undefined as string | undefined,
 +}));
  const routerPush = vi.hoisted(() => vi.fn());
  vi.mock("expo-router", () => ({
@@ -200462,6 +200517,7 @@ index e8d8d92..1bf5e59 100644
 +    name: "Basil",
 +    deviceId: routeParams.deviceId,
 +    takeoverRunId: routeParams.takeoverRunId,
++    watch: routeParams.watch,
 +  }),
    useNavigation: () => ({ setOptions: () => undefined }),
 -  useRouter: () => ({ push: routerPush }),
@@ -200469,7 +200525,7 @@ index e8d8d92..1bf5e59 100644
  }));
  
  vi.mock("../layout/fold-regions", () => ({ useFoldRegions: () => folds.regions }));
-@@ -231,7 +469,9 @@ vi.mock("../native/native", () => ({
+@@ -231,7 +471,9 @@ vi.mock("../native/native", () => ({
      primary: "primary",
      destructive: "destructive",
      success: "success",
@@ -200479,7 +200535,7 @@ index e8d8d92..1bf5e59 100644
  }));
  
  vi.mock("../native/native-controls", () => ({ iosAtLeast: () => false }));
-@@ -273,6 +513,18 @@ describe("computer screen", () => {
+@@ -273,6 +515,18 @@ describe("computer screen", () => {
    beforeEach(() => {
      rpc.mockReset();
      routeParams.botId = "bot-1";
@@ -200498,7 +200554,7 @@ index e8d8d92..1bf5e59 100644
      textScale.fontScale = 1;
      picker.mounts = 0;
      picker.props = undefined;
-@@ -347,6 +599,8 @@ describe("computer screen", () => {
+@@ -347,6 +601,8 @@ describe("computer screen", () => {
        return { url: `http://127.0.0.1:5180/novnc/session/view/${expiresAt}.t${token}/embed.html` };
      });
      const view = await render();
@@ -200507,7 +200563,7 @@ index e8d8d92..1bf5e59 100644
      act(() => screens.error?.());
      expect(view.textContent).toContain("Could not load the desktop.");
      const mounted = screens.mounts;
-@@ -373,6 +627,8 @@ describe("computer screen", () => {
+@@ -373,6 +629,8 @@ describe("computer screen", () => {
          : original(method, ...args),
      );
      const view = await render();
@@ -200516,7 +200572,7 @@ index e8d8d92..1bf5e59 100644
      await act(async () => vi.advanceTimersByTimeAsync(15_000));
      expect(view.textContent).toContain("Could not connect to the computer screen");
      expect(view.textContent).toContain("Reconnect");
-@@ -384,6 +640,8 @@ describe("computer screen", () => {
+@@ -384,6 +642,8 @@ describe("computer screen", () => {
      const screen = "https://screen.example.test/novnc/session/view/1.t/vnc.html";
      respond(botWorking, screen);
      const view = await render();
@@ -200525,7 +200581,7 @@ index e8d8d92..1bf5e59 100644
      await act(async () => {
        screens.onLoadStart?.({ nativeEvent: { url: screen } });
        screens.onMessage?.({
-@@ -401,6 +659,8 @@ describe("computer screen", () => {
+@@ -401,6 +661,8 @@ describe("computer screen", () => {
      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
      respond(botWorking, "https://screen.example.test/novnc/session/view/1.t/vnc.html");
      const view = await render();
@@ -200534,7 +200590,7 @@ index e8d8d92..1bf5e59 100644
      await act(async () => {
        screens.onLoadStart?.({ nativeEvent: { url: "https://elsewhere.example.test/" } });
        screens.onMessage?.({
-@@ -459,6 +719,8 @@ describe("computer screen", () => {
+@@ -459,6 +721,8 @@ describe("computer screen", () => {
      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
      respond(botWorking);
      const view = await render();
@@ -200543,7 +200599,7 @@ index e8d8d92..1bf5e59 100644
      const report = (data: Record<string, string>) =>
        act(() =>
          screens.onMessage?.({ nativeEvent: { data: JSON.stringify(data), url: screens.source } }),
-@@ -519,6 +781,8 @@ describe("computer screen", () => {
+@@ -519,6 +783,8 @@ describe("computer screen", () => {
        return {};
      });
      const view = await render();
@@ -200552,7 +200608,7 @@ index e8d8d92..1bf5e59 100644
      const report = (data: Record<string, string>) =>
        act(() =>
          screens.onMessage?.({ nativeEvent: { data: JSON.stringify(data), url: screens.source } }),
-@@ -540,6 +804,8 @@ describe("computer screen", () => {
+@@ -540,6 +806,8 @@ describe("computer screen", () => {
        root?.render(<Computer />);
      });
      await settle();
@@ -200561,7 +200617,48 @@ index e8d8d92..1bf5e59 100644
      await load();
      await report({ rakazoScreen: "connected" });
      await report({ rakazoScreen: "disconnected" });
-@@ -564,14 +830,16 @@ describe("computer screen", () => {
+@@ -547,6 +815,40 @@ describe("computer screen", () => {
+     vi.useRealTimers();
+   });
+ 
++  it("opens a busy computer straight from chat and closes back to chat without takeover", async () => {
++    routeParams.watch = "1";
++    try {
++      respond(botWorking);
++      const view = await render();
++      await settle();
++      const close = view.querySelector<HTMLButtonElement>('section [aria-label="Close computer"]');
++      expect(close).toBeTruthy();
++      expect(view.querySelectorAll("iframe")).toHaveLength(1);
++      expect(calls("computer/takeover")).toEqual([]);
++      expect(calls("computer/boot")).toEqual([]);
++      act(() => close?.click());
++      await settle();
++      expect(mocks.routerBack).toHaveBeenCalled();
++      expect(view.querySelector("section")).toBeNull();
++    } finally {
++      routeParams.watch = undefined;
++    }
++  });
++
++  it("does not wake a computer that stopped before the chat shortcut opened", async () => {
++    routeParams.watch = "1";
++    try {
++      respond({ ...botWorking, state: "stopped", busyBotName: null, screenAvailable: false });
++      const view = await render();
++      await settle();
++      expect(view.querySelector("section")).toBeNull();
++      expect(calls("computer/boot")).toEqual([]);
++      expect(calls("computer/takeover")).toEqual([]);
++    } finally {
++      routeParams.watch = undefined;
++    }
++  });
++
+   it("opens the full window from the preview without taking control from the bot", async () => {
+     respond(botWorking);
+     const view = await render();
+@@ -564,14 +866,16 @@ describe("computer screen", () => {
      expect(fullWindow?.contains(screens[0] ?? null)).toBe(true);
      expect(screens[0]?.getAttribute("data-elements-hidden")).toBe("true");
      expect(screens[0]?.getAttribute("data-important")).toBe("no-hide-descendants");
@@ -200584,7 +200681,7 @@ index e8d8d92..1bf5e59 100644
      await settle();
  
      expect(calls("computer/takeover")).toEqual([["computer/takeover", { botId: "bot-1" }]]);
-@@ -673,6 +941,8 @@ describe("computer screen", () => {
+@@ -673,6 +977,8 @@ describe("computer screen", () => {
    it("keeps the view-only screen out of the accessibility tree", async () => {
      respond(botWorking);
      const view = await render();
@@ -200593,7 +200690,7 @@ index e8d8d92..1bf5e59 100644
  
      const screen = view.querySelector("iframe");
      expect(screen?.getAttribute("data-elements-hidden")).toBe("true");
-@@ -686,7 +956,7 @@ describe("computer screen", () => {
+@@ -686,7 +992,7 @@ describe("computer screen", () => {
    }
  
    it.each([false, true])(
@@ -200602,7 +200699,7 @@ index e8d8d92..1bf5e59 100644
      async (fullWindow) => {
        respond(botWorking);
        const view = await render();
-@@ -694,6 +964,14 @@ describe("computer screen", () => {
+@@ -694,6 +1000,14 @@ describe("computer screen", () => {
          await act(async () => preview(view).click());
          await settle();
        }
@@ -200617,7 +200714,7 @@ index e8d8d92..1bf5e59 100644
        expect(view.querySelectorAll("iframe")).toHaveLength(1);
        const mounted = screens.mounts;
  
-@@ -704,26 +982,26 @@ describe("computer screen", () => {
+@@ -704,26 +1018,26 @@ describe("computer screen", () => {
        await setForeground(true);
        expect(view.querySelectorAll("iframe")).toHaveLength(1);
        expect(screens.mounts).toBe(mounted + 1);
@@ -200649,7 +200746,7 @@ index e8d8d92..1bf5e59 100644
        expect(calls("computer/heartbeat")).toHaveLength(4);
      } finally {
        vi.useRealTimers();
-@@ -811,9 +1089,7 @@ describe("computer screen", () => {
+@@ -811,9 +1125,7 @@ describe("computer screen", () => {
      const fullWindow = view.querySelector("section");
      const bar = () => fullWindow?.querySelector<HTMLElement>("[data-keyboard-bar]");
      expect(bar()?.dataset.active).toBe("true");
@@ -200660,7 +200757,7 @@ index e8d8d92..1bf5e59 100644
      await act(async () => release?.click());
      expect(calls("computer/release")).toHaveLength(1);
      expect(bar()?.dataset.active).toBe("false");
-@@ -842,7 +1118,7 @@ describe("computer screen", () => {
+@@ -842,7 +1154,7 @@ describe("computer screen", () => {
    });
  
    /** Control this screen takes with Take control; the server's status names its lease. */
@@ -200669,7 +200766,7 @@ index e8d8d92..1bf5e59 100644
      let held = false;
      rpc.mockImplementation(async (method: string) => {
        if (method === "computer/takeover") {
-@@ -856,6 +1132,7 @@ describe("computer screen", () => {
+@@ -856,6 +1168,7 @@ describe("computer screen", () => {
                controlHolder: "user",
                controlBotId: "bot-1",
                controlLeaseId: "lease-1",
@@ -200677,7 +200774,7 @@ index e8d8d92..1bf5e59 100644
                busyBotName: null,
              }
            : { ...botWorking, busyBotName: null };
-@@ -870,14 +1147,38 @@ describe("computer screen", () => {
+@@ -870,14 +1183,38 @@ describe("computer screen", () => {
      await settle();
    }
  
@@ -200718,7 +200815,7 @@ index e8d8d92..1bf5e59 100644
        expect(calls("computer/heartbeat").length).toBeGreaterThan(beats);
        expect(calls("computer/release")).toHaveLength(0);
  
-@@ -909,9 +1210,9 @@ describe("computer screen", () => {
+@@ -909,9 +1246,9 @@ describe("computer screen", () => {
      const view = await render();
      await act(async () => preview(view).click());
      await settle();
@@ -200731,7 +200828,7 @@ index e8d8d92..1bf5e59 100644
      await act(async () => handBack?.click());
      await settle();
      expect(calls("computer/release")[0]).toEqual(["computer/release", { botId: "bot-1" }]);
-@@ -1192,10 +1493,13 @@ describe("computer screen", () => {
+@@ -1192,10 +1529,13 @@ describe("computer screen", () => {
  
        expect(view.querySelector("section")).toBeNull();
        expect(view.querySelector("progress")).toBeNull();
@@ -200746,7 +200843,7 @@ index e8d8d92..1bf5e59 100644
      });
  
      it("opens the full window once a tapped boot finishes", async () => {
-@@ -1252,21 +1556,11 @@ describe("computer screen", () => {
+@@ -1252,21 +1592,11 @@ describe("computer screen", () => {
        expect(tryAgain(view)?.disabled).toBe(false);
      });
  
@@ -200772,7 +200869,7 @@ index e8d8d92..1bf5e59 100644
      });
  
      it("offers Upgrade instead of Try again once the computer hours are spent", async () => {
-@@ -1305,7 +1599,10 @@ describe("computer screen", () => {
+@@ -1305,7 +1635,10 @@ describe("computer screen", () => {
  
        await finishBoot(idle);
        expect(view.textContent).not.toContain("Computer is busy");
@@ -200784,7 +200881,7 @@ index e8d8d92..1bf5e59 100644
      });
  
      it("names the bot using the computer when a boot is refused as busy", async () => {
-@@ -1358,9 +1655,12 @@ describe("computer screen", () => {
+@@ -1358,9 +1691,12 @@ describe("computer screen", () => {
          status = idle;
          await act(async () => vi.advanceTimersByTime(2000));
          await settle();
@@ -200798,7 +200895,7 @@ index e8d8d92..1bf5e59 100644
        } finally {
          vi.useRealTimers();
        }
-@@ -1379,9 +1679,7 @@ describe("computer screen", () => {
+@@ -1379,9 +1715,7 @@ describe("computer screen", () => {
            : base(method, ...rest),
        );
        const view = await render();
@@ -200809,7 +200906,7 @@ index e8d8d92..1bf5e59 100644
        const bootsBefore = calls("computer/boot").length;
  
        await act(async () => takeControlButtons(view)[0]?.click());
-@@ -1456,8 +1754,172 @@ describe("computer screen", () => {
+@@ -1456,8 +1790,172 @@ describe("computer screen", () => {
          await act(async () => vi.advanceTimersByTime(2000));
          await settle();
          expect(view.querySelector("progress")).toBeNull();
@@ -250511,10 +250608,10 @@ index f8f9d1d..de5c49b 100644
 +});
 diff --git a/apps/mobile/lib/thread/thread-screen-preview.test.ts b/apps/mobile/lib/thread/thread-screen-preview.test.ts
 new file mode 100644
-index 0000000..ebf4a50
+index 0000000..70ee026
 --- /dev/null
 +++ b/apps/mobile/lib/thread/thread-screen-preview.test.ts
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,139 @@
 +import { reduceThreadSnapshot, withLiveStreamingProgress } from "@rakazo/core";
 +import { describe, expect, it } from "vitest";
 +import type { MobileSnapshot } from "../api/mobile-types";
@@ -250614,6 +250711,28 @@ index 0000000..ebf4a50
 +    expect(threadScreenPreview(active, "other", "t", "me")).toBeUndefined();
 +    expect(threadScreenPreview(active, "b", "other", "me")).toBeUndefined();
 +  });
++  it("keeps the bot's own busy screen after refresh but rejects personal or other desktops", () => {
++    const active = tool("browser_snapshot");
++    const computer = {
++      botId: "b",
++      busyBotName: "Basil",
++      state: "running",
++      mode: "team",
++      screenAvailable: true,
++      controlHolder: "bot",
++      controlBotId: "b",
++    } as const;
++    expect(preview({ ...active, computer })?.action).toBe("read");
++    for (const patch of [
++      { botId: "other" },
++      { controlBotId: "other" },
++      { controlledByOther: true },
++      { runsOnUserMachine: true },
++      { takeoverRequested: true },
++    ]) {
++      expect(preview({ ...active, computer: { ...computer, ...patch } })).toBeUndefined();
++    }
++  });
 +  it("takes only the host of a matching web navigation", () => {
 +    const host = navigationHost("https://tickets.example.com/search?from=A#B")!;
 +    expect(host).toBe("tickets.example.com");
@@ -250634,10 +250753,10 @@ index 0000000..ebf4a50
 +});
 diff --git a/apps/mobile/lib/thread/thread-screen-preview.ts b/apps/mobile/lib/thread/thread-screen-preview.ts
 new file mode 100644
-index 0000000..acc16a0
+index 0000000..f3d3c26
 --- /dev/null
 +++ b/apps/mobile/lib/thread/thread-screen-preview.ts
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,113 @@
 +import type { MobileSnapshot } from "../api/mobile-types";
 +
 +export type BrowserDestination = {
@@ -250702,8 +250821,13 @@ index 0000000..acc16a0
 +    (run.trigger !== "user" && run.trigger !== "follow_up") ||
 +    (run.botId && run.botId !== botId) ||
 +    (run.threadId && run.threadId !== threadId) ||
++    // busyBotName describes this bot's own execution lease, including a
++    // browser step restored by threads/get. It is not another viewer.
++    (snapshot.computer?.botId && snapshot.computer.botId !== botId) ||
++    (snapshot.computer?.controlBotId && snapshot.computer.controlBotId !== botId) ||
 +    snapshot.computer?.controlHolder === "user" ||
-+    snapshot.computer?.busyBotName ||
++    snapshot.computer?.controlledByOther ||
++    snapshot.computer?.runsOnUserMachine ||
 +    snapshot.computer?.takeoverRequested
 +  )
 +    return;

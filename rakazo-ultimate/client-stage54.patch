@@ -194,15 +194,15 @@ index 0a12aca..56ff6fc 100644
              {dictation.status === "listening" ? (
                <ComposerDictationBar
 diff --git a/apps/mobile/components/mini-window/mini-window.tsx b/apps/mobile/components/mini-window/mini-window.tsx
-index 7589ee5..5d1e71e 100644
+index 7589ee5..1773d5c 100644
 --- a/apps/mobile/components/mini-window/mini-window.tsx
 +++ b/apps/mobile/components/mini-window/mini-window.tsx
-@@ -1,55 +1,39 @@
+@@ -1,55 +1,41 @@
  import { useLingui } from "@lingui/react/macro";
 -import { fontWeight, MAX_FONT_SCALE, typeScale } from "@rakazo/ui-tokens";
 -import { useQuery } from "@tanstack/react-query";
 +import { maskSecretsInText } from "@rakazo/core";
-+import { darkTokens, fontWeight } from "@rakazo/ui-tokens";
++import { chatPalette, darkTokens, fontWeight } from "@rakazo/ui-tokens";
  import { useRouter } from "expo-router";
 -import { useEffect, useMemo } from "react";
 +import { useContext, useEffect, useMemo } from "react";
@@ -212,6 +212,7 @@ index 7589ee5..5d1e71e 100644
  import Animated, {
    FadeIn,
    FadeOut,
++  LinearTransition,
    useAnimatedStyle,
 +  useDerivedValue,
    useReducedMotion,
@@ -251,21 +252,23 @@ index 7589ee5..5d1e71e 100644
 -  taskTimelineSteps,
 -} from "../../lib/task-steps";
 +import { useDuetTokens, useMobileTokens } from "../../lib/native/native";
++import { ActivityDots } from "../bots/activity-dots";
  import { NativeSymbol } from "../native/native-symbol";
  
- const MARGIN = 12;
+-const MARGIN = 12;
 -const TOP_CLEARANCE = 56;
++const MARGIN = 14;
 +const TOP_CLEARANCE = 76;
  const BOTTOM_CLEARANCE = 104;
 -const WINDOW_HEIGHT = 108;
 -const CAPSULE_HEIGHT = 40;
 -const CAPSULE_WIDTH = 168;
 -const RADIUS = 18;
-+const RADIUS = 16;
++const RADIUS = 14;
  const SPRING = { damping: 22, stiffness: 260, mass: 0.8 } as const;
  
  /** Which corner the window rests in; kept for the session so it reopens where it was left. */
-@@ -59,34 +43,36 @@ function saveCorner(right: boolean, bottom: boolean) {
+@@ -59,34 +45,40 @@ function saveCorner(right: boolean, bottom: boolean) {
    corner = { right, bottom };
  }
  
@@ -287,7 +290,8 @@ index 7589ee5..5d1e71e 100644
 +  const { target } = state;
    const { t } = useLingui();
    const router = useRouter();
-   const tokens = useMobileTokens();
+-  const tokens = useMobileTokens();
++  const tokens = chatPalette(useMobileTokens());
    const duet = useDuetTokens();
 -  const appearance = useResolvedAppearance();
    const insets = useSafeAreaInsets();
@@ -300,6 +304,10 @@ index 7589ee5..5d1e71e 100644
 -  const minX = MARGIN;
 -  const maxX = screenWidth - width - MARGIN;
 -  const minY = insets.top + TOP_CLEARANCE;
++  const scroll = useMemo(
++    () => (reduceMotion ? undefined : LinearTransition.duration(140)),
++    [reduceMotion],
++  );
 +  const {
 +    reanimated: { height: keyboardHeight },
 +  } = useKeyboardContext();
@@ -311,7 +319,7 @@ index 7589ee5..5d1e71e 100644
 +  );
 +  const summary =
 +    status || (running ? t`Working…` : target.kind === "thread" ? t`Message` : t`Task`);
-+  const width = Math.min(220, Math.round(screenWidth / 3), Math.round(screenHeight * 0.36));
++  const width = Math.min(220, Math.round(screenWidth * 0.325), Math.round(screenHeight * 0.36));
 +  const height = Math.round(width * 1.5);
 +  const minX = insets.left + MARGIN;
 +  const maxX = screenWidth - insets.right - width - MARGIN;
@@ -319,7 +327,7 @@ index 7589ee5..5d1e71e 100644
    const maxY = Math.max(minY, screenHeight - height - insets.bottom - BOTTOM_CLEARANCE);
  
    const x = useSharedValue(corner.right ? maxX : minX);
-@@ -101,14 +87,24 @@ function MiniWindowFrame({ target, collapsed }: { target: MiniWindowTarget; coll
+@@ -101,14 +93,24 @@ function MiniWindowFrame({ target, collapsed }: { target: MiniWindowTarget; coll
      y.value = reduceMotion ? toY : withSpring(toY, SPRING);
    }, [maxX, maxY, minX, minY, reduceMotion, x, y]);
  
@@ -346,7 +354,7 @@ index 7589ee5..5d1e71e 100644
      })
      .onFinalize((event) => {
        // A tap ends here too; only a drag that started moves the window.
-@@ -118,250 +114,207 @@ function MiniWindowFrame({ target, collapsed }: { target: MiniWindowTarget; coll
+@@ -118,250 +120,201 @@ function MiniWindowFrame({ target, collapsed }: { target: MiniWindowTarget; coll
        const projectedX = x.value + event.velocityX * 0.12;
        const projectedY = y.value + event.velocityY * 0.12;
        const right = projectedX + width / 2 > screenWidth / 2;
@@ -444,7 +452,7 @@ index 7589ee5..5d1e71e 100644
 +          <View pointerEvents="none" style={styles.preview}>
 +            {/* Pin the content to the bottom edge so a new line scrolls the old ones out
 +                on the same layout pass, without a second JS scroll command. */}
-+            <View style={styles.tail}>
++            <Animated.View layout={scroll} style={styles.tail}>
 +              {rows.map((row) => (
 +                <View
 +                  key={row.key}
@@ -475,23 +483,19 @@ index 7589ee5..5d1e71e 100644
 +                  </Text>
 +                </View>
 +              ))}
-+              {running ? (
-+                <View style={styles.dots}>
-+                  {[0, 1, 2].map((i) => (
-+                    <View
-+                      key={i}
-+                      style={[styles.dot, { backgroundColor: tokens.mutedForeground }]}
-+                    />
-+                  ))}
-+                </View>
-+              ) : null}
-+            </View>
++              {running ? <ActivityDots typing size={10} /> : null}
++            </Animated.View>
 +          </View>
 +          <View
 +            pointerEvents="none"
 +            style={[
 +              styles.footer,
-+              { backgroundColor: translucentColor(darkTokens.glassFill, 0.94) },
++              {
++                backgroundColor:
++                  tokens.background === chatPalette(darkTokens).background
++                    ? translucentColor(darkTokens.foreground, 0.18)
++                    : translucentColor(darkTokens.glassFill, 0.94),
++              },
 +            ]}
            >
 -            <View style={[styles.dot, { backgroundColor: dotColor }]} />
@@ -663,13 +667,13 @@ index 7589ee5..5d1e71e 100644
 +    shadowOffset: { width: 0, height: 5 },
      elevation: 8,
 -    overflow: "visible",
-   },
+-  },
 -  capsule: {
 -    flexDirection: "row",
 -    alignItems: "center",
 -    paddingHorizontal: 14,
 -    gap: 8,
--  },
+   },
 -  capsuleTitle: {
 +  surface: {
      flex: 1,
@@ -688,7 +692,7 @@ index 7589ee5..5d1e71e 100644
 -    paddingRight: 6,
 -    paddingTop: 8,
 +  preview: { flex: 1, overflow: "hidden" },
-+  tail: { position: "absolute", bottom: 5, left: 5, right: 5, gap: 5 },
++  tail: { position: "absolute", bottom: 5, left: 5, right: 5, gap: 4 },
 +  row: { flexDirection: "row", alignItems: "center", gap: 2 },
 +  user: {
 +    alignSelf: "flex-end",
@@ -701,16 +705,14 @@ index 7589ee5..5d1e71e 100644
 -    width: 8,
 -    height: 8,
 -    borderRadius: 4,
-+  text: { fontSize: 6.5, lineHeight: 9, flexShrink: 1 },
-+  step: { fontSize: 6, lineHeight: 8 },
-+  dots: { flexDirection: "row", gap: 2, paddingVertical: 2 },
-+  dot: { width: 2.5, height: 2.5, borderRadius: 2 },
++  text: { fontSize: 6, lineHeight: 8, flexShrink: 1 },
++  step: { fontSize: 5.5, lineHeight: 8 },
 +  footer: {
-+    margin: 6,
++    margin: 7,
 +    marginTop: 0,
 +    borderRadius: 10,
 +    gap: 1,
-+    paddingVertical: 5,
++    paddingVertical: 4,
 +    paddingHorizontal: 7,
    },
 +  heading: { flexDirection: "row", alignItems: "center", gap: 4 },
@@ -750,9 +752,9 @@ index 7589ee5..5d1e71e 100644
 +    position: "absolute",
 +    top: 5,
 +    left: 5,
-+    width: 24,
-+    height: 24,
-+    borderRadius: 12,
++    width: 22,
++    height: 22,
++    borderRadius: 11,
 +    alignItems: "center",
 +    justifyContent: "center",
    },
@@ -1877,10 +1879,10 @@ index 7064c72..e410174 100644
    consentSignal?.throwIfAborted();
 diff --git a/apps/mobile/lib/mini-window/mini-window-live.test.tsx b/apps/mobile/lib/mini-window/mini-window-live.test.tsx
 new file mode 100644
-index 0000000..c302804
+index 0000000..01148fa
 --- /dev/null
 +++ b/apps/mobile/lib/mini-window/mini-window-live.test.tsx
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,257 @@
 +// @vitest-environment jsdom
 +import { act } from "react";
 +import { createRoot } from "react-dom/client";
@@ -2063,6 +2065,58 @@ index 0000000..c302804
 +  });
 +});
 +
++it("keeps only the newest visible lines while a long reply streams in bursts", async () => {
++  events.rpc.mockResolvedValue({ threadId: "a", cursor: 0, messages: [], run: null });
++  await act(async () => showMiniWindow({ kind: "thread", botId: "b", title: "Notes" }));
++  for (let seq = 1; seq <= 25; seq++) {
++    emit({
++      type: "thread.progress",
++      threadId: "a",
++      runId: "r",
++      seq,
++      payload: { delta: "This is another line of the long response. " + seq + "\n" },
++    });
++  }
++  frame();
++  expect(rows()).toHaveLength(1);
++  expect(rows()[0]).not.toContain("response. 1\n");
++  expect(rows()[0]).toContain("response. 25");
++  expect(events.rpc).toHaveBeenCalledTimes(1);
++});
++
++it("switches from the parent notification to the new helper without showing the parent", async () => {
++  const task = { taskId: "t", botId: "b" };
++  const steps = { id: "t", task: "Report", status: "queued", steps: [] };
++  events.rpc.mockImplementation(async (path, input) =>
++    path === "threads/get"
++      ? { threadId: input.helperThreadId ?? "parent", cursor: 2, messages: [], run: null }
++      : steps,
++  );
++  await act(async () => showMiniWindow({ kind: "task", title: "Report", task }));
++  events.rpc.mockImplementation(async (path) =>
++    path === "threads/get"
++      ? { threadId: "helper", cursor: 4, messages: [], run: null }
++      : { ...steps, helperThreadId: "helper", status: "running" },
++  );
++  await act(async () => {
++    emit({ type: "thread.subagent", threadId: "parent", seq: 3, payload: { agentId: "t" } });
++  });
++  expect(events.listen.mock.calls[0]?.[3].aborted).toBe(true);
++  expect(events.listen.mock.calls[1]?.slice(0, 2)).toEqual(["helper", 4]);
++  emit(
++    {
++      type: "thread.progress",
++      threadId: "helper",
++      seq: 5,
++      runId: "r",
++      payload: { delta: "First line" },
++    },
++    1,
++  );
++  frame();
++  expect(rows()).toEqual(["Report", "First line"]);
++});
++
 +it("never substitutes the owner's chat for a queued task with no helper", async () => {
 +  events.rpc.mockImplementation(async (path) =>
 +    path === "threads/get"
@@ -2088,10 +2142,10 @@ index 0000000..c302804
 +});
 diff --git a/apps/mobile/lib/mini-window/mini-window-live.ts b/apps/mobile/lib/mini-window/mini-window-live.ts
 new file mode 100644
-index 0000000..4ff4f71
+index 0000000..426bc1a
 --- /dev/null
 +++ b/apps/mobile/lib/mini-window/mini-window-live.ts
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,245 @@
 +import {
 +  createRefreshCoalescer,
 +  errorStatus,
@@ -2240,6 +2294,7 @@ index 0000000..4ff4f71
 +        if (watchingParent) {
 +          // A queued task may not have a helper yet. Never display its parent's transcript.
 +          if (
++            event.type === "thread.subagent" ||
 +            event.type === "thread.message.updated" ||
 +            event.type === "thread.meta" ||
 +            isRunTerminalEvent(event)

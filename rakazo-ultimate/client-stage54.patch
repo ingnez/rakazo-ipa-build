@@ -194,7 +194,7 @@ index 0a12aca..56ff6fc 100644
              {dictation.status === "listening" ? (
                <ComposerDictationBar
 diff --git a/apps/mobile/components/mini-window/mini-window.tsx b/apps/mobile/components/mini-window/mini-window.tsx
-index 7589ee5..1773d5c 100644
+index 7589ee5..304ef13 100644
 --- a/apps/mobile/components/mini-window/mini-window.tsx
 +++ b/apps/mobile/components/mini-window/mini-window.tsx
 @@ -1,55 +1,41 @@
@@ -416,7 +416,7 @@ index 7589ee5..1773d5c 100644
 -    width,
 -    height,
 -    borderRadius: collapsed ? CAPSULE_HEIGHT / 2 : RADIUS,
-+    router.push(miniWindowRoute({ ...target, title }));
++    router.push(miniWindowRoute({ ...target, title }, content));
    };
  
    return (
@@ -1334,7 +1334,7 @@ index 1134899..34f2a5c 100644
 +  return renderIndicator ? renderIndicator(content, phase === "waiting" && seconds < 10) : content;
  }
 diff --git a/apps/mobile/components/thread/thread-card-width.test.tsx b/apps/mobile/components/thread/thread-card-width.test.tsx
-index 570eac3..ebf9a55 100644
+index 570eac3..cae5350 100644
 --- a/apps/mobile/components/thread/thread-card-width.test.tsx
 +++ b/apps/mobile/components/thread/thread-card-width.test.tsx
 @@ -251,7 +251,8 @@ vi.mock("react-native-reanimated", async () => {
@@ -1347,6 +1347,42 @@ index 570eac3..ebf9a55 100644
      useAnimatedStyle: (style: () => unknown) => style(),
      useReducedMotion: () => rnTestState.reducedMotion,
      useSharedValue: (value: number) => ({ value }),
+@@ -697,14 +698,14 @@ describe("thread cards", () => {
+       const onPreviewFile = vi.fn();
+       const onLongPress = vi.fn();
+       renderBlocks(
+-        [{ kind: "file", name: "Example." + ext, artifactId: "doc", mimeType, size: 30_900 }],
++        [{ kind: "file", name: `Example.${ext}`, artifactId: "doc", mimeType, size: 30_900 }],
+         { onPreviewFile, actionProps: { onLongPress } },
+       );
+       const card = container.querySelector<HTMLButtonElement>(
+         '[data-testid="file-attachment-card"]',
+       )!;
+-      expect(card.textContent).toBe("Example" + label);
+-      expect(card.getAttribute("aria-label")).toContain("Example." + ext);
++      expect(card.textContent).toBe(`Example${label}`);
++      expect(card.getAttribute("aria-label")).toContain(`Example.${ext}`);
+       expect(styleOf(card)).toMatchObject({ minHeight: 70, overflow: "hidden" });
+       expect(onPreviewFile).not.toHaveBeenCalled();
+       act(() => {
+@@ -726,7 +727,7 @@ describe("thread cards", () => {
+       const live = (s: string) =>
+         renderBlocks([], {
+           message: {
+-            id: "progress:" + runId,
++            id: `progress:${runId}`,
+             runId,
+             role: "bot",
+             blocks: [{ kind: "progress", text: s }],
+@@ -784,7 +785,7 @@ describe("thread cards", () => {
+   });
+ 
+   it("constrains every layer around a long IPA name under an image", () => {
+-    const name = "iPadn-2.3.9-master-" + "abc".repeat(70) + "-GREEN.ipa";
++    const name = `iPadn-2.3.9-master-${"abc".repeat(70)}-GREEN.ipa`;
+     renderBlocks([
+       { kind: "image", name: "lock.png", artifactId: "img", mimeType: "image/png" },
+       {
 @@ -1793,6 +1794,42 @@ describe("thread cards", () => {
      expect(JSON.parse(datePill?.getAttribute("data-style") ?? "{}").borderRadius).toBe(999);
    });
@@ -1681,7 +1717,7 @@ index 16ada8f..c83ec4c 100644
              ledgerTasks={serverTasks}
              peerExchange={exchanges.lines.get(message.id)}
 diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
-index 471fb3e..8c72bbf 100644
+index 471fb3e..dc2645d 100644
 --- a/apps/mobile/components/thread/thread-screen.tsx
 +++ b/apps/mobile/components/thread/thread-screen.tsx
 @@ -138,6 +138,7 @@ import {
@@ -1692,21 +1728,37 @@ index 471fb3e..8c72bbf 100644
  import type { PendingAttachment } from "../../lib/thread/send/thread-attachments";
  import {
    useIncomingShareImport,
-@@ -972,9 +973,20 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -552,7 +553,13 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     }
+     return latest;
+   }, [snap, threadKey]);
+-  const feedback = useThreadFeedback(threadKey, newClientId, echoed, latestTranscriptSeq);
++  const feedback = useThreadFeedback(
++    threadKey,
++    newClientId,
++    echoed,
++    latestTranscriptSeq,
++    shownThreadId,
++  );
+   const { error, setError } = feedback;
+   const [selectableText, setSelectableText] = useState<{
+     text: string;
+@@ -972,9 +979,21 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
    const workingGroupBots = activeGroupBots.filter((bot) => isRunWorking(bot.status));
    const canStopDirect =
      !inGroup && !readOnly && Boolean(botId) && !backgroundOnly && isRunWorking(currentBotStatus);
 -  const canStop = !readOnly && (inGroup ? activeGroupBots.length > 0 : canStopDirect);
 +  // From the frame a message goes, the chat looks as it will while the bot answers: the reply's
 +  // place below the message and the composer's prompt change once, with the send.
-+  const awaitingReply = useAwaitingReply({
++  const awaiting = useAwaitingReply({
 +    enabled: !inGroup && !readOnly && Boolean(botId) && !backgroundOnly,
-+    threadKey,
++    threadKey: shownThreadId ?? threadKey,
 +    sends: feedback.unsentSends,
 +    terminalRunIds: history.terminalRunIds.current,
 +    working: isRunWorking(currentBotStatus),
 +    latestIsBot: latestMessage?.role === "bot",
 +  });
++  const awaitingReply = Boolean(awaiting);
 +  const canStop =
 +    !readOnly && (inGroup ? activeGroupBots.length > 0 : canStopDirect || awaitingReply);
    const composerPrompt =
@@ -1715,7 +1767,7 @@ index 471fb3e..8c72bbf 100644
        ? t`Steer or add context to ${ph({ name: displayName })}…`
        : displayName
          ? t`Message ${ph({ name: displayName })}`
-@@ -1690,6 +1702,9 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -1690,6 +1709,9 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      markedUnreadMessageId,
      highlightedMessageId: scroll.highlightedMessageId,
      pinnedIds: pins.ids,
@@ -1725,15 +1777,14 @@ index 471fb3e..8c72bbf 100644
      selectionActive: selection.ids !== null,
      selectedIds: selection.ids ?? undefined,
      canRegenerate: Boolean(latestRegenPrompt),
-@@ -1844,6 +1859,16 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -1844,6 +1866,15 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
      refresh,
    ]);
  
 +  const requestDirectStop = useDirectStop({
-+    threadKey,
++    threadKey: shownThreadId ?? threadKey,
 +    focused,
-+    sends: feedback.unsentSends,
-+    awaitingReply,
++    awaiting,
 +    runId: snap?.run?.id,
 +    canStopDirect,
 +    stopDirectBotWork,
@@ -1742,7 +1793,7 @@ index 471fb3e..8c72bbf 100644
    const stopGroupWork = useCallback(() => {
      if (!inGroup || !groupId || !activeGroupBots.length) return;
      hapticImpact();
-@@ -2146,6 +2171,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -2146,6 +2177,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
        {!preview || liveSummary ? (
          <ThreadWorkingFooter
            direct={!inGroup}
@@ -1750,7 +1801,7 @@ index 471fb3e..8c72bbf 100644
            summary={liveSummary}
            status={workStatus}
            wait={replyWaitTarget(
-@@ -2591,7 +2617,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -2591,7 +2623,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
                        !inGroup &&
                        (composerModel?.nativeCodex ?? currentBot?.runtimeMode === "codex")
                      }
@@ -1759,7 +1810,7 @@ index 471fb3e..8c72bbf 100644
                      swarmMode={swarmMode}
                      onSetSwarmMode={handleSetSwarmMode}
                      onToggleSwarmMode={() => {
-@@ -2789,6 +2815,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+@@ -2789,6 +2821,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
            first one starts below the pill. */}
          <AvatarScreenFocus navigation={headerAvatarNavigation}>
            <ChatHeaderBar
@@ -1879,10 +1930,10 @@ index 7064c72..e410174 100644
    consentSignal?.throwIfAborted();
 diff --git a/apps/mobile/lib/mini-window/mini-window-live.test.tsx b/apps/mobile/lib/mini-window/mini-window-live.test.tsx
 new file mode 100644
-index 0000000..01148fa
+index 0000000..dff160e
 --- /dev/null
 +++ b/apps/mobile/lib/mini-window/mini-window-live.test.tsx
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,282 @@
 +// @vitest-environment jsdom
 +import { act } from "react";
 +import { createRoot } from "react-dom/client";
@@ -1918,9 +1969,10 @@ index 0000000..01148fa
 +vi.mock("../composer/composer-draft", () => ({}));
 +
 +function Content({ state }: { state: NonNullable<MiniWindowState> }) {
-+  const data = miniWindowPreview(useMiniWindowLive(state));
++  const content = useMiniWindowLive(state);
++  const data = miniWindowPreview(content);
 +  return (
-+    <div>
++    <div data-restore={JSON.stringify(miniWindowRoute(state.target, content))}>
 +      {data.rows.map((row) => (
 +        <p key={row.key}>{row.text}</p>
 +      ))}
@@ -2074,7 +2126,7 @@ index 0000000..01148fa
 +      threadId: "a",
 +      runId: "r",
 +      seq,
-+      payload: { delta: "This is another line of the long response. " + seq + "\n" },
++      payload: { delta: `This is another line of the long response. ${seq}\n` },
 +    });
 +  }
 +  frame();
@@ -2117,6 +2169,30 @@ index 0000000..01148fa
 +  expect(rows()).toEqual(["Report", "First line"]);
 +});
 +
++it("catches a helper that started just before the parent cursor and restores that helper", async () => {
++  const task = { taskId: "t", botId: "b" };
++  const target = { kind: "task", title: "Report", task } as const;
++  const steps = { id: "t", task: "Report", status: "queued", steps: [] };
++  let started = false;
++  events.rpc.mockImplementation(async (path, input) => {
++    if (path === "threads/get") {
++      started = true;
++      return { threadId: input.helperThreadId ?? "parent", cursor: 4, messages: [], run: null };
++    }
++    return started ? { ...steps, helperThreadId: "helper", status: "running" } : steps;
++  });
++  await act(async () => showMiniWindow(target));
++  expect(events.listen.mock.calls.at(-1)?.slice(0, 2)).toEqual(["helper", 4]);
++  frame();
++  expect(JSON.parse(container.firstElementChild!.getAttribute("data-restore")!)).toEqual({
++    pathname: "/task",
++    params: { ...task, title: "Report", helperThreadId: "helper" },
++  });
++  const count = events.rpc.mock.calls.length;
++  act(() => vi.advanceTimersByTime(60000));
++  expect(events.rpc).toHaveBeenCalledTimes(count);
++});
++
 +it("never substitutes the owner's chat for a queued task with no helper", async () => {
 +  events.rpc.mockImplementation(async (path) =>
 +    path === "threads/get"
@@ -2142,10 +2218,10 @@ index 0000000..01148fa
 +});
 diff --git a/apps/mobile/lib/mini-window/mini-window-live.ts b/apps/mobile/lib/mini-window/mini-window-live.ts
 new file mode 100644
-index 0000000..426bc1a
+index 0000000..7e0c2cb
 --- /dev/null
 +++ b/apps/mobile/lib/mini-window/mini-window-live.ts
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,249 @@
 +import {
 +  createRefreshCoalescer,
 +  errorStatus,
@@ -2241,13 +2317,13 @@ index 0000000..426bc1a
 +        { signal, requestContext: context },
 +      );
 +      if (signal.aborted || steps.id !== taskId) return;
++      const lastUpdate = current.steps?.updatedAt;
++      if (lastUpdate && steps.updatedAt && steps.updatedAt < lastUpdate) return;
++      show({ ...current, steps });
 +      if (!helper && steps.helperThreadId) {
 +        helper = steps.helperThreadId;
 +        if (watchingParent) setRevision((n) => n + 1);
 +      }
-+      const lastUpdate = current.steps?.updatedAt;
-+      if (lastUpdate && steps.updatedAt && steps.updatedAt < lastUpdate) return;
-+      show({ ...current, steps });
 +    }
 +    let watchingParent = false;
 +    const refreshSteps = createRefreshCoalescer(readSteps);
@@ -2311,7 +2387,11 @@ index 0000000..426bc1a
 +        if (task && needsSubthreadRefresh(event)) updateSteps();
 +      };
 +      if (helper) await subscribeHelperThread(helper, cursor, receive, signal, requestContext);
-+      else if (parent) await subscribeThread(parent, cursor, receive, signal, requestContext);
++      else if (parent) {
++        // A helper may have started between reading the task and taking the parent cursor.
++        if (watchingParent) updateSteps();
++        await subscribeThread(parent, cursor, receive, signal, requestContext);
++      }
 +      signal.throwIfAborted();
 +      throw new Error("Floating thread stream ended");
 +    }
@@ -2343,7 +2423,7 @@ index 0000000..426bc1a
 +    add("prompt", "user", prompt, steps?.createdAt);
 +  for (const message of messages) {
 +    if (message.blocks.some((block) => block.kind === "delivery")) continue;
-+    const time = message.id.startsWith("progress:") ? "live" : message.createdAt;
++    const time = message.createdAt ?? (message.id.startsWith("progress:") ? "live" : "");
 +    for (const [i, block] of message.blocks.entries()) {
 +      const key = `${message.id}:${i}`;
 +      if (
@@ -2392,7 +2472,7 @@ index 0000000..426bc1a
 +  };
 +}
 diff --git a/apps/mobile/lib/mini-window/mini-window-store.ts b/apps/mobile/lib/mini-window/mini-window-store.ts
-index 48737f9..31d51ca 100644
+index 48737f9..78a3df2 100644
 --- a/apps/mobile/lib/mini-window/mini-window-store.ts
 +++ b/apps/mobile/lib/mini-window/mini-window-store.ts
 @@ -1,12 +1,24 @@
@@ -2402,7 +2482,8 @@ index 48737f9..31d51ca 100644
  import type { OpenTaskTarget } from "../tasks/open-task-context";
  
  /** What the floating window keeps an eye on: a back-office task, or a chat left mid-conversation. */
- export type MiniWindowTarget =
+-export type MiniWindowTarget =
++type MiniWindowTarget =
    | { kind: "task"; title: string; task: OpenTaskTarget }
 -  | { kind: "thread"; title: string; botId?: string; groupId?: string };
 +  | { kind: "thread"; title: string; botId?: string; groupId?: string; threadId?: string };
@@ -2439,25 +2520,52 @@ index 48737f9..31d51ca 100644
    emit();
  }
  
-@@ -58,7 +64,11 @@ export function miniWindowRoute(target: MiniWindowTarget): {
+@@ -49,24 +55,35 @@ export function useMiniWindow(): MiniWindowState {
+ }
+ 
+ /** Route params that reopen the target full screen. */
+-export function miniWindowRoute(target: MiniWindowTarget): {
++export function miniWindowRoute(
++  target: MiniWindowTarget,
++  content?: MiniWindowContent,
++): {
+   pathname: "/task" | "/thread" | "/group-thread";
+   params: Record<string, string>;
+ } {
+   if (target.kind === "thread") {
++    const threadId = target.threadId ?? content?.snapshot?.threadId;
+     return target.groupId
        ? { pathname: "/group-thread", params: { groupId: target.groupId, name: target.title } }
        : {
            pathname: "/thread",
 -          params: { ...(target.botId ? { botId: target.botId } : {}), name: target.title },
 +          params: {
 +            ...(target.botId ? { botId: target.botId } : {}),
-+            ...(target.threadId ? { threadId: target.threadId } : {}),
++            ...(threadId ? { threadId } : {}),
 +            name: target.title,
 +          },
          };
    }
    const task = target.task;
++  // A task can leave the queue and acquire its helper while the window is open.
++  const helperThreadId = content?.steps?.helperThreadId ?? task.helperThreadId;
++  const taskId = content?.snapshot?.helperOrigin?.taskId ?? content?.steps?.id ?? task.taskId;
+   return {
+     pathname: "/task",
+     params: {
+-      ...(task.helperThreadId ? { helperThreadId: task.helperThreadId } : {}),
+-      ...(task.taskId ? { taskId: task.taskId } : {}),
++      ...(helperThreadId ? { helperThreadId } : {}),
++      ...(taskId ? { taskId } : {}),
+       ...(task.cardMessageId ? { cardMessageId: task.cardMessageId } : {}),
+       ...(task.botId ? { botId: task.botId } : {}),
+       ...(task.groupId ? { groupId: task.groupId } : {}),
 diff --git a/apps/mobile/lib/thread/send/awaiting-reply.test.tsx b/apps/mobile/lib/thread/send/awaiting-reply.test.tsx
 new file mode 100644
-index 0000000..9248cca
+index 0000000..ba4f5d8
 --- /dev/null
 +++ b/apps/mobile/lib/thread/send/awaiting-reply.test.tsx
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,139 @@
 +// @vitest-environment jsdom
 +import { act } from "react";
 +import { createRoot } from "react-dom/client";
@@ -2561,10 +2669,9 @@ index 0000000..9248cca
 +    const stop = useDirectStop({
 +      threadKey,
 +      focused: true,
-+      sends: [attempt],
++      awaiting: runId ? undefined : attempt,
 +      runId,
 +      canStopDirect: Boolean(runId),
-+      awaitingReply: !runId,
 +      stopDirectBotWork,
 +    });
 +    return (
@@ -2592,13 +2699,18 @@ index 0000000..9248cca
 +    act(() => root.render(<Stop runId="answer" />));
 +    expect(stopDirectBotWork).toHaveBeenCalledTimes(outcome === "matched" ? 1 : 0);
 +  }
++  // The echo has retired the optimistic bubble but a matching run has not appeared yet.
++  act(() => root.render(<Stop />));
++  act(() => container.querySelector("button")!.click());
++  act(() => root.render(<Stop runId="answer" />));
++  expect(stopDirectBotWork).toHaveBeenCalledTimes(2);
 +});
 diff --git a/apps/mobile/lib/thread/send/awaiting-reply.ts b/apps/mobile/lib/thread/send/awaiting-reply.ts
 new file mode 100644
-index 0000000..fc1f1d8
+index 0000000..b865a39
 --- /dev/null
 +++ b/apps/mobile/lib/thread/send/awaiting-reply.ts
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,99 @@
 +import { useTimeout } from "@rakazo/chat-ui/hooks";
 +import { useEffect, useRef, useState } from "react";
 +import type { SendAttempt } from "./thread-feedback";
@@ -2626,7 +2738,7 @@ index 0000000..fc1f1d8
 +  /** The newest message in the transcript is the bot's. While a send is out, it predates it. */
 +  latestIsBot: boolean;
 +  terminalRunIds?: ReadonlySet<string>;
-+}): boolean {
++}): SendAttempt | undefined {
 +  const finished = (attempt: SendAttempt) =>
 +    attempt.acceptedRun && terminalRunIds?.has(attempt.acceptedRun.runId);
 +  const sending =
@@ -2659,50 +2771,47 @@ index 0000000..fc1f1d8
 +    setPrevious({ key: threadKey, attempt: sending });
 +  else if (previous && !sending && !holding) setPrevious(undefined);
 +  useTimeout(() => setPrevious(undefined), holding ? AWAITING_REPLY_HOLD_MS : null, previous);
-+  return Boolean(sending) || holding;
++  return sending ?? (holding ? previous?.attempt : undefined);
 +}
 +
 +/** A tap before acceptance belongs only to the run started by this send. */
 +export function useDirectStop({
 +  threadKey,
 +  focused,
-+  sends,
-+  awaitingReply,
++  awaiting,
 +  runId,
 +  canStopDirect,
 +  stopDirectBotWork,
 +}: {
 +  threadKey?: string;
 +  focused: boolean;
-+  sends: readonly SendAttempt[];
-+  awaitingReply: boolean;
++  awaiting?: SendAttempt;
 +  runId?: string;
 +  canStopDirect: boolean;
 +  stopDirectBotWork: () => void;
 +}) {
-+  const stopRequestedFor = useRef<SendAttempt | undefined>(undefined);
++  const requested = useRef<{ attempt: SendAttempt; threadKey?: string } | undefined>(undefined);
 +  useEffect(() => {
-+    const pending = stopRequestedFor.current;
++    const pending = requested.current;
 +    if (!pending) return;
-+    if (focused && pending.payload.originThreadKey === threadKey) {
-+      if (pending.state === "pending" && sends.includes(pending)) return;
-+      if (pending.state === "accepted" && pending.acceptedRun) {
-+        if (!canStopDirect && awaitingReply) return;
-+        if (canStopDirect && pending.acceptedRun.runId === runId) stopDirectBotWork();
++    const { attempt } = pending;
++    if (focused && pending.threadKey === threadKey) {
++      // The live run can arrive before the send RPC supplies its id.
++      if (attempt.state === "pending") return;
++      if (attempt.state === "accepted" && attempt.acceptedRun) {
++        if (!canStopDirect && awaiting === attempt) return;
++        if (canStopDirect && attempt.acceptedRun.runId === runId) stopDirectBotWork();
 +      }
 +    }
-+    stopRequestedFor.current = undefined;
-+  }, [threadKey, focused, sends, awaitingReply, runId, canStopDirect, stopDirectBotWork]);
++    requested.current = undefined;
++  });
 +  return () => {
 +    if (canStopDirect) stopDirectBotWork();
-+    else if (awaitingReply)
-+      stopRequestedFor.current = sends.find(
-+        (attempt) => attempt.state === "pending" || attempt.state === "accepted",
-+      );
++    else if (awaiting) requested.current = { attempt: awaiting, threadKey };
 +  };
 +}
 diff --git a/apps/mobile/lib/thread/send/thread-feedback.test.tsx b/apps/mobile/lib/thread/send/thread-feedback.test.tsx
-index 2b88e6d..67eda34 100644
+index 2b88e6d..76f89ae 100644
 --- a/apps/mobile/lib/thread/send/thread-feedback.test.tsx
 +++ b/apps/mobile/lib/thread/send/thread-feedback.test.tsx
 @@ -99,6 +99,9 @@ vi.mock("../../platform/store-review", () => ({ noteRunCompleted: vi.fn() }));
@@ -2729,8 +2838,201 @@ index 2b88e6d..67eda34 100644
    cancelAnimation: vi.fn(),
    Easing: { linear: vi.fn() },
    useAnimatedStyle: () => ({}),
+@@ -135,8 +143,22 @@ let feedback: ReturnType<typeof useThreadFeedback>;
+ let nonces = 0;
+ let needsModel: boolean | undefined;
+ const retry = vi.fn();
+-function Probe({ threadKey }: { threadKey: string }) {
+-  feedback = useThreadFeedback(threadKey, () => `nonce-${++nonces}`);
++function Probe({
++  threadKey,
++  threadId,
++  seq,
++}: {
++  threadKey: string;
++  threadId?: string;
++  seq?: number;
++}) {
++  feedback = useThreadFeedback(
++    threadKey,
++    () => `nonce-${++nonces}`,
++    seq === undefined ? undefined : new Set([seq]),
++    seq,
++    threadId,
++  );
+   return feedback.unsentSends.map((attempt) => (
+     <FailedSendBubble
+       key={attempt.clientNonce}
+@@ -309,6 +331,27 @@ describe("scoped mobile outbox", () => {
+     }
+   });
+ 
++  it("separates a bot's shared and private outboxes even when their message sequences coincide", async () => {
++    const privateRoot = createRoot(document.createElement("div"));
++    try {
++      act(() => root.render(<Probe threadKey="bot-1" threadId="shared" />));
++      const attempt = feedback.sendAttempt({
++        ...payload("Shared message"),
++        expectedThreadId: "shared",
++      });
++      await act(async () => {
++        await feedback.send(attempt);
++      });
++      expect(container.textContent).toContain("Shared message");
++      act(() => privateRoot.render(<Probe threadKey="bot-1" threadId="private" seq={42} />));
++      expect(feedback.unsentSends).toEqual([]);
++      expect(container.textContent).toContain("Shared message");
++      act(() => root.render(<Probe threadKey="bot-1" threadId="shared" seq={42} />));
++      expect(container.textContent).toBe("");
++    } finally {
++      act(() => privateRoot.unmount());
++    }
++  });
+   it("shows the optimistic payload before confirmation, then replaces it with the echo", async () => {
+     let reply: Deferred<{ seq: number }> | undefined;
+     request.mockImplementation(async (proc) => {
+diff --git a/apps/mobile/lib/thread/send/thread-feedback.ts b/apps/mobile/lib/thread/send/thread-feedback.ts
+index a36d645..70d50c1 100644
+--- a/apps/mobile/lib/thread/send/thread-feedback.ts
++++ b/apps/mobile/lib/thread/send/thread-feedback.ts
+@@ -274,6 +274,10 @@ const acceptedWithoutSeq = new Set<SendAttempt>();
+ export const ACCEPTED_WITHOUT_SEQ_GRACE_MS = 5_000;
+ const watchers = new Set<() => void>();
+ const deliveredListeners = new Set<(attempt: SendAttempt) => void>();
++/** A bot can have both a shared and a private chat. Their message sequences are independent. */
++function receiptKey(payload: SendPayload) {
++  return payload.expectedThreadId ?? payload.originThreadKey;
++}
+ const echoes = new Map<string, Set<number>>();
+ const screens = new Map<string, number>();
+ const screenLatestSeq = new Map<string, number>();
+@@ -481,7 +485,7 @@ export function confirmAcceptedThrough(
+   const known = screenLatestSeq.get(threadKey);
+   if (known === undefined || latestSeq > known) screenLatestSeq.set(threadKey, latestSeq);
+   for (const attempt of [...unsentSends]) {
+-    if (attempt.payload.originThreadKey !== threadKey) continue;
++    if (receiptKey(attempt.payload) !== threadKey) continue;
+     if (attempt.acceptedSeq !== undefined && attempt.acceptedSeq <= latestSeq) {
+       remove(attempt);
+       continue;
+@@ -510,7 +514,7 @@ export function confirmEchoes(threadKey: string, seqs: Iterable<number>) {
+   echoes.set(threadKey, seen);
+   for (const attempt of unsentSends) {
+     if (
+-      attempt.payload.originThreadKey === threadKey &&
++      receiptKey(attempt.payload) === threadKey &&
+       attempt.acceptedSeq !== undefined &&
+       seen.has(attempt.acceptedSeq)
+     )
+@@ -578,16 +582,17 @@ export function sendWaitingMessages(force = false): Promise<void> {
+           attempt.state = "accepted";
+           attempt.acceptedSeq = seq;
+           for (const listener of deliveredListeners) listener(attempt);
+-          const currentScreenSeq = screenLatestSeq.get(attempt.payload.originThreadKey);
++          const key = receiptKey(attempt.payload);
++          const currentScreenSeq = screenLatestSeq.get(key);
+           const confirmedBySeqAdvance =
+             currentScreenSeq !== undefined &&
+             (attempt.baselineLatestSeq === undefined ||
+               currentScreenSeq > attempt.baselineLatestSeq);
+           if (
+             !attempt.payload.plan.shouldSend ||
+-            !screens.has(attempt.payload.originThreadKey) ||
++            !screens.has(key) ||
+             attempt.payload.reroutedToGroup ||
+-            (seq !== undefined && echoes.get(attempt.payload.originThreadKey)?.has(seq)) ||
++            (seq !== undefined && echoes.get(key)?.has(seq)) ||
+             (seq === undefined && confirmedBySeqAdvance)
+           )
+             remove(attempt);
+@@ -662,52 +667,56 @@ export function useThreadFeedback(
+   newNonce: () => string,
+   echoed?: ReadonlySet<number>,
+   latestSeq?: number,
++  shownThreadId?: string,
+ ) {
++  const screenKey = shownThreadId ?? threadKey;
+   const [error, setError] = useState<string | null>(null);
+   const allSends = useSyncExternalStore(subscribe, getUnsentSends, getUnsentSends);
+-  const activeThread = useRef(threadKey);
+-  activeThread.current = threadKey;
+-  useEffect(() => setError(null), [threadKey]);
++  const activeThread = useRef(screenKey);
++  activeThread.current = screenKey;
++  useEffect(() => setError(null), [screenKey]);
+   useEffect(() => {
+-    if (!threadKey) return;
+-    screens.set(threadKey, (screens.get(threadKey) ?? 0) + 1);
++    if (!screenKey) return;
++    screens.set(screenKey, (screens.get(screenKey) ?? 0) + 1);
+     return () => {
+-      const remaining = (screens.get(threadKey) ?? 1) - 1;
++      const remaining = (screens.get(screenKey) ?? 1) - 1;
+       if (remaining) {
+-        screens.set(threadKey, remaining);
++        screens.set(screenKey, remaining);
+         return;
+       }
+-      screens.delete(threadKey);
+-      echoes.delete(threadKey);
+-      screenLatestSeq.delete(threadKey);
++      screens.delete(screenKey);
++      echoes.delete(screenKey);
++      screenLatestSeq.delete(screenKey);
+       for (const attempt of unsentSends) {
+-        if (attempt.payload.originThreadKey === threadKey && attempt.acceptedSeq !== undefined)
++        if (receiptKey(attempt.payload) === screenKey && attempt.acceptedSeq !== undefined)
+           remove(attempt);
+       }
+     };
+-  }, [threadKey]);
++  }, [screenKey]);
+   useEffect(() => {
+-    if (threadKey && echoed) confirmEchoes(threadKey, echoed);
+-  }, [threadKey, echoed]);
++    if (screenKey && echoed) confirmEchoes(screenKey, echoed);
++  }, [screenKey, echoed]);
+   useEffect(() => {
+-    confirmAcceptedThrough(threadKey, latestSeq);
+-  }, [threadKey, latestSeq]);
++    confirmAcceptedThrough(screenKey, latestSeq);
++  }, [screenKey, latestSeq]);
+   return {
+     error,
+     setError(value: string | null) {
+-      if (threadKey === activeThread.current) setError(value);
++      if (screenKey === activeThread.current) setError(value);
+     },
+     refreshed(key = threadKey) {
+-      if (key === activeThread.current) setError(null);
+-      if (key) {
++      if (key !== threadKey || screenKey !== activeThread.current) return;
++      setError(null);
++      if (screenKey) {
+         for (const attempt of [...acceptedWithoutSeq]) {
+-          if (attempt.payload.originThreadKey === key) remove(attempt);
++          if (receiptKey(attempt.payload) === screenKey) remove(attempt);
+         }
+       }
+     },
+     unsentSends: allSends.filter(
+       (a) =>
+         a.payload.originThreadKey === threadKey &&
++        (!a.payload.expectedThreadId || a.payload.expectedThreadId === shownThreadId) &&
+         inScope(a) &&
+         !(a.acceptedSeq !== undefined && echoed?.has(a.acceptedSeq)),
+     ),
+@@ -726,7 +735,7 @@ export function useThreadFeedback(
+         clientNonce: newNonce(),
+         artifactIds: new Map(initialArtifactIds ?? []),
+         state: "queued",
+-        baselineLatestSeq: screenLatestSeq.get(payload.originThreadKey) ?? latestSeq,
++        baselineLatestSeq: screenLatestSeq.get(receiptKey(payload)) ?? latestSeq,
+         session: sessionCount,
+         ...scope,
+       };
 diff --git a/apps/mobile/lib/thread/send/thread-send.test.tsx b/apps/mobile/lib/thread/send/thread-send.test.tsx
-index c56faca..cee30c9 100644
+index c56faca..24f3159 100644
 --- a/apps/mobile/lib/thread/send/thread-send.test.tsx
 +++ b/apps/mobile/lib/thread/send/thread-send.test.tsx
 @@ -75,7 +75,9 @@ async function chat(
@@ -2761,7 +3063,7 @@ index c56faca..cee30c9 100644
      moveChat: (key: string) =>
        act(async () => {
          attachmentKey = key;
-@@ -163,6 +167,45 @@ async function chat(
+@@ -163,6 +167,53 @@ async function chat(
    };
  }
  
@@ -2797,6 +3099,14 @@ index c56faca..cee30c9 100644
 +    expect(view.refresh).toHaveBeenCalledOnce();
 +    delivered({ ...attempt, acceptedSeq: undefined });
 +    expect(view.refresh).toHaveBeenCalledTimes(2);
++    view.snapRef.current = { botId: "bot-1", threadId: "private", messages: [] };
++    delivered({
++      ...attempt,
++      payload: { ...attempt.payload, expectedThreadId: "shared" },
++      acceptedSeq: undefined,
++      acceptedRun: { runId: "old", taskId: "t" },
++    });
++    expect(view.refresh).toHaveBeenCalledTimes(2);
 +  } finally {
 +    await act(async () => view.root.unmount());
 +    subscription.mockRestore();
@@ -2808,7 +3118,7 @@ index c56faca..cee30c9 100644
    let delivered!: Parameters<typeof feedbackModule.subscribeDelivered>[0];
    const subscription = vi
 diff --git a/apps/mobile/lib/thread/send/thread-send.ts b/apps/mobile/lib/thread/send/thread-send.ts
-index 33d6d66..3b1cc82 100644
+index 33d6d66..6c63e07 100644
 --- a/apps/mobile/lib/thread/send/thread-send.ts
 +++ b/apps/mobile/lib/thread/send/thread-send.ts
 @@ -1,4 +1,5 @@
@@ -2817,7 +3127,41 @@ index 33d6d66..3b1cc82 100644
  import type { LoginFieldInput, MessageReaction } from "@rakazo/contracts";
  import {
    MAX_REPLY_QUOTES,
-@@ -551,8 +552,8 @@ export function useThreadSend({
+@@ -436,6 +437,7 @@ export function useThreadSend({
+     const initialGroupTarget = groupId;
+     const originThreadKey = initialGroupTarget ?? initialBotTarget;
+     if (!originThreadKey) return false;
++    const expectedThreadId = initialBotTarget ? shownThreadIdRef?.current : undefined;
+     const activeSwarmMode = Boolean(
+       options?.swarmMode ?? composerRef.current?.isSwarmMode?.() ?? swarmModeDefault,
+     );
+@@ -464,9 +466,15 @@ export function useThreadSend({
+     const name = `voice-${Date.now()}.m4a`;
+     const mimeType = inferAttachmentMimeType(name, clip.mimeType);
+     const plan = resolveComposerSendPlan({ text: "", mentions: [], hasAttachments: true });
++    if (
++      !isCurrentTarget(initialBotTarget, initialGroupTarget) ||
++      (initialBotTarget && expectedThreadId !== shownThreadIdRef?.current)
++    )
++      return false;
+     let attempt: SendAttempt;
+     try {
+       attempt = feedback.sendAttempt({
++        expectedThreadId,
+         originThreadKey,
+         displayText: "",
+         replyPreview: null,
+@@ -539,6 +547,9 @@ export function useThreadSend({
+       .catch(() => undefined);
+     if (
+       attempt.payload.originThreadKey !== (activeGroupId.current ?? activeBotId.current) ||
++      (attempt.payload.expectedThreadId &&
++        attempt.payload.expectedThreadId !==
++          (history.snapRef.current?.threadId ?? shownThreadIdRef?.current)) ||
+       !navigation.isFocused()
+     )
+       return;
+@@ -551,8 +562,8 @@ export function useThreadSend({
        return;
      }
      if (isCurrentTarget(botTarget, groupTarget)) {
@@ -2828,7 +3172,7 @@ index 33d6d66..3b1cc82 100644
        if (botTarget && attempt.acceptedRun) {
          const shown = history.snapRef.current;
          const receipt = { botId: botTarget, ...attempt.acceptedRun };
-@@ -560,10 +561,26 @@ export function useThreadSend({
+@@ -560,10 +571,26 @@ export function useThreadSend({
          if (next !== shown) history.commitSnap(next);
        }
        if (history.pinnedAroundRef.current) showLatest();

@@ -396,8 +396,12 @@ grep -q 'unreadCount, true' apps/mobile/components/inbox/inbox-activity.tsx
 grep -q 'state: "queued" | "pending" | "accepted" | "failed" | "refused"' apps/mobile/lib/thread/send/thread-feedback.ts
 grep -q 'attempt.state = "accepted";' apps/mobile/lib/thread/send/thread-feedback.ts
 grep -q 'export function confirmAcceptedThrough' apps/mobile/lib/thread/send/thread-feedback.ts
-grep -q 'confirmAcceptedThrough(threadKey, latestSeq)' apps/mobile/lib/thread/send/thread-feedback.ts
-grep -q 'useThreadFeedback(threadKey, newClientId, echoed, latestTranscriptSeq)' apps/mobile/components/thread/thread-screen.tsx
+# The same bot's private and shared conversations have separate sequence counters.
+grep -Fq 'const screenKey = shownThreadId ?? threadKey;' apps/mobile/lib/thread/send/thread-feedback.ts
+grep -Fq 'confirmAcceptedThrough(screenKey, latestSeq)' apps/mobile/lib/thread/send/thread-feedback.ts
+grep -Fq 'receiptKey(attempt.payload) === threadKey' apps/mobile/lib/thread/send/thread-feedback.ts
+tr -d '[:space:]' < apps/mobile/components/thread/thread-screen.tsx |
+  grep -E 'useThreadFeedback\(threadKey,newClientId,echoed,latestTranscriptSeq,shownThreadId,?\)' >/dev/null
 grep -q 'const SEND_TIMEOUT_MS' apps/mobile/lib/thread/send/thread-feedback.ts
 grep -q 'timeoutMs: SEND_TIMEOUT_MS' apps/mobile/lib/thread/send/thread-feedback.ts
 grep -q 'const accepted = state === "accepted";' apps/mobile/components/thread/failed-send-bubble.tsx

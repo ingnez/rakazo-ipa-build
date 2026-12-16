@@ -1,0 +1,3089 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index f2c2ef6..65fbb06 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -153,7 +153,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.rakazo.app",
+-      "buildNumber": "42",
++      "buildNumber": "43",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/composer/thread-composer.test.tsx b/apps/mobile/components/composer/thread-composer.test.tsx
+index 1d4ed31..67a16d4 100644
+--- a/apps/mobile/components/composer/thread-composer.test.tsx
++++ b/apps/mobile/components/composer/thread-composer.test.tsx
+@@ -121,9 +121,23 @@ vi.mock("react-native-worklets", () => ({
+   scheduleOnRN: (callback: (...args: unknown[]) => void, ...args: unknown[]) => callback(...args),
+ }));
+ vi.mock("react-native-reanimated", () => ({
++  FadeIn: { delay: () => ({ duration: () => undefined }) },
++  ZoomIn: { duration: () => undefined },
+   default: {
+-    View: ({ children, style }: { children?: ReactNode; style?: object }) =>
+-      createElement("div", { "data-style": JSON.stringify(style) }, children),
++    View: ({
++      children,
++      style,
++      testID,
++    }: {
++      children?: ReactNode;
++      style?: object;
++      testID?: string;
++    }) =>
++      createElement(
++        "div",
++        { "data-testid": testID, "data-style": JSON.stringify(style) },
++        children,
++      ),
+   },
+   useSharedValue: <T,>(initial: T) => ({ value: initial }),
+   useAnimatedStyle: (style: () => object) => style(),
+@@ -351,6 +365,7 @@ vi.mock("@expo/ui/community/menu", () => ({
+           "button",
+           {
+             key: action.id,
++            type: "button",
+             "data-menu-action": action.id,
+             "aria-label": action.title,
+             onClick: () => onPressAction({ nativeEvent: { event: action.id } }),
+@@ -1943,6 +1958,25 @@ describe("thread composer isolation", () => {
+     expect(JSON.parse(expandedInput.parentElement!.dataset.style!).paddingBottom).toBe(16 + 34);
+   });
+ 
++  it("turns the pressed Send control straight into Stop and restores Call on completion", () => {
++    const onStop = vi.fn();
++    const send = async () => {
++      composer.current!.reset();
++      root.render(<ThreadHarness botId="bot-1" canStop onStop={onStop} />);
++    };
++    render({ botId: "bot-1", send });
++    type("New message");
++    const sendButton = container.querySelector(labelled("Send"));
++    press("Send");
++    expect(container.querySelector(labelled("Stop generating"))).toBe(sendButton);
++    expect(container.querySelector(labelled("Call"))).toBeNull();
++    press("Stop generating");
++    expect(onStop).toHaveBeenCalledOnce();
++    render({ botId: "bot-1" });
++    expect(container.querySelector(labelled("Stop generating"))).toBeNull();
++    expect(container.querySelector(labelled("Call"))).not.toBeNull();
++  });
++
+   it("keeps Stop available beside Send during a native turn and preserves the draft when stopped", async () => {
+     const onStop = vi.fn();
+     const send = vi.fn(async () => undefined);
+diff --git a/apps/mobile/components/composer/thread-composer.tsx b/apps/mobile/components/composer/thread-composer.tsx
+index 0a12aca..56ff6fc 100644
+--- a/apps/mobile/components/composer/thread-composer.tsx
++++ b/apps/mobile/components/composer/thread-composer.tsx
+@@ -48,6 +48,7 @@ import {
+   useWindowDimensions,
+   View,
+ } from "react-native";
++import Animated, { FadeIn, ZoomIn } from "react-native-reanimated";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { resolveVoiceButton, useChatAppearance } from "../../lib/appearance/chat-appearance";
+ import { useComposerDictation } from "../../lib/composer/composer-dictation";
+@@ -868,6 +869,30 @@ export const ThreadComposer = memo(function ThreadComposer({
+     }
+   }, [sendAfterDictation, recording, canSend, send]);
+ 
++  const stopButton =
++    canStop && !onCall && dictation.status === "idle" ? (
++      <PressScale
++        testID="composer-stop"
++        accessibilityRole="button"
++        accessibilityLabel={t`Stop generating`}
++        containerStyle={{ alignSelf: "center" }}
++        hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
++        onPress={onStop}
++        scaleTo={0.92}
++      >
++        <GlassSurface
++          shape="circle"
++          tint={tokens.foreground}
++          style={composerPillStyle}
++          fallbackStyle={{ backgroundColor: tokens.foreground }}
++        >
++          <Animated.View entering={ZoomIn.duration(140)}>
++            <NativeSymbol ios="stop.fill" android="stop" size={15} color={tokens.background} />
++          </Animated.View>
++        </GlassSurface>
++      </PressScale>
++    ) : null;
++
+   return (
+     <>
+       {mentionOptions.length ? (
+@@ -1284,7 +1309,8 @@ export const ThreadComposer = memo(function ThreadComposer({
+                   // The placeholder is clipped to the field's own box: with a long model name the
+                   // field can shrink, and text that overflowed its box used to draw under the
+                   // chip instead of ending in an ellipsis.
+-                  <View
++                  <Animated.View
++                    entering={canStop ? FadeIn.delay(150).duration(160) : undefined}
+                     testID="composer-placeholder"
+                     pointerEvents="none"
+                     importantForAccessibility="no-hide-descendants"
+@@ -1310,7 +1336,7 @@ export const ThreadComposer = memo(function ThreadComposer({
+                     >
+                       {readingHistory ? t`Message` : composerPrompt}
+                     </Text>
+-                  </View>
++                  </Animated.View>
+                 ) : null}
+                 <TextInput
+                   ref={inputRef}
+@@ -1464,34 +1490,7 @@ export const ThreadComposer = memo(function ThreadComposer({
+                 </GlassSurface>
+               </Pressable>
+             )}
+-            {canStop &&
+-            !onCall &&
+-            dictation.status === "idle" &&
+-            (!canSend || keepStopWhileTyping) ? (
+-              <PressScale
+-                testID="composer-stop"
+-                accessibilityRole="button"
+-                accessibilityLabel={t`Stop generating`}
+-                containerStyle={{ alignSelf: "center" }}
+-                hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+-                onPress={onStop}
+-                scaleTo={0.92}
+-              >
+-                <GlassSurface
+-                  shape="circle"
+-                  tint={tokens.foreground}
+-                  style={composerPillStyle}
+-                  fallbackStyle={{ backgroundColor: tokens.foreground }}
+-                >
+-                  <NativeSymbol
+-                    ios="stop.fill"
+-                    android="stop"
+-                    size={15}
+-                    color={tokens.background}
+-                  />
+-                </GlassSurface>
+-              </PressScale>
+-            ) : null}
++            {canSend && keepStopWhileTyping ? stopButton : null}
+             {botId && !canStop && !onCall && dictation.status === "idle" && !canSend ? (
+               <Pressable
+                 accessibilityRole="button"
+@@ -1563,7 +1562,7 @@ export const ThreadComposer = memo(function ThreadComposer({
+                 </GlassSurface>
+               </Pressable>
+             ) : null}
+-            {/* Send takes the waveform/call-controls place while there is something to send. */}
++            {/* Keep the same press spring through the send-to-stop transition. */}
+             {canSend ? (
+               <PressScale
+                 accessibilityRole="button"
+@@ -1593,7 +1592,9 @@ export const ThreadComposer = memo(function ThreadComposer({
+                   </View>
+                 </GlassSurface>
+               </PressScale>
+-            ) : null}
++            ) : (
++              stopButton
++            )}
+             {/* While dictation listens the bar takes the capsule: stop, the way to cancel, send. */}
+             {dictation.status === "listening" ? (
+               <ComposerDictationBar
+diff --git a/apps/mobile/components/mini-window/mini-window.tsx b/apps/mobile/components/mini-window/mini-window.tsx
+index 7589ee5..5d1e71e 100644
+--- a/apps/mobile/components/mini-window/mini-window.tsx
++++ b/apps/mobile/components/mini-window/mini-window.tsx
+@@ -1,55 +1,39 @@
+ import { useLingui } from "@lingui/react/macro";
+-import { fontWeight, MAX_FONT_SCALE, typeScale } from "@rakazo/ui-tokens";
+-import { useQuery } from "@tanstack/react-query";
++import { maskSecretsInText } from "@rakazo/core";
++import { darkTokens, fontWeight } from "@rakazo/ui-tokens";
+ import { useRouter } from "expo-router";
+-import { useEffect, useMemo } from "react";
++import { useContext, useEffect, useMemo } from "react";
+ import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+ import { Gesture, GestureDetector } from "react-native-gesture-handler";
++import { useKeyboardContext } from "react-native-keyboard-controller";
+ import Animated, {
+   FadeIn,
+   FadeOut,
+   useAnimatedStyle,
++  useDerivedValue,
+   useReducedMotion,
+   useSharedValue,
+   withSpring,
+ } from "react-native-reanimated";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { scheduleOnRN } from "react-native-worklets";
+-import type { MiniWindowTarget } from "../../lib/mini-window/mini-window-store";
++import { translucentColor } from "../../lib/appearance/color";
++import { ThreadDockHeightContext } from "../../lib/layout/content-bottom-inset";
++import { miniWindowPreview, useMiniWindowLive } from "../../lib/mini-window/mini-window-live";
++import type { MiniWindowState } from "../../lib/mini-window/mini-window-store";
+ import {
+   closeMiniWindow,
+   miniWindowRoute,
+-  setMiniWindowCollapsed,
+   useMiniWindow,
+ } from "../../lib/mini-window/mini-window-store";
+ import { hapticSelection } from "../../lib/native/haptics";
+-import {
+-  systemGreen,
+-  useDuetTokens,
+-  useMobileTokens,
+-  useResolvedAppearance,
+-} from "../../lib/native/native";
+-import { useAppActive } from "../../lib/platform/app-foreground";
+-import { queryClient, rpcQuery } from "../../lib/query/query";
+-import {
+-  localizeTaskStepLabel,
+-  TASK_STEPS_POLL_MS,
+-  TASK_WAITING_STATUS,
+-  taskElapsedLabel,
+-  taskIsOpen,
+-  taskStatusLabel,
+-  taskStepDisplayLabel,
+-  taskTimelineSteps,
+-} from "../../lib/task-steps";
++import { useDuetTokens, useMobileTokens } from "../../lib/native/native";
+ import { NativeSymbol } from "../native/native-symbol";
+ 
+ const MARGIN = 12;
+-const TOP_CLEARANCE = 56;
++const TOP_CLEARANCE = 76;
+ const BOTTOM_CLEARANCE = 104;
+-const WINDOW_HEIGHT = 108;
+-const CAPSULE_HEIGHT = 40;
+-const CAPSULE_WIDTH = 168;
+-const RADIUS = 18;
++const RADIUS = 16;
+ const SPRING = { damping: 22, stiffness: 260, mass: 0.8 } as const;
+ 
+ /** Which corner the window rests in; kept for the session so it reopens where it was left. */
+@@ -59,34 +43,36 @@ function saveCorner(right: boolean, bottom: boolean) {
+   corner = { right, bottom };
+ }
+ 
+-/**
+- * A small window over every screen that keeps one conversation or task in sight while the person
+- * does something else. It can be dragged to any corner, folded into a capsule, or closed; tapping
+- * it opens the full view again. Movement runs on the UI thread and only moves the layer, so it
+- * stays smooth at 120 Hz.
+- */
+ export function MiniWindow() {
+   const state = useMiniWindow();
+-  if (!state) return null;
+-  return <MiniWindowFrame target={state.target} collapsed={state.collapsed} />;
++  return state ? <MiniWindowFrame key={state.id} state={state} /> : null;
+ }
+ 
+-function MiniWindowFrame({ target, collapsed }: { target: MiniWindowTarget; collapsed: boolean }) {
++function MiniWindowFrame({ state }: { state: NonNullable<MiniWindowState> }) {
++  const { target } = state;
+   const { t } = useLingui();
+   const router = useRouter();
+   const tokens = useMobileTokens();
+   const duet = useDuetTokens();
+-  const appearance = useResolvedAppearance();
+   const insets = useSafeAreaInsets();
+   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+   const reduceMotion = useReducedMotion();
+-  const live = useTaskLive(target);
+-
+-  const width = collapsed ? CAPSULE_WIDTH : Math.min(260, Math.round(screenWidth * 0.64));
+-  const height = collapsed ? CAPSULE_HEIGHT : WINDOW_HEIGHT;
+-  const minX = MARGIN;
+-  const maxX = screenWidth - width - MARGIN;
+-  const minY = insets.top + TOP_CLEARANCE;
++  const {
++    reanimated: { height: keyboardHeight },
++  } = useKeyboardContext();
++  const dock = useContext(ThreadDockHeightContext);
++  const content = useMiniWindowLive(state);
++  const { rows, status, running } = useMemo(() => miniWindowPreview(content), [content]);
++  const title = maskSecretsInText(
++    content.snapshot?.helperOrigin?.taskTitle || content.steps?.title || target.title,
++  );
++  const summary =
++    status || (running ? t`Working…` : target.kind === "thread" ? t`Message` : t`Task`);
++  const width = Math.min(220, Math.round(screenWidth / 3), Math.round(screenHeight * 0.36));
++  const height = Math.round(width * 1.5);
++  const minX = insets.left + MARGIN;
++  const maxX = screenWidth - insets.right - width - MARGIN;
++  const minY = insets.top + (screenWidth > screenHeight ? 48 : TOP_CLEARANCE);
+   const maxY = Math.max(minY, screenHeight - height - insets.bottom - BOTTOM_CLEARANCE);
+ 
+   const x = useSharedValue(corner.right ? maxX : minX);
+@@ -101,14 +87,24 @@ function MiniWindowFrame({ target, collapsed }: { target: MiniWindowTarget; coll
+     y.value = reduceMotion ? toY : withSpring(toY, SPRING);
+   }, [maxX, maxY, minX, minY, reduceMotion, x, y]);
+ 
++  const liveBottom = useDerivedValue(() => {
++    const keyboard = Math.max(0, -keyboardHeight.value);
++    const clearance = Math.max(
++      insets.bottom + BOTTOM_CLEARANCE,
++      keyboard + Math.max(70, dock?.value ?? 0) + MARGIN,
++    );
++    return Math.max(insets.top, screenHeight - clearance - height);
++  });
++
+   const drag = Gesture.Pan()
+     .minDistance(6)
+     .onStart(() => {
+       lifted.value = 1;
++      y.value = Math.min(liveBottom.value, y.value);
+     })
+     .onChange((event) => {
+-      x.value += event.changeX;
+-      y.value += event.changeY;
++      x.value = Math.max(minX, Math.min(maxX, x.value + event.changeX));
++      y.value = Math.min(liveBottom.value, Math.max(minY, y.value + event.changeY));
+     })
+     .onFinalize((event) => {
+       // A tap ends here too; only a drag that started moves the window.
+@@ -118,250 +114,207 @@ function MiniWindowFrame({ target, collapsed }: { target: MiniWindowTarget; coll
+       const projectedX = x.value + event.velocityX * 0.12;
+       const projectedY = y.value + event.velocityY * 0.12;
+       const right = projectedX + width / 2 > screenWidth / 2;
+-      const bottom = projectedY + height / 2 > (minY + maxY + height) / 2;
+-      x.value = withSpring(right ? maxX : minX, { ...SPRING, velocity: event.velocityX });
+-      y.value = withSpring(bottom ? maxY : minY, { ...SPRING, velocity: event.velocityY });
++      const bottom = projectedY > (minY + liveBottom.value) / 2;
++      const endX = right ? maxX : minX;
++      const endY = bottom ? maxY : minY;
++      x.value = reduceMotion
++        ? endX
++        : withSpring(endX, { ...SPRING, overshootClamping: true, velocity: event.velocityX });
++      y.value = reduceMotion
++        ? endY
++        : withSpring(endY, { ...SPRING, overshootClamping: true, velocity: event.velocityY });
+       scheduleOnRN(saveCorner, right, bottom);
+     });
+ 
+-  const frameStyle = useAnimatedStyle(() => ({
+-    transform: [
+-      { translateX: x.value },
+-      { translateY: y.value },
+-      { scale: lifted.value ? 1.03 : 1 },
+-    ],
+-  }));
++  const frameStyle = useAnimatedStyle(() => {
++    return {
++      transform: [
++        { translateX: x.value },
++        {
++          translateY: Math.min(liveBottom.value, y.value),
++        },
++        { scale: lifted.value && !reduceMotion ? 1.02 : 1 },
++      ],
++    };
++  });
+ 
+   const open = () => {
+     hapticSelection();
+     closeMiniWindow();
+-    router.push(miniWindowRoute(target));
+-  };
+-
+-  const dotColor =
+-    live.status === "failed"
+-      ? tokens.destructive
+-      : live.status === "completed"
+-        ? systemGreen(appearance)
+-        : live.status === TASK_WAITING_STATUS
+-          ? tokens.warning
+-          : live.open
+-            ? tokens.primary
+-            : tokens.mutedForeground;
+-
+-  const surface = {
+-    backgroundColor: tokens.card,
+-    borderColor: duet.pipBorder,
+-    shadowColor: duet.reactionShadow,
+-    width,
+-    height,
+-    borderRadius: collapsed ? CAPSULE_HEIGHT / 2 : RADIUS,
++    router.push(miniWindowRoute({ ...target, title }));
+   };
+ 
+   return (
+     <GestureDetector gesture={drag}>
+       <Animated.View
+-        pointerEvents="box-none"
+-        style={[styles.frame, { width, height }, frameStyle]}
++        testID="mini-window"
++        style={[
++          styles.frame,
++          { width, height, backgroundColor: tokens.background, shadowColor: duet.reactionShadow },
++          frameStyle,
++        ]}
+         entering={reduceMotion ? undefined : FadeIn.duration(160)}
+         exiting={reduceMotion ? undefined : FadeOut.duration(120)}
+       >
+-        {collapsed ? (
+-          <Pressable
+-            accessibilityRole="button"
+-            accessibilityLabel={t`Expand window`}
+-            onPress={() => {
+-              hapticSelection();
+-              setMiniWindowCollapsed(false);
+-            }}
+-            style={[styles.surface, styles.capsule, surface]}
++        <Pressable
++          testID="mini-window-open"
++          accessibilityRole="button"
++          accessibilityLabel={[t`Open full view`, title, summary].join(", ")}
++          onPress={open}
++          style={[styles.surface, { borderColor: duet.pipBorder }]}
++        >
++          <View pointerEvents="none" style={styles.preview}>
++            {/* Pin the content to the bottom edge so a new line scrolls the old ones out
++                on the same layout pass, without a second JS scroll command. */}
++            <View style={styles.tail}>
++              {rows.map((row) => (
++                <View
++                  key={row.key}
++                  style={[
++                    styles.row,
++                    row.kind === "user" && [styles.user, { backgroundColor: tokens.chatUser }],
++                  ]}
++                >
++                  {row.kind === "step" ? (
++                    <NativeSymbol
++                      ios="chevron.right"
++                      android="chevron-forward"
++                      size={6}
++                      color={tokens.mutedForeground}
++                    />
++                  ) : null}
++                  <Text
++                    allowFontScaling={false}
++                    style={[
++                      styles.text,
++                      {
++                        color: row.kind === "user" ? tokens.chatUserForeground : tokens.foreground,
++                      },
++                      row.kind === "step" && [styles.step, { color: tokens.mutedForeground }],
++                    ]}
++                  >
++                    {row.text}
++                  </Text>
++                </View>
++              ))}
++              {running ? (
++                <View style={styles.dots}>
++                  {[0, 1, 2].map((i) => (
++                    <View
++                      key={i}
++                      style={[styles.dot, { backgroundColor: tokens.mutedForeground }]}
++                    />
++                  ))}
++                </View>
++              ) : null}
++            </View>
++          </View>
++          <View
++            pointerEvents="none"
++            style={[
++              styles.footer,
++              { backgroundColor: translucentColor(darkTokens.glassFill, 0.94) },
++            ]}
+           >
+-            <View style={[styles.dot, { backgroundColor: dotColor }]} />
+-            <Text
+-              numberOfLines={1}
+-              maxFontSizeMultiplier={MAX_FONT_SCALE}
+-              style={[styles.capsuleTitle, { color: tokens.foreground }]}
+-            >
+-              {live.elapsed && live.open ? `${live.elapsed} · ${target.title}` : target.title}
+-            </Text>
+-          </Pressable>
+-        ) : (
+-          <View style={[styles.surface, surface]}>
+-            <View style={styles.header}>
+-              <View style={[styles.dot, { backgroundColor: dotColor }]} />
+-              <Text
+-                numberOfLines={1}
+-                maxFontSizeMultiplier={MAX_FONT_SCALE}
+-                style={[styles.title, { color: tokens.foreground }]}
+-              >
+-                {target.title}
++            <View style={styles.heading}>
++              <NativeSymbol
++                ios="chevron.left.forwardslash.chevron.right"
++                android="code-slash"
++                size={10}
++                color={darkTokens.foreground}
++              />
++              <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={styles.title}>
++                {title}
+               </Text>
+-              <Pressable
+-                accessibilityRole="button"
+-                accessibilityLabel={t`Collapse window`}
+-                hitSlop={8}
+-                onPress={() => {
+-                  hapticSelection();
+-                  setMiniWindowCollapsed(true);
+-                }}
+-                style={styles.iconBtn}
+-              >
+-                <NativeSymbol
+-                  ios="minus"
+-                  android="remove"
+-                  size={13}
+-                  color={tokens.mutedForeground}
+-                />
+-              </Pressable>
+-              <Pressable
+-                accessibilityRole="button"
+-                accessibilityLabel={t`Close window`}
+-                hitSlop={8}
+-                onPress={() => {
+-                  hapticSelection();
+-                  closeMiniWindow();
+-                }}
+-                style={styles.iconBtn}
+-              >
+-                <NativeSymbol
+-                  ios="xmark"
+-                  android="close"
+-                  size={12}
+-                  color={tokens.mutedForeground}
+-                />
+-              </Pressable>
+             </View>
+-            <Pressable
+-              accessibilityRole="button"
+-              accessibilityLabel={t`Open full view`}
+-              onPress={open}
+-              style={styles.body}
+-            >
+-              <Text
+-                numberOfLines={2}
+-                maxFontSizeMultiplier={MAX_FONT_SCALE}
+-                style={[styles.line, { color: tokens.foreground }]}
+-              >
+-                {live.line || (target.kind === "thread" ? t`Open chat` : t`Open task`)}
+-              </Text>
+-              {live.meta ? (
+-                <Text
+-                  numberOfLines={1}
+-                  maxFontSizeMultiplier={MAX_FONT_SCALE}
+-                  style={[styles.meta, { color: tokens.mutedForeground }]}
+-                >
+-                  {live.meta}
+-                </Text>
+-              ) : null}
+-            </Pressable>
++            <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={styles.status}>
++              {summary}
++            </Text>
+           </View>
+-        )}
++        </Pressable>
++        <Pressable
++          testID="mini-window-close"
++          accessibilityRole="button"
++          accessibilityLabel={t`Close window`}
++          hitSlop={9}
++          onPress={() => {
++            hapticSelection();
++            closeMiniWindow();
++          }}
++          style={[styles.close, { backgroundColor: translucentColor(darkTokens.glassFill, 0.8) }]}
++        >
++          <NativeSymbol ios="xmark" android="close" size={12} color={darkTokens.foreground} />
++        </Pressable>
+       </Animated.View>
+     </GestureDetector>
+   );
+ }
+ 
+-/** What a watched task is doing now. Read while it is open and the app is on screen. */
+-function useTaskLive(target: MiniWindowTarget): {
+-  status?: string;
+-  open: boolean;
+-  line: string;
+-  meta: string;
+-  elapsed: string;
+-} {
+-  const active = useAppActive();
+-  const task = target.kind === "task" ? target.task : undefined;
+-  const taskId = task?.taskId;
+-  const query = useQuery(
+-    {
+-      ...rpcQuery("threads/taskSteps", {
+-        taskId: taskId ?? "",
+-        ...(task?.botId ? { botId: task.botId } : {}),
+-        ...(task?.groupId ? { groupId: task.groupId } : {}),
+-      }),
+-      enabled: Boolean(taskId) && active,
+-      retry: false,
+-      refetchInterval: (context) =>
+-        active && taskIsOpen(context.state.data?.status) ? TASK_STEPS_POLL_MS : false,
+-    },
+-    queryClient,
+-  );
+-  const data = query.data && query.data.id === taskId ? query.data : undefined;
+-  return useMemo(() => {
+-    if (!data) return { open: false, line: "", meta: "", elapsed: "" };
+-    const open = taskIsOpen(data.status);
+-    const last = taskTimelineSteps(data).at(-1);
+-    const current = data.currentStep ? localizeTaskStepLabel(data.currentStep).trim() : "";
+-    const line = (open ? current : "") || (last ? taskStepDisplayLabel(last) : "");
+-    const elapsed = taskElapsedLabel(data.elapsedMs);
+-    const meta = [taskStatusLabel(data.status), elapsed].filter(Boolean).join(" · ");
+-    return { status: data.status, open, line, meta, elapsed };
+-  }, [data]);
+-}
+-
+ const styles = StyleSheet.create({
+   frame: {
+     position: "absolute",
+     top: 0,
+     left: 0,
+     zIndex: 50,
+-  },
+-  surface: {
+-    borderWidth: 1,
++    borderRadius: RADIUS,
+     borderCurve: "continuous",
+-    // A solid surface lets iOS draw the shadow from its shape once instead of every frame.
+-    shadowOpacity: 0.18,
+-    shadowRadius: 14,
+-    shadowOffset: { width: 0, height: 6 },
++    shadowOpacity: 0.22,
++    shadowRadius: 12,
++    shadowOffset: { width: 0, height: 5 },
+     elevation: 8,
+-    overflow: "visible",
+   },
+-  capsule: {
+-    flexDirection: "row",
+-    alignItems: "center",
+-    paddingHorizontal: 14,
+-    gap: 8,
+-  },
+-  capsuleTitle: {
++  surface: {
+     flex: 1,
+-    ...typeScale.footnote,
+-    fontWeight: fontWeight.semibold,
++    borderWidth: StyleSheet.hairlineWidth,
++    borderRadius: RADIUS,
++    borderCurve: "continuous",
++    overflow: "hidden",
+   },
+-  header: {
+-    flexDirection: "row",
+-    alignItems: "center",
+-    gap: 8,
+-    paddingLeft: 12,
+-    paddingRight: 6,
+-    paddingTop: 8,
++  preview: { flex: 1, overflow: "hidden" },
++  tail: { position: "absolute", bottom: 5, left: 5, right: 5, gap: 5 },
++  row: { flexDirection: "row", alignItems: "center", gap: 2 },
++  user: {
++    alignSelf: "flex-end",
++    maxWidth: "90%",
++    borderRadius: 7,
++    paddingHorizontal: 5,
++    paddingVertical: 3,
+   },
+-  dot: {
+-    width: 8,
+-    height: 8,
+-    borderRadius: 4,
++  text: { fontSize: 6.5, lineHeight: 9, flexShrink: 1 },
++  step: { fontSize: 6, lineHeight: 8 },
++  dots: { flexDirection: "row", gap: 2, paddingVertical: 2 },
++  dot: { width: 2.5, height: 2.5, borderRadius: 2 },
++  footer: {
++    margin: 6,
++    marginTop: 0,
++    borderRadius: 10,
++    gap: 1,
++    paddingVertical: 5,
++    paddingHorizontal: 7,
+   },
++  heading: { flexDirection: "row", alignItems: "center", gap: 4 },
+   title: {
+-    flex: 1,
+-    ...typeScale.footnote,
++    fontSize: 10,
++    lineHeight: 13,
+     fontWeight: fontWeight.semibold,
+-  },
+-  iconBtn: {
+-    width: 26,
+-    height: 26,
+-    alignItems: "center",
+-    justifyContent: "center",
+-  },
+-  body: {
++    color: darkTokens.foreground,
+     flex: 1,
+-    paddingHorizontal: 12,
+-    paddingTop: 4,
+-    paddingBottom: 10,
+-    gap: 2,
+   },
+-  line: {
+-    ...typeScale.caption,
++  status: {
++    marginStart: 14,
++    fontSize: 9,
++    lineHeight: 12,
++    color: darkTokens.foreground,
++    opacity: 0.84,
+   },
+-  meta: {
+-    ...typeScale.footnote,
++  close: {
++    position: "absolute",
++    top: 5,
++    left: 5,
++    width: 24,
++    height: 24,
++    borderRadius: 12,
++    alignItems: "center",
++    justifyContent: "center",
+   },
+ });
+diff --git a/apps/mobile/components/tasks/task-subthread-screen.tsx b/apps/mobile/components/tasks/task-subthread-screen.tsx
+index 8f43e10..80d9c41 100644
+--- a/apps/mobile/components/tasks/task-subthread-screen.tsx
++++ b/apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -1880,20 +1880,25 @@ export function TaskSubthreadScreen({
+ 
+   // Keeps the task in a floating window over whatever is opened next.
+   const handleShrinkToWindow = useCallback(() => {
+-    showMiniWindow({
+-      kind: "task",
+-      title: taskTitle,
+-      task: {
+-        ...(resolvedHelperThreadId ? { helperThreadId: resolvedHelperThreadId } : {}),
+-        ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
+-        ...(resolvedCardMessageId ? { cardMessageId: resolvedCardMessageId } : {}),
+-        ...(resolvedBotId ? { botId: resolvedBotId } : {}),
+-        ...(resolvedGroupId ? { groupId: resolvedGroupId } : {}),
++    showMiniWindow(
++      {
++        kind: "task",
++        title: taskTitle,
++        task: {
++          ...(resolvedHelperThreadId ? { helperThreadId: resolvedHelperThreadId } : {}),
++          ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
++          ...(resolvedCardMessageId ? { cardMessageId: resolvedCardMessageId } : {}),
++          ...(resolvedBotId ? { botId: resolvedBotId } : {}),
++          ...(resolvedGroupId ? { groupId: resolvedGroupId } : {}),
++        },
+       },
+-    });
++      { snapshot, steps: stepsData },
++    );
+     handleBack();
+   }, [
+     handleBack,
++    snapshot,
++    stepsData,
+     resolvedBotId,
+     resolvedCardMessageId,
+     resolvedGroupId,
+@@ -2543,28 +2548,27 @@ export function TaskSubthreadScreen({
+                 </View>
+               </View>
+ 
+-              {isResolved ? null : (
+-                <Pressable
+-                  accessibilityRole="button"
+-                  accessibilityLabel={t`Shrink to window`}
+-                  onPress={handleShrinkToWindow}
+-                  hitSlop={8}
+-                  style={({ pressed }) => [
+-                    styles.circleBtn,
+-                    {
+-                      backgroundColor: pressed ? tokens.accent : cardSurface,
+-                      borderColor: cardBorder,
+-                    },
+-                  ]}
+-                >
+-                  <NativeSymbol
+-                    ios="pip.enter"
+-                    android="contract-outline"
+-                    size={16}
+-                    color={tokens.foreground}
+-                  />
+-                </Pressable>
+-              )}
++              <Pressable
++                testID="task-header-minimize"
++                accessibilityRole="button"
++                accessibilityLabel={t`Shrink to window`}
++                onPress={handleShrinkToWindow}
++                hitSlop={8}
++                style={({ pressed }) => [
++                  styles.circleBtn,
++                  {
++                    backgroundColor: pressed ? tokens.accent : cardSurface,
++                    borderColor: cardBorder,
++                  },
++                ]}
++              >
++                <NativeSymbol
++                  ios="pip.enter"
++                  android="contract-outline"
++                  size={16}
++                  color={tokens.foreground}
++                />
++              </Pressable>
+ 
+               <Pressable
+                 accessibilityRole="button"
+diff --git a/apps/mobile/components/thread/failed-send-bubble.tsx b/apps/mobile/components/thread/failed-send-bubble.tsx
+index 3032368..f9e1bc9 100644
+--- a/apps/mobile/components/thread/failed-send-bubble.tsx
++++ b/apps/mobile/components/thread/failed-send-bubble.tsx
+@@ -5,19 +5,21 @@ import {
+   isModelRequiredSendError,
+   maskSecretsInText,
+ } from "@rakazo/core";
+-import { duetWorkspaceTokens, lightTokens, typeScale } from "@rakazo/ui-tokens";
++import { duetWorkspaceTokens, lightTokens } from "@rakazo/ui-tokens";
+ import { useState } from "react";
+ import { Alert, Image, Platform, Pressable, Text, View } from "react-native";
++import Animated, { FadeInUp, useReducedMotion } from "react-native-reanimated";
+ import { chatBubbleShare, useChatAppearance } from "../../lib/appearance/chat-appearance";
+ import type { UserBubble } from "../../lib/messages/user-bubble";
+-import { withUserBubble } from "../../lib/messages/user-bubble";
++import { useUserBubbleTokens } from "../../lib/messages/user-bubble";
+ import { openModelSettings } from "../../lib/models/model-settings";
+ import { showIOSActionSheet } from "../../lib/native/ios-action-sheet";
+-import { useMobileTokens } from "../../lib/native/native";
+ import type { SendAttempt } from "../../lib/thread/send/thread-feedback";
++import { MessageCaption } from "../messages/message-caption";
+ import { NativeSymbol } from "../native/native-symbol";
+ import { SendProgressBar } from "../send-progress-bar";
+ import { FileAttachmentCard } from "./file-attachment-card";
++import { OutgoingSendingStatus } from "./peer-receipt-line";
+ import { QuotedMessageCard } from "./reply-line";
+ 
+ export function FailedSendBubble({
+@@ -35,9 +37,8 @@ export function FailedSendBubble({
+   userBubble?: UserBubble;
+ }) {
+   const { t } = useLingui();
+-  const baseTokens = useMobileTokens();
+-  const tokens = withUserBubble(baseTokens, userBubble);
+-  const appearance = baseTokens.background === lightTokens.background ? "light" : "dark";
++  const tokens = useUserBubbleTokens(userBubble);
++  const appearance = tokens.background === lightTokens.background ? "light" : "dark";
+   const duet = duetWorkspaceTokens(appearance);
+   const columnShare = chatBubbleShare(useChatAppearance());
+   const { payload, state } = attempt;
+@@ -48,6 +49,7 @@ export function FailedSendBubble({
+   const accepted = state === "accepted";
+   const sending = state === "pending";
+   const queued = state === "queued";
++  const reducedMotion = useReducedMotion();
+   const retryable = state === "failed" || queued;
+   // Once a model is connected, the saved missing-model error is stale and retrying can work.
+   const modelRequired = isModelRequiredSendError(attempt.error) && needsModel !== false;
+@@ -64,15 +66,16 @@ export function FailedSendBubble({
+             ? t`Not sent. Tap to retry`
+             : t`Not sent`;
+   const hasSecret = Boolean(payload.displayText && containsLikelySecret(payload.displayText));
+-  const displayedBodyText =
+-    payload.displayText && hasSecret && !revealSecrets
+-      ? maskSecretsInText(payload.displayText)
+-      : payload.displayText;
++  const body = {
++    role: "user",
++    text:
++      hasSecret && !revealSecrets ? maskSecretsInText(payload.displayText) : payload.displayText,
++  } as const;
+   const quoteText = fullReplyQuoteText({
+     replyQuote: payload.replyQuote,
+     replyPreview: payload.replyPreview ? { role: "bot", text: payload.replyPreview } : null,
+   });
+-  const messageLabel = [displayedBodyText, ...payload.attachments.map(({ name }) => name)]
++  const messageLabel = [body.text, ...payload.attachments.map(({ name }) => name)]
+     .filter(Boolean)
+     .join(", ");
+   // A file being sent wears the same width as the card that replaces it: a card that grew when
+@@ -145,17 +148,17 @@ export function FailedSendBubble({
+         borderRadius: 20,
+         backgroundColor: tokens.chatUser,
+         paddingHorizontal: 14,
+-        paddingVertical: 12,
++        // Match the delivered text card. Group messages and attachments use the taller inset.
++        paddingVertical: payload.groupTarget || payload.attachments.length ? 12 : 8,
++        borderCurve: "continuous",
+         gap: 8,
+-        opacity: accepted ? 1 : 0.8,
++        opacity: accepted || sending ? 1 : 0.8,
+       }}
+     >
+-      {displayedBodyText || payload.attachments.length > 0 ? (
++      {body.text || payload.attachments.length > 0 ? (
+         <View style={{ gap: 8 }}>
+-          {displayedBodyText ? (
+-            <Text style={{ color: tokens.chatUserForeground, ...typeScale.body }}>
+-              {displayedBodyText}
+-            </Text>
++          {body.text ? (
++            <MessageCaption {...body} tokens={tokens} colorScheme={appearance} streaming={false} />
+           ) : null}
+           {payload.attachments.map((attachment) => (
+             <View key={attachment.id} style={{ gap: 4, width: "100%" }}>
+@@ -229,44 +232,49 @@ export function FailedSendBubble({
+     </View>
+   );
+ 
+-  const statusLine = accepted ? null : (
+-    <View
+-      style={{
+-        flexDirection: "row",
+-        alignItems: "center",
+-        justifyContent: "flex-end",
+-        gap: 12,
+-      }}
+-    >
+-      {/* A wait nobody notices stays quiet; the bar comes in only past its delay. */}
+-      {sending ? <SendProgressBar /> : null}
+-      {!sending ? (
++  const statusLine =
++    sending || accepted ? (
++      <OutgoingSendingStatus sending={sending} progress={<SendProgressBar />} />
++    ) : (
++      <View
++        style={{
++          flexDirection: "row",
++          alignItems: "center",
++          justifyContent: "flex-end",
++          gap: 12,
++        }}
++      >
+         <NativeSymbol
+           ios={queued ? "clock" : "exclamationmark.circle.fill"}
+           android={queued ? "time-outline" : "alert-circle"}
+           size={13}
+           color={color}
+         />
+-      ) : null}
+-      <Text style={{ color, fontSize: 13 }}>{caption}</Text>
+-    </View>
+-  );
++        <Text style={{ color, fontSize: 13 }}>{caption}</Text>
++      </View>
++    );
+ 
+   return (
+-    <View
++    <Animated.View
++      entering={
++        sending && !reducedMotion
++          ? FadeInUp.withInitialValues({ transform: [{ translateY: 6 }] }).duration(150)
++          : undefined
++      }
+       style={{
+         alignSelf: "flex-end",
+         width: fileCards ? columnShare : undefined,
+         maxWidth: columnShare,
+-        marginTop: 12,
+-        gap: 2,
++        marginTop: fileCards ? 8 : 12,
+       }}
+     >
+       {quoteText ? <QuotedMessageCard text={quoteText} align="end" /> : null}
+       {hasSecret ? (
+         <>
+           {bubbleCard}
+-          {accepted ? null : (
++          {accepted ? (
++            statusLine
++          ) : (
+             <Pressable
+               accessibilityRole="button"
+               accessibilityLabel={messageLabel ? `${messageLabel}. ${caption}` : caption}
+@@ -283,13 +291,14 @@ export function FailedSendBubble({
+       ) : (
+         <Pressable
+           accessibilityRole="button"
+-          accessibilityLabel={messageLabel ? `${messageLabel}. ${caption}` : caption}
++          accessibilityLabel={
++            accepted ? messageLabel : messageLabel ? `${messageLabel}. ${caption}` : caption
++          }
+           accessibilityHint={sending || accepted ? undefined : t`Long press to delete`}
+           accessibilityState={{ disabled: sending || accepted }}
+           disabled={sending || accepted}
+           onPress={pressAction}
+           onLongPress={longPressAction}
+-          style={{ gap: 2 }}
+         >
+           {bubbleCard}
+           {statusLine}
+@@ -315,6 +324,6 @@ export function FailedSendBubble({
+           </Text>
+         </Pressable>
+       ) : null}
+-    </View>
++    </Animated.View>
+   );
+ }
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.test.tsx b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+index 03ecce8..53e5d36 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+@@ -234,6 +234,20 @@ describe("ChatHeaderBar Duet shell", () => {
+     expect(mocks.push).toHaveBeenCalledWith("/account");
+   });
+ 
++  it("minimizes from the visible chat controls and avoids redirecting straight back to the main bot", () => {
++    mocks.canGoBack.mockReturnValueOnce(false);
++    const view = renderBar();
++    const button = view.querySelector<HTMLButtonElement>('[data-testid="chat-header-minimize"]')!;
++    act(() => button.click());
++    expect(mocks.replace).toHaveBeenCalledWith({ pathname: "/", params: { classicInbox: "1" } });
++    mocks.route.params = { groupId: "g", name: "Trip" };
++    renderBar();
++    act(() =>
++      view.querySelector<HTMLButtonElement>('[data-testid="chat-header-minimize"]')!.click(),
++    );
++    expect(mocks.back).toHaveBeenCalledOnce();
++  });
++
+   it("updates the badge when accounts switch and never leaks the previous initial while loading", () => {
+     const badge = () =>
+       container!.querySelector('[data-testid="chat-header-actions"]')?.textContent;
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.tsx b/apps/mobile/components/thread/header/chat-header-bar.tsx
+index ed4fffe..5aecfdd 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -7,7 +7,7 @@ import { chatPalette } from "@rakazo/ui-tokens";
+ import { useRoute, useRouter } from "expo-router";
+ import { Alert, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+ import Svg, { Line, Path } from "react-native-svg";
+-import type { MobileMe } from "../../../lib/api/mobile-types";
++import type { MobileMe, MobileSnapshot } from "../../../lib/api/mobile-types";
+ import { useReferral } from "../../../lib/billing/referral";
+ import { confirmDeleteBot } from "../../../lib/bots/bot-lifecycle";
+ import type { DuetAvatarToolHint } from "../../../lib/bots/duet-line-avatar";
+@@ -54,8 +54,7 @@ type ChatAction = {
+     | "document-text-outline"
+     | "people-outline"
+     | "search-outline"
+-    | "information-circle-outline"
+-    | "contract-outline";
++    | "information-circle-outline";
+   destructive?: boolean;
+ };
+ 
+@@ -67,6 +66,7 @@ type ChatAction = {
+  */
+ export function ChatHeaderBar({
+   account,
++  snapshot,
+   layout,
+   safeTop,
+   split,
+@@ -91,6 +91,7 @@ export function ChatHeaderBar({
+   toolHint,
+ }: {
+   account?: Partial<MobileMe> | null;
++  snapshot?: MobileSnapshot | null;
+   layout: ChatHeaderLayout;
+   /** The screen's top inset: the buttons line up with the avatar under it. */
+   safeTop: number;
+@@ -220,14 +221,6 @@ export function ChatHeaderBar({
+       android: "search-outline",
+     });
+   }
+-  if (!readOnly && (botId || params.groupId)) {
+-    actions.push({
+-      id: "miniWindow",
+-      title: t`Shrink to window`,
+-      ios: "pip.enter",
+-      android: "contract-outline",
+-    });
+-  }
+   if (onHeaderInfoPress) {
+     actions.push({
+       id: "info",
+@@ -258,13 +251,17 @@ export function ChatHeaderBar({
+     } else if (id === "invite") {
+       router.push("/invite");
+     } else if (id === "miniWindow") {
+-      showMiniWindow({
+-        kind: "thread",
+-        title: inGroup ? title.name || t`Group` : botName,
+-        ...(params.groupId ? { groupId: params.groupId } : botId ? { botId } : {}),
+-      });
++      showMiniWindow(
++        {
++          kind: "thread",
++          threadId: snapshot?.threadId,
++          title: inGroup ? title.name || t`Group` : botName,
++          ...(params.groupId ? { groupId: params.groupId } : botId ? { botId } : {}),
++        },
++        { snapshot },
++      );
+       if (router.canGoBack()) router.back();
+-      else router.replace("/");
++      else router.replace({ pathname: "/", params: { classicInbox: "1" } });
+     } else if (id === "delete" && botId) {
+       void confirmDeleteBot({ id: botId, name: botName }, () => {
+         if (router.canGoBack()) router.back();
+@@ -479,6 +476,32 @@ export function ChatHeaderBar({
+               </GlassSurface>
+             </Pressable>
+           )}
++          {!compactWorkspace && !readOnly && (botId || params.groupId) ? (
++            <Pressable
++              testID="chat-header-minimize"
++              accessibilityRole="button"
++              accessibilityLabel={t`Shrink to window`}
++              onPress={() => runAction("miniWindow")}
++              style={({ pressed }) => [barStyles.drawerButtonWrap, { opacity: pressed ? 0.68 : 1 }]}
++            >
++              <GlassSurface
++                shape="circle"
++                style={barStyles.drawerCircle}
++                fallbackStyle={{
++                  backgroundColor: tokens.glassFill,
++                  borderWidth: StyleSheet.hairlineWidth,
++                  borderColor: tokens.glassStroke,
++                }}
++              >
++                <NativeSymbol
++                  ios="pip.enter"
++                  android="contract-outline"
++                  size={20}
++                  color={tokens.foreground}
++                />
++              </GlassSurface>
++            </Pressable>
++          ) : null}
+         </View>
+         <View pointerEvents="box-none" style={[barStyles.side, barStyles.right]}>
+           {compactWorkspace && workspaceRightAction ? (
+diff --git a/apps/mobile/components/thread/peer-receipt-line.tsx b/apps/mobile/components/thread/peer-receipt-line.tsx
+index 3f5c1fa..10562c9 100644
+--- a/apps/mobile/components/thread/peer-receipt-line.tsx
++++ b/apps/mobile/components/thread/peer-receipt-line.tsx
+@@ -1,8 +1,10 @@
+ import { useLingui } from "@lingui/react/macro";
+ import type { BotAvatarSet } from "@rakazo/contracts";
+ import { splitPeerLabel } from "@rakazo/core";
++import type { ReactNode } from "react";
+ import type { PressableProps } from "react-native";
+-import { Pressable, StyleSheet, Text } from "react-native";
++import { Pressable, StyleSheet, Text, View } from "react-native";
++import Animated, { FadeIn } from "react-native-reanimated";
+ import { messagesWithLabel } from "../../lib/count-label";
+ import { useMobileTokens } from "../../lib/native/native";
+ import { BotAvatar } from "../bots/bot-avatar";
+@@ -64,6 +66,14 @@ export function PeerReceiptLine({
+   );
+ }
+ 
++/**
++ * How long "Delivered" waits before it shows. The bot usually reads a message about as soon as it
++ * lands, so the line goes from sending straight to "Read" instead of changing twice in a second.
++ */
++const DELIVERED_RECEIPT_DELAY_MS = 500;
++/** How long a send must take before "Sending…" shows under it. */
++const SENDING_CAPTION_DELAY_MS = 500;
++
+ /** Subtle read / delivered receipt shown under outgoing user messages when `botSeenThroughSeq` is known. */
+ export function OutgoingReadReceipt({
+   status,
+@@ -75,15 +85,50 @@ export function OutgoingReadReceipt({
+   const tokens = useMobileTokens();
+   const { t } = useLingui();
+   const label = status === "read" ? t`Read` : t`Delivered`;
++  // Each label fades in where the last one was, at the same size, so nothing below moves.
+   return (
+-    <Text
++    <Animated.Text
++      key={status}
++      entering={FadeIn.delay(status === "read" ? 0 : DELIVERED_RECEIPT_DELAY_MS).duration(160)}
+       testID="outgoing-read-receipt"
+       selectable={false}
+       accessibilityLabel={label}
++      maxFontSizeMultiplier={1}
+       style={[inline ? styles.receiptInline : styles.receipt, { color: tokens.faintForeground }]}
+     >
+       {label}
+-    </Text>
++    </Animated.Text>
++  );
++}
++
++/**
++ * The line under a message on its way, in the place and size of the receipt that replaces it.
++ * "Sending…" shows only when the send is slow; once the server has the message the line holds
++ * its place, blank, until the transcript shows the message with its receipt.
++ */
++export function OutgoingSendingStatus({
++  sending,
++  progress,
++}: {
++  sending: boolean;
++  progress?: ReactNode;
++}) {
++  const tokens = useMobileTokens();
++  const { t } = useLingui();
++  return (
++    <View testID="outgoing-sending-status" style={styles.sendingLine}>
++      {sending ? progress : null}
++      {sending ? (
++        <Animated.Text
++          entering={FadeIn.delay(SENDING_CAPTION_DELAY_MS).duration(160)}
++          selectable={false}
++          maxFontSizeMultiplier={1}
++          style={[styles.sendingText, { color: tokens.faintForeground }]}
++        >
++          {t`Sending…`}
++        </Animated.Text>
++      ) : null}
++    </View>
+   );
+ }
+ 
+@@ -100,11 +145,22 @@ const styles = StyleSheet.create({
+   name: { fontWeight: "500", flexShrink: 1 },
+   receipt: {
+     alignSelf: "flex-end",
++    height: 14,
+     fontSize: 11,
+     lineHeight: 14,
+     marginTop: 3,
+     paddingEnd: 4,
+   },
++  sendingLine: {
++    alignSelf: "flex-end",
++    flexDirection: "row",
++    alignItems: "center",
++    gap: 8,
++    height: 14,
++    marginTop: 3,
++    paddingEnd: 4,
++  },
++  sendingText: { fontSize: 11, lineHeight: 14 },
+   receiptInline: {
+     fontSize: 11,
+     lineHeight: 14,
+diff --git a/apps/mobile/components/thread/reasoning-summary.tsx b/apps/mobile/components/thread/reasoning-summary.tsx
+index 692b18d..0231d8f 100644
+--- a/apps/mobile/components/thread/reasoning-summary.tsx
++++ b/apps/mobile/components/thread/reasoning-summary.tsx
+@@ -32,12 +32,12 @@ export function ReasoningSummary({
+ }
+ 
+ /** A run status stays visually separate from chat bubbles in either appearance. */
+-export function WorkStatus({ text }: { text: string }) {
++export function WorkStatus({ text, compact }: { text: string; compact?: boolean }) {
+   const duet = duetWorkspaceTokens(useResolvedAppearance());
+   return (
+     <Text
+       testID="thread-work-status"
+-      numberOfLines={2}
++      numberOfLines={compact ? 1 : 2}
+       maxFontSizeMultiplier={MAX_FONT_SCALE}
+       style={[typeScale.secondary, { color: duet.statusWorkingInk, flexShrink: 1 }]}
+     >
+@@ -89,7 +89,7 @@ function Disclosure({
+         >
+           {status ? (
+             <View style={{ flex: 1, gap: 2 }}>
+-              <WorkStatus text={status} />
++              <WorkStatus text={status} compact={live && !expanded} />
+               {!expanded ? (
+                 <Text
+                   numberOfLines={1}
+diff --git a/apps/mobile/components/thread/reply-wait.tsx b/apps/mobile/components/thread/reply-wait.tsx
+index 1134899..34f2a5c 100644
+--- a/apps/mobile/components/thread/reply-wait.tsx
++++ b/apps/mobile/components/thread/reply-wait.tsx
+@@ -71,7 +71,7 @@ export function ReplyWait({
+     read();
+     return () => clearTimeout(timer);
+   }, [visible, timed, start]);
+-  if (phase === "inactive") return null;
++  if (phase === "inactive") return renderIndicator?.(null, true) ?? null;
+   const label = phase === "thinking" ? t`Thinking…` : t`Waiting for a reply`;
+   const content = (
+     <Text
+@@ -87,7 +87,5 @@ export function ReplyWait({
+     </Text>
+   );
+   // Show the actual phase for tools, reasoning and unusually long waits.
+-  return renderIndicator
+-    ? renderIndicator(content, phase === "waiting" && seconds >= 2 && seconds < 10)
+-    : content;
++  return renderIndicator ? renderIndicator(content, phase === "waiting" && seconds < 10) : content;
+ }
+diff --git a/apps/mobile/components/thread/thread-card-width.test.tsx b/apps/mobile/components/thread/thread-card-width.test.tsx
+index 570eac3..ebf9a55 100644
+--- a/apps/mobile/components/thread/thread-card-width.test.tsx
++++ b/apps/mobile/components/thread/thread-card-width.test.tsx
+@@ -251,7 +251,8 @@ vi.mock("react-native-reanimated", async () => {
+   const { Text, View } = await import("react-native");
+   return {
+     default: { Text, View },
+-    FadeIn: { duration: () => undefined },
++    FadeInUp: { withInitialValues: () => ({ duration: () => undefined }) },
++    FadeIn: { duration: () => undefined, delay: () => ({ duration: () => undefined }) },
+     useAnimatedStyle: (style: () => unknown) => style(),
+     useReducedMotion: () => rnTestState.reducedMotion,
+     useSharedValue: (value: number) => ({ value }),
+@@ -1793,6 +1794,42 @@ describe("thread cards", () => {
+     expect(JSON.parse(datePill?.getAttribute("data-style") ?? "{}").borderRadius).toBe(999);
+   });
+ 
++  it("keeps the line under a sent message in one place from sending to read", () => {
++    i18n.activate("en");
++    const attempt = (state: SendAttempt["state"]) =>
++      ({
++        payload: {
++          originThreadKey: "bot:bot-1",
++          displayText: "明天天气怎么样",
++          reroutedToGroup: false,
++          plan: { mode: "direct" },
++          attachments: [],
++        },
++        clientNonce: "nonce-2",
++        artifactIds: new Map(),
++        state,
++        apiBase: "https://example.test",
++        spaceId: "space-1",
++        userId: "user-1",
++        cacheSession: "session-1",
++        session: 1,
++      }) as unknown as SendAttempt;
++    const line = () => container.querySelector("[data-testid='outgoing-sending-status']");
++    const show = (node: ReactNode) => act(() => root.render(<div>{node}</div>));
++
++    show(<FailedSendBubble attempt={attempt("pending")} onRetry={vi.fn()} onDelete={vi.fn()} />);
++    expect(line()?.textContent).toContain("Sending…");
++    // Once the server has it the line stays, blank, until the transcript shows the message.
++    show(<FailedSendBubble attempt={attempt("accepted")} onRetry={vi.fn()} onDelete={vi.fn()} />);
++    expect(line()).not.toBeNull();
++    expect(line()?.textContent).toBe("");
++    show(<OutgoingReadReceipt status="read" />);
++    expect(container.querySelector("[data-testid='outgoing-read-receipt']")?.textContent).toBe(
++      "Read",
++    );
++    expect(line()).toBeNull();
++  });
++
+   it("folds standalone single-emoji bot replies onto the target user bubble and clusters cross-row swarm tasks", () => {
+     const messages: MobileMessage[] = [
+       {
+diff --git a/apps/mobile/components/thread/thread-list-controls.test.tsx b/apps/mobile/components/thread/thread-list-controls.test.tsx
+index 0102ac0..d94e6c5 100644
+--- a/apps/mobile/components/thread/thread-list-controls.test.tsx
++++ b/apps/mobile/components/thread/thread-list-controls.test.tsx
+@@ -5,7 +5,7 @@ import { act } from "react";
+ import { createRoot } from "react-dom/client";
+ import { expect, it, vi } from "vitest";
+ import { ScrollToBottomButtonFallback } from "./scroll-to-bottom-button-fallback";
+-import { JumpToLatestButton, LoadEarlierButton } from "./thread-list-controls";
++import { JumpToLatestButton, LoadEarlierButton, ThreadWorkingFooter } from "./thread-list-controls";
+ 
+ const hapticSelectionMock = vi.hoisted(() => vi.fn());
+ 
+@@ -31,6 +31,7 @@ vi.mock("../../lib/appearance/appearance", () => ({
+   getCachedAppearancePreference: () => "system",
+ }));
+ vi.mock("../bots/activity-mark", () => ({ ActivityMark: () => null }));
++vi.mock("./reply-motion", () => ({ ReplyDots: () => <span data-testid="reply-typing" /> }));
+ vi.mock("./scroll-to-bottom-button", async () => {
+   const { ScrollToBottomButtonFallback } = await import("./scroll-to-bottom-button-fallback");
+   return { ScrollToBottomButton: ScrollToBottomButtonFallback };
+@@ -40,6 +41,7 @@ vi.mock("react-native-reanimated", () => ({
+     View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+   },
+   Easing: { cubic: "cubic", out: (fn: unknown) => fn },
++  FadeIn: { duration: () => undefined, delay: () => ({ duration: () => undefined }) },
+   FadeOut: { duration: () => ({}) },
+   LinearTransition: { duration: () => ({}) },
+   useAnimatedStyle: (style: () => unknown) => style(),
+@@ -79,7 +81,9 @@ vi.mock("react-native", () => ({
+     </button>
+   ),
+   Text: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+-  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
++  View: ({ children, testID }: { children?: ReactNode; testID?: string }) => (
++    <div data-testid={testID}>{children}</div>
++  ),
+ }));
+ 
+ it.each([false, true])("keeps button semantics and behavior with loading=%s", async (loading) => {
+@@ -146,3 +150,42 @@ it("unifies the non-iOS scroll-to-bottom fallback into 1 pill with unread count
+     vi.unstubAllGlobals();
+   }
+ });
++
++it("shows the reply's place in a one-to-one chat from the send, before the bot's work shows", () => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  const container = document.createElement("div");
++  const root = createRoot(container);
++  const footer = (awaitingReply: boolean, direct = true) => (
++    <ThreadWorkingFooter
++      direct={direct}
++      awaitingReply={awaitingReply}
++      bots={[]}
++      atBottom
++      label="Working…"
++    />
++  );
++  act(() => root.render(footer(true)));
++  expect(container.querySelector("[data-testid='reply-typing']")).not.toBeNull();
++  const slot = container.querySelector("[data-testid='direct-reply-slot']");
++  expect(slot).not.toBeNull();
++  act(() =>
++    root.render(
++      <ThreadWorkingFooter
++        direct
++        bots={[{ id: "b", color: "blue" }]}
++        status="Reading"
++        label="Working…"
++        atBottom
++      />,
++    ),
++  );
++  expect(container.querySelector("[data-testid='direct-reply-slot']")).toBe(slot);
++  expect(slot?.textContent).toBe("Reading");
++  expect(container.querySelector("[data-testid='reply-typing']")).toBeNull();
++  act(() => root.render(footer(false)));
++  expect(container.innerHTML).toBe("");
++  // A group shows each bot's own work, never a placeholder for a reply nobody owns.
++  act(() => root.render(footer(true, false)));
++  expect(container.innerHTML).toBe("");
++  act(() => root.unmount());
++});
+diff --git a/apps/mobile/components/thread/thread-list-controls.tsx b/apps/mobile/components/thread/thread-list-controls.tsx
+index 70a9b67..c3e331a 100644
+--- a/apps/mobile/components/thread/thread-list-controls.tsx
++++ b/apps/mobile/components/thread/thread-list-controls.tsx
+@@ -2,11 +2,12 @@ import { ph, plural } from "@lingui/core/macro";
+ import { useLingui } from "@lingui/react/macro";
+ import type { ThreadReasoningSummary } from "@rakazo/contracts";
+ import { chatPalette, duetWorkspaceTokens } from "@rakazo/ui-tokens";
+-import type { ComponentType } from "react";
++import type { ComponentType, ReactNode } from "react";
+ import { useEffect } from "react";
+ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+ import Animated, {
+   Easing,
++  FadeIn,
+   FadeOut,
+   useAnimatedStyle,
+   useSharedValue,
+@@ -38,8 +39,11 @@ export function ThreadWorkingFooter({
+   status,
+   wait,
+   direct = false,
++  awaitingReply = false,
+ }: {
+   direct?: boolean;
++  /** A message was just sent here: the reply's place shows before the bot's work does. */
++  awaitingReply?: boolean;
+   wait?: ReplyWaitTarget;
+   summary?: ThreadReasoningSummary;
+   status?: string;
+@@ -48,19 +52,24 @@ export function ThreadWorkingFooter({
+   atBottom: boolean;
+ }) {
+   const { t } = useLingui();
+-  if (summary)
++  const mark =
++    bots.length === 1 ? (
++      <Animated.View entering={FadeIn.delay(150).duration(160)}>
++        <ActivityMark bots={bots} atBottom={atBottom} />
++      </Animated.View>
++    ) : undefined;
++  if (summary) return <ReasoningSummary summary={summary} status={status} live mark={mark} />;
++  if (direct && (bots.length === 1 || awaitingReply))
+     return (
+-      <ReasoningSummary
+-        summary={summary}
++      <DirectReplyIndicator
++        label={label}
++        wait={wait}
+         status={status}
+-        live
+-        mark={bots.length === 1 ? <ActivityMark bots={bots} atBottom={atBottom} /> : undefined}
++        composing={bots[0]?.composing}
++        mark={mark}
+       />
+     );
+   if (bots.length === 0) return null;
+-  if (direct && bots.length === 1 && !status && (wait || bots[0]?.composing)) {
+-    return <DirectReplyIndicator label={label} wait={wait} />;
+-  }
+   return (
+     <View
+       accessibilityLabel={
+@@ -94,52 +103,53 @@ export function ThreadWorkingFooter({
+   );
+ }
+ 
+-function DirectReplyIndicator({ label, wait }: { label: string; wait?: ReplyWaitTarget }) {
++function DirectReplyIndicator({
++  label,
++  wait,
++  status,
++  composing,
++  mark,
++}: {
++  label: string;
++  wait?: ReplyWaitTarget;
++  status?: string;
++  composing?: boolean;
++  mark?: ReactNode;
++}) {
+   const tokens = chatPalette(useMobileTokens());
+-  const duet = duetWorkspaceTokens(useResolvedAppearance?.() ?? "dark");
+   const dots = (
+-    <View style={{ marginTop: 14, alignSelf: "flex-start" }} accessible accessibilityLabel={label}>
++    <View accessible accessibilityLabel={label}>
+       <ReplyDots color={tokens.muted} />
+     </View>
+   );
+-  if (!wait) return dots;
++  const activity = (content: ReactNode) => (
++    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, maxWidth: "100%" }}>
++      {mark}
++      <Animated.View entering={FadeIn.duration(140)} style={{ flexShrink: 1 }}>
++        {content}
++      </Animated.View>
++    </View>
++  );
+   return (
+-    <ReplyWait
+-      key={JSON.stringify([wait.threadId, wait.runId])}
+-      target={wait}
+-      fallback={label}
+-      renderIndicator={(content, typing) =>
+-        typing ? (
+-          dots
+-        ) : (
+-          <View
+-            style={{
+-              marginTop: 14,
+-              alignSelf: "flex-start",
+-              maxWidth: "100%",
+-              borderWidth: 0.5,
+-              borderColor: tokens.border,
+-              borderRadius: 18,
+-              flexDirection: "row",
+-              alignItems: "center",
+-              gap: 8,
+-              paddingHorizontal: 14,
+-              minHeight: 36,
+-            }}
+-          >
+-            <View
+-              style={{
+-                height: 8,
+-                width: 8,
+-                borderRadius: 4,
+-                backgroundColor: duet.statusWorkingInk,
+-              }}
+-            />
+-            {content}
+-          </View>
+-        )
+-      }
+-    />
++    <View
++      testID="direct-reply-slot"
++      style={{ height: 44, marginTop: 12, justifyContent: "center", alignItems: "flex-start" }}
++    >
++      {status ? (
++        activity(<WorkStatus text={status} compact />)
++      ) : wait ? (
++        <ReplyWait
++          key={JSON.stringify([wait.threadId, wait.runId])}
++          target={wait}
++          fallback={label}
++          renderIndicator={(content, typing) => (typing ? dots : activity(content))}
++        />
++      ) : composing === false ? (
++        activity(<WorkStatus text={label} compact />)
++      ) : (
++        dots
++      )}
++    </View>
+   );
+ }
+ 
+diff --git a/apps/mobile/components/thread/thread-rows.tsx b/apps/mobile/components/thread/thread-rows.tsx
+index 16ada8f..c83ec4c 100644
+--- a/apps/mobile/components/thread/thread-rows.tsx
++++ b/apps/mobile/components/thread/thread-rows.tsx
+@@ -551,6 +551,7 @@ export function useThreadRows({
+   highlightedMessageId,
+   pinnedIds,
+   botSeenThroughSeq,
++  sending = false,
+   selectionActive = false,
+   selectedIds,
+   canRegenerate = false,
+@@ -577,6 +578,7 @@ export function useThreadRows({
+   highlightedMessageId: string | null;
+   pinnedIds?: ReadonlySet<string>;
+   botSeenThroughSeq?: number;
++  sending?: boolean;
+   selectionActive?: boolean;
+   selectedIds?: ReadonlySet<string>;
+   canRegenerate?: boolean;
+@@ -777,6 +779,7 @@ export function useThreadRows({
+     return undefined;
+   }, [canRegenerate, displayMessages]);
+   const latestOutgoingUserMessageId = useMemo(() => {
++    if (sending) return undefined;
+     for (let index = displayMessages.length - 1; index >= 0; index -= 1) {
+       const msg = displayMessages[index]!;
+       if (
+@@ -789,7 +792,7 @@ export function useThreadRows({
+       }
+     }
+     return undefined;
+-  }, [displayMessages, userId]);
++  }, [displayMessages, userId, sending]);
+   const prevItemsRef = useRef<Map<string, ThreadItem<MobileMessage>>>(new Map());
+   // Group calls in reading order, then reverse for the inverted list.
+   const liveItems = useMemo(() => {
+@@ -919,7 +922,11 @@ export function useThreadRows({
+             messageReactions={messageReactions}
+             extraReactions={foldedReactions.get(message.id)}
+             mentions={reactionView.mentions.get(message.id)}
+-            botSeenThroughSeq={effectiveSeenSeq}
++            botSeenThroughSeq={
++              message.id === latestOutgoingUserMessageId
++                ? (effectiveSeenSeq ?? (inGroup ? undefined : -1))
++                : undefined
++            }
+             showReadReceipt={message.id === latestOutgoingUserMessageId}
+             ledgerTasks={serverTasks}
+             peerExchange={exchanges.lines.get(message.id)}
+diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
+index 471fb3e..8c72bbf 100644
+--- a/apps/mobile/components/thread/thread-screen.tsx
++++ b/apps/mobile/components/thread/thread-screen.tsx
+@@ -138,6 +138,7 @@ import {
+   latestThreadRowKey,
+ } from "../../lib/thread/scroll/thread-scroll";
+ import { useUnreadJumpVisibility } from "../../lib/thread/scroll/unread-jump-visibility";
++import { useAwaitingReply, useDirectStop } from "../../lib/thread/send/awaiting-reply";
+ import type { PendingAttachment } from "../../lib/thread/send/thread-attachments";
+ import {
+   useIncomingShareImport,
+@@ -972,9 +973,20 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+   const workingGroupBots = activeGroupBots.filter((bot) => isRunWorking(bot.status));
+   const canStopDirect =
+     !inGroup && !readOnly && Boolean(botId) && !backgroundOnly && isRunWorking(currentBotStatus);
+-  const canStop = !readOnly && (inGroup ? activeGroupBots.length > 0 : canStopDirect);
++  // From the frame a message goes, the chat looks as it will while the bot answers: the reply's
++  // place below the message and the composer's prompt change once, with the send.
++  const awaitingReply = useAwaitingReply({
++    enabled: !inGroup && !readOnly && Boolean(botId) && !backgroundOnly,
++    threadKey,
++    sends: feedback.unsentSends,
++    terminalRunIds: history.terminalRunIds.current,
++    working: isRunWorking(currentBotStatus),
++    latestIsBot: latestMessage?.role === "bot",
++  });
++  const canStop =
++    !readOnly && (inGroup ? activeGroupBots.length > 0 : canStopDirect || awaitingReply);
+   const composerPrompt =
+-    !inGroup && canStopDirect
++    !inGroup && (canStopDirect || awaitingReply)
+       ? t`Steer or add context to ${ph({ name: displayName })}…`
+       : displayName
+         ? t`Message ${ph({ name: displayName })}`
+@@ -1690,6 +1702,9 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     markedUnreadMessageId,
+     highlightedMessageId: scroll.highlightedMessageId,
+     pinnedIds: pins.ids,
++    sending: feedback.unsentSends.some(
++      (attempt) => attempt.state === "pending" || attempt.state === "accepted",
++    ),
+     selectionActive: selection.ids !== null,
+     selectedIds: selection.ids ?? undefined,
+     canRegenerate: Boolean(latestRegenPrompt),
+@@ -1844,6 +1859,16 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     refresh,
+   ]);
+ 
++  const requestDirectStop = useDirectStop({
++    threadKey,
++    focused,
++    sends: feedback.unsentSends,
++    awaitingReply,
++    runId: snap?.run?.id,
++    canStopDirect,
++    stopDirectBotWork,
++  });
++
+   const stopGroupWork = useCallback(() => {
+     if (!inGroup || !groupId || !activeGroupBots.length) return;
+     hapticImpact();
+@@ -2146,6 +2171,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+       {!preview || liveSummary ? (
+         <ThreadWorkingFooter
+           direct={!inGroup}
++          awaitingReply={awaitingReply}
+           summary={liveSummary}
+           status={workStatus}
+           wait={replyWaitTarget(
+@@ -2591,7 +2617,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+                       !inGroup &&
+                       (composerModel?.nativeCodex ?? currentBot?.runtimeMode === "codex")
+                     }
+-                    onStop={inGroup ? stopGroupWork : stopDirectBotWork}
++                    onStop={inGroup ? stopGroupWork : requestDirectStop}
+                     swarmMode={swarmMode}
+                     onSetSwarmMode={handleSetSwarmMode}
+                     onToggleSwarmMode={() => {
+@@ -2789,6 +2815,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+           first one starts below the pill. */}
+         <AvatarScreenFocus navigation={headerAvatarNavigation}>
+           <ChatHeaderBar
++            snapshot={snap && (snap.groupId ?? snap.botId) === threadKey ? snap : null}
+             account={meData ?? null}
+             layout={headerLayout}
+             safeTop={insets.top}
+diff --git a/apps/mobile/lib/api/api.test.ts b/apps/mobile/lib/api/api.test.ts
+index 5744d51..e37040b 100644
+--- a/apps/mobile/lib/api/api.test.ts
++++ b/apps/mobile/lib/api/api.test.ts
+@@ -8,7 +8,11 @@ vi.mock("../settings/ai-consent", () => ({
+ vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+ 
+ import type { RpcInput } from "@rakazo/contracts";
+-import { isServerUnreachable, MAX_RPC_RESPONSE_BYTES } from "@rakazo/core";
++import {
++  forgetAiConsentClearance,
++  isServerUnreachable,
++  MAX_RPC_RESPONSE_BYTES,
++} from "@rakazo/core";
+ import * as SecureStore from "expo-secure-store";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { listUserDevices, removeUserDevice } from "../account/user-devices";
+@@ -44,6 +48,8 @@ vi.mock("../notifications/live-notifications.js", () => ({
+ vi.mock("./network-cache.js", () => ({ clearNetworkCache: vi.fn() }));
+ 
+ afterEach(() => {
++  // A consent check one test cleared must not let another test's request skip its own.
++  forgetAiConsentClearance();
+   vi.useRealTimers();
+   vi.unstubAllGlobals();
+ });
+diff --git a/apps/mobile/lib/api/api.ts b/apps/mobile/lib/api/api.ts
+index f3a93cb..6d6b0f5 100644
+--- a/apps/mobile/lib/api/api.ts
++++ b/apps/mobile/lib/api/api.ts
+@@ -5,6 +5,7 @@ import {
+   aiDataUsesForProcedure,
+   cancelResponseBody,
+   displayIdentityResult,
++  forgetAiConsentClearance,
+   isServerUnreachable,
+   isUnreachableStatus,
+   MAX_RPC_RESPONSE_BYTES,
+@@ -27,7 +28,7 @@ import { reportMobileError } from "../platform/monitoring";
+ import { clearUnsentSends } from "../thread/send/thread-feedback";
+ import type { EndpointResult } from "./endpoint";
+ import { defaultApiBase, normalizeApiBase } from "./endpoint";
+-import { ensureMobileRequestConsent } from "./request-consent";
++import { CHANGES_AI_RECIPIENTS, ensureMobileRequestConsent } from "./request-consent";
+ import { fetchServer } from "./server-headers";
+ import { forgetServerSession, noteSessionAccount } from "./server-sessions";
+ import {
+@@ -725,6 +726,8 @@ async function request(
+   const requestSpaceGeneration = spaceSelectionGeneration;
+   const requestSessionGeneration = currentSessionGeneration();
+   const requestApiBase = options.requestContext?.apiBase ?? currentApiBase();
++  // A change to consent, or to which model or bot a request reaches, can leave something to ask.
++  if (CHANGES_AI_RECIPIENTS.has(proc)) forgetAiConsentClearance();
+   const uses = aiDataUsesForProcedure(proc, body);
+   const consentContext =
+     options.requestContext ?? (uses.length ? await captureApiRequestContext() : undefined);
+@@ -816,6 +819,7 @@ async function request(
+       if (!res.ok && error instanceof SyntaxError) return {};
+       throw requestError(error, controller.signal);
+     });
++    if (CHANGES_AI_RECIPIENTS.has(proc) || (!res.ok && uses.length > 0)) forgetAiConsentClearance();
+     if (!res.ok) {
+       // oRPC sends a failure as `{ json: { code, status, message } }`; the message is the
+       // server's user-facing copy.
+diff --git a/apps/mobile/lib/api/request-consent.ts b/apps/mobile/lib/api/request-consent.ts
+index 7064c72..e410174 100644
+--- a/apps/mobile/lib/api/request-consent.ts
++++ b/apps/mobile/lib/api/request-consent.ts
+@@ -3,6 +3,26 @@ import { aiConsentTargets, ensureAiDataConsent } from "@rakazo/core";
+ import { promptAiConsent, promptPageRevisionConsent } from "../settings/ai-consent";
+ import type { ApiRequestContext } from "./api";
+ 
++export const CHANGES_AI_RECIPIENTS = new Set<RpcPath>([
++  "aiConsent/revoke",
++  "aiConsent/decline",
++  "bots/update",
++  "bots/remove",
++  "groups/update",
++  "groups/remove",
++  "models/connect",
++  "models/disconnect",
++  "models/saveModelSettings",
++  "models/setRole",
++  "models/setScenario",
++  "models/setMedia",
++  "models/finishOAuth",
++  "models/completeOAuth",
++  "models/submitOAuthCode",
++  "connections/complete",
++  "connections/revoke",
++]);
++
+ export async function ensureMobileRequestConsent(
+   rpc: typeof import("./api").rpc,
+   allowPromptedAiConsent: typeof import("./api").allowPromptedAiConsent,
+@@ -58,6 +78,14 @@ export async function ensureMobileRequestConsent(
+         );
+       },
+       coalesceKey,
++      // Sending to the same bot again does not wait on a check that last found nothing to ask.
++      clearanceKey:
++        (proc === "threads/send" || proc === "threads/sendWithRoutines") &&
++        (consentTarget.botId || consentTarget.groupId) &&
++        !consentTarget.routineId &&
++        consentContext?.sessionGeneration !== undefined
++          ? JSON.stringify([consentContext.sessionGeneration, consentTarget])
++          : undefined,
+     });
+   }
+   consentSignal?.throwIfAborted();
+diff --git a/apps/mobile/lib/mini-window/mini-window-live.test.tsx b/apps/mobile/lib/mini-window/mini-window-live.test.tsx
+new file mode 100644
+index 0000000..c302804
+--- /dev/null
++++ b/apps/mobile/lib/mini-window/mini-window-live.test.tsx
+@@ -0,0 +1,205 @@
++// @vitest-environment jsdom
++import { act } from "react";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import type { HelperThreadEvent } from "../api/api-live";
++import { miniWindowPreview, useMiniWindowLive } from "./mini-window-live";
++import type { MiniWindowState } from "./mini-window-store";
++import {
++  closeMiniWindow,
++  miniWindowRoute,
++  showMiniWindow,
++  useMiniWindow,
++} from "./mini-window-store";
++
++const events = vi.hoisted(() => ({
++  rpc: vi.fn(),
++  listen: vi.fn(),
++  space: vi.fn(),
++  network: vi.fn(),
++}));
++vi.mock("../api/api", () => ({
++  rpc: events.rpc,
++  captureApiRequestContext: async () => ({}),
++  subscribeSpaceSelection: events.space,
++}));
++vi.mock("../api/api-live", () => ({
++  subscribeHelperThread: events.listen,
++  subscribeThread: events.listen,
++}));
++vi.mock("../api/session", () => ({ subscribeSessionGeneration: () => () => {} }));
++vi.mock("../platform/app-foreground", () => ({ useAppActive: () => true }));
++vi.mock("../api/network-path", () => ({ subscribeNetworkPathChange: events.network }));
++vi.mock("../composer/composer-draft", () => ({}));
++
++function Content({ state }: { state: NonNullable<MiniWindowState> }) {
++  const data = miniWindowPreview(useMiniWindowLive(state));
++  return (
++    <div>
++      {data.rows.map((row) => (
++        <p key={row.key}>{row.text}</p>
++      ))}
++      <footer>{data.status}</footer>
++    </div>
++  );
++}
++function Probe() {
++  const state = useMiniWindow();
++  return state ? <Content key={state.id} state={state} /> : null;
++}
++
++let container: HTMLDivElement;
++let root: ReturnType<typeof createRoot>;
++const frame = () => act(() => vi.advanceTimersToNextFrame());
++const rows = () => Array.from(container.querySelectorAll("p"), (p) => p.textContent);
++const emit = (event: HelperThreadEvent, index = 0) => events.listen.mock.calls[index]?.[2](event);
++
++beforeEach(() => {
++  vi.useFakeTimers();
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  container = document.createElement("div");
++  root = createRoot(container);
++  events.space.mockReturnValue(() => {});
++  events.network.mockReturnValue(() => {});
++  events.listen.mockImplementation(
++    (_target, _cursor, _receive, signal: AbortSignal) =>
++      new Promise<void>((resolve) =>
++        signal.addEventListener("abort", () => resolve(), { once: true }),
++      ),
++  );
++  act(() => root.render(<Probe />));
++});
++afterEach(() => {
++  act(() => root.unmount());
++  closeMiniWindow();
++  vi.useRealTimers();
++  vi.unstubAllGlobals();
++  vi.resetAllMocks();
++});
++
++it("merges only new events for the pinned chat, keeps the last frame on reconnect and closes on a space change", async () => {
++  const target = { kind: "thread", botId: "b", threadId: "a", title: "Plans" } as const;
++  events.rpc.mockResolvedValue({ threadId: "a", cursor: 4, messages: [], run: null });
++  await act(async () => showMiniWindow(target));
++  expect(events.listen.mock.calls[0]?.slice(0, 2)).toEqual([{ botId: "b" }, 4]);
++  const delta = (seq: number, text: string, threadId = "a") => ({
++    type: "thread.progress",
++    threadId,
++    seq,
++    runId: "r",
++    payload: { delta: text },
++  });
++  emit(delta(5, "Hello"));
++  emit(delta(5, "duplicate"));
++  emit(delta(6, "foreign", "b"));
++  emit(delta(6, " there"));
++  frame();
++  expect(rows()).toEqual(["Hello there"]);
++  const firstSignal = events.listen.mock.calls[0]?.[3] as AbortSignal;
++  emit(delta(7, "!"));
++  await act(async () => events.network.mock.calls[0]?.[0]());
++  expect(firstSignal.aborted).toBe(true);
++  expect(events.listen.mock.calls[1]?.[1]).toBe(7);
++  expect(rows()).toEqual(["Hello there!"]);
++  emit(delta(8, "late"));
++  emit(
++    {
++      type: "thread.message.created",
++      threadId: "a",
++      seq: 8,
++      runId: "r",
++      payload: {
++        role: "bot",
++        messageId: "m",
++        seq: 1,
++        blocks: [{ kind: "text", text: "Saved answer" }],
++      },
++    },
++    1,
++  );
++  frame();
++  expect(rows()).toEqual(["Saved answer"]);
++  expect(miniWindowRoute(target)).toEqual({
++    pathname: "/thread",
++    params: { botId: "b", threadId: "a", name: "Plans" },
++  });
++  act(() => events.space.mock.calls[0]?.[0]());
++  expect(container.textContent).toBe("");
++  expect(events.listen.mock.calls[1]?.[3].aborted).toBe(true);
++});
++
++it("follows a task from its helper id through a tool call and completion without polling or showing tool arguments", async () => {
++  const task = { taskId: "t", botId: "b", groupId: "g", cardMessageId: "c" };
++  const target = { kind: "task", task, title: "Trip" } as const;
++  const steps = {
++    id: "t",
++    task: "Plan the trip",
++    status: "running",
++    steps: [],
++    helperThreadId: "h",
++    createdAt: "2026-01-01",
++  };
++  events.rpc.mockImplementation(async (path) =>
++    path === "threads/get" ? { threadId: "h", messages: [], run: null, cursor: 5 } : steps,
++  );
++  await act(async () => showMiniWindow(target));
++  expect(events.listen.mock.calls[0]?.slice(0, 2)).toEqual(["h", 5]);
++  emit({
++    threadId: "h",
++    type: "agent.tool.called",
++    seq: 6,
++    runId: "r",
++    createdAt: "2026-01-02",
++    payload: {
++      name: "read_file",
++      label: "Checking notes",
++      detail: "private arguments",
++      executionId: "e",
++    },
++  });
++  frame();
++  expect(rows()).toEqual(["Plan the trip", "Checking notes"]);
++  expect(container.querySelector("footer")?.textContent).toBe("Checking notes");
++  act(() => vi.advanceTimersByTime(30_000));
++  expect(events.rpc).toHaveBeenCalledTimes(2);
++  events.rpc.mockResolvedValue({
++    ...steps,
++    status: "completed",
++    result: "Ready",
++    completedAt: "2026-01-03",
++  });
++  await act(async () => {
++    emit({ threadId: "h", type: "run.completed", seq: 7, runId: "r" });
++  });
++  frame();
++  expect(rows().at(-1)).toBe("Ready");
++  expect(container.querySelector("footer")?.textContent).not.toBe("Checking notes");
++  expect(miniWindowRoute(target)).toEqual({
++    pathname: "/task",
++    params: { ...task, title: "Trip" },
++  });
++});
++
++it("never substitutes the owner's chat for a queued task with no helper", async () => {
++  events.rpc.mockImplementation(async (path) =>
++    path === "threads/get"
++      ? {
++          threadId: "parent",
++          cursor: 2,
++          messages: [{ id: "m", role: "bot", blocks: [{ kind: "text", text: "Parent only" }] }],
++        }
++      : { id: "t", task: "Report", status: "queued", steps: [] },
++  );
++  await act(async () =>
++    showMiniWindow({ kind: "task", title: "Report", task: { taskId: "t", botId: "b" } }),
++  );
++  emit({ type: "thread.progress", threadId: "parent", seq: 3, payload: { delta: "Parent delta" } });
++  frame();
++  expect(rows()).toEqual(["Report"]);
++  await act(async () => showMiniWindow({ kind: "thread", groupId: "g", title: "Group" }));
++  expect(events.listen.mock.calls[0]?.[3].aborted).toBe(true);
++  expect(events.listen.mock.calls[1]?.[0]).toEqual({ groupId: "g" });
++  act(() => closeMiniWindow());
++  frame();
++  expect(container.textContent).toBe("");
++});
+diff --git a/apps/mobile/lib/mini-window/mini-window-live.ts b/apps/mobile/lib/mini-window/mini-window-live.ts
+new file mode 100644
+index 0000000..4ff4f71
+--- /dev/null
++++ b/apps/mobile/lib/mini-window/mini-window-live.ts
+@@ -0,0 +1,244 @@
++import {
++  createRefreshCoalescer,
++  errorStatus,
++  isRunTerminalEvent,
++  isRunWorking,
++  maskSecretsInText,
++  reduceThreadSnapshot,
++  retry,
++} from "@rakazo/core";
++import { bestEffort } from "@rakazo/logging/best-effort";
++import { useEffect, useRef, useState } from "react";
++import {
++  applySubthreadLiveStepEvent,
++  needsSubthreadRefresh,
++} from "../../components/tasks/task-subthread-helpers";
++import { captureApiRequestContext, rpc, subscribeSpaceSelection } from "../api/api";
++import type { HelperThreadEvent } from "../api/api-live";
++import { subscribeHelperThread, subscribeThread } from "../api/api-live";
++import { subscribeNetworkPathChange } from "../api/network-path";
++import { subscribeSessionGeneration } from "../api/session";
++import { useAppActive } from "../platform/app-foreground";
++import {
++  localizeTaskStepLabel,
++  taskIsOpen,
++  taskStatusLabel,
++  taskStepDisplayLabel,
++  taskStepKey,
++  taskTimelineSteps,
++} from "../task-steps";
++import { previewMessageText } from "../thread/thread-message-text";
++import type { MiniWindowContent, MiniWindowState } from "./mini-window-store";
++import { closeMiniWindow } from "./mini-window-store";
++
++type WindowState = NonNullable<MiniWindowState>;
++
++export function useMiniWindowLive({ target, initial }: WindowState) {
++  const active = useAppActive();
++  const [revision, setRevision] = useState(0);
++  const [content, setContent] = useState(initial);
++  const latest = useRef(initial);
++
++  useEffect(() => {
++    const session = subscribeSessionGeneration(closeMiniWindow);
++    const space = subscribeSpaceSelection(closeMiniWindow);
++    const network = subscribeNetworkPathChange(() => setRevision((n) => n + 1));
++    return () => {
++      session();
++      space();
++      network();
++    };
++  }, []);
++
++  useEffect(() => {
++    if (!active) return;
++    const controller = new AbortController();
++    const { signal } = controller;
++    const task = target.kind === "task" ? target.task : undefined;
++    const owner = target.kind === "thread" ? target : task;
++    const parent = owner?.groupId
++      ? { groupId: owner.groupId }
++      : owner?.botId
++        ? { botId: owner.botId }
++        : null;
++    let frame: number | undefined;
++    let current = latest.current;
++    // A reconnect can cancel the frame that would have painted the last event.
++    setContent(current);
++    function show(next: MiniWindowContent) {
++      if (signal.aborted) return;
++      current = next;
++      latest.current = next;
++      if (frame !== undefined) return;
++      frame = requestAnimationFrame(() => {
++        frame = undefined;
++        if (!signal.aborted) setContent(current);
++      });
++    }
++
++    let context: Awaited<ReturnType<typeof captureApiRequestContext>>;
++    let helper = task?.helperThreadId ?? current.steps?.helperThreadId;
++    let taskId = current.snapshot?.helperOrigin?.taskId ?? current.steps?.id ?? task?.taskId;
++    if (taskId?.startsWith("call_")) taskId = undefined;
++    async function readSteps() {
++      if (!taskId) return;
++      const botId = current.snapshot?.helperOrigin?.botId ?? task?.botId;
++      const steps = await rpc(
++        "threads/taskSteps",
++        {
++          taskId,
++          ...(botId ? { botId } : {}),
++          ...(!helper && task?.groupId ? { groupId: task.groupId } : {}),
++        },
++        { signal, requestContext: context },
++      );
++      if (signal.aborted || steps.id !== taskId) return;
++      if (!helper && steps.helperThreadId) {
++        helper = steps.helperThreadId;
++        if (watchingParent) setRevision((n) => n + 1);
++      }
++      const lastUpdate = current.steps?.updatedAt;
++      if (lastUpdate && steps.updatedAt && steps.updatedAt < lastUpdate) return;
++      show({ ...current, steps });
++    }
++    let watchingParent = false;
++    const refreshSteps = createRefreshCoalescer(readSteps);
++    const updateSteps = () =>
++      void bestEffort(
++        "refresh floating task",
++        refreshSteps.invalidate().catch((error: unknown) => {
++          const status = errorStatus(error);
++          if (!signal.aborted && (status === 403 || status === 401)) closeMiniWindow();
++          else throw error;
++        }),
++      );
++    async function connect() {
++      const requestContext = await captureApiRequestContext();
++      context = requestContext;
++      signal.throwIfAborted();
++      const resolvingHelper = task && !helper;
++      if (resolvingHelper) await refreshSteps.invalidate();
++      const source = helper ? { helperThreadId: helper } : parent;
++      if (!source) return;
++      watchingParent = Boolean(task && !helper);
++      const snapshot = await rpc("threads/get", source, { signal, requestContext });
++      signal.throwIfAborted();
++      const expectedThread =
++        helper ??
++        (target.kind === "thread" ? (target.threadId ?? initial.snapshot?.threadId) : undefined);
++      if (expectedThread && snapshot.threadId !== expectedThread) {
++        closeMiniWindow();
++        return;
++      }
++      if (!watchingParent && (current.snapshot?.cursor ?? -1) < snapshot.cursor)
++        show({ ...current, snapshot });
++      if (helper) {
++        taskId ??= snapshot.helperOrigin?.taskId;
++        if (!resolvingHelper) updateSteps();
++      }
++      let cursor = watchingParent ? snapshot.cursor : (current.snapshot?.cursor ?? snapshot.cursor);
++      const receive = (event: HelperThreadEvent) => {
++        if (signal.aborted || (event.threadId && event.threadId !== snapshot.threadId)) return;
++        if (event.seq !== undefined) {
++          if (event.seq <= cursor) return;
++          cursor = event.seq;
++        }
++        if (watchingParent) {
++          // A queued task may not have a helper yet. Never display its parent's transcript.
++          if (
++            event.type === "thread.message.updated" ||
++            event.type === "thread.meta" ||
++            isRunTerminalEvent(event)
++          )
++            updateSteps();
++          return;
++        }
++        const reduced = reduceThreadSnapshot(current.snapshot ?? null, event);
++        const step = task
++          ? applySubthreadLiveStepEvent(current.steps ?? null, taskId, target.title, event)
++          : undefined;
++        if (reduced !== current.snapshot || step)
++          show({ snapshot: reduced, steps: step?.nextSteps ?? current.steps });
++        if (task && needsSubthreadRefresh(event)) updateSteps();
++      };
++      if (helper) await subscribeHelperThread(helper, cursor, receive, signal, requestContext);
++      else if (parent) await subscribeThread(parent, cursor, receive, signal, requestContext);
++      signal.throwIfAborted();
++      throw new Error("Floating thread stream ended");
++    }
++    void retry(connect, { attempts: Infinity, signal }).catch((error: unknown) => {
++      if (!signal.aborted && errorStatus(error)) closeMiniWindow();
++    });
++    return () => {
++      controller.abort();
++      refreshSteps.dispose();
++      if (frame !== undefined) cancelAnimationFrame(frame);
++    };
++  }, [active, initial, target, revision]);
++  return content;
++}
++
++type MiniRow = { key: string; kind: "user" | "bot" | "step"; text: string; time: string };
++
++/** Only displayable content is copied into the preview. Tool arguments and private metadata stay out. */
++export function miniWindowPreview({ snapshot, steps }: MiniWindowContent) {
++  const rows: MiniRow[] = [];
++  function add(key: string, kind: MiniRow["kind"], raw: string, time = "") {
++    const text = maskSecretsInText(raw.trim()).slice(-650);
++    if (text) rows.push({ key, kind, text, time });
++  }
++  const timeline = taskTimelineSteps(steps ?? undefined).slice(-14);
++  const messages = snapshot?.messages.slice(-14) ?? [];
++  const prompt = snapshot?.helperOrigin?.taskPrompt || steps?.task;
++  if (prompt && !messages.some((m) => m.role === "user" && previewMessageText(m) === prompt))
++    add("prompt", "user", prompt, steps?.createdAt);
++  for (const message of messages) {
++    if (message.blocks.some((block) => block.kind === "delivery")) continue;
++    const time = message.id.startsWith("progress:") ? "live" : message.createdAt;
++    for (const [i, block] of message.blocks.entries()) {
++      const key = `${message.id}:${i}`;
++      if (
++        block.kind === "text" ||
++        block.kind === "channel_message" ||
++        block.kind === "file" ||
++        block.kind === "image" ||
++        block.kind === "ask"
++      )
++        add(
++          key,
++          message.role === "user" ? "user" : "bot",
++          previewMessageText({ ...message, blocks: [block] }),
++          time,
++        );
++      else if (block.kind === "progress") {
++        if (block.activity) add(key, "step", localizeTaskStepLabel(block.text), time);
++        else add(key, "bot", block.text, time);
++      } else if (block.kind === "steps" && !timeline.length)
++        for (const [index, step] of block.steps.slice(-8).entries())
++          add(`${key}:${index}`, "step", localizeTaskStepLabel(step.label), time);
++      else if (block.kind === "subagent")
++        add(key, "step", block.result || block.progress || block.task || "", time);
++    }
++  }
++  for (const step of timeline) {
++    if (step.kind === "message" && rows.some((row) => row.text === step.label)) continue;
++    add(`step:${taskStepKey(step)}`, "step", taskStepDisplayLabel(step), step.timestamp);
++  }
++  if (steps?.result && !rows.some((row) => row.text === steps.result))
++    add("result", "bot", steps.result, steps.completedAt ?? steps.updatedAt);
++  rows.sort((a, b) => a.time.localeCompare(b.time));
++  const latest = rows.at(-1);
++  const running = steps ? taskIsOpen(steps.status) : isRunWorking(snapshot?.run?.status);
++  const status = running
++    ? (steps?.currentStep && localizeTaskStepLabel(steps.currentStep)) ||
++      snapshot?.run?.userFacingProgress ||
++      (latest?.kind === "user" ? undefined : latest?.text)
++    : steps
++      ? taskStatusLabel(steps.status)
++      : latest?.text;
++  return {
++    rows: rows.slice(-14),
++    status: status ? maskSecretsInText(status).replace(/\s+/g, " ") : undefined,
++    running,
++  };
++}
+diff --git a/apps/mobile/lib/mini-window/mini-window-store.ts b/apps/mobile/lib/mini-window/mini-window-store.ts
+index 48737f9..31d51ca 100644
+--- a/apps/mobile/lib/mini-window/mini-window-store.ts
++++ b/apps/mobile/lib/mini-window/mini-window-store.ts
+@@ -1,12 +1,24 @@
++import type { TaskSteps } from "@rakazo/contracts";
+ import { useSyncExternalStore } from "react";
++import type { MobileSnapshot } from "../api/mobile-types";
+ import type { OpenTaskTarget } from "../tasks/open-task-context";
+ 
+ /** What the floating window keeps an eye on: a back-office task, or a chat left mid-conversation. */
+ export type MiniWindowTarget =
+   | { kind: "task"; title: string; task: OpenTaskTarget }
+-  | { kind: "thread"; title: string; botId?: string; groupId?: string };
++  | { kind: "thread"; title: string; botId?: string; groupId?: string; threadId?: string };
+ 
+-export type MiniWindowState = { target: MiniWindowTarget; collapsed: boolean } | null;
++export type MiniWindowContent = {
++  snapshot?: MobileSnapshot | null;
++  steps?: TaskSteps | null;
++};
++
++export type MiniWindowState = {
++  target: MiniWindowTarget;
++  initial: MiniWindowContent;
++  id: number;
++} | null;
++let nextId = 0;
+ 
+ let state: MiniWindowState = null;
+ const watchers = new Set<() => void>();
+@@ -27,14 +39,8 @@ function getSnapshot(): MiniWindowState {
+ }
+ 
+ /** Shrinks the given conversation or task into the floating window, replacing whatever was there. */
+-export function showMiniWindow(target: MiniWindowTarget): void {
+-  state = { target, collapsed: false };
+-  emit();
+-}
+-
+-export function setMiniWindowCollapsed(collapsed: boolean): void {
+-  if (!state || state.collapsed === collapsed) return;
+-  state = { ...state, collapsed };
++export function showMiniWindow(target: MiniWindowTarget, initial: MiniWindowContent = {}): void {
++  state = { target, initial, id: ++nextId };
+   emit();
+ }
+ 
+@@ -58,7 +64,11 @@ export function miniWindowRoute(target: MiniWindowTarget): {
+       ? { pathname: "/group-thread", params: { groupId: target.groupId, name: target.title } }
+       : {
+           pathname: "/thread",
+-          params: { ...(target.botId ? { botId: target.botId } : {}), name: target.title },
++          params: {
++            ...(target.botId ? { botId: target.botId } : {}),
++            ...(target.threadId ? { threadId: target.threadId } : {}),
++            name: target.title,
++          },
+         };
+   }
+   const task = target.task;
+diff --git a/apps/mobile/lib/thread/send/awaiting-reply.test.tsx b/apps/mobile/lib/thread/send/awaiting-reply.test.tsx
+new file mode 100644
+index 0000000..9248cca
+--- /dev/null
++++ b/apps/mobile/lib/thread/send/awaiting-reply.test.tsx
+@@ -0,0 +1,135 @@
++// @vitest-environment jsdom
++import { act } from "react";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import { AWAITING_REPLY_HOLD_MS, useAwaitingReply, useDirectStop } from "./awaiting-reply";
++import type { SendAttempt } from "./thread-feedback";
++
++type Input = Parameters<typeof useAwaitingReply>[0];
++const send = (state: SendAttempt["state"]) => ({ state }) as SendAttempt;
++
++function Probe(input: Input) {
++  return <span>{useAwaitingReply(input) ? "awaiting" : "idle"}</span>;
++}
++
++let container: HTMLDivElement;
++let root: ReturnType<typeof createRoot>;
++const shown = () => container.textContent;
++const render = (input: Partial<Input>) =>
++  act(() =>
++    root.render(<Probe enabled sends={[]} working={false} latestIsBot={false} {...input} />),
++  );
++
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  vi.useFakeTimers();
++  container = document.createElement("div");
++  root = createRoot(container);
++});
++afterEach(() => {
++  act(() => root.unmount());
++  vi.unstubAllGlobals();
++  vi.useRealTimers();
++});
++
++it("holds the reply's place from the send until the bot's work shows", () => {
++  render({ latestIsBot: true });
++  expect(shown()).toBe("idle");
++  // The newest message is still the bot's last reply while the send is out.
++  render({ sends: [send("pending")], latestIsBot: true });
++  expect(shown()).toBe("awaiting");
++  render({ sends: [send("accepted")], latestIsBot: true });
++  expect(shown()).toBe("awaiting");
++  // The transcript shows the message; the run has not shown yet.
++  render({ sends: [] });
++  expect(shown()).toBe("awaiting");
++  render({ sends: [], working: true });
++  expect(shown()).toBe("idle");
++});
++
++it("lets go when a reply lands, or a few seconds after the send if nothing starts", () => {
++  render({ sends: [send("pending")] });
++  render({ sends: [] });
++  render({ sends: [], latestIsBot: true });
++  expect(shown()).toBe("idle");
++
++  render({ sends: [send("pending")] });
++  render({ sends: [] });
++  act(() => vi.advanceTimersByTime(AWAITING_REPLY_HOLD_MS - 1));
++  expect(shown()).toBe("awaiting");
++  act(() => vi.advanceTimersByTime(1));
++  expect(shown()).toBe("idle");
++});
++
++it("clears the hold on failure, a thread switch, or a short run that already finished", () => {
++  for (const state of ["failed", "refused", "queued"] as const) {
++    render({ sends: [send("pending")] });
++    render({ sends: [send(state)] });
++    expect(shown()).toBe("idle");
++  }
++  render({ threadKey: "one", sends: [send("pending")] });
++  render({ threadKey: "two" });
++  expect(shown()).toBe("idle");
++  render({ sends: [send("pending")] });
++  render({ working: true });
++  render({});
++  expect(shown()).toBe("idle");
++});
++
++it("shows nothing for a send that failed, is queued offline, or where it is off", () => {
++  render({ sends: [send("failed")] });
++  expect(shown()).toBe("idle");
++  render({ sends: [send("queued")] });
++  expect(shown()).toBe("idle");
++  render({ enabled: false, sends: [send("pending")] });
++  expect(shown()).toBe("idle");
++});
++
++it("ignores a late accepted bubble for a run whose final frame has already arrived", () => {
++  const attempt = send("pending");
++  render({ sends: [attempt] });
++  attempt.state = "accepted";
++  attempt.acceptedRun = { runId: "finished", taskId: "t" };
++  render({ sends: [attempt], terminalRunIds: new Set(["finished"]) });
++  expect(shown()).toBe("idle");
++});
++
++it("applies an early Stop once to the matching run and drops it on failure, navigation or a different run", () => {
++  const stopDirectBotWork = vi.fn();
++  const attempt = { ...send("pending"), payload: { originThreadKey: "chat" } } as SendAttempt;
++  function Stop({ threadKey = "chat", runId }: { threadKey?: string; runId?: string }) {
++    const stop = useDirectStop({
++      threadKey,
++      focused: true,
++      sends: [attempt],
++      runId,
++      canStopDirect: Boolean(runId),
++      awaitingReply: !runId,
++      stopDirectBotWork,
++    });
++    return (
++      <button type="button" onClick={stop}>
++        Stop
++      </button>
++    );
++  }
++  for (const outcome of ["failed", "left", "different", "matched"]) {
++    attempt.state = "pending";
++    attempt.acceptedRun = undefined;
++    act(() => root.render(<Stop />));
++    act(() => container.querySelector("button")!.click());
++    expect(stopDirectBotWork).not.toHaveBeenCalled();
++    if (outcome === "left") act(() => root.render(<Stop threadKey="other" />));
++    if (outcome === "failed") {
++      attempt.state = "failed";
++      act(() => root.render(<Stop />));
++    }
++    attempt.state = "accepted";
++    attempt.acceptedRun = { runId: "answer", taskId: "t" };
++    act(() => root.render(<Stop />));
++    if (outcome === "different") act(() => root.render(<Stop runId="other" />));
++    act(() => root.render(<Stop runId="answer" />));
++    act(() => root.render(<Stop runId="answer" />));
++    expect(stopDirectBotWork).toHaveBeenCalledTimes(outcome === "matched" ? 1 : 0);
++  }
++});
+diff --git a/apps/mobile/lib/thread/send/awaiting-reply.ts b/apps/mobile/lib/thread/send/awaiting-reply.ts
+new file mode 100644
+index 0000000..fc1f1d8
+--- /dev/null
++++ b/apps/mobile/lib/thread/send/awaiting-reply.ts
+@@ -0,0 +1,102 @@
++import { useTimeout } from "@rakazo/chat-ui/hooks";
++import { useEffect, useRef, useState } from "react";
++import type { SendAttempt } from "./thread-feedback";
++
++/** How long the reply placeholder stays after a send lands, until the run answering it shows. */
++export const AWAITING_REPLY_HOLD_MS = 4_000;
++
++/**
++ * True from the frame a message is sent until the bot's work shows: the reply's place is taken
++ * with the message itself, so nothing pushes the list when the run starts. The bot's work showing,
++ * or a reply after the message, ends it; otherwise it lets go a few seconds after the send lands.
++ */
++export function useAwaitingReply({
++  enabled,
++  threadKey,
++  sends,
++  working,
++  latestIsBot,
++  terminalRunIds,
++}: {
++  enabled: boolean;
++  threadKey?: string;
++  sends: readonly SendAttempt[];
++  working: boolean;
++  /** The newest message in the transcript is the bot's. While a send is out, it predates it. */
++  latestIsBot: boolean;
++  terminalRunIds?: ReadonlySet<string>;
++}): boolean {
++  const finished = (attempt: SendAttempt) =>
++    attempt.acceptedRun && terminalRunIds?.has(attempt.acceptedRun.runId);
++  const sending =
++    enabled && !working
++      ? sends.find(
++          (attempt) =>
++            attempt.state === "pending" || (attempt.state === "accepted" && !finished(attempt)),
++        )
++      : undefined;
++  const [previous, setPrevious] = useState<{ key?: string; attempt: SendAttempt }>();
++  const failed =
++    previous &&
++    sends.some(
++      (attempt) =>
++        attempt.clientNonce === previous.attempt.clientNonce &&
++        attempt.state !== "pending" &&
++        attempt.state !== "accepted",
++    );
++  const holding = Boolean(
++    previous &&
++      previous.key === threadKey &&
++      enabled &&
++      !working &&
++      !latestIsBot &&
++      !finished(previous.attempt) &&
++      !failed &&
++      !sending,
++  );
++  if (sending && (previous?.attempt !== sending || previous.key !== threadKey))
++    setPrevious({ key: threadKey, attempt: sending });
++  else if (previous && !sending && !holding) setPrevious(undefined);
++  useTimeout(() => setPrevious(undefined), holding ? AWAITING_REPLY_HOLD_MS : null, previous);
++  return Boolean(sending) || holding;
++}
++
++/** A tap before acceptance belongs only to the run started by this send. */
++export function useDirectStop({
++  threadKey,
++  focused,
++  sends,
++  awaitingReply,
++  runId,
++  canStopDirect,
++  stopDirectBotWork,
++}: {
++  threadKey?: string;
++  focused: boolean;
++  sends: readonly SendAttempt[];
++  awaitingReply: boolean;
++  runId?: string;
++  canStopDirect: boolean;
++  stopDirectBotWork: () => void;
++}) {
++  const stopRequestedFor = useRef<SendAttempt | undefined>(undefined);
++  useEffect(() => {
++    const pending = stopRequestedFor.current;
++    if (!pending) return;
++    if (focused && pending.payload.originThreadKey === threadKey) {
++      if (pending.state === "pending" && sends.includes(pending)) return;
++      if (pending.state === "accepted" && pending.acceptedRun) {
++        if (!canStopDirect && awaitingReply) return;
++        if (canStopDirect && pending.acceptedRun.runId === runId) stopDirectBotWork();
++      }
++    }
++    stopRequestedFor.current = undefined;
++  }, [threadKey, focused, sends, awaitingReply, runId, canStopDirect, stopDirectBotWork]);
++  return () => {
++    if (canStopDirect) stopDirectBotWork();
++    else if (awaitingReply)
++      stopRequestedFor.current = sends.find(
++        (attempt) => attempt.state === "pending" || attempt.state === "accepted",
++      );
++  };
++}
+diff --git a/apps/mobile/lib/thread/send/thread-feedback.test.tsx b/apps/mobile/lib/thread/send/thread-feedback.test.tsx
+index 2b88e6d..67eda34 100644
+--- a/apps/mobile/lib/thread/send/thread-feedback.test.tsx
++++ b/apps/mobile/lib/thread/send/thread-feedback.test.tsx
+@@ -99,6 +99,9 @@ vi.mock("../../platform/store-review", () => ({ noteRunCompleted: vi.fn() }));
+ vi.mock("../../native/ios-action-sheet", () => ({ showIOSActionSheet: vi.fn() }));
+ vi.mock("../../notifications/live-notifications", () => ({ resumeLiveNotifications: vi.fn() }));
+ vi.mock("../../api/network-cache", () => ({ clearNetworkCache: vi.fn() }));
++vi.mock("../../../components/messages/message-caption", () => ({
++  MessageCaption: ({ text }: { text: string }) => createElement("span", null, text),
++}));
+ vi.mock("../../../components/native/native-symbol", () => ({ NativeSymbol: () => null }));
+ vi.mock("../../native/native", () => ({
+   native: { fill: "fill", fillPressed: "fill-pressed" },
+@@ -121,7 +124,12 @@ vi.mock("../../artifacts/artifact-open", () => ({
+   previewTextMobileArtifact: vi.fn(),
+ }));
+ vi.mock("react-native-reanimated", () => ({
+-  default: { View: "div" },
++  default: {
++    View: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
++    Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
++  },
++  FadeInUp: { withInitialValues: () => ({ duration: () => undefined }) },
++  FadeIn: { delay: () => ({ duration: () => undefined }) },
+   cancelAnimation: vi.fn(),
+   Easing: { linear: vi.fn() },
+   useAnimatedStyle: () => ({}),
+diff --git a/apps/mobile/lib/thread/send/thread-send.test.tsx b/apps/mobile/lib/thread/send/thread-send.test.tsx
+index c56faca..cee30c9 100644
+--- a/apps/mobile/lib/thread/send/thread-send.test.tsx
++++ b/apps/mobile/lib/thread/send/thread-send.test.tsx
+@@ -75,7 +75,9 @@ async function chat(
+   let draft = "";
+   const snapRef = { current: { messages, ...shown } as object };
+   let attachmentKey = "bot:bot-1";
++  const refresh = vi.fn(async () => undefined);
+   const feedback = {
++    unsentSends: [] as feedbackModule.SendAttempt[],
+     setError: () => undefined,
+     sendAttempt: (payload: unknown) => {
+       payloads.push(payload);
+@@ -106,7 +108,7 @@ async function chat(
+       activeBotId: { current: "bot-1" },
+       activeGroupId: { current: undefined },
+       isCurrentTarget: () => true,
+-      refresh: async () => undefined,
++      refresh,
+       showLatest: () => undefined,
+       markCaughtUp: () => undefined,
+       openBotChat: () => undefined,
+@@ -150,6 +152,8 @@ async function chat(
+     sent,
+     snapRef,
+     payloads,
++    refresh,
++    feedback,
+     moveChat: (key: string) =>
+       act(async () => {
+         attachmentKey = key;
+@@ -163,6 +167,45 @@ async function chat(
+   };
+ }
+ 
++it("merges a normal send without reloading and recovers only a missed echo once", async () => {
++  vi.useFakeTimers();
++  let delivered!: Parameters<typeof feedbackModule.subscribeDelivered>[0];
++  const subscription = vi
++    .spyOn(feedbackModule, "subscribeDelivered")
++    .mockImplementation((listener) => {
++      delivered = listener;
++      return () => {};
++    });
++  const view = await chat([]);
++  const attempt = {
++    payload: { originThreadKey: "bot-1", botTarget: "bot-1", plan: {} },
++    clientNonce: "n1",
++    state: "accepted",
++    acceptedSeq: 12,
++  } as feedbackModule.SendAttempt;
++  try {
++    delivered(attempt);
++    expect(view.refresh).not.toHaveBeenCalled();
++    view.feedback.unsentSends = [attempt];
++    await view.moveChat("bot:bot-1");
++    act(() => vi.advanceTimersByTime(500));
++    view.feedback.unsentSends = [];
++    await view.moveChat("bot:bot-1");
++    act(() => vi.advanceTimersByTime(5000));
++    expect(view.refresh).not.toHaveBeenCalled();
++    view.feedback.unsentSends = [{ ...attempt, clientNonce: "n2", acceptedSeq: 13 }];
++    await view.moveChat("bot:bot-1");
++    act(() => vi.advanceTimersByTime(8000));
++    expect(view.refresh).toHaveBeenCalledOnce();
++    delivered({ ...attempt, acceptedSeq: undefined });
++    expect(view.refresh).toHaveBeenCalledTimes(2);
++  } finally {
++    await act(async () => view.root.unmount());
++    subscription.mockRestore();
++    vi.useRealTimers();
++  }
++});
++
+ it("taps only valid sends and confirms delivery only for the visible chat", async () => {
+   let delivered!: Parameters<typeof feedbackModule.subscribeDelivered>[0];
+   const subscription = vi
+diff --git a/apps/mobile/lib/thread/send/thread-send.ts b/apps/mobile/lib/thread/send/thread-send.ts
+index 33d6d66..3b1cc82 100644
+--- a/apps/mobile/lib/thread/send/thread-send.ts
++++ b/apps/mobile/lib/thread/send/thread-send.ts
+@@ -1,4 +1,5 @@
+ import { useLingui } from "@lingui/react/macro";
++import { useTimeout } from "@rakazo/chat-ui/hooks";
+ import type { LoginFieldInput, MessageReaction } from "@rakazo/contracts";
+ import {
+   MAX_REPLY_QUOTES,
+@@ -551,8 +552,8 @@ export function useThreadSend({
+       return;
+     }
+     if (isCurrentTarget(botTarget, groupTarget)) {
+-      // Show the accepted run right away, but only where a refresh follows: if the run already
+-      // finished and its terminal event was missed, that refresh drops the queued run shown here.
++      // The live thread merges the server's one message by id. A late receipt must
++      // never put a finished run back on screen.
+       if (botTarget && attempt.acceptedRun) {
+         const shown = history.snapRef.current;
+         const receipt = { botId: botTarget, ...attempt.acceptedRun };
+@@ -560,10 +561,26 @@ export function useThreadSend({
+         if (next !== shown) history.commitSnap(next);
+       }
+       if (history.pinnedAroundRef.current) showLatest();
+-      void refresh().catch(() => undefined);
++      // Replayed sends without a sequence have no echo to match.
++      if (attempt.acceptedSeq === undefined || !history.snapRef.current)
++        void bestEffort("recover replayed send", refresh());
+     }
+   }
+ 
++  // A dropped stream can miss the echo. A matching row removes this attempt and
++  // cancels the one-shot recovery, including when the event beat the RPC response.
++  const missingEcho = feedback.unsentSends?.find(
++    (attempt) => attempt.state === "accepted" && attempt.acceptedSeq !== undefined,
++  );
++  useTimeout(
++    () => {
++      if (navigation.isFocused() && isCurrentTarget(botId, groupId))
++        void bestEffort("recover missing send echo", refresh());
++    },
++    missingEcho ? 2_000 : null,
++    missingEcho?.clientNonce,
++  );
++
+   const afterDeliveredRef = useRef(afterDelivered);
+   afterDeliveredRef.current = afterDelivered;
+   useEffect(() => subscribeDelivered((attempt) => afterDeliveredRef.current(attempt)), []);
+diff --git a/packages/core/src/account/ai-consent.test.ts b/packages/core/src/account/ai-consent.test.ts
+index 2e5d746..d9ca844 100644
+--- a/packages/core/src/account/ai-consent.test.ts
++++ b/packages/core/src/account/ai-consent.test.ts
+@@ -8,6 +8,7 @@ import {
+   aiConsentTargets,
+   aiDataUsesForProcedure,
+   ensureAiDataConsent,
++  forgetAiConsentClearance,
+ } from "./ai-consent.js";
+ 
+ const status: AiConsentStatus = {
+@@ -230,3 +231,104 @@ describe("foreground AI consent", () => {
+     expect(allow).toHaveBeenCalledTimes(2);
+   });
+ });
++
++describe("a check that left nothing to ask", () => {
++  const allowed: AiConsentStatus = {
++    ...status,
++    recipients: status.recipients.map((recipient) => ({ ...recipient, allowed: true })),
++  };
++  const check = (current: () => AiConsentStatus, now: number, prompt = vi.fn(async () => true)) => {
++    const read = vi.fn(async () => current());
++    return {
++      read,
++      prompt,
++      done: ensureAiDataConsent({
++        uses: ["model"],
++        status: read,
++        prompt,
++        allow: vi.fn(),
++        clearanceKey: "bot-1",
++        now: () => now,
++      }),
++    };
++  };
++
++  it("lets the next request to the same bot go without waiting, and checks again beside it", async () => {
++    forgetAiConsentClearance();
++    await check(() => allowed, 0).done;
++    const next = deferred<AiConsentStatus>();
++    const read = vi.fn(() => next.promise);
++    const settled = vi.fn();
++    void ensureAiDataConsent({
++      uses: ["model"],
++      status: read,
++      prompt: vi.fn(),
++      allow: vi.fn(),
++      clearanceKey: "bot-1",
++      now: () => 1_000,
++    }).then(settled);
++    await Promise.resolve();
++    await Promise.resolve();
++    // Settled while its check is still out: the request does not wait on it.
++    expect(settled).toHaveBeenCalled();
++    expect(read).toHaveBeenCalledTimes(1);
++    next.resolve(allowed);
++  });
++
++  it("asks again once the check beside a request finds something new to ask", async () => {
++    forgetAiConsentClearance();
++    let current = allowed;
++    await check(() => current, 0).done;
++    current = status;
++    await check(() => current, 1_000).done;
++    await Promise.resolve();
++    const asked = check(() => current, 2_000);
++    await asked.done;
++    expect(asked.prompt).toHaveBeenCalledTimes(1);
++  });
++
++  it("waits on the check again after a consent change or once the clearance runs out", async () => {
++    forgetAiConsentClearance();
++    await check(() => allowed, 0).done;
++    forgetAiConsentClearance();
++    const afterChange = check(() => status, 1_000);
++    await afterChange.done;
++    expect(afterChange.prompt).toHaveBeenCalledTimes(1);
++
++    forgetAiConsentClearance();
++    await check(() => allowed, 0).done;
++    const late = check(() => status, 10 * 60_000 + 1);
++    await late.done;
++    expect(late.prompt).toHaveBeenCalledTimes(1);
++  });
++
++  it("does not restore an earlier clearance after revocation or a failed recheck", async () => {
++    forgetAiConsentClearance();
++    const first = check(() => allowed, 0);
++    forgetAiConsentClearance();
++    await first.done;
++    const afterRevocation = check(() => status, 50);
++    await afterRevocation.done;
++    expect(afterRevocation.prompt).toHaveBeenCalledOnce();
++    await check(() => {
++      throw new Error("offline");
++    }, 100).done;
++    const afterFailure = check(() => status, 150);
++    await afterFailure.done;
++    expect(afterFailure.prompt).toHaveBeenCalledOnce();
++  });
++
++  it("keeps a bot's clearance to that bot", async () => {
++    forgetAiConsentClearance();
++    await check(() => allowed, 0).done;
++    const other = ensureAiDataConsent({
++      uses: ["model"],
++      status: async () => status,
++      prompt: async () => false,
++      allow: vi.fn(),
++      clearanceKey: "bot-2",
++      now: () => 1_000,
++    });
++    await expect(other).rejects.toBeInstanceOf(AiConsentBlocked);
++  });
++});
+diff --git a/packages/core/src/account/ai-consent.ts b/packages/core/src/account/ai-consent.ts
+index 187137c..80c042d 100644
+--- a/packages/core/src/account/ai-consent.ts
++++ b/packages/core/src/account/ai-consent.ts
+@@ -13,6 +13,24 @@ export class AiConsentBlocked extends Error {
+ }
+ 
+ const pendingAiConsent = new Map<string, Promise<void>>();
++/** How long a check that left nothing to ask lets the same kind of request go without waiting on it. */
++const AI_CONSENT_CLEARANCE_MS = 10 * 60_000;
++let clearedAiConsent = new Map<string, number>();
++
++/** Forgets every clearance, so the next request waits on its check again: consent changed here. */
++export function forgetAiConsentClearance() {
++  // A check already in flight may finish after revocation. Its result belongs to the old map.
++  clearedAiConsent = new Map();
++}
++
++function leavesNothingToAsk(status: AiConsentStatus, uses: AiDataUse[], canDecline: boolean) {
++  return status.recipients.every(
++    (recipient) =>
++      recipient.allowed ||
++      !uses.includes(recipient.use) ||
++      (Boolean(recipient.optional && canDecline) && recipient.declined),
++  );
++}
+ 
+ /** Only user actions that can start AI processing need a foreground disclosure. */
+ export function aiDataUsesForProcedure(procedure: string, input?: unknown): AiDataUse[] {
+@@ -55,8 +73,32 @@ export async function ensureAiDataConsent(options: {
+   decline?(input: { scope: string; version: string; keys: string[] }): Promise<unknown>;
+   /** Separates independent API servers before the account-space scope is applied. */
+   coalesceKey?: string;
++  /**
++   * Names what the check is for, such as the bot a message goes to. A check that left nothing to
++   * ask lets the next request with the same name go at once, checking again beside it.
++   */
++  clearanceKey?: string;
++  now?: () => number;
+ }) {
+   if (options.uses.length === 0) return;
++  const cache = clearedAiConsent;
++  const now = options.now ?? Date.now;
++  const clearance =
++    options.clearanceKey === undefined
++      ? undefined
++      : [options.coalesceKey ?? "", options.clearanceKey, options.uses.join(",")].join("\u0000");
++  if (clearance !== undefined && (cache.get(clearance) ?? 0) > now()) {
++    // The request does not wait. The server still refuses a run without consent, and a recipient
++    // that now needs asking ends the clearance, so the next request asks.
++    void options.status().then(
++      (status) => {
++        if (!leavesNothingToAsk(status, options.uses, Boolean(options.decline)))
++          cache.delete(clearance);
++      },
++      () => cache.delete(clearance),
++    );
++    return;
++  }
+   try {
+     const status = await options.status();
+     for (const recipient of status.recipients) {
+@@ -80,7 +122,13 @@ export async function ensureAiDataConsent(options: {
+       }
+       await pending;
+     }
++    if (clearance !== undefined) {
++      const checkedAt = now();
++      for (const [key, expiry] of cache) if (expiry <= checkedAt) cache.delete(key);
++      cache.set(clearance, checkedAt + AI_CONSENT_CLEARANCE_MS);
++    }
+   } catch (error) {
++    if (clearance !== undefined) cache.delete(clearance);
+     throw new AiConsentBlocked(error instanceof Error ? error.message : AI_CONSENT_REQUIRED, error);
+   }
+ }
+diff --git a/packages/core/src/threads/thread-snapshot-events.test.ts b/packages/core/src/threads/thread-snapshot-events.test.ts
+index 008c746..4ad9df0 100644
+--- a/packages/core/src/threads/thread-snapshot-events.test.ts
++++ b/packages/core/src/threads/thread-snapshot-events.test.ts
+@@ -749,6 +749,32 @@ describe("thread event reduction", () => {
+     expect(resumed?.run?.routineName).toBe("Daily check");
+   });
+ 
++  it("marks only the turn's first user message read on start, never a later steering message", () => {
++    const original: LiveThreadSnapshot = liveSnapshot([]);
++    const message = (seq: number) => ({
++      type: "thread.message.created",
++      runId: "r",
++      seq,
++      payload: {
++        messageId: `m${seq}`,
++        role: "user",
++        seq,
++        blocks: [{ kind: "text", text: "Hello" }],
++      },
++    });
++    const first = reduceThreadSnapshot(original, message(15))!;
++    const steered = reduceThreadSnapshot(first, message(16))!;
++    const started = { type: "run.started", runId: "r", seq: 17, payload: { trigger: "user" } };
++    expect(steered.botSeenThroughSeq).toBeUndefined();
++    expect(reduceThreadSnapshot(steered, started)?.botSeenThroughSeq).toBe(15);
++    expect(
++      reduceThreadSnapshot(steered, { ...started, runId: "other" })?.botSeenThroughSeq,
++    ).toBeUndefined();
++    expect(
++      reduceThreadSnapshot({ ...steered, botSeenThroughSeq: 18 }, started)?.botSeenThroughSeq,
++    ).toBe(18);
++  });
++
+   it("event-sources the active run on run.started so Stop does not wait on threads.get", () => {
+     const initial = snapshot([]);
+     const started = reduceThreadSnapshot(
+diff --git a/packages/core/src/threads/thread-snapshot-events.ts b/packages/core/src/threads/thread-snapshot-events.ts
+index ca3c991..feaab92 100644
+--- a/packages/core/src/threads/thread-snapshot-events.ts
++++ b/packages/core/src/threads/thread-snapshot-events.ts
+@@ -67,6 +67,7 @@ export type LiveThreadMessage = Omit<ThreadMessage, "threadId" | "seq" | "create
+ export type LiveThreadSnapshot = ThreadHistory<LiveThreadMessage> & {
+   groupId?: string;
+   botId?: string;
++  botSeenThroughSeq?: number;
+   cursor?: number;
+   messages: LiveThreadMessage[];
+   run: LiveThreadRun | null;
+@@ -222,6 +223,7 @@ function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThrea
+ 
+   if (event.type === "thread.cleared") {
+     const {
++      botSeenThroughSeq: _seen,
+       skippedImageIds: _skips,
+       reasoningSummaries: _summaries,
+       latestTerminal: _terminal,
+@@ -244,6 +246,12 @@ function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThrea
+       prev.activeRuns?.find((candidate) => candidate.id === runId) ??
+       (prev.run?.id === runId ? prev.run : undefined);
+     const run = runFromStartedEvent(event, runId, previousRun);
++    // The first message started this turn. Later steering messages can share its run id
++    // and are only read once the server claims them.
++    const sourceSeq =
++      !prev.groupId && payload.trigger === "user"
++        ? prev.messages.find((message) => message.role === "user" && message.runId === runId)?.seq
++        : undefined;
+     if (!run.userId && prev.run?.id === run.id) run.userId = prev.run.userId;
+     // Paused cards remain answerable when new work starts in any thread.
+     const activeRuns = [
+@@ -256,6 +264,9 @@ function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThrea
+       ...prev,
+       cursor,
+       members,
++      ...(sourceSeq !== undefined && sourceSeq > (prev.botSeenThroughSeq ?? -1)
++        ? { botSeenThroughSeq: sourceSeq }
++        : {}),
+       run: prev.groupId && prev.run?.status === "failed" && prev.run.id !== run.id ? prev.run : run,
+       activeRuns,
+     };
+diff --git a/scripts/checks/ratchets/async/no-silent-catch.baseline.json b/scripts/checks/ratchets/async/no-silent-catch.baseline.json
+index a7aea68..d5ea8c2 100644
+--- a/scripts/checks/ratchets/async/no-silent-catch.baseline.json
++++ b/scripts/checks/ratchets/async/no-silent-catch.baseline.json
+@@ -93,7 +93,7 @@
+   "apps/mobile/lib/routines/routine-store.ts": 3,
+   "apps/mobile/lib/settings/trusted-link-sites.ts": 1,
+   "apps/mobile/lib/spaces/organizations.ts": 4,
+-  "apps/mobile/lib/thread/send/thread-send.ts": 3,
++  "apps/mobile/lib/thread/send/thread-send.ts": 2,
+   "apps/mobile/lib/thread/send/unsent-sends.ts": 2,
+   "apps/mobile/lib/thread/thread-answer.ts": 1,
+   "apps/mobile/lib/thread/thread-focus.ts": 3,

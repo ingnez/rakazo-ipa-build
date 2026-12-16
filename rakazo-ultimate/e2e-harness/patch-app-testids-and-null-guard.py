@@ -32,11 +32,10 @@ EDITS = {
         ('          accessibilityLabel={t`Language`}\n          accessibilityValue',
          '          accessibilityLabel={t`Language`}\n          testID="settings-language-row"\n          accessibilityValue'),
     ],
+    # Stage 51 already puts the Maestro target on the scrollable drawer.
     "components/thread/channel-quick-drawer.tsx": [
-        ('        <View\n          testID="channel-quick-drawer"\n          pointerEvents={visible ? "auto" : "none"}',
-         '<View pointerEvents={visible ? "auto" : "none"}'),
-        ('                      <ScrollView\n                        style={styles.scroll}',
-         '                      <ScrollView\n                        testID="channel-quick-drawer"\n                        style={styles.scroll}'),
+        ('        <ScrollView\n          style={styles.scroll}',
+         '        <ScrollView\n          testID="channel-quick-drawer"\n          style={styles.scroll}'),
     ],
 }
 for rel, pairs in EDITS.items():

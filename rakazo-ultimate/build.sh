@@ -910,7 +910,7 @@ grep -q 'QuickReplyPills' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'ThreadWorkspaceBar' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'ChatProseWeightContext' packages/chat-ui/src/native/native-markdown.tsx
 grep -q 'headerBlurEffect: "none"' apps/mobile/lib/use-home-header.tsx
-grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
+grep -q 'export const MESSAGE_COLUMN_SHARE = "100%"' apps/mobile/lib/messages/message-row-layout.ts
 
 # Stage 26 checks: dark->light NativeInboxList header repaint, Duet task-starter carousel,
 # in-thread 3-tab Tasks & 7-kind Make Studio speed-dial (buildNumber 13).
@@ -958,7 +958,7 @@ grep -q 'openingRead' apps/mobile/lib/thread/thread-live.ts
 grep -q 'resolveUserBubble' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
-grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
+grep -q 'export const MESSAGE_COLUMN_SHARE = "100%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
 grep -q '"buildNumber": "38"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
@@ -966,15 +966,20 @@ if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/t
   exit 1
 fi
 
-# Stage 30 checks: the bot column is back to the page's full 96% by default, and the Appearance
-# panel's 气泡宽度 — 87 留白 / 92 适中 / 96 宽, default 96 — drives a bot's bubble, its choice and
-# file cards and a call's card as the chat draws, with buildNumber 17.
+# Stage 51 uses the full reading width within the same margins as the composer.
+# Keep the two narrower settings and verify the inline drawer and document layout.
+test -f apps/mobile/components/thread/thread-drawer.tsx
+grep -q 'menuFullWidth: wideAsk || fillsBubble || carriesFile' apps/mobile/lib/messages/message-row-layout.ts
+if grep -q 'MainBotBadge' apps/mobile/components/bots/bot-avatar.tsx; then
+  echo "::error::Unexpected star over the main bot"
+  exit 1
+fi
 test -f apps/mobile/lib/appearance/chat-bubble-width.ts
-grep -q 'export const CHAT_BUBBLE_WIDTHS = \[87, 92, 96\] as const' apps/mobile/lib/appearance/chat-bubble-width.ts
-grep -q 'export const CHAT_BUBBLE_WIDTH_DEFAULT: ChatBubbleWidth = 96' apps/mobile/lib/appearance/chat-bubble-width.ts
+grep -q 'export const CHAT_BUBBLE_WIDTHS = \[87, 92, 100\] as const' apps/mobile/lib/appearance/chat-bubble-width.ts
+grep -q 'export const CHAT_BUBBLE_WIDTH_DEFAULT: ChatBubbleWidth = 100' apps/mobile/lib/appearance/chat-bubble-width.ts
 grep -q 'export function bubbleColumnShare' apps/mobile/lib/appearance/chat-bubble-width.ts
 grep -q 'export function bubbleColumnRatio' apps/mobile/lib/appearance/chat-bubble-width.ts
-grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
+grep -q 'export const MESSAGE_COLUMN_SHARE = "100%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'bubbleWidth = CHAT_BUBBLE_WIDTH_DEFAULT' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'bubbleWidth: ChatBubbleWidth' apps/mobile/lib/appearance/chat-appearance.ts
 grep -q 'export function chatBubbleShare' apps/mobile/lib/appearance/chat-appearance.ts

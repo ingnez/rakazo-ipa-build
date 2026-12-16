@@ -218217,10 +218217,34 @@ index 9c7bd52..a2faac2 100644
        void ensureOrganizations();
        setBadgeLoad({ generation: badgeGeneration });
 diff --git a/apps/mobile/lib/inbox/use-inbox-chat-actions.test.tsx b/apps/mobile/lib/inbox/use-inbox-chat-actions.test.tsx
-index 24ac09e..47e0ebf 100644
+index 24ac09e..4128b3c 100644
 --- a/apps/mobile/lib/inbox/use-inbox-chat-actions.test.tsx
 +++ b/apps/mobile/lib/inbox/use-inbox-chat-actions.test.tsx
-@@ -138,8 +138,8 @@ async function handlers(
+@@ -2,7 +2,7 @@
+ 
+ import type { Deferred } from "@rakazo/core/test-async";
+ import { deferred } from "@rakazo/core/test-async";
+-import { useEffect } from "react";
++import { act, useEffect } from "react";
+ import type { Root } from "react-dom/client";
+ import { createRoot } from "react-dom/client";
+ import { afterEach, beforeEach, expect, it, vi } from "vitest";
+@@ -120,9 +120,11 @@ async function handlers(
+     return null;
+   }
+   const container = document.createElement("div");
+-  root = createRoot(container);
+-  root.render(<Harness />);
+-  await vi.waitFor(() => expect(actions).toBeDefined());
++  const mounted = createRoot(container);
++  root = mounted;
++  // Wait for the focus effect to enable the deletion guard before exercising row actions.
++  await act(async () => mounted.render(<Harness />));
++  expect(actions).toBeDefined();
+   const current = () => actions!;
+   return {
+     loadBots,
+@@ -138,8 +140,8 @@ async function handlers(
        current().runRowAction(kind, chat as MobileBot, action),
      editSectionFromMenu: (...args: Parameters<Actions["editSectionFromMenu"]>) =>
        current().editSectionFromMenu(...args),
@@ -218231,7 +218255,7 @@ index 24ac09e..47e0ebf 100644
      updateChat: (
        kind: "bot" | "group",
        chat: Chat,
-@@ -413,12 +413,17 @@ it("creates and renames a section from the row menu in the chat's own space", as
+@@ -413,12 +415,17 @@ it("creates and renames a section from the row menu in the chat's own space", as
    ]);
  });
  
@@ -218252,7 +218276,7 @@ index 24ac09e..47e0ebf 100644
    await vi.waitFor(() => expect(h.loadBots).toHaveBeenCalledTimes(1));
    expect(vi.mocked(rpc).mock.calls.at(-1)!.slice(0, 2)).toEqual([
      "botSections/update",
-@@ -426,14 +431,19 @@ it("renames a section from its heading with the name prompt and reloads the inbo
+@@ -426,14 +433,19 @@ it("renames a section from its heading with the name prompt and reloads the inbo
    ]);
  });
  
@@ -218276,6 +218300,14 @@ index 24ac09e..47e0ebf 100644
    );
    expect(h.loadBots).not.toHaveBeenCalled();
  });
+@@ -604,6 +616,7 @@ it("leaves a dissolved group open beside the inbox after bot deletion", async ()
+   const h = await handlers(async () => []);
+   session.route = { name: "group-thread", params: { groupId: "group-removed" } };
+   await h.runRowAction("bot", { id: "x", name: "Ada" }, "delete");
++  expect(confirmDeleteBot).toHaveBeenCalledOnce();
+   vi.mocked(confirmDeleteBot).mock.calls[0]![1]!(["group-removed"]);
+   expect(session.dismissAll).toHaveBeenCalledOnce();
+   expect(session.replace).toHaveBeenCalledWith("/");
 diff --git a/apps/mobile/lib/inbox/use-inbox-chat-actions.ts b/apps/mobile/lib/inbox/use-inbox-chat-actions.ts
 index 7a81d10..62e1f8b 100644
 --- a/apps/mobile/lib/inbox/use-inbox-chat-actions.ts

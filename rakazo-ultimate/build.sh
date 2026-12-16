@@ -198,10 +198,14 @@ git log -1 --format='upstream %H %s'
 # Stage 49 measures where a cold start's time goes: launch marks sent once in the
 # `x-rakazo-launch` header after the launch settles, and a simulator-only module profile
 # (sim-launch-profile.sh) (build 36).
-# Stage 50 ships precomputed avatar geometry, compact document rows and earlier
-# history loading while reading. Build 37 retains the simulator launch measurements.
-git apply -v "$HERE/client-stage50-20261216.patch"
-test -s packages/core/src/avatar-bodies.generated.ts
+# Stage 51 keeps saved shape ids and shared animation clips on mobile. Web/Exact
+# artwork lives behind the avatar-art subpath. No geometry solver ships.
+git apply -v "$HERE/client-stage51-20261216.patch"
+test ! -e scripts/generate-avatar-bodies.ts
+if grep -Eq 'build(Avatar)?Bodies|gazeBudget|fitEyes|RECIPES' packages/core/src/avatar-spec.ts; then
+  echo "::error::Legacy avatar solver is present"
+  exit 1
+fi
 test ! -e apps/mobile/components/thread/file-preview-paper.tsx
 grep -q 'testID="file-attachment-card"' apps/mobile/components/thread/file-attachment-card.tsx
 grep -q 'onEndReached={onApproachHistoryStart}' apps/mobile/components/thread/thread-message-list.tsx
@@ -823,7 +827,7 @@ grep -q 'msgstr "等待网络，恢复后自动发送"' packages/i18n/locales/zh
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "37") throw new Error("ios.buildNumber is not 37");
+if (String(appJson.ios?.buildNumber) !== "38") throw new Error("ios.buildNumber is not 38");
 '
 test -f apps/mobile/lib/bots/character-choreography.ts
 test -f apps/mobile/lib/bots/character-choreography.test.ts
@@ -956,7 +960,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "96%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "37"' apps/mobile/app.json
+grep -q '"buildNumber": "38"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -1013,7 +1017,7 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
 grep -q 'group.com.rakazo.app' apps/mobile/app.json
-grep -q '"buildNumber": "37"' apps/mobile/app.json
+grep -q '"buildNumber": "38"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -1031,7 +1035,7 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "37"' apps/mobile/app.json
+grep -q '"buildNumber": "38"' apps/mobile/app.json
 
 # Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
 test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
@@ -1058,7 +1062,7 @@ test -f apps/mobile/components/thread/duet-welcome-card.tsx
 grep -q 'DuetWelcomeCard' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'var packet = Data(capacity: 19)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 grep -q 'packet.append(act)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-grep -q '"buildNumber": "37"' apps/mobile/app.json
+grep -q '"buildNumber": "38"' apps/mobile/app.json
 
 # Stage 36 checks: Pig Bot rebrand, borderless /task above bot reply, downward quote stem, natural bubbles, boosted living avatars & swipe-right drawer (Build 23).
 grep -q 'statusLinesBeforeOpening' apps/mobile/lib/thread/thread-transcript.ts
@@ -1067,7 +1071,7 @@ grep -q 'quote-below' apps/mobile/components/thread/reply-line.tsx
 grep -q 'Pig Bot' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '"Pig Bot"' apps/mobile/app.json
 ! grep -q 'github\.com/elie222/rakazo' 'apps/mobile/app/(settings)/account.tsx'
-grep -q '"buildNumber": "37"' apps/mobile/app.json
+grep -q '"buildNumber": "38"' apps/mobile/app.json
 
 # Stage 37 checks: live foreground & background `/task` avatar action switching, non-main drawer autonomousLife, and Cloud Computer / Remote Mac zoom + fit/fill controls (Build 24).
 grep -q 'resolveAvatarToolHint' apps/mobile/lib/activity-label.ts
@@ -1078,7 +1082,7 @@ grep -q 'setFitMode' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSc
 grep -q 'cockpitFitMode' apps/mobile/app/computer.tsx
 grep -q 'Zoom \${ph({ pct })}%' apps/mobile/components/computers/computer-remote-window.tsx
 grep -q 'msgstr "缩放 {pct}%"' packages/i18n/locales/zh-CN/messages.po
-grep -q '"buildNumber": "37"' apps/mobile/app.json
+grep -q '"buildNumber": "38"' apps/mobile/app.json
 
 # Stage 38 checks (Build 25): unified three-tier thread gesture mutex, 16-locale NSAlarmKitUsageDescription, and client test/typecheck hard gates.
 test -f apps/mobile/lib/thread/thread-gesture-mutex.ts
@@ -1097,7 +1101,7 @@ grep -q 'AvatarScreenFocus' apps/mobile/components/thread/channel-quick-drawer.t
 grep -q 'SHARED_SSE_DECODER' apps/mobile/lib/api/api-live.ts
 grep -q 'export async function subscribeHelperThread' apps/mobile/lib/api/api-live.ts
 grep -q 'from "../../lib/api/api-live"' apps/mobile/components/tasks/task-subthread-screen.tsx
-grep -q '"buildNumber": "37"' apps/mobile/app.json
+grep -q '"buildNumber": "38"' apps/mobile/app.json
 
 # Stage 40 static checks (Build 27): full i18n cleanup, zero linguiZh calls, CallCard descriptors, third-party label, fallbackLocales=en, bot-look testIDs.
 grep -q 'fallbackLocales:' lingui.config.ts
@@ -1120,7 +1124,7 @@ test -f apps/mobile/lib/drawings/duet-original-creatures.ts
 grep -q 'DUET_MONOLINE_STYLE_GUIDE' apps/mobile/lib/drawings/duet-original-creatures.ts
 
 # Stage 42 static checks (Build 29): 20-bee full-client optimization + IMG_3551/IMG_3552 Live Activity rakazobot:// routing, bottom takeover banner, 120Hz thread polish, duetPrismTheme & NativeMarkdownTable.
-grep -q '"buildNumber": "37"' apps/mobile/app.json
+grep -q '"buildNumber": "38"' apps/mobile/app.json
 grep -q 'openNotificationLink' apps/mobile/lib/notifications/open-notification.ts
 grep -q 'rakazobot:' apps/mobile/lib/notifications/notification-open.ts
 grep -q 'thread-takeover-banner' apps/mobile/components/thread/thread-screen.tsx
@@ -1200,6 +1204,16 @@ for tsconfig in \
   echo "== tsrs --noEmit -p $tsconfig =="
   pnpm exec tsrs --noEmit -p "$tsconfig"
 done
+
+echo "== Native core entry must not load legacy avatar artwork =="
+pnpm exec tsx -e '
+  const core = require("./packages/core/src/index.ts");
+  const files = Object.keys(require.cache).filter(path => path.includes("/packages/core/src/"));
+  if (!files.length || !core.SHIPPED_BOT_AVATAR_SHAPE_KEYS?.length) throw new Error("Missing core module trace or stored shape ids");
+  const legacy = files.filter(path => /\/(avatar-spec|legacy-avatar-art|bot-avatar-shapes|babygrok-(face|geometry)|bot-motion-clips(-data)?)\.ts$/.test(path));
+  if (legacy.length) throw new Error("Loaded legacy avatar modules: " + legacy.join(", "));
+  console.log("Core modules loaded:", files.length, "legacy avatar modules:", legacy.length);
+'
 
 echo "== E2E backend tsrs + tsx runtime import gate =="
 pnpm --filter @rakazo/db generate

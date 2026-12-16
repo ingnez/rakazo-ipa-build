@@ -202,10 +202,21 @@ git log -1 --format='upstream %H %s'
 # artwork lives behind the avatar-art subpath. No geometry solver ships.
 git apply -v "$HERE/client-stage53-20261216.patch"
 test ! -e scripts/generate-avatar-bodies.ts
-if grep -Eq 'build(Avatar)?Bodies|gazeBudget|fitEyes|RECIPES' packages/core/src/avatar-spec.ts; then
-  echo "::error::Legacy avatar solver is present"
-  exit 1
-fi
+# Keep the active graphics and notification paths, and reject accidental reintroduction
+# of the synchronous geometry solver or unused native renderers.
+for removed in packages/core/src/{avatar-spec,babygrok-face,babygrok-geometry,bot-motion-clips,bot-motion-clips-data,avatar-face-fit,avatar-face-geometry,openminis-avatar,avatars/logo-avatar-motion}.ts \
+    apps/mobile/components/{lumen-bot-avatar,openminis-bot-avatar,bots/bot-laptop,bots/logo-avatar,bots/character-avatar,bots/character-vfx,composer/composer-model-chip}.tsx \
+    apps/mobile/lib/bots/{character-choreography,logo-avatar-clock}.ts; do
+  test ! -e "$removed" || { echo "::error::Retired avatar or composer code in $removed"; exit 1; }
+done
+for kept in packages/core/src/avatars/{avatar-shape,bot-avatar-shapes,notification-avatar,logo-avatar-art,illustrated-avatar,avatar-clips,avatar-clip-data,legacy-avatar-art}.ts \
+    packages/core/src/mochi-avatar.ts packages/adapters/src/notifications/notification-identity.ts apps/mobile/lib/lumen/lumen-avatar.ts \
+    apps/mobile/lib/{calls/call-deps,models/model-disconnect}.ts apps/mobile/components/{avatar-review-gallery,bots/duet-line-avatar,thread/products-block,cards/feedback-receipt-card,inbox/inbox-footer}.tsx; do
+  test -f "$kept" || { echo "::error::Missing required file $kept"; exit 1; }
+done
+grep -q 'EXPO_PUBLIC_AVATAR_REVIEW' apps/mobile/app/_layout.tsx
+grep -q 'export function chatAvatarState' packages/core/src/avatar-pose.ts
+grep -q 'export function callAvatarState' packages/core/src/avatar-pose.ts
 test ! -e apps/mobile/components/thread/file-preview-paper.tsx
 grep -q 'testID="file-attachment-card"' apps/mobile/components/thread/file-attachment-card.tsx
 grep -q 'onEndReached={onApproachHistoryStart}' apps/mobile/components/thread/thread-message-list.tsx
@@ -352,20 +363,11 @@ if grep -qE 'material:|ultraThin|"bar"' apps/mobile/components/thread/header/cha
   echo "::error::the header frost is a native material again; over a dark page it hides the messages"
   exit 1
 fi
-# 5. Every bot body sits in a circular badge, and a working bot types on a little laptop: a silver
-#    MacBook seen from behind (bright bevelled top edge, shaded foot, slim deck, lit keys), not the
-#    dark-screen slab that read as a box.
+# 5. Both avatar entry points use Duet inside the badge.
 grep -q 'export const AVATAR_BADGE_INNER = 0.8' apps/mobile/components/bots/avatar-badge.ts
-test -f apps/mobile/components/bots/bot-laptop.tsx
 grep -q 'testID="avatar-badge"' apps/mobile/components/bots/bot-avatar.tsx
 grep -q 'DuetLineAvatar' apps/mobile/components/bots/bot-avatar.tsx
 grep -q 'DuetLineAvatar' apps/mobile/components/animated-bot-avatar.tsx
-grep -q 'testID="avatar-laptop"' apps/mobile/components/bots/bot-laptop.tsx
-grep -q 'rotate(-7' apps/mobile/components/bots/bot-laptop.tsx
-if grep -q '#1B2028' apps/mobile/components/bots/bot-laptop.tsx; then
-  echo "::error::the laptop is the blocky dark-screen slab again; it reads as a box on the bot"
-  exit 1
-fi
 # 5b. While the bot works, the header says what it is doing on a slim line under its name, and
 #     core's layout reserves that line only while it is there.
 grep -q 'export const CHAT_HEADER_STATUS_HEIGHT' packages/core/src/threads/chat-header-layout.ts
@@ -402,11 +404,7 @@ if grep -q 'sending = state === "pending" || state === "accepted"' apps/mobile/c
   echo "::error::an accepted send still reads as Sending…; the server already has it"
   exit 1
 fi
-# 2. A long model name ends in an ellipsis inside its own ceiling, and the composer's placeholder
-#    is clipped to the field, so neither can draw under the other.
-grep -q 'export const MODEL_CHIP_MAX_WIDTH' apps/mobile/components/composer/composer-model-chip.tsx
-grep -q 'maxWidth: MODEL_CHIP_MAX_WIDTH' apps/mobile/components/composer/composer-model-chip.tsx
-grep -q 'testID="composer-model-chip"' apps/mobile/components/composer/composer-model-chip.tsx
+# 2. The model picker lives in the plus menu. Check the field still clips the placeholder.
 grep -q 'testID="composer-placeholder"' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'overflow: "hidden"' apps/mobile/components/composer/thread-composer.tsx
 # 3. An OpenAI-compatible connection that reports no limits of its own gets the 1M window and the
@@ -557,15 +555,12 @@ grep -q 'msgstr "已接通，請說。"' packages/i18n/locales/zh-TW/messages.po
 # Stage 11: the cartoon avatars (up25/up26), the Option D Bot mark and splash, and the avatar
 # relay settings page. Each gate is a screen the person asked for, or a mark the package must
 # carry.
-# 1. Every bot body is a 4-pose 3D cartoon character on a pure white circular frame, drawn from a
-#    pack kept on disk; the chat's own bubbles take the pack's pastel tint.
+# 1. Keep the avatar pack and settings APIs available for saved identities.
 test -f apps/mobile/lib/bots/avatar-packs.ts
 test -f apps/mobile/lib/bots/avatar-config.ts
-test -f apps/mobile/components/bots/character-avatar.tsx
 grep -q 'export function useAvatarPack(' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'export async function regenerateAvatarPack(' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'export function avatarPackUserBubble(' apps/mobile/lib/bots/avatar-packs.ts
-grep -q 'backgroundColor: "rgb(255, 255, 255)"' apps/mobile/components/bots/character-avatar.tsx
 grep -q 'DuetLineAvatar' apps/mobile/components/bots/bot-avatar.tsx
 grep -q 'DuetLineAvatar' apps/mobile/components/animated-bot-avatar.tsx
 # Stage 29 replaced the per-bot bubble with the one Appearance record every chat reads.
@@ -739,7 +734,6 @@ grep -q 'Background tasks' apps/mobile/app/chat-model.tsx
 grep -q 'msgstr "前台对话"' packages/i18n/locales/zh-CN/messages.po
 grep -q 'msgstr "后台任务"' packages/i18n/locales/zh-CN/messages.po
 grep -q 'rpcQuery("bots/get"' apps/mobile/app/bot-settings.tsx
-grep -q 'MODEL_CHIP_MAX_WIDTH = 168' apps/mobile/components/composer/composer-model-chip.tsx
 grep -q 'minWidth: 0,' apps/mobile/components/composer/thread-composer.tsx
 grep -q "'ImageIO'" apps/mobile/modules/rakazo-notifications/ios/RakazoNotifications.podspec
 grep -q 'import ImageIO' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
@@ -821,54 +815,16 @@ grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
 grep -q 'Waiting for network, will send automatically' apps/mobile/components/thread/failed-send-bubble.tsx
 grep -q 'msgstr "等待网络，恢复后自动发送"' packages/i18n/locales/zh-CN/messages.po
 
-# Stage 21/22/23/24/25/26/27/28/29/30/31/32 checks: buildNumber 19 (Stage 32), continuous 120Hz living 3D character choreography,
-# 14 bespoke per-bot archetypes, rotating energy ring + 2.5D parallax props via SvgXml, worklet
-# safety, and metadata/signal forwarding across AnimatedBotAvatar & BotAvatar.
+# Verify the build number and the state passed to the active Duet avatars.
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
 if (String(appJson.ios?.buildNumber) !== "40") throw new Error("ios.buildNumber is not 40");
 '
-test -f apps/mobile/lib/bots/character-choreography.ts
-test -f apps/mobile/lib/bots/character-choreography.test.ts
-test -f apps/mobile/components/bots/character-vfx.tsx
-for archetype in cyber_coder star_chief mystic_oracle xray_medic sleuth_detective quill_author \
-  stage_presenter power_coach lucky_tycoon gear_ops gourmet_chef jet_postman memo_scribe \
-  sunny_companion; do
-  grep -q "\"$archetype\"" apps/mobile/lib/bots/character-choreography.ts ||
-    { echo "::error::character-choreography.ts missing archetype $archetype"; exit 1; }
-done
-grep -q 'export function sampleCharacterMotion(' apps/mobile/lib/bots/character-choreography.ts
-grep -q 'export function resolveCharacterProfile(' apps/mobile/lib/bots/character-choreography.ts
-grep -q 'export function resolveCharacterStageMode(' apps/mobile/lib/bots/character-choreography.ts
-grep -q 'CHARACTER_IMAGE_ZOOM' apps/mobile/lib/bots/character-choreography.ts
 grep -q 'character: pack.character ?? null' apps/mobile/lib/bots/avatar-packs.ts
-grep -q 'CharacterRimOverlay' apps/mobile/components/bots/character-vfx.tsx
-grep -q 'SvgXml' apps/mobile/components/bots/character-vfx.tsx
-grep -q 'CharacterRimOverlay' apps/mobile/components/bots/character-avatar.tsx
 grep -q 'stageState={props.state}' apps/mobile/components/animated-bot-avatar.tsx
 grep -q 'level={props.level}' apps/mobile/components/animated-bot-avatar.tsx
 grep -q 'live={motion !== "static"}' apps/mobile/components/bots/bot-avatar.tsx
-if grep -qE 'setInterval|requestAnimationFrame|useAnimatedProps' \
-  apps/mobile/components/bots/character-avatar.tsx apps/mobile/components/bots/character-vfx.tsx; then
-  echo "::error::character-avatar/vfx uses JS timers or useAnimatedProps instead of UI-thread styles"
-  exit 1
-fi
-python3 "$HERE/check-worklet-calls.py" apps/mobile/components/bots/character-avatar.tsx \
-  "return useAnimatedStyle(() => {" "});" --api useAnimatedStyle \
-  --worklet sampleCharacterMotion=apps/mobile/lib/bots/character-choreography.ts
-python3 "$HERE/check-worklet-calls.py" apps/mobile/components/bots/character-avatar.tsx \
-  "const bodyStyle = useAnimatedStyle(() => {" "});" --api useAnimatedStyle \
-  --worklet sampleCharacterMotion=apps/mobile/lib/bots/character-choreography.ts
-python3 "$HERE/check-worklet-calls.py" apps/mobile/components/bots/character-vfx.tsx \
-  "const ringStyle = useAnimatedStyle(() => {" "});" --api useAnimatedStyle \
-  --worklet sampleCharacterMotion=apps/mobile/lib/bots/character-choreography.ts
-python3 "$HERE/check-worklet-calls.py" apps/mobile/components/bots/character-vfx.tsx \
-  "const leftPropStyle = useAnimatedStyle(() => {" "});" --api useAnimatedStyle \
-  --worklet sampleCharacterMotion=apps/mobile/lib/bots/character-choreography.ts
-python3 "$HERE/check-worklet-calls.py" apps/mobile/components/bots/character-vfx.tsx \
-  "const rightPropStyle = useAnimatedStyle(() => {" "});" --api useAnimatedStyle \
-  --worklet sampleCharacterMotion=apps/mobile/lib/bots/character-choreography.ts
 
 # Stage 22 checks: upstream mobile perf, UX fixes, playback speed, saved-cursor resume, and MCP/Skills UI.
 test -f apps/mobile/modules/rakazo-sheet-layout/ios/RakazoSheetLayoutSubscriber.swift
@@ -1229,7 +1185,7 @@ pnpm exec tsx -e '
   const core = require("./packages/core/src/index.ts");
   const files = Object.keys(require.cache).filter(path => path.includes("/packages/core/src/"));
   if (!files.length || !core.SHIPPED_BOT_AVATAR_SHAPE_KEYS?.length) throw new Error("Missing core module trace or stored shape ids");
-  const legacy = files.filter(path => /\/(avatar-spec|legacy-avatar-art|bot-avatar-shapes|babygrok-(face|geometry)|bot-motion-clips(-data)?)\.ts$/.test(path));
+  const legacy = files.filter(path => /\/(legacy-avatar-art|bot-avatar-shapes)\.ts$/.test(path));
   if (legacy.length) throw new Error("Loaded legacy avatar modules: " + legacy.join(", "));
   console.log("Core modules loaded:", files.length, "legacy avatar modules:", legacy.length);
 '

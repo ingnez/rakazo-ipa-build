@@ -1240,6 +1240,15 @@ iOS 的原生 `UINavigationBar` 仍然是不透明的覆盖层（`headerTranspar
 - 修复 Build 10 模拟器启动即闪退根因：`avatar-packs.ts` 去除动态 `import("react-native")`，改用顶层命名空间导入，消除 Metro 产出的 `asyncRequire("react-native") -> NativeEventEmitter` 崩溃，并在 `build.sh` 加入静态禁用门禁。
 - 协同服务端 `up43` 落地群聊深度体验优化（群章程 `instructions`、归档群恢复与清空同步、`stopBotId` 单成员停止、消息置顶与横幅、群推送 `speakableGroupName` 3D 头像、快捷模式药丸与主理人汇总、群语音顺序播报、Share Sheet 群目标推荐）以及全客户端界面对比度/深色适配/简繁双语词条补齐。
 
+## 阶段 64（2026-12-18，Build 53）
+
+- 补丁追加 `client-stage64.patch`（在阶段 63 打完的树上 `git apply --check --binary` 通过，产物树与本轮合流树逐字节相同），`ios.buildNumber` 升至 `53`，应用显示名与权限文案改为 `Pig Duet`。
+- 合流四条原生线：A 的 UIKit 气泡/Markdown/卡片/手绘/音效/字体/Metal 与 14 个 `Assets.car` 解出的原图；B 的 UIKit 会话抽屉/设置/任务/Widget·灵动岛/Intent/去 CarPlay 之外的系统表面；C 的本地 SQLite 消息库与 URLSession SSE 断点续传；D 的通话/语音球/触感/TTS/PiP/CarPlay/分享/浏览器卡/浮窗。
+- `app.json` 新增 `./plugins/with-carplay`（`category: communication`）与 `NSFaceIDUsageDescription`；`thread-drawer.tsx` 去掉 Reanimated（iOS 走原生抽屉，该文件只服务旧 RN 路径）。
+- `build.sh` 里随阶段 53–62 建立的断言中，凡指向已被原生取代的 RN 组件（`message-row`、`message-bubble`、`reply-line`、`special-message-card`、`work-mark`、`duet-status-line`、`failed-send-bubble` 等）已改为检查对应的原生文件，并新增阶段 64 的模块断言；`Pig Bot` → `Pig Duet`、`buildNumber` 52 → 53 同步。
+- 本地门禁：合流树七步 `gates failed=0`、`swift-parse` 156 文件 0 问题、`native-purity.sh` 两套范围均 0、`expo config --type prebuild` rc=0；`build.sh` 的 556 条断言在阶段 64 树上 544 条通过，其余 12 条只在预构建/打包后才有对象（`ios/Rakazo/Info.plist`、分享扩展、IPA payload）。
+- **未验证**：Swift 编译、CocoaPods 链接、预构建产物、模拟器启动与真机手感，全部由本次 CI 出包验证。
+
 ## 下一步（按 build.sh 里补丁顺序往后加）
 
 1. 头像六态表演（`avatar-pose`/`avatar-face-*` + `CallCard`）— 头栏已经留好 `size/state` 接口。

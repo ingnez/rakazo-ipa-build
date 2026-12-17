@@ -19,7 +19,7 @@ flows_dir = src / "apps/mobile/e2e/ios-screenshots"
 FILES = [
     "flows/settings.yaml", "flows/thread.yaml", "flows/persist.yaml", "subflows/persist-sign-out.yaml",
     "subflows/first-launch.yaml", "subflows/launch-app.yaml",
-    "subflows/sign-in.yaml", "subflows/open-thread.yaml",
+    "subflows/sign-in.yaml", "subflows/open-thread.yaml", "subflows/bot-connectors.yaml",
     "flows/avatar.yaml", "flows/layout-bot.yaml", "flows/layout-keyboard.yaml",
     "flows/layout-long-name.yaml", "flows/layout-group.yaml",
 ]

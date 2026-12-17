@@ -53,12 +53,12 @@ if ! command -v pg_isready >/dev/null 2>&1; then
   brew link --force postgresql@16 || true
 fi
 export PGDATA="${PGDATA:-$OUT/pgdata}"
-if ! pg_isready -h 127.0.0.1 -p 5433 -q 2>/dev/null; then
+if ! pg_isready -h 127.0.0.1 -p 5433 -d postgres -q 2>/dev/null; then
   if [ ! -d "$PGDATA" ]; then
     initdb -D "$PGDATA" --auth-local=trust --auth-host=trust
   fi
   pg_ctl -D "$PGDATA" -l "$OUT/postgres.log" -o "-p 5433 -k $OUT -c max_connections=200 -c fsync=off -c synchronous_commit=off -c full_page_writes=off" start
-  for i in $(seq 1 30); do pg_isready -h 127.0.0.1 -p 5433 -q && break; sleep 1; done
+  for i in $(seq 1 30); do pg_isready -h 127.0.0.1 -p 5433 -d postgres -q && break; sleep 1; done
 fi
 export DATABASE_URL="postgres://$(whoami)@127.0.0.1:5433/postgres"
 createdb -h 127.0.0.1 -p 5433 rakazo_ios_screenshots 2>/dev/null || true

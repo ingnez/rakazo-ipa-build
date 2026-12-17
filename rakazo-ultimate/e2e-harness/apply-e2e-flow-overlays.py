@@ -27,6 +27,7 @@ OVERLAYS = (
     "subflows/persist-sign-out.yaml",
     "subflows/sign-in.yaml",
     "subflows/open-thread.yaml",
+    "subflows/bot-connectors.yaml",
 )
 
 MARKERS = {
@@ -43,6 +44,10 @@ MARKERS = {
         'id: "settings-models-main"',
         'id: "settings-models-scenarios"',
         'id: "settings-models-error"',
+        'id: "bot-settings-permissions"',
+        'id: "bot-settings-delete"',
+        'id: "bot-profile-edit"',
+        *(f"CATEGORY: {category}" for category in ("files", "mail", "calendar", "team", "payments", "credentials")),
         ".*(will be|are) deleted too.*",
     ),
     "flows/thread.yaml": (
@@ -129,6 +134,11 @@ MARKERS = {
         ".*Request timed out.*",
         'visible: "(Account|Settings|Personal|Screenshot User|.*How did you hear about us.*|Message .*|.*发消息.*)"',
         "waitForAnimationToEnd:",
+    ),
+    "subflows/bot-connectors.yaml": (
+        'id: "bot-access-${CATEGORY}"',
+        'id: "bot-connector-close"',
+        'takeScreenshot: 13-connectors-${CATEGORY}',
     ),
     "subflows/open-thread.yaml": (
         'visible: "(Message Researcher|给 Researcher 发消息)"',

@@ -1,0 +1,858 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 0e31797..6285f5c 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -153,7 +153,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.rakazo.app",
+-      "buildNumber": "47",
++      "buildNumber": "48",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/app/bot-connectors.tsx b/apps/mobile/app/bot-connectors.tsx
+index 53943d5..7a07a86 100644
+--- a/apps/mobile/app/bot-connectors.tsx
++++ b/apps/mobile/app/bot-connectors.tsx
+@@ -1,17 +1,9 @@
+ import { useLingui } from "@lingui/react/macro";
+-import type { ConnectionCatalogItem } from "@rakazo/contracts";
+-import { catalogConnectionBegin, connectCatalogItem } from "@rakazo/core";
+ import { useLocalSearchParams, useRouter } from "expo-router";
+-import { useMemo, useState } from "react";
+-import { Alert, Linking } from "react-native";
+ import { BotConnectorSheet } from "../components/bots/bot-connector-sheet";
+-import { rpc } from "../lib/api/api";
+-import { errorText } from "../lib/api/user-error";
+ import type { BotAccessCategory } from "../lib/bots/bot-access";
+-import { BOT_ACCESS_ORDER, botGrantsByProvider, normalizeProvider } from "../lib/bots/bot-access";
+-import { setBotPluginGrant } from "../lib/bots/bot-plugins";
+-import { rpcQuery } from "../lib/query/query";
+-import { useScreenQuery } from "../lib/query/screen-query";
++import { BOT_ACCESS_ORDER } from "../lib/bots/bot-access";
++import { useBotApps } from "../lib/bots/use-bot-apps";
+ 
+ /** The 连接器 sheet, as its own route so iOS presents it as a half sheet over the profile. */
+ export default function BotConnectors() {
+@@ -25,69 +17,18 @@ export default function BotConnectors() {
+       ? params.category
+       : BOT_ACCESS_ORDER[0]
+   ) as BotAccessCategory;
+-  const catalog = useScreenQuery(rpcQuery("connections/catalog", {}), { enabled: Boolean(botId) });
+-  const connections = useScreenQuery(rpcQuery("connections/list"), { enabled: Boolean(botId) });
+-  const grantsRead = useScreenQuery(rpcQuery("botPlugins/list", { botId }), {
+-    enabled: Boolean(botId),
+-  });
+-  const grants = useMemo(() => botGrantsByProvider(grantsRead.data ?? []), [grantsRead.data]);
+-  const [busyProvider, setBusyProvider] = useState<string | null>(null);
+-
+-  async function connect(item: ConnectionCatalogItem) {
+-    setBusyProvider(item.slug);
+-    try {
+-      const result = await connectCatalogItem(item, connections.data ?? [], {
+-        begin: catalogConnectionBegin(item, "me", {
+-          begin: (input) => rpc("connections/begin", input),
+-          beginForOrganization: (input) => rpc("connections/beginForOrganization", input),
+-          reconnectOrganization: (input) => rpc("connections/reconnectOrganization", input),
+-        }),
+-        complete: (input) => rpc("connections/complete", input),
+-        openUrl: (url) => Linking.openURL(url),
+-        signal: new AbortController().signal,
+-        isCurrent: () => true,
+-      });
+-      if (result.status !== "connected" && result.status !== "aborted") {
+-        Alert.alert(t`Connection pending`, t`Finish connecting in the browser, then come back.`);
+-      }
+-      await Promise.all([catalog.refetch(), connections.refetch()]);
+-    } catch (reason) {
+-      Alert.alert(t`Could not connect`, errorText(reason, t`Try again.`));
+-    } finally {
+-      setBusyProvider(null);
+-    }
+-  }
+-
+-  /** Turn this app off for this bot only, or back on; the Space's connection is left alone. */
+-  async function toggle(item: ConnectionCatalogItem, enabled: boolean) {
+-    setBusyProvider(item.slug);
+-    try {
+-      const connection = (connections.data ?? []).find(
+-        (row) =>
+-          normalizeProvider(row.provider) === normalizeProvider(item.slug) &&
+-          row.status === "connected",
+-      );
+-      await setBotPluginGrant(botId, {
+-        kind: "connection",
+-        refId: connection?.id ?? `provider:${item.slug.toLowerCase()}`,
+-        provider: item.slug,
+-        enabled,
+-      });
+-      await grantsRead.refetch();
+-    } catch (reason) {
+-      Alert.alert(t`Could not update this Bot's plugins`, errorText(reason, t`Try again.`));
+-    } finally {
+-      setBusyProvider(null);
+-    }
+-  }
++  const { catalog, grants, canEdit, busyProvider, connect, toggle, accessNotice, retryAccess } =
++    useBotApps(botId);
+ 
+   return (
+     <BotConnectorSheet
+       botName={botName}
+       busyProvider={busyProvider}
+-      catalog={catalog.data ?? []}
++      catalog={catalog}
+       category={category}
+-      connections={connections.data ?? []}
++      canEdit={canEdit}
++      accessNotice={accessNotice}
++      retryAccess={retryAccess}
+       grants={grants}
+       onClose={() => router.back()}
+       onConnect={(item) => void connect(item)}
+diff --git a/apps/mobile/app/bot-profile.tsx b/apps/mobile/app/bot-profile.tsx
+index 3dfcf05..81f32cf 100644
+--- a/apps/mobile/app/bot-profile.tsx
++++ b/apps/mobile/app/bot-profile.tsx
+@@ -1,18 +1,8 @@
+ import { useLingui } from "@lingui/react/macro";
+-import type { ConnectionCatalogItem } from "@rakazo/contracts";
+-import { catalogConnectionBegin, connectCatalogItem, displayName } from "@rakazo/core";
++import { displayName } from "@rakazo/core";
+ import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+-import { useMemo, useState } from "react";
+-import {
+-  Alert,
+-  Linking,
+-  Platform,
+-  Pressable,
+-  ScrollView,
+-  StyleSheet,
+-  Text,
+-  View,
+-} from "react-native";
++import { useMemo } from "react";
++import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+ import { BotAccessCard } from "../components/bots/bot-access-card";
+ import { BotAvatar } from "../components/bots/bot-avatar";
+ import { ConnectAppRow } from "../components/connect-app-row";
+@@ -25,20 +15,13 @@ import {
+   SettingsSwitch,
+   useStackedSettings,
+ } from "../components/settings/settings-group";
+-import { rpc } from "../lib/api/api";
+ import { errorText } from "../lib/api/user-error";
+ import { mobileTokens } from "../lib/appearance/appearance";
+-import {
+-  botAccessRows,
+-  botGrantsByProvider,
+-  normalizeProvider,
+-  recommendedApps,
+-} from "../lib/bots/bot-access";
++import { botAccessRows, normalizeProvider, recommendedApps } from "../lib/bots/bot-access";
+ import { useNotifyOnFinish } from "../lib/bots/bot-setting";
++import { useBotApps } from "../lib/bots/use-bot-apps";
+ import { useSideInsets } from "../lib/layout/side-insets";
+ import { native, useMobileTokens, useThemedStyles } from "../lib/native/native";
+-import { rpcQuery } from "../lib/query/query";
+-import { useScreenQuery } from "../lib/query/screen-query";
+ 
+ /** Keyed by the bot, so a switch saving for one bot never takes a tap meant for another. */
+ export default function BotProfile() {
+@@ -55,24 +38,18 @@ function BotProfileScreen() {
+   const stacked = useStackedSettings();
+   const { botId = "", name: nameParam } = useLocalSearchParams<{ botId?: string; name?: string }>();
+   // Read on focus too, so edits made in Chat settings or a routine show on return.
+-  const bot = useScreenQuery(rpcQuery("bots/get", { botId }), { enabled: Boolean(botId) }).data;
++  const { bot, catalog, connections, grants, busyProvider, connect, accessNotice } =
++    useBotApps(botId);
+   const name = displayName(bot?.name ?? nameParam, t`Bot`);
+   // The chat list's Silence notifications saves the same setting.
+   const notify = useNotifyOnFinish(botId, bot?.notifyOnFinish ?? true, (error) =>
+     Alert.alert(t`Could not update notifications`, errorText(error, t`Try again.`)),
+   );
+-  const catalog = useScreenQuery(rpcQuery("connections/catalog", {}), { enabled: Boolean(botId) });
+-  const connections = useScreenQuery(rpcQuery("connections/list"), { enabled: Boolean(botId) });
+-  const grantsRead = useScreenQuery(rpcQuery("botPlugins/list", { botId }), {
+-    enabled: Boolean(botId),
+-  });
+-  const grants = useMemo(() => botGrantsByProvider(grantsRead.data ?? []), [grantsRead.data]);
+   const rows = useMemo(
+-    () => botAccessRows(catalog.data ?? [], connections.data ?? [], grants),
+-    [catalog.data, connections.data, grants],
++    () => botAccessRows(catalog, connections, grants),
++    [catalog, connections, grants],
+   );
+-  const recommended = useMemo(() => recommendedApps(catalog.data ?? []), [catalog.data]);
+-  const [busyApp, setBusyApp] = useState<string | null>(null);
++  const recommended = useMemo(() => recommendedApps(catalog), [catalog]);
+ 
+   const openLook = () => {
+     if (!botId) return;
+@@ -83,42 +60,6 @@ function BotProfileScreen() {
+     router.push({ pathname: "/bot-settings", params: { botId } });
+   };
+ 
+-  function isConnected(item: ConnectionCatalogItem) {
+-    return (connections.data ?? []).some(
+-      (row) =>
+-        row.status === "connected" &&
+-        normalizeProvider(row.provider) === normalizeProvider(item.slug),
+-    );
+-  }
+-
+-  async function connect(item: ConnectionCatalogItem) {
+-    setBusyApp(item.slug);
+-    try {
+-      const result = await connectCatalogItem(item, connections.data ?? [], {
+-        begin: catalogConnectionBegin(item, "me", {
+-          begin: (input) => rpc("connections/begin", input),
+-          beginForOrganization: (input) => rpc("connections/beginForOrganization", input),
+-          reconnectOrganization: (input) => rpc("connections/reconnectOrganization", input),
+-        }),
+-        complete: (input) => rpc("connections/complete", input),
+-        openUrl: (url) => Linking.openURL(url),
+-        signal: new AbortController().signal,
+-        isCurrent: () => true,
+-      });
+-      if (result.status !== "connected" && result.status !== "aborted") {
+-        Alert.alert(
+-          t`Connection pending`,
+-          t`Finish connecting in the browser, then come back to this page.`,
+-        );
+-      }
+-      await Promise.all([catalog.refetch(), connections.refetch()]);
+-    } catch (reason) {
+-      Alert.alert(t`Could not connect`, errorText(reason, t`Try again.`));
+-    } finally {
+-      setBusyApp(null);
+-    }
+-  }
+-
+   return (
+     <ScrollView
+       style={[styles.screen, sideInsets]}
+@@ -180,6 +121,7 @@ function BotProfileScreen() {
+       <BotAccessCard
+         botName={name}
+         rows={rows}
++        accessNotice={accessNotice}
+         onOpen={(category) =>
+           router.push({ pathname: "/bot-connectors", params: { botId, category, name } })
+         }
+@@ -202,12 +144,13 @@ function BotProfileScreen() {
+         {recommended.length ? (
+           <View style={styles.card}>
+             {recommended.map((item, index) => {
+-              const connected = isConnected(item);
++              const connected = grants.has(normalizeProvider(item.slug));
+               return (
+                 <View key={`${item.connectorId}:${item.slug}`}>
+                   {index > 0 ? <View style={styles.separator} /> : null}
+                   <ConnectAppRow
+-                    busy={busyApp === item.slug}
++                    busy={busyProvider === item.slug}
++                    disabled={busyProvider !== null || Boolean(accessNotice)}
+                     connected={connected}
+                     icon={
+                       <ConnectorIcon logo={item.logo} name={item.name} plate size={LOGO_SIZE} />
+diff --git a/apps/mobile/components/bots/bot-access-card.tsx b/apps/mobile/components/bots/bot-access-card.tsx
+index 1affcc6..757a7a9 100644
+--- a/apps/mobile/components/bots/bot-access-card.tsx
++++ b/apps/mobile/components/bots/bot-access-card.tsx
+@@ -51,10 +51,12 @@ function detailFor(
+ export function BotAccessCard({
+   botName,
+   rows,
++  accessNotice,
+   onOpen,
+ }: {
+   botName: string;
+   rows: BotAccessRow[];
++  accessNotice: string | null;
+   onOpen: (category: BotAccessCategory) => void;
+ }) {
+   const { t } = useLingui();
+@@ -88,17 +90,14 @@ export function BotAccessCard({
+       </Text>
+       <View style={styles.card} testID="bot-access-card">
+         {rows.map((row, index) => {
+-          const enabled = row.enabled.length > 0;
++          const enabled = !accessNotice && row.enabled.length > 0;
++          const detail = accessNotice ?? detailFor(row, { ...copy, canReach, paused });
+           return (
+             <View key={row.category}>
+               {index > 0 ? <View style={styles.separator} /> : null}
+               <Pressable
+                 accessibilityRole="button"
+-                accessibilityLabel={`${copy.title[row.category]} ${detailFor(row, {
+-                  ...copy,
+-                  canReach,
+-                  paused,
+-                })}`}
++                accessibilityLabel={`${copy.title[row.category]} ${detail}`}
+                 onPress={() => onOpen(row.category)}
+                 style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+                 testID={`bot-access-${row.category}`}
+@@ -106,7 +105,7 @@ export function BotAccessCard({
+                 <View style={styles.titleColumn}>
+                   <Text style={styles.title}>{copy.title[row.category]}</Text>
+                   <Text numberOfLines={2} style={styles.detail}>
+-                    {detailFor(row, { ...copy, canReach, paused })}
++                    {detail}
+                   </Text>
+                 </View>
+                 <View
+diff --git a/apps/mobile/components/bots/bot-connector-sheet.tsx b/apps/mobile/components/bots/bot-connector-sheet.tsx
+index 028b999..01ff1b5 100644
+--- a/apps/mobile/components/bots/bot-connector-sheet.tsx
++++ b/apps/mobile/components/bots/bot-connector-sheet.tsx
+@@ -1,6 +1,6 @@
+ import { ph } from "@lingui/core/macro";
+ import { useLingui } from "@lingui/react/macro";
+-import type { Connection, ConnectionCatalogItem } from "@rakazo/contracts";
++import type { ConnectionCatalogItem } from "@rakazo/contracts";
+ import { catalogItemKey } from "@rakazo/core";
+ import { useRouter } from "expo-router";
+ import { useMemo, useState } from "react";
+@@ -33,7 +33,9 @@ export function BotConnectorSheet({
+   botName,
+   category,
+   catalog,
+-  connections,
++  canEdit,
++  accessNotice,
++  retryAccess,
+   grants,
+   busyProvider,
+   onToggle,
+@@ -43,8 +45,10 @@ export function BotConnectorSheet({
+   botName: string;
+   category: BotAccessCategory;
+   catalog: ConnectionCatalogItem[];
+-  connections: Connection[];
+-  /** provider → allowed for this bot; absent means allowed. */
++  canEdit: boolean;
++  accessNotice: string | null;
++  retryAccess?: () => void;
++  /** Connected providers mapped to whether this bot can use them. */
+   grants: ReadonlyMap<string, boolean>;
+   busyProvider: string | null;
+   onToggle: (item: ConnectionCatalogItem, enabled: boolean) => void;
+@@ -58,15 +62,6 @@ export function BotConnectorSheet({
+   const integrations = useThemedStyles(createIntegrationsStyles);
+   const tokens = useMobileTokens();
+   const [query, setQuery] = useState("");
+-  const connectedProviders = useMemo(
+-    () =>
+-      new Set(
+-        connections
+-          .filter((row) => row.status === "connected")
+-          .map((row) => normalizeProvider(row.provider)),
+-      ),
+-    [connections],
+-  );
+   const inRow = useMemo(() => categoryApps(catalog, category), [catalog, category]);
+   const needle = query.trim().toLowerCase();
+   const matches = (item: ConnectionCatalogItem) =>
+@@ -74,10 +69,10 @@ export function BotConnectorSheet({
+   // A connected app always shows under 已连接; 推荐 offers only what is not connected yet, so the
+   // same app never appears twice with two different answers.
+   const connected = inRow.filter(
+-    (item) => connectedProviders.has(normalizeProvider(item.slug)) && matches(item),
++    (item) => grants.has(normalizeProvider(item.slug)) && matches(item),
+   );
+   const recommended = inRow.filter(
+-    (item) => !connectedProviders.has(normalizeProvider(item.slug)) && matches(item),
++    (item) => !grants.has(normalizeProvider(item.slug)) && matches(item),
+   );
+ 
+   return (
+@@ -109,6 +104,7 @@ export function BotConnectorSheet({
+                 {index > 0 ? <View style={styles.separator} /> : null}
+                 <ConnectAppRow
+                   busy={busyProvider === item.slug}
++                  disabled={busyProvider !== null || Boolean(accessNotice)}
+                   connected={false}
+                   icon={<ConnectorIcon logo={item.logo} name={item.name} plate size={LOGO_SIZE} />}
+                   onPress={() => onConnect(item)}
+@@ -129,7 +125,14 @@ export function BotConnectorSheet({
+         </Text>
+ 
+         <Text style={styles.sectionTitle}>{t`已连接`}</Text>
+-        {connected.length ? (
++        {accessNotice ? (
++          <>
++            <Text style={styles.note}>{accessNotice}</Text>
++            {retryAccess ? (
++              <NativeActionButton label={t`Retry`} onPress={retryAccess} prominence="secondary" />
++            ) : null}
++          </>
++        ) : connected.length ? (
+           <View style={styles.card}>
+             {connected.map((item, index) => {
+               const enabled = botAllowsApp(grants, item.slug);
+@@ -148,7 +151,7 @@ export function BotConnectorSheet({
+                     </View>
+                     <DuetSwitch
+                       accessibilityLabel={`${item.name} ${t`此 Bot 可用`}`}
+-                      disabled={busyProvider === item.slug}
++                      disabled={!canEdit || busyProvider !== null}
+                       onValueChange={(next) => onToggle(item, next)}
+                       tintColor={native.settingsSwitchTint}
+                       value={enabled}
+@@ -159,7 +162,9 @@ export function BotConnectorSheet({
+             })}
+           </View>
+         ) : (
+-          <Text style={styles.note}>{t`这一只 Bot 还没有连接这一类服务。`}</Text>
++          <Text style={styles.note}>
++            {needle ? t`没有匹配的连接器。` : t`这一只 Bot 还没有连接这一类服务。`}
++          </Text>
+         )}
+ 
+         <NativeActionButton
+diff --git a/apps/mobile/lib/bots/bot-access.test.ts b/apps/mobile/lib/bots/bot-access.test.ts
+index 0e70a33..210579b 100644
+--- a/apps/mobile/lib/bots/bot-access.test.ts
++++ b/apps/mobile/lib/bots/bot-access.test.ts
+@@ -4,6 +4,7 @@ import {
+   BOT_ACCESS_ORDER,
+   botAccessRows,
+   botAllowsApp,
++  botAppCatalog,
+   botGrantsByProvider,
+   categoryApps,
+   categoryForApp,
+@@ -89,7 +90,10 @@ describe("bot access rows", () => {
+     const rows = botAccessRows(
+       [item("gmail", "Gmail"), item("googledrive", "Google Drive")],
+       [connection("gmail"), connection("googledrive")],
+-      botGrantsByProvider([{ provider: "gmail", enabled: false }]),
++      botGrantsByProvider(
++        [{ kind: "connection", refId: "conn-gmail", provider: "gmail", enabled: false }],
++        [connection("gmail")],
++      ),
+     );
+     expect(rows.find((row) => row.category === "mail")).toMatchObject({
+       enabled: [],
+@@ -99,12 +103,53 @@ describe("bot access rows", () => {
+   });
+ 
+   it("treats a missing grant as allowed and an explicit one as the answer", () => {
+-    const grants = botGrantsByProvider([{ provider: "gmail", enabled: false }]);
++    const grants = botGrantsByProvider(
++      [{ kind: "connection", refId: "conn-gmail", provider: "gmail", enabled: false }],
++      [connection("gmail")],
++    );
+     expect(botAllowsApp(grants, "googlecalendar")).toBe(true);
+     expect(botAllowsApp(grants, "Gmail")).toBe(false);
+     expect(botAllowsApp(new Map(), "gmail")).toBe(true);
+   });
+ 
++  it("keeps an app on while another account is allowed and honors a provider-wide denial", () => {
++    const multiple = [connection("google-calendar"), connection("google_calendar")];
++    const first = {
++      kind: "connection" as const,
++      refId: multiple[0]!.id,
++      provider: "google_calendar",
++      enabled: false,
++    };
++    const all = { ...first, provider: "", refId: "provider:GoogleCalendar" };
++    expect(botAllowsApp(botGrantsByProvider([first], multiple), "Google Calendar")).toBe(true);
++    expect(
++      botAllowsApp(botGrantsByProvider([first], multiple.slice(0, 1)), "Google Calendar"),
++    ).toBe(false);
++    expect(
++      botAllowsApp(
++        botGrantsByProvider([{ ...first, enabled: true }, all], multiple),
++        "google_calendar",
++      ),
++    ).toBe(false);
++    expect(
++      botAllowsApp(botGrantsByProvider([{ ...all, kind: "mcp" }], multiple), "google_calendar"),
++    ).toBe(true);
++  });
++
++  it("keeps connected services manageable when the catalog is empty, without doubling aliases", () => {
++    const saved = [
++      connection("google-calendar"),
++      connection("google_calendar"),
++      connection("outlook", "revoked"),
++    ];
++    const apps = botAppCatalog([], saved);
++    expect(apps.map((app) => app.slug)).toEqual(["google-calendar"]);
++    expect(categoryApps(apps, "calendar")).toHaveLength(1);
++    expect(botAppCatalog([item("googlecalendar", "Google Calendar")], saved)).toEqual([
++      item("googlecalendar", "Google Calendar"),
++    ]);
++  });
++
+   it("offers the reference app's three apps under 推荐 when the catalog has them", () => {
+     const catalog = [
+       item("notion", "Notion"),
+diff --git a/apps/mobile/lib/bots/bot-access.ts b/apps/mobile/lib/bots/bot-access.ts
+index b02219a..b55c491 100644
+--- a/apps/mobile/lib/bots/bot-access.ts
++++ b/apps/mobile/lib/bots/bot-access.ts
+@@ -1,4 +1,13 @@
+-import type { Connection, ConnectionCatalogItem, McpServer } from "@rakazo/contracts";
++import type {
++  BotPluginGrant,
++  Connection,
++  ConnectionCatalogItem,
++  McpServer,
++} from "@rakazo/contracts";
++import {
++  botPluginProviderOfRef,
++  botPluginProviderKey as normalizeProvider,
++} from "@rakazo/contracts";
+ 
+ /**
+  * The six things the bot profile asks whether a bot may reach, in the reference app's order.
+@@ -67,13 +76,7 @@ const CATEGORY_PROVIDERS: Record<BotAccessCategory, readonly string[]> = {
+   ],
+ };
+ 
+-/** `google_calendar` and `Google-Calendar` are the same provider as `googlecalendar`. */
+-export function normalizeProvider(value: string): string {
+-  return value
+-    .trim()
+-    .toLowerCase()
+-    .replace(/[\s_-]+/g, "");
+-}
++export { normalizeProvider };
+ 
+ const CATEGORY_OF_PROVIDER = new Map<string, BotAccessCategory>();
+ for (const category of BOT_ACCESS_ORDER) {
+@@ -120,20 +123,56 @@ export function botAllowsApp(grants: ReadonlyMap<string, boolean>, provider: str
+   return explicit === undefined ? true : explicit;
+ }
+ 
+-/** The per-bot switches to a provider→allowed map, from the grant rows the server lists. */
++/** An app stays accessible while any connected account is available to this bot.
++ * A provider rule covers every account, including ones added after it was set. */
+ export function botGrantsByProvider(
+-  rows: readonly { provider: string; enabled: boolean }[],
++  rows: readonly BotPluginGrant[],
++  connections: readonly Pick<Connection, "id" | "status" | "provider">[],
+ ): Map<string, boolean> {
+-  const grants = new Map<string, boolean>();
++  const blockedApps = new Set<string>();
++  const blockedAccounts = new Set<string>();
+   for (const row of rows) {
++    if (row.kind !== "connection" || row.enabled) continue;
++    const key = botPluginProviderOfRef(row.refId);
++    if (key !== undefined) blockedApps.add(key);
++    else blockedAccounts.add(row.refId.trim());
++  }
++  const grants = new Map<string, boolean>();
++  for (const row of connections) {
++    if (row.status !== "connected") continue;
+     const key = normalizeProvider(row.provider);
+-    if (!key) continue;
+-    // A later row never overrides an explicit switch already held for the same provider.
+-    if (!grants.has(key)) grants.set(key, row.enabled);
++    const allowed = !blockedApps.has(key) && !blockedAccounts.has(row.id);
++    grants.set(key, grants.get(key) === true || allowed);
+   }
+   return grants;
+ }
+ 
++/** Saved, connected apps must remain manageable when a catalog is partial or offline. */
++export function botAppCatalog(
++  catalog: readonly ConnectionCatalogItem[],
++  connections: readonly Connection[],
++): ConnectionCatalogItem[] {
++  const apps = new Map<string, ConnectionCatalogItem>();
++  for (const item of catalog) {
++    const key = normalizeProvider(item.slug);
++    if (!apps.has(key)) apps.set(key, item);
++  }
++  for (const row of connections) {
++    if (row.status !== "connected") continue;
++    const key = normalizeProvider(row.provider);
++    if (apps.has(key)) continue;
++    apps.set(key, {
++      connectorId: row.connectorId,
++      slug: row.provider,
++      name: row.displayName,
++      connected: true,
++      noAuth: false,
++      logo: null,
++    });
++  }
++  return [...apps.values()];
++}
++
+ /**
+  * The six rows from what the account has connected. A connected row that this bot is not allowed
+  * to use lands in `paused`, so the profile can say the app exists but this bot is not using it,
+diff --git a/apps/mobile/lib/bots/bot-profile.test.tsx b/apps/mobile/lib/bots/bot-profile.test.tsx
+index 1a8c57d..5ecf9c4 100644
+--- a/apps/mobile/lib/bots/bot-profile.test.tsx
++++ b/apps/mobile/lib/bots/bot-profile.test.tsx
+@@ -504,7 +504,9 @@ describe("bot profile", () => {
+       profileRpc(async () => [], {
+         catalog: async () => [item, { ...item, name: other, slug: other, connected: false }],
+         connections: async () => [...connected],
+-        grants: async () => [{ provider, enabled }],
++        grants: async () => [
++          { kind: "connection", refId: `provider:${provider}`, provider, enabled },
++        ],
+         setGrant,
+         begin: async () => ({
+           connectionId: "second",
+@@ -554,7 +556,7 @@ describe("bot profile", () => {
+         expect(setGrant).toHaveBeenLastCalledWith({
+           botId: "bot-fixture",
+           kind: "connection",
+-          refId: "first",
++          refId: `provider:${slug.replace("_", "")}`,
+           provider: slug,
+           enabled: next,
+         });
+@@ -573,6 +575,89 @@ describe("bot profile", () => {
+     },
+   );
+ 
++  it("displays a saved connection for read-only viewers without offering an editable switch", async () => {
++    profileRpc(async () => [], {
++      bot: async () => ({ ...fixtureBot, canEdit: false }),
++      connections: async () => [
++        {
++          id: "one",
++          connectorId: "composio",
++          provider: "gmail",
++          status: "connected",
++          displayName: "Saved mail",
++        },
++      ],
++      grants: async () => [{ kind: "connection", refId: "one", provider: "gmail", enabled: false }],
++    });
++    params.current.category = "mail";
++    await render(createElement(BotConnectors));
++    await flush();
++    const toggle = container.querySelector<HTMLInputElement>(
++      'input[aria-label="Saved mail 此 Bot 可用"]',
++    )!;
++    expect(toggle.checked).toBe(false);
++    expect(toggle.disabled).toBe(true);
++    toggle.click();
++    expect(rpc.mock.calls.some(([name]) => name === "botPlugins/set")).toBe(false);
++  });
++
++  it("never claims access during a failed grant read and retries the switch in place", async () => {
++    const grants = vi
++      .fn()
++      .mockRejectedValueOnce(new Error("offline"))
++      .mockResolvedValue([
++        { kind: "connection", refId: "provider:gmail", provider: "gmail", enabled: false },
++      ]);
++    profileRpc(async () => [], {
++      connections: async () => [
++        {
++          id: "one",
++          connectorId: "composio",
++          provider: "gmail",
++          status: "connected",
++          displayName: "Saved mail",
++        },
++      ],
++      grants,
++    });
++    params.current.category = "mail";
++    await render(createElement(BotConnectors));
++    await flush();
++    expect(container.textContent).not.toContain("可以使用");
++    expect(container.querySelector("input[type=checkbox]")).toBeNull();
++    await act(async () => button("Retry").click());
++    await flush();
++    expect(container.querySelector<HTMLInputElement>("input[type=checkbox]")?.checked).toBe(false);
++  });
++
++  it("does not open a late authorization link after leaving the sheet", async () => {
++    const pending = deferred<{ connectionId: string; authorizationUrl: string }>();
++    profileRpc(async () => [], {
++      catalog: async () => [
++        {
++          connectorId: "composio",
++          slug: "dropbox",
++          name: "Dropbox",
++          connected: false,
++          noAuth: false,
++        },
++      ],
++      begin: () => pending.promise,
++    });
++    await render(createElement(BotConnectors));
++    await flush();
++    await act(async () => button("Dropbox").click());
++    expect(rpc).toHaveBeenCalledWith(
++      "connections/begin",
++      expect.objectContaining({ provider: "dropbox" }),
++    );
++    await render(null);
++    pending.resolve({ connectionId: "second", authorizationUrl: "https://example.test/authorize" });
++    await flush();
++    expect(openURL).not.toHaveBeenCalled();
++    expect(alert).not.toHaveBeenCalled();
++  });
++
+   it("opens plugin search and replaces an empty connector sheet when adding a custom app", async () => {
+     profileRpc(async () => []);
+     await render(createElement(BotProfile));
+diff --git a/apps/mobile/lib/bots/use-bot-apps.ts b/apps/mobile/lib/bots/use-bot-apps.ts
+new file mode 100644
+index 0000000..94bd2ec
+--- /dev/null
++++ b/apps/mobile/lib/bots/use-bot-apps.ts
+@@ -0,0 +1,119 @@
++import { useLingui } from "@lingui/react/macro";
++import type { ConnectionCatalogItem } from "@rakazo/contracts";
++import { botPluginProviderRef } from "@rakazo/contracts";
++import { catalogConnectionBegin, connectCatalogItem } from "@rakazo/core";
++import { useEffect, useMemo, useRef, useState } from "react";
++import { Alert, Linking } from "react-native";
++import { rpc } from "../api/api";
++import { errorText } from "../api/user-error";
++import { rpcQuery } from "../query/query";
++import { useScreenQuery } from "../query/screen-query";
++import { botAppCatalog, botGrantsByProvider } from "./bot-access";
++import { setBotPluginGrant } from "./bot-plugins";
++
++/** The profile and all six connector sheets read the same accounts and per-bot switches. */
++export function useBotApps(botId: string) {
++  const { t } = useLingui();
++  const enabled = Boolean(botId);
++  const botRead = useScreenQuery(rpcQuery("bots/get", { botId }), { enabled });
++  const catalogRead = useScreenQuery(rpcQuery("connections/catalog", {}), { enabled });
++  const accounts = useScreenQuery(rpcQuery("connections/list"), { enabled });
++  const settings = useScreenQuery(rpcQuery("botPlugins/list", { botId }), { enabled });
++  const catalog = useMemo(
++    () => botAppCatalog(catalogRead.data ?? [], accounts.data ?? []),
++    [catalogRead.data, accounts.data],
++  );
++  const grants = useMemo(
++    () => botGrantsByProvider(settings.data ?? [], accounts.data ?? []),
++    [settings.data, accounts.data],
++  );
++  const accessError = settings.isError || accounts.isError;
++  const accessNotice = accessError
++    ? t`Could not load`
++    : settings.isPending || accounts.isPending
++      ? t`Loading…`
++      : null;
++  const canEdit = botRead.isSuccess && botRead.data.canEdit !== false && !accessNotice;
++  const retryAccess = accessError
++    ? () => {
++        if (settings.isError) void settings.refetch();
++        if (accounts.isError) void accounts.refetch();
++      }
++    : undefined;
++  const [busyProvider, setBusyProvider] = useState<string | null>(null);
++  const active = useRef<AbortController | null>(null);
++  useEffect(
++    () => () => {
++      active.current?.abort();
++      active.current = null;
++    },
++    [botId],
++  );
++
++  async function withBusyProvider(
++    item: ConnectionCatalogItem,
++    errorTitle: string,
++    action: (signal: AbortSignal) => Promise<void>,
++  ) {
++    if (active.current || accessNotice) return;
++    const controller = new AbortController();
++    active.current = controller;
++    setBusyProvider(item.slug);
++    try {
++      await action(controller.signal);
++    } catch (reason) {
++      if (!controller.signal.aborted) Alert.alert(errorTitle, errorText(reason, t`Try again.`));
++    } finally {
++      if (active.current === controller) {
++        active.current = null;
++        setBusyProvider(null);
++      }
++    }
++  }
++
++  function connect(item: ConnectionCatalogItem) {
++    return withBusyProvider(item, t`Could not connect`, async (signal) => {
++      const result = await connectCatalogItem(item, accounts.data ?? [], {
++        begin: catalogConnectionBegin(item, "me", {
++          begin: (input) => rpc("connections/begin", input),
++          beginForOrganization: (input) => rpc("connections/beginForOrganization", input),
++          reconnectOrganization: (input) => rpc("connections/reconnectOrganization", input),
++        }),
++        complete: (input) => rpc("connections/complete", input),
++        openUrl: (url) => Linking.openURL(url),
++        signal,
++      });
++      if (signal.aborted) return;
++      if (result.status === "pending") {
++        Alert.alert(t`Connection pending`, t`Finish connecting in the browser, then come back.`);
++      }
++      await Promise.all([catalogRead.refetch(), accounts.refetch()]);
++    });
++  }
++
++  function toggle(item: ConnectionCatalogItem, allowed: boolean) {
++    if (!canEdit) return;
++    return withBusyProvider(item, t`Could not update this Bot's plugins`, async () => {
++      await setBotPluginGrant(botId, {
++        kind: "connection",
++        refId: botPluginProviderRef(item.slug),
++        provider: item.slug,
++        enabled: allowed,
++      });
++      await settings.refetch({ throwOnError: true });
++    });
++  }
++
++  return {
++    accessNotice,
++    retryAccess,
++    bot: botRead.data,
++    catalog,
++    connections: accounts.data ?? [],
++    grants,
++    canEdit,
++    busyProvider,
++    connect,
++    toggle,
++  };
++}
+diff --git a/packages/contracts/src/integrations/bot-plugins.ts b/packages/contracts/src/integrations/bot-plugins.ts
+index cd05933..6b8812d 100644
+--- a/packages/contracts/src/integrations/bot-plugins.ts
++++ b/packages/contracts/src/integrations/bot-plugins.ts
+@@ -17,3 +17,23 @@ export const BotPluginGrantSchema = z.object({
+   enabled: z.boolean(),
+ });
+ export type BotPluginGrant = z.infer<typeof BotPluginGrantSchema>;
++
++/** Catalog slugs, account providers and saved switches may differ in case and separators. */
++export function botPluginProviderKey(provider: string): string {
++  return provider
++    .trim()
++    .toLowerCase()
++    .replace(/[\s_-]+/g, "");
++}
++
++export function botPluginProviderRef(provider: string): string {
++  return `provider:${botPluginProviderKey(provider)}`;
++}
++
++/** An account id has no provider scope. A blank provider is invalid. */
++export function botPluginProviderOfRef(refId: string): string | undefined {
++  const ref = refId.trim();
++  return ref.startsWith("provider:")
++    ? botPluginProviderKey(ref.slice("provider:".length))
++    : undefined;
++}

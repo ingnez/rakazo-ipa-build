@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """App fixes + stable testIDs for the Maestro flows (code-only, idempotent, needle-checked).
 
-1. REAL APP BUG (run 46011113796): bot-settings renders the Advanced section while `bot` is still
+1. REAL APP BUG (run 46011113796): bot-settings renders the folder lead section while `bot` is still
    null (the screen's `bots/get` answers after the tap) and the 小组长 block dereferences
    `bot.sectionId`, so the whole screen falls into the error boundary ("Cannot read property
    'sectionId' of null"), and every later deep link shows the same boundary. Guard with `bot?.`.
 2. testIDs (accessibilityIdentifier, invisible, no behaviour change) so flows stop depending on
-   label text that accessible parents rewrite (file card, Advanced, Routines, Delete account, ...).
+   label text that accessible parents rewrite (file card, Permissions, Delete account, ...).
 """
 import pathlib
 import sys
@@ -17,13 +17,16 @@ EDITS = {
         ("{bot.sectionId ? (", "{bot?.sectionId ? ("),
         ("value={leadSectionId === bot.sectionId}", "value={leadSectionId === bot?.sectionId}"),
         ("leadSave.update(value ? bot.sectionId : null);", "leadSave.update(value ? (bot?.sectionId ?? null) : null);"),
-        ('          accessibilityLabel={t`Advanced`}\n',
-         '          accessibilityLabel={t`Advanced`}\n          testID="bot-settings-advanced"\n'),
         ('              accessibilityLabel={t`Edit avatar`}\n',
          '              accessibilityLabel={t`Edit avatar`}\n              testID="bot-settings-avatar"\n'),
-    ],
-    "app/bot-profile.tsx": [
-        ('          key="routines"\n', '          key="routines"\n          testID="bot-profile-routines"\n'),
+        ('              accessibilityLabel={t`Permissions`}\n',
+         '              accessibilityLabel={t`Permissions`}\n              testID="bot-settings-permissions"\n'),
+        ('                accessibilityLabel={t`Back`}\n',
+         '                accessibilityLabel={t`Back`}\n                testID="bot-settings-sheet-back"\n'),
+        ('              title={t`Clear conversation`}\n',
+         '              title={t`Clear conversation`}\n              testID="bot-settings-clear"\n'),
+        ('              title={t`Delete`}\n',
+         '              title={t`Delete`}\n              testID="bot-settings-delete"\n'),
     ],
     "app/(settings)/profile.tsx": [
         ('            title={t`Delete account`}\n', '            testID="profile-delete-account"\n            title={t`Delete account`}\n'),

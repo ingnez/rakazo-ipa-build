@@ -1247,6 +1247,16 @@ iOS 的原生 `UINavigationBar` 仍然是不透明的覆盖层（`headerTranspar
 - `app.json` 新增 `./plugins/with-carplay`（`category: communication`）与 `NSFaceIDUsageDescription`；`thread-drawer.tsx` 去掉 Reanimated（iOS 走原生抽屉，该文件只服务旧 RN 路径）。
 - `build.sh` 里随阶段 53–62 建立的断言中，凡指向已被原生取代的 RN 组件（`message-row`、`message-bubble`、`reply-line`、`special-message-card`、`work-mark`、`duet-status-line`、`failed-send-bubble` 等）已改为检查对应的原生文件，并新增阶段 64 的模块断言；`Pig Bot` → `Pig Duet`、`buildNumber` 52 → 53 同步。
 - 本地门禁：合流树七步 `gates failed=0`、`swift-parse` 156 文件 0 问题、`native-purity.sh` 两套范围均 0、`expo config --type prebuild` rc=0；`build.sh` 的 556 条断言在阶段 64 树上 544 条通过，其余 12 条只在预构建/打包后才有对象（`ios/Rakazo/Info.plist`、分享扩展、IPA payload）。
+
+**Build 54（同日，2026-12-18）**：同一份 `client-stage64.patch` 更新，`ios.buildNumber` 升至 `54`，修掉 Build 53 真机暴露的原生壳问题——
+
+- 原生壳的通道快照带上每个 Bot 的颜色、上传头像 URL（相对路径按 API base 补全）与群成员；首页、抽屉、会话顶栏改画带内存缓存和颜色/首字母兜底的圆形头像，群聊叠放成员小头像。
+- 抽屉：去掉底部浮动的 `.searchable`，改为顶部固定内嵌搜索框；抽屉面板补上不透明页面底色、投影与右缘细线并加深遮罩（不再透出背后的首页按钮）；每行带最近消息摘要与红色未读徽章（遵循角标设置：数字/圆点/关闭）。
+- 首页：去掉每行占宽的 `(i)` 按钮；工作摘要 `GlanceSummary` 把定时任务的原始提示词折叠成「定时任务「名称」」，过长文本截断。
+- 会话页：顶栏标题改为头像+名称，缩小按钮换用必定存在的系统符号（修掉 iOS 26 上超宽空白玻璃胶囊）；`rakazo-native-shell/transcript.ts` 补传 `contentInsets`（左右 16pt 栏距），修掉左侧被屏幕边缘裁掉一半的 `task-left` 连接弧（`v 公开查询 · 已完成` 行）以及气泡贴左边缘的问题。
+- 输入框：对齐 Aibo 的圆角胶囊输入栏（亮/暗双模式、1...6 行自增高），左侧 `+` 接入照片/拍照/文件选择（`attach.pick`/`attach.remove`），选中的附件以胶囊显示，发送时上传并随消息带 `artifactIds`。
+- 启动等待室：暗色「重试」按钮显式设置前景与强调色，不再白底白字。
+- 本地门禁（提交 `661d411`，树 `a9dd869a`）：七步 `gates failed=0`（mobile vitest 527 文件 / 5,860 测试、ui-tokens 115、biome 0、tsrs 0、lingui 0）、`swift-parse` 157 文件 0 问题、`native-purity.sh` 0；新 `client-stage64.patch`（835 文件）打在 Build 52 source 上树哈希与合流树一致。
 - **未验证**：Swift 编译、CocoaPods 链接、预构建产物、模拟器启动与真机手感，全部由本次 CI 出包验证。
 
 ## 下一步（按 build.sh 里补丁顺序往后加）

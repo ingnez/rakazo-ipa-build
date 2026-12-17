@@ -1,0 +1,1191 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index a6242a8..0e31797 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -153,7 +153,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.rakazo.app",
+-      "buildNumber": "46",
++      "buildNumber": "47",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/app/_layout.tsx b/apps/mobile/app/_layout.tsx
+index 7d12091..5bdc8fe 100644
+--- a/apps/mobile/app/_layout.tsx
++++ b/apps/mobile/app/_layout.tsx
+@@ -1056,6 +1056,18 @@ function LayoutContent() {
+                                 name="bot-profile"
+                                 options={glassHeaderOptions(t`Profile`)}
+                               />
++                              {/* screenLayout adds providers for sheets. Changing presentation
++                                  after mount would remount the screen that set the option. */}
++                              <Stack.Screen
++                                name="bot-connectors"
++                                options={{
++                                  headerShown: false,
++                                  presentation: "pageSheet",
++                                  sheetGrabberVisible: true,
++                                  sheetAllowedDetents: [0.72, 0.95],
++                                  contentStyle: { backgroundColor: native.groupedPage },
++                                }}
++                              />
+                               <Stack.Screen
+                                 name="meetings"
+                                 options={glassHeaderOptions(t`Meetings`)}
+diff --git a/apps/mobile/app/bot-connectors.tsx b/apps/mobile/app/bot-connectors.tsx
+index 8d97ac9..53943d5 100644
+--- a/apps/mobile/app/bot-connectors.tsx
++++ b/apps/mobile/app/bot-connectors.tsx
+@@ -1,14 +1,14 @@
+ import { useLingui } from "@lingui/react/macro";
+ import type { ConnectionCatalogItem } from "@rakazo/contracts";
+ import { catalogConnectionBegin, connectCatalogItem } from "@rakazo/core";
+-import { Stack, useLocalSearchParams, useRouter } from "expo-router";
++import { useLocalSearchParams, useRouter } from "expo-router";
+ import { useMemo, useState } from "react";
+ import { Alert, Linking } from "react-native";
+ import { BotConnectorSheet } from "../components/bots/bot-connector-sheet";
+ import { rpc } from "../lib/api/api";
+ import { errorText } from "../lib/api/user-error";
+ import type { BotAccessCategory } from "../lib/bots/bot-access";
+-import { BOT_ACCESS_ORDER, botGrantsByProvider } from "../lib/bots/bot-access";
++import { BOT_ACCESS_ORDER, botGrantsByProvider, normalizeProvider } from "../lib/bots/bot-access";
+ import { setBotPluginGrant } from "../lib/bots/bot-plugins";
+ import { rpcQuery } from "../lib/query/query";
+ import { useScreenQuery } from "../lib/query/screen-query";
+@@ -64,7 +64,7 @@ export default function BotConnectors() {
+     try {
+       const connection = (connections.data ?? []).find(
+         (row) =>
+-          row.provider.trim().toLowerCase() === item.slug.trim().toLowerCase() &&
++          normalizeProvider(row.provider) === normalizeProvider(item.slug) &&
+           row.status === "connected",
+       );
+       await setBotPluginGrant(botId, {
+@@ -82,27 +82,16 @@ export default function BotConnectors() {
+   }
+ 
+   return (
+-    <>
+-      <Stack.Screen
+-        options={{
+-          headerShown: false,
+-          presentation: "pageSheet",
+-          sheetGrabberVisible: true,
+-          sheetAllowedDetents: [0.72, 0.95],
+-          contentStyle: { backgroundColor: "transparent" },
+-        }}
+-      />
+-      <BotConnectorSheet
+-        botName={botName}
+-        busyProvider={busyProvider}
+-        catalog={catalog.data ?? []}
+-        category={category}
+-        connections={connections.data ?? []}
+-        grants={grants}
+-        onClose={() => router.back()}
+-        onConnect={(item) => void connect(item)}
+-        onToggle={(item, enabled) => void toggle(item, enabled)}
+-      />
+-    </>
++    <BotConnectorSheet
++      botName={botName}
++      busyProvider={busyProvider}
++      catalog={catalog.data ?? []}
++      category={category}
++      connections={connections.data ?? []}
++      grants={grants}
++      onClose={() => router.back()}
++      onConnect={(item) => void connect(item)}
++      onToggle={(item, enabled) => void toggle(item, enabled)}
++    />
+   );
+ }
+diff --git a/apps/mobile/app/bot-profile.tsx b/apps/mobile/app/bot-profile.tsx
+index 0f178ec..3dfcf05 100644
+--- a/apps/mobile/app/bot-profile.tsx
++++ b/apps/mobile/app/bot-profile.tsx
+@@ -1,4 +1,3 @@
+-import { ph } from "@lingui/core/macro";
+ import { useLingui } from "@lingui/react/macro";
+ import type { ConnectionCatalogItem } from "@rakazo/contracts";
+ import { catalogConnectionBegin, connectCatalogItem, displayName } from "@rakazo/core";
+@@ -29,8 +28,12 @@ import {
+ import { rpc } from "../lib/api/api";
+ import { errorText } from "../lib/api/user-error";
+ import { mobileTokens } from "../lib/appearance/appearance";
+-import { botAccessRows, botGrantsByProvider, recommendedApps } from "../lib/bots/bot-access";
+-import { setBotPluginGrant } from "../lib/bots/bot-plugins";
++import {
++  botAccessRows,
++  botGrantsByProvider,
++  normalizeProvider,
++  recommendedApps,
++} from "../lib/bots/bot-access";
+ import { useNotifyOnFinish } from "../lib/bots/bot-setting";
+ import { useSideInsets } from "../lib/layout/side-insets";
+ import { native, useMobileTokens, useThemedStyles } from "../lib/native/native";
+@@ -84,7 +87,7 @@ function BotProfileScreen() {
+     return (connections.data ?? []).some(
+       (row) =>
+         row.status === "connected" &&
+-        row.provider.trim().toLowerCase() === item.slug.trim().toLowerCase(),
++        normalizeProvider(row.provider) === normalizeProvider(item.slug),
+     );
+   }
+ 
+diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
+index 24351d7..dbe7d24 100644
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -82,7 +82,11 @@ import { useForegroundPoll } from "../lib/foreground-poll";
+ import { useUiLocale } from "../lib/i18n/i18n";
+ import { useArchivedCount } from "../lib/inbox/archived/use-archived-count";
+ import type { CreateAction } from "../lib/inbox/create-chooser";
+-import { homeFirstFrameReady, homeStaysOnInbox } from "../lib/inbox/home-entry";
++import {
++  homeFirstFrameReady,
++  homeShowsStandalonePane,
++  homeStaysOnInbox,
++} from "../lib/inbox/home-entry";
+ import { onInboxChanged, onOpenChatFromInbox } from "../lib/inbox/inbox-changes";
+ import { retainInboxValue } from "../lib/inbox/inbox-retention";
+ import type { InboxItem, InboxSpace, PinnedChat } from "../lib/inbox/inbox-spaces";
+@@ -1055,7 +1059,9 @@ function Home({
+   // With nothing to show, the failure takes the screen; over saved chats it stays one line.
+   // Headings of empty saved Spaces are not chats, so they do not hide the failure.
+   const showLoadFailure = Boolean(loadFailure) && inboxHasNoChats(listData);
+-  if (standaloneHome) {
++  // The pane draws the one bot this phone follows. A visit that came back just to show the chat
++  // list (the floating window's minimize) keeps the inbox below instead of the pane's spinner.
++  if (homeShowsStandalonePane({ standaloneHome, inbox, classicInbox })) {
+     if (showLoadFailure && loadFailure) {
+       return (
+         <View
+diff --git a/apps/mobile/components/bots/bot-connector-sheet.tsx b/apps/mobile/components/bots/bot-connector-sheet.tsx
+index 27aa2da..028b999 100644
+--- a/apps/mobile/components/bots/bot-connector-sheet.tsx
++++ b/apps/mobile/components/bots/bot-connector-sheet.tsx
+@@ -8,7 +8,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { mobileTokens } from "../../lib/appearance/appearance";
+ import type { BotAccessCategory } from "../../lib/bots/bot-access";
+-import { categoryApps } from "../../lib/bots/bot-access";
++import { botAllowsApp, categoryApps, normalizeProvider } from "../../lib/bots/bot-access";
+ import { native, useMobileTokens, useThemedStyles } from "../../lib/native/native";
+ import { ConnectAppRow } from "../connect-app-row";
+ import { ConnectorIcon } from "../integrations/connector-icon";
+@@ -63,7 +63,7 @@ export function BotConnectorSheet({
+       new Set(
+         connections
+           .filter((row) => row.status === "connected")
+-          .map((row) => row.provider.trim().toLowerCase()),
++          .map((row) => normalizeProvider(row.provider)),
+       ),
+     [connections],
+   );
+@@ -74,10 +74,10 @@ export function BotConnectorSheet({
+   // A connected app always shows under 已连接; 推荐 offers only what is not connected yet, so the
+   // same app never appears twice with two different answers.
+   const connected = inRow.filter(
+-    (item) => connectedProviders.has(item.slug.trim().toLowerCase()) && matches(item),
++    (item) => connectedProviders.has(normalizeProvider(item.slug)) && matches(item),
+   );
+   const recommended = inRow.filter(
+-    (item) => !connectedProviders.has(item.slug.trim().toLowerCase()) && matches(item),
++    (item) => !connectedProviders.has(normalizeProvider(item.slug)) && matches(item),
+   );
+ 
+   return (
+@@ -132,7 +132,7 @@ export function BotConnectorSheet({
+         {connected.length ? (
+           <View style={styles.card}>
+             {connected.map((item, index) => {
+-              const enabled = grants.get(item.slug.trim().toLowerCase()) !== false;
++              const enabled = botAllowsApp(grants, item.slug);
+               return (
+                 <View key={appKey(item)}>
+                   {index > 0 ? <View style={styles.separator} /> : null}
+@@ -165,10 +165,7 @@ export function BotConnectorSheet({
+         <NativeActionButton
+           fill={false}
+           label={t`添加自定义连接器`}
+-          onPress={() => {
+-            onClose();
+-            router.push("/integrations");
+-          }}
++          onPress={() => router.replace("/integrations")}
+           prominence="secondary"
+         />
+         <View style={styles.searchRow}>
+diff --git a/apps/mobile/components/thread/failed-send-bubble.tsx b/apps/mobile/components/thread/failed-send-bubble.tsx
+index b19137b..d393d53 100644
+--- a/apps/mobile/components/thread/failed-send-bubble.tsx
++++ b/apps/mobile/components/thread/failed-send-bubble.tsx
+@@ -30,12 +30,14 @@ import { QuotedMessageCard } from "./reply-line";
+ 
+ export function FailedSendBubble({
+   attempt,
++  showSendingStatus = true,
+   onRetry,
+   onDelete,
+   needsModel,
+   userBubble,
+ }: {
+   attempt: SendAttempt;
++  showSendingStatus?: boolean;
+   onRetry: () => void;
+   onDelete: () => void;
+   /** Whether the account still has no model; unknown keeps the saved send error. */
+@@ -274,7 +276,9 @@ export function FailedSendBubble({
+ 
+   const statusLine =
+     sending || accepted ? (
+-      <OutgoingSendingStatus sending={sending} progress={<SendProgressBar />} />
++      showSendingStatus ? (
++        <OutgoingSendingStatus sending={sending} progress={<SendProgressBar />} />
++      ) : null
+     ) : (
+       <View
+         style={{
+@@ -310,7 +314,7 @@ export function FailedSendBubble({
+       {hasSecret ? (
+         <>
+           {bubbleCard}
+-          {accepted ? (
++          {accepted || !statusLine ? (
+             statusLine
+           ) : (
+             <Pressable
+diff --git a/apps/mobile/components/thread/message-code-copy.test.ts b/apps/mobile/components/thread/message-code-copy.test.ts
+index ce8b6ef..421c702 100644
+--- a/apps/mobile/components/thread/message-code-copy.test.ts
++++ b/apps/mobile/components/thread/message-code-copy.test.ts
+@@ -114,6 +114,7 @@ vi.mock("./peer-receipt-line", () => ({
+       },
+       status,
+     ),
++  OutgoingReceiptSlot: () => createElement("span", { "data-testid": "outgoing-receipt-slot" }),
+ }));
+ vi.mock("./reply-line", () => ({
+   ReplyLine: (props: Record<string, unknown>) => {
+@@ -358,4 +359,69 @@ describe("MessageRow stage 32 layout and reply guards", () => {
+     expect(regenerate).toHaveBeenCalledTimes(1);
+     expect(stopSpeaking).toHaveBeenCalledTimes(1);
+   });
++
++  it("holds the receipt's place while a fresh own send has no seq, so the mark cannot lift the chat", () => {
++    const fresh = {
++      message: {
++        id: "own-fresh",
++        role: "user" as const,
++        createdAt: "2026-01-01T00:00:00.000Z",
++        blocks: [{ kind: "text" as const, text: "慢慢吃呀" }],
++      },
++      showReadReceipt: true,
++      botSeenThroughSeq: -1,
++    };
++    const pending = renderRowHtml(fresh);
++    expect(pending).toContain('data-testid="outgoing-receipt-slot"');
++    expect(pending).not.toContain('data-testid="outgoing-read-receipt"');
++
++    const landed = renderRowHtml({
++      ...fresh,
++      message: { ...fresh.message, seq: 9 },
++      botSeenThroughSeq: 9,
++    });
++    expect(landed).toContain('data-testid="outgoing-read-receipt"');
++    expect(landed).not.toContain('data-testid="outgoing-receipt-slot"');
++  });
++
++  it.each([false, true])(
++    "reserves the separate receipt line below a link with reactions=%s",
++    (reacted) => {
++      const message = {
++        id: "own-link",
++        role: "user" as const,
++        createdAt: "2026-01-01T00:00:00.000Z",
++        blocks: [{ kind: "text" as const, text: "https://example.com/post" }],
++      };
++      const props = {
++        showReadReceipt: true,
++        botSeenThroughSeq: 7,
++        messageReactions: reacted ? new Map([["👍" as const, 1]]) : undefined,
++      };
++      const pending = renderRowHtml({ ...props, message });
++      expect(pending).toContain('data-preview="https://example.com/post"');
++      expect(pending).toContain('data-testid="outgoing-receipt-slot"');
++      const read = renderRowHtml({ ...props, message: { ...message, seq: 7 } });
++      expect(read).toContain('data-testid="outgoing-read-receipt"');
++      expect(read).toContain('data-inline="false"');
++      expect(read).not.toContain('data-testid="outgoing-receipt-slot"');
++    },
++  );
++
++  it("leaves older own messages and group chats without a receipt line", () => {
++    const fresh = {
++      message: {
++        id: "own-fresh",
++        role: "user" as const,
++        createdAt: "2026-01-01T00:00:00.000Z",
++        blocks: [{ kind: "text" as const, text: "慢慢吃呀" }],
++      },
++    };
++    expect(renderRowHtml({ ...fresh, showReadReceipt: false })).not.toContain(
++      'data-testid="outgoing-receipt-slot"',
++    );
++    expect(renderRowHtml({ ...fresh, showReadReceipt: true, inGroup: true })).not.toContain(
++      'data-testid="outgoing-receipt-slot"',
++    );
++  });
+ });
+diff --git a/apps/mobile/components/thread/message-row.tsx b/apps/mobile/components/thread/message-row.tsx
+index eef90de..953c7b3 100644
+--- a/apps/mobile/components/thread/message-row.tsx
++++ b/apps/mobile/components/thread/message-row.tsx
+@@ -54,6 +54,7 @@ import {
+   visibleThreadBlocks,
+ } from "../../lib/messages/message-presentation";
+ import { messageRowLayout } from "../../lib/messages/message-row-layout";
++import { outgoingReceipt } from "../../lib/messages/outgoing-receipt";
+ import { selectableTextFromMarkdown } from "../../lib/messages/selectable-text";
+ import type { UserBubble } from "../../lib/messages/user-bubble";
+ import { hapticImpact, hapticSelection, hapticSuccess } from "../../lib/native/haptics";
+@@ -82,7 +83,7 @@ import { MemoryRunSheet } from "./memory-run-sheet";
+ import type { MessageActionProps } from "./message-bubble";
+ import { MessageBubble } from "./message-bubble";
+ import { useMessageSwipe } from "./message-swipe-context";
+-import { OutgoingReadReceipt } from "./peer-receipt-line";
++import { OutgoingReadReceipt, OutgoingReceiptSlot } from "./peer-receipt-line";
+ import { ReactionPill } from "./reaction-pill";
+ import { ReplyLine } from "./reply-line";
+ import { TimeSeparator } from "./time-separator";
+@@ -840,15 +841,18 @@ export const MessageRow = memo(function MessageRow({
+       transform: [{ translateY: (1 - p) * 56 }],
+     };
+   });
+-  const readReceiptStatus: "read" | "delivered" | null =
+-    isOwnOutgoing &&
+-    showReadReceipt !== false &&
+-    typeof message.seq === "number" &&
+-    botSeenThroughSeq !== undefined
+-      ? message.seq <= botSeenThroughSeq
+-        ? "read"
+-        : "delivered"
+-      : null;
++  // The newest own message carries the receipt, and it keeps the line's place while the server's
++  // echo of the send has no seq yet: the `· 已读` that lands a moment later must not lift the chat.
++  const inlineReceiptWithReactions = displayedReactions.size > 0 && !previewLink;
++  const receipt = outgoingReceipt({
++    own: isOwnOutgoing,
++    latest: showReadReceipt !== false,
++    seq: message.seq,
++    botSeenThroughSeq,
++    inGroup,
++    sharesLineBelow: inlineReceiptWithReactions,
++  });
++  const readReceiptStatus = receipt === "read" || receipt === "delivered" ? receipt : null;
+   const layout = messageRowLayout(message.blocks, {
+     role: ownUserRow ? "user" : "bot",
+     activityBotId:
+@@ -1089,9 +1093,6 @@ export const MessageRow = memo(function MessageRow({
+         );
+         const bubbleContent =
+           stackOwnsLongPress || hasMultiChunkBotText ? bubble : wrapMenu(bubble);
+-        const inlineReceiptWithReactions = Boolean(
+-          readReceiptStatus && displayedReactions.size > 0 && !previewLink,
+-        );
+         const alignSide = ownUserRow ? "end" : "start";
+         return (
+           <>
+@@ -1169,6 +1170,8 @@ export const MessageRow = memo(function MessageRow({
+             {readReceiptStatus && !inlineReceiptWithReactions ? (
+               <OutgoingReadReceipt status={readReceiptStatus} />
+             ) : null}
++            {/* An own send waits for its seq; the receipt's place is held, blank, until it lands. */}
++            {receipt === "pending" ? <OutgoingReceiptSlot /> : null}
+           </>
+         );
+       })()}
+diff --git a/apps/mobile/components/thread/peer-receipt-line.test.tsx b/apps/mobile/components/thread/peer-receipt-line.test.tsx
+new file mode 100644
+index 0000000..bcb51bd
+--- /dev/null
++++ b/apps/mobile/components/thread/peer-receipt-line.test.tsx
+@@ -0,0 +1,70 @@
++// @vitest-environment jsdom
++import type { ReactNode } from "react";
++import { createElement } from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import { describe, expect, it, vi } from "vitest";
++import {
++  OutgoingReadReceipt,
++  OutgoingReceiptSlot,
++  OutgoingSendingStatus,
++} from "./peer-receipt-line";
++
++vi.mock("react-native", () => ({
++  Pressable: "button",
++  StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
++  Text: "span",
++  View: ({ children, style, testID }: { children?: ReactNode; style?: unknown; testID?: string }) =>
++    createElement("div", { "data-testid": testID, "data-style": JSON.stringify(style) }, children),
++}));
++vi.mock("react-native-reanimated", () => ({
++  default: {
++    Text: "span",
++    View: ({
++      children,
++      style,
++      testID,
++    }: {
++      children?: ReactNode;
++      style?: unknown;
++      testID?: string;
++    }) =>
++      createElement(
++        "div",
++        { "data-testid": testID, "data-style": JSON.stringify(style) },
++        children,
++      ),
++  },
++  FadeIn: { delay: () => ({ duration: () => ({}) }) },
++  useAnimatedStyle: (style: () => unknown) => style(),
++  useSharedValue: (value: number) => ({ value }),
++  withTiming: (value: number) => value,
++}));
++vi.mock("../../lib/native/native", () => ({
++  useResolvedAppearance: () => "light",
++  useMobileTokens: () => ({ faintForeground: "#aaa" }),
++}));
++vi.mock("../bots/bot-avatar", () => ({ BotAvatar: () => null }));
++
++/** The box a receipt line takes: its height and the gap above it. */
++function box(html: string) {
++  const plain = html.replaceAll("&quot;", '"');
++  return {
++    height: /"height":(\d+)/.exec(plain)?.[1],
++    marginTop: /"marginTop":(\d+)/.exec(plain)?.[1],
++  };
++}
++
++describe("OutgoingReceiptSlot", () => {
++  it("holds exactly the receipt's box, so the mark lands without moving the bubble", () => {
++    const slot = renderToStaticMarkup(createElement(OutgoingReceiptSlot));
++    const receipt = renderToStaticMarkup(createElement(OutgoingReadReceipt, { status: "read" }));
++
++    for (const sending of [true, false]) {
++      const status = renderToStaticMarkup(createElement(OutgoingSendingStatus, { sending }));
++      expect(box(status)).toEqual(box(receipt));
++    }
++    expect(box(slot)).toEqual(box(receipt));
++    expect(box(slot)).toEqual({ height: "14", marginTop: "3" });
++    expect(slot).toContain('data-testid="outgoing-receipt-slot"');
++  });
++});
+diff --git a/apps/mobile/components/thread/peer-receipt-line.tsx b/apps/mobile/components/thread/peer-receipt-line.tsx
+index 8b15142..7c9429a 100644
+--- a/apps/mobile/components/thread/peer-receipt-line.tsx
++++ b/apps/mobile/components/thread/peer-receipt-line.tsx
+@@ -139,6 +139,22 @@ export function OutgoingReadReceipt({
+   );
+ }
+ 
++/**
++ * The receipt's place under the newest own message while the server's echo of the send still has no
++ * seq. It has the receipt's own box — the same height, the same margin — so the `· 已读` that lands
++ * a moment later appears without lifting the bubble and the transcript above it.
++ */
++export function OutgoingReceiptSlot() {
++  return (
++    <View
++      testID="outgoing-receipt-slot"
++      pointerEvents="none"
++      accessible={false}
++      style={[styles.receipt, styles.receiptRow, styles.receiptSlot]}
++    />
++  );
++}
++
+ /**
+  * The line under a message on its way, in the place and size of the receipt that replaces it.
+  * "Sending…" shows only when the send is slow; once the server has the message the line holds
+@@ -154,7 +170,7 @@ export function OutgoingSendingStatus({
+   const tokens = useMobileTokens();
+   const { t } = useLingui();
+   return (
+-    <View testID="outgoing-sending-status" style={styles.sendingLine}>
++    <View testID="outgoing-sending-status" style={[styles.receipt, styles.sendingLine]}>
+       {sending ? progress : null}
+       {sending ? (
+         <Animated.Text
+@@ -203,17 +219,14 @@ const styles = StyleSheet.create({
+     lineHeight: 14,
+   },
+   sendingLine: {
+-    alignSelf: "flex-end",
+     flexDirection: "row",
+     alignItems: "center",
+     gap: 8,
+-    height: 14,
+-    marginTop: 3,
+-    paddingEnd: 4,
+   },
+   sendingText: { fontSize: 11, lineHeight: 14 },
+   receiptInline: {
+     marginTop: 2,
+     marginStart: 4,
+   },
++  receiptSlot: { opacity: 0 },
+ });
+diff --git a/apps/mobile/components/thread/thread-rows.test.ts b/apps/mobile/components/thread/thread-rows.test.ts
+index 16d5a7d..e66ec55 100644
+--- a/apps/mobile/components/thread/thread-rows.test.ts
++++ b/apps/mobile/components/thread/thread-rows.test.ts
+@@ -4,6 +4,7 @@ import { act, createElement } from "react";
+ import { createRoot } from "react-dom/client";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import type { MobileBot, MobileMessage, MobileSnapshot } from "../../lib/api/mobile-types";
++import type { SendAttempt } from "../../lib/thread/send/thread-feedback";
+ import { useThreadTranscript } from "../../lib/thread/thread-transcript";
+ import type { MessageRowActions } from "./message-row";
+ import { useLatestRowActions, useThreadRows } from "./thread-rows";
+@@ -51,6 +52,61 @@ describe("useThreadRows 120Hz structural retention", () => {
+     vi.unstubAllGlobals();
+   });
+ 
++  it("moves one direct-chat receipt from the transcript to the latest send and back on echo", () => {
++    const root = createRoot(container);
++    const own = (id: string): MobileMessage => ({
++      id,
++      role: "user",
++      blocks: [{ kind: "text", text: id }],
++    });
++    const old = own("old");
++    let owner: string | undefined;
++    function Probe({
++      messages,
++      outbox,
++      inGroup,
++    }: {
++      messages: MobileMessage[];
++      outbox: SendAttempt[];
++      inGroup: boolean;
++    }) {
++      const { receiptSend, listExtraData } = useThreadRows({
++        snap: { messages } as MobileSnapshot,
++        userId: "user-1",
++        transcript: useThreadTranscript(messages, false),
++        rowActions: {} as MessageRowActions,
++        inGroup,
++        outbox,
++        readOnly: false,
++        onCall: false,
++        mentionBots: [],
++        columnWidth: 360,
++        readSeq: null,
++        highlightedMessageId: null,
++      });
++      if (receiptSend) expect(listExtraData.latestOutgoingUserMessageId).toBeUndefined();
++      owner = receiptSend?.clientNonce ?? listExtraData.latestOutgoingUserMessageId;
++      return null;
++    }
++
++    const render = (outbox: SendAttempt[], messages = [old], inGroup = false) => {
++      act(() => root.render(createElement(Probe, { messages, outbox, inGroup })));
++      return owner;
++    };
++    const send = { clientNonce: "local", state: "queued" } as SendAttempt;
++    expect(render([])).toBe("old");
++    for (const state of ["queued", "pending", "accepted"] as const) {
++      send.state = state;
++      expect(render([send])).toBe("local");
++    }
++    expect(render([send, { ...send, state: "pending", clientNonce: "next" }])).toBe("next");
++    expect(render([send], [old], true)).toBe("old");
++    expect(render([{ ...send, state: "failed" }])).toBe("old");
++    expect(render([{ ...send, state: "refused" }])).toBe("old");
++    expect(render([], [old, own("echo")])).toBe("echo");
++    act(() => root.unmount());
++  });
++
+   it("keeps settled row message identity and non-run extraData references identical across streaming progress deltas", () => {
+     let rowsResult: ReturnType<typeof useThreadRows> | undefined;
+     const baseUser: MobileMessage = {
+diff --git a/apps/mobile/components/thread/thread-rows.tsx b/apps/mobile/components/thread/thread-rows.tsx
+index 3fd9095..7608a99 100644
+--- a/apps/mobile/components/thread/thread-rows.tsx
++++ b/apps/mobile/components/thread/thread-rows.tsx
+@@ -36,6 +36,7 @@ import { followsDocument } from "../../lib/messages/message-row-layout";
+ import type { UserBubble } from "../../lib/messages/user-bubble";
+ import { threadReasoningSummaries } from "../../lib/thread/reasoning-summaries";
+ import { threadHeaderFloats } from "../../lib/thread/scroll/thread-edges";
++import type { SendAttempt } from "../../lib/thread/send/thread-feedback";
+ import type { useThreadTranscript } from "../../lib/thread/thread-transcript";
+ import {
+   equalPlainValue,
+@@ -532,6 +533,7 @@ function buildClusteredTargetMap(
+ /** Renders the chat's message rows and voice call cards for the live list and pinned pages. */
+ export function useThreadRows({
+   snap,
++  outbox,
+   userId,
+   transcript,
+   rowActions,
+@@ -557,6 +559,7 @@ export function useThreadRows({
+   speakingMessageId = null,
+ }: {
+   snap: MobileSnapshot | null;
++  outbox?: readonly SendAttempt[];
+   userId: string;
+   transcript: ReturnType<typeof useThreadTranscript>;
+   rowActions: MessageRowActions;
+@@ -776,7 +779,15 @@ export function useThreadRows({
+     }
+     return undefined;
+   }, [canRegenerate, displayMessages]);
++  // The outbox and transcript share one receipt line in a direct chat. Hand it over on
++  // the first frame of a send, before the echo replaces its local bubble.
++  const receiptSend = inGroup
++    ? undefined
++    : outbox?.findLast(
++        ({ state }) => state === "pending" || state === "accepted" || state === "queued",
++      );
+   const latestOutgoingUserMessageId = useMemo(() => {
++    if (receiptSend) return undefined;
+     for (let index = displayMessages.length - 1; index >= 0; index -= 1) {
+       const msg = displayMessages[index]!;
+       if (
+@@ -789,7 +800,7 @@ export function useThreadRows({
+       }
+     }
+     return undefined;
+-  }, [displayMessages, userId]);
++  }, [displayMessages, userId, receiptSend]);
+   const prevItemsRef = useRef<Map<string, ThreadItem<MobileMessage>>>(new Map());
+   // Group calls in reading order, then reverse for the inverted list.
+   const liveItems = useMemo(() => {
+@@ -1128,6 +1139,7 @@ export function useThreadRows({
+   return {
+     liveItems,
+     liveSummary,
++    receiptSend,
+     displayMessages,
+     clusteredTargetMap,
+     unreadDividerId,
+diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
+index 2a67da1..52edcb1 100644
+--- a/apps/mobile/components/thread/thread-screen.tsx
++++ b/apps/mobile/components/thread/thread-screen.tsx
+@@ -1695,6 +1695,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+   const {
+     liveItems,
+     liveSummary,
++    receiptSend,
+     displayMessages,
+     clusteredTargetMap,
+     unreadDividerId,
+@@ -1703,6 +1704,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     listExtraData,
+   } = useThreadRows({
+     snap,
++    outbox: scroll.pinnedNewerCursor === null ? feedback.unsentSends : undefined,
+     userId,
+     transcript,
+     rowActions,
+@@ -2269,6 +2271,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     <FailedSendBubble
+       key={attempt.clientNonce}
+       attempt={attempt}
++      showSendingStatus={!receiptSend || receiptSend === attempt}
+       needsModel={needsModel}
+       onRetry={() => composer.retry(attempt)}
+       onDelete={() => feedback.discard(attempt)}
+diff --git a/apps/mobile/components/ui/app-error-boundary.test.ts b/apps/mobile/components/ui/app-error-boundary.test.ts
+new file mode 100644
+index 0000000..4a7002e
+--- /dev/null
++++ b/apps/mobile/components/ui/app-error-boundary.test.ts
+@@ -0,0 +1,25 @@
++import { expect, it } from "vitest";
++import { errorComponentNames } from "./app-error-boundary";
++
++it("names the components the failed render went through, deepest first", () => {
++  const names = errorComponentNames({
++    componentStack: [
++      "",
++      "    at BotSettings (apps/mobile/app/bot-settings.tsx:115:3)",
++      "    at Screen (expo-router/build/views/Screen.js:24:5)",
++      "",
++      "    at Stack (expo-router/build/layouts/Stack.js:30:3)",
++    ].join("\n"),
++  });
++
++  expect(names?.split("\n")).toEqual([
++    "at BotSettings (apps/mobile/app/bot-settings.tsx:115:3)",
++    "at Screen (expo-router/build/views/Screen.js:24:5)",
++    "at Stack (expo-router/build/layouts/Stack.js:30:3)",
++  ]);
++});
++
++it("says nothing when the render path was not recorded", () => {
++  expect(errorComponentNames({ componentStack: null })).toBeNull();
++  expect(errorComponentNames({ componentStack: "   " })).toBeNull();
++});
+diff --git a/apps/mobile/components/ui/app-error-boundary.tsx b/apps/mobile/components/ui/app-error-boundary.tsx
+index ec4e710..50b7c84 100644
+--- a/apps/mobile/components/ui/app-error-boundary.tsx
++++ b/apps/mobile/components/ui/app-error-boundary.tsx
+@@ -1,6 +1,6 @@
+ import { t } from "@lingui/core/macro";
+ import * as SplashScreen from "expo-splash-screen";
+-import type { ReactNode } from "react";
++import type { ErrorInfo, ReactNode } from "react";
+ import { Component } from "react";
+ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+ import {
+@@ -17,6 +17,8 @@ type State = { failed: boolean; retrying: boolean; detail: string | null; trace:
+ 
+ /** How much of the stack a release screen shows: enough to name the function and line. */
+ const TRACE_CHARS = 300;
++/** How many components of the render path a release screen names: enough to find the one. */
++const COMPONENT_LIMIT = 8;
+ 
+ /** The error's first lines of stack, for a screen that has to say what broke. */
+ function traceExcerpt(error: unknown): string | null {
+@@ -26,6 +28,23 @@ function traceExcerpt(error: unknown): string | null {
+   return excerpt || null;
+ }
+ 
++/**
++ * The components the failed render went through, deepest first. React's own stack frames stop at its
++ * internals (`enqueueConcurrentHookUpdate`), which name no part of the app; this is what says which
++ * screen looped.
++ */
++export function errorComponentNames(info: ErrorInfo): string | null {
++  const stack = info.componentStack?.trim();
++  if (!stack) return null;
++  const names = stack
++    .split("\n")
++    .map((line) => line.trim())
++    .filter((line) => line.startsWith("at "))
++    .slice(0, COMPONENT_LIMIT)
++    .join("\n");
++  return names || null;
++}
++
+ /** Keep a render failure from becoming a blank release screen. */
+ export class AppErrorBoundary extends Component<Props, State> {
+   override state: State = { failed: false, retrying: false, detail: null, trace: null };
+@@ -51,9 +70,12 @@ export class AppErrorBoundary extends Component<Props, State> {
+     this.unmounted = true;
+   }
+ 
+-  override componentDidCatch(error: Error) {
++  override componentDidCatch(error: Error, info: ErrorInfo) {
+     this.retrying = false;
+     reportMobileError(error, "react.render");
++    // Say which component it was, ahead of a stack that only names React's own frames.
++    const names = errorComponentNames(info);
++    if (names) this.setState({ trace: [names, this.state.trace].filter(Boolean).join("\n\n") });
+     void SplashScreen.hideAsync()
+       .then(completeMobileStartup)
+       .catch(() => undefined);
+diff --git a/apps/mobile/lib/bots/bot-profile.test.tsx b/apps/mobile/lib/bots/bot-profile.test.tsx
+index 4dea122..1a8c57d 100644
+--- a/apps/mobile/lib/bots/bot-profile.test.tsx
++++ b/apps/mobile/lib/bots/bot-profile.test.tsx
+@@ -10,6 +10,7 @@ import type { Root } from "react-dom/client";
+ import { createRoot } from "react-dom/client";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import ArtifactsScreen from "../../app/artifacts";
++import BotConnectors from "../../app/bot-connectors";
+ import BotProfile from "../../app/bot-profile";
+ import RoutineDetail from "../../app/routine";
+ import RoutineRuns from "../../app/routine-runs";
+@@ -18,7 +19,6 @@ import type * as NativeControls from "../native/native-controls";
+ import { queryClient } from "../query/query";
+ import type * as RoutineHelpers from "../routines/routine";
+ import { ROUTINES_RETRY_MS } from "../routines/routine-store";
+-import { onConversationCleared } from "../thread/conversation-cleared";
+ 
+ vi.mock("../../components/integrations/connector-icon", () => ({ ConnectorIcon: () => null }));
+ vi.mock("../native/haptics", () => ({
+@@ -30,6 +30,9 @@ vi.mock("../native/haptics", () => ({
+ const {
+   rpc,
+   push,
++  back,
++  replace,
++  openURL,
+   dismissAll,
+   isFocused,
+   alert,
+@@ -45,6 +48,9 @@ const {
+ } = vi.hoisted(() => ({
+   rpc: vi.fn(),
+   push: vi.fn(),
++  back: vi.fn(),
++  replace: vi.fn(),
++  openURL: vi.fn(),
+   dismissAll: vi.fn(),
+   isFocused: vi.fn(() => true),
+   alert: vi.fn(),
+@@ -116,7 +122,7 @@ vi.mock("expo-router", () => ({
+       return null;
+     },
+   },
+-  useRouter: () => ({ push, dismissAll, replace: vi.fn() }),
++  useRouter: () => ({ push, back, dismissAll, replace }),
+   useNavigationContainerRef: () => ({
+     getCurrentRoute: () => ({ name: "bot-profile", params: params.current }),
+   }),
+@@ -158,6 +164,7 @@ vi.mock("react-native", () => {
+     useWindowDimensions: () => ({ fontScale: 1, width: 390 }),
+     ActivityIndicator: () => createElement("progress"),
+     Alert: { alert },
++    Linking: { openURL },
+     BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
+     RefreshControl: ({ onRefresh }: { onRefresh: () => void }) =>
+       createElement("button", { type: "button", onClick: onRefresh }, "Refresh files"),
+@@ -165,8 +172,25 @@ vi.mock("react-native", () => {
+     View: view,
+     Modal: ({ children, visible }: { children?: ReactNode; visible?: boolean }) =>
+       visible === false ? null : createElement("div", { role: "dialog" }, children),
+-    Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
+-    TextInput: ({ value }: { value?: string }) => createElement("input", { value, readOnly: true }),
++    Text: ({ children, onPress }: { children?: ReactNode; onPress?: () => void }) =>
++      onPress
++        ? createElement("button", { type: "button", onClick: onPress }, children)
++        : createElement("span", null, children),
++    TextInput: ({
++      value,
++      onChangeText,
++      accessibilityLabel,
++    }: {
++      value?: string;
++      onChangeText?: (text: string) => void;
++      accessibilityLabel?: string;
++    }) =>
++      createElement("input", {
++        "aria-label": accessibilityLabel,
++        value,
++        readOnly: !onChangeText,
++        onInput: (event) => onChangeText?.(event.currentTarget.value),
++      }),
+     Pressable: ({
+       children,
+       onPress,
+@@ -372,6 +396,9 @@ function profileRpc(
+     catalog = async () => [],
+     connections = async () => [],
+     grants = async () => [],
++    setGrant,
++    begin,
++    complete,
+     update = async () => {
+       throw new Error("unexpected bots/update");
+     },
+@@ -393,6 +420,9 @@ function profileRpc(
+     catalog?: () => Promise<unknown>;
+     connections?: () => Promise<unknown>;
+     grants?: () => Promise<unknown>;
++    setGrant?: (input: { enabled: boolean }) => Promise<unknown>;
++    begin?: (input: { provider: string }) => Promise<unknown>;
++    complete?: (input: { connectionId: string }) => Promise<unknown>;
+   } = {},
+ ) {
+   rpc.mockImplementation((procedure: string, input: never) => {
+@@ -406,12 +436,14 @@ function profileRpc(
+     if (procedure === "connections/catalog") return catalog();
+     if (procedure === "connections/list") return connections();
+     if (procedure === "botPlugins/list") return grants();
++    if (procedure === "botPlugins/set" && setGrant) return setGrant(input);
++    if (procedure === "connections/begin" && begin) return begin(input);
++    if (procedure === "connections/complete" && complete) return complete(input);
+     return Promise.reject(new Error(`unexpected ${procedure}`));
+   });
+ }
+ 
+ const listCalls = () => rpc.mock.calls.filter(([procedure]) => procedure === "routines/list");
+-const routinesRow = () => button("Routines");
+ 
+ describe("bot profile", () => {
+   it("shows the six things the bot may reach and opens a row's connector sheet", async () => {
+@@ -442,6 +474,119 @@ describe("bot profile", () => {
+     ]);
+   });
+ 
++  it.each([
++    ["文件和文档", "files", "googledrive", "Google Drive", "dropbox"],
++    ["邮件", "mail", "gmail", "Gmail", "outlook"],
++    ["日历", "calendar", "google_calendar", "Google Calendar", "caldav"],
++    ["团队对话", "team", "slack", "Slack", "discord"],
++    ["支付", "payments", "stripe", "Stripe", "paypal"],
++    ["凭据", "credentials", "1password", "1Password", "bitwarden"],
++  ])(
++    "opens %s, searches, changes this bot's access, connects another app and closes",
++    async (label, category, slug, name, other) => {
++      const provider = slug.toUpperCase().replace("_", "-");
++      const connected = [
++        { id: "first", connectorId: "composio", provider, status: "connected", displayName: name },
++      ];
++      const item = {
++        connectorId: "composio",
++        slug,
++        name,
++        logo: null,
++        connected: true,
++        noAuth: false,
++      };
++      let enabled = true;
++      const setGrant = vi.fn(async (input: { enabled: boolean }) => {
++        enabled = input.enabled;
++        return input;
++      });
++      profileRpc(async () => [], {
++        catalog: async () => [item, { ...item, name: other, slug: other, connected: false }],
++        connections: async () => [...connected],
++        grants: async () => [{ provider, enabled }],
++        setGrant,
++        begin: async () => ({
++          connectionId: "second",
++          authorizationUrl: "https://example.test/authorize",
++        }),
++        complete: async ({ connectionId }) => {
++          const row = {
++            id: connectionId,
++            connectorId: "composio",
++            provider: other,
++            status: "connected",
++            displayName: other,
++          };
++          connected.push(row);
++          return row;
++        },
++      });
++      await render(createElement(BotProfile));
++      await flush();
++      button(`${label}${name} 可访问`).click();
++      const route = push.mock.lastCall?.[0];
++      expect(route).toEqual({
++        pathname: "/bot-connectors",
++        params: { botId: "bot-fixture", category, name: "Fixture" },
++      });
++      params.current = route.params;
++      screen.options = {};
++      await render(createElement(BotConnectors));
++      await flush();
++      // Changing presentation after mount would make the navigator replace the screen's parents.
++      expect(screen.options).not.toHaveProperty("presentation");
++      const toggle = (title: string) =>
++        container.querySelector<HTMLInputElement>(`input[aria-label="${title} 此 Bot 可用"]`);
++      expect(toggle(name)?.checked).toBe(true);
++      expect(button(other).textContent).toContain("Connect");
++      const search = container.querySelector<HTMLInputElement>('input[aria-label="搜索连接器"]')!;
++      for (const query of [other.toUpperCase(), ""]) {
++        await act(async () => {
++          search.value = query;
++          search.dispatchEvent(new Event("input", { bubbles: true }));
++        });
++        expect(Boolean(toggle(name))).toBe(!query);
++        expect(container.textContent).toContain(other);
++      }
++      for (const next of [false, true]) {
++        await act(async () => toggle(name)!.click());
++        expect(setGrant).toHaveBeenLastCalledWith({
++          botId: "bot-fixture",
++          kind: "connection",
++          refId: "first",
++          provider: slug,
++          enabled: next,
++        });
++        expect(toggle(name)?.checked).toBe(next);
++      }
++      await act(async () => button(other).click());
++      expect(openURL).toHaveBeenCalledWith("https://example.test/authorize");
++      expect(rpc).toHaveBeenCalledWith(
++        "connections/begin",
++        expect.objectContaining({ provider: other }),
++      );
++      expect(toggle(other)?.checked).toBe(true);
++      expect(alert).not.toHaveBeenCalled();
++      container.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click();
++      expect(back).toHaveBeenCalledOnce();
++    },
++  );
++
++  it("opens plugin search and replaces an empty connector sheet when adding a custom app", async () => {
++    profileRpc(async () => []);
++    await render(createElement(BotProfile));
++    await flush();
++    button("搜索插件").click();
++    expect(push).toHaveBeenCalledWith("/integrations");
++    await render(createElement(BotConnectors));
++    await flush();
++    expect(container.textContent).toContain("还没有连接这一类服务");
++    button("添加自定义连接器").click();
++    expect(replace).toHaveBeenCalledWith("/integrations");
++    expect(back).not.toHaveBeenCalled();
++  });
++
+   it("counts a connected app in its row and names it", async () => {
+     profileRpc(async () => [], {
+       catalog: async () => [
+diff --git a/apps/mobile/lib/inbox/home-entry.test.ts b/apps/mobile/lib/inbox/home-entry.test.ts
+index 47be795..c8843bf 100644
+--- a/apps/mobile/lib/inbox/home-entry.test.ts
++++ b/apps/mobile/lib/inbox/home-entry.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from "vitest";
+-import { homeFirstFrameReady, homeStaysOnInbox } from "./home-entry";
++import { homeFirstFrameReady, homeShowsStandalonePane, homeStaysOnInbox } from "./home-entry";
+ 
+ describe("home entry from a minimized chat", () => {
+   it("stays on the inbox for the inbox params and not for a plain home visit", () => {
+@@ -47,3 +47,19 @@ describe("home entry from a minimized chat", () => {
+     ).toBe(true);
+   });
+ });
++
++describe("the single-bot pane", () => {
++  it("gives the screen to the chat list when home was opened for it", () => {
++    // Minimizing the floating window replaces the thread with home: the list must draw, not the
++    // pane's loading view, which is what left a spinner over an empty screen.
++    expect(homeShowsStandalonePane({ standaloneHome: true, inbox: "1" })).toBe(false);
++    expect(homeShowsStandalonePane({ standaloneHome: true, classicInbox: "1" })).toBe(false);
++  });
++
++  it("draws on an ordinary visit, and never beside a chat or the share picker", () => {
++    expect(homeShowsStandalonePane({ standaloneHome: true })).toBe(true);
++    expect(homeShowsStandalonePane({ standaloneHome: true, inbox: "0" })).toBe(true);
++    expect(homeShowsStandalonePane({ standaloneHome: false })).toBe(false);
++    expect(homeShowsStandalonePane({ standaloneHome: false, inbox: "1" })).toBe(false);
++  });
++});
+diff --git a/apps/mobile/lib/inbox/home-entry.ts b/apps/mobile/lib/inbox/home-entry.ts
+index b3c2796..c6a26d9 100644
+--- a/apps/mobile/lib/inbox/home-entry.ts
++++ b/apps/mobile/lib/inbox/home-entry.ts
+@@ -9,6 +9,17 @@ export function homeStaysOnInbox(params: HomeEntryParams): boolean {
+   return params.inbox === "1" || params.classicInbox === "1";
+ }
+ 
++/**
++ * Whether home draws the single-bot pane instead of the chat list. A visit that stays on the inbox
++ * (minimizing a chat into the floating window replaces the thread with home) is not the pane's: the
++ * list must draw, and the pane's own loading view must not take the screen and spin there.
++ */
++export function homeShowsStandalonePane(
++  params: HomeEntryParams & { standaloneHome: boolean },
++): boolean {
++  return params.standaloneHome && !homeStaysOnInbox(params);
++}
++
+ /**
+  * Whether home can draw its first frame now. When a session token is already known from the launch
+  * cache, the inbox draws immediately instead of holding a full-screen spinner while the fold and
+diff --git a/apps/mobile/lib/messages/outgoing-receipt.test.ts b/apps/mobile/lib/messages/outgoing-receipt.test.ts
+new file mode 100644
+index 0000000..a6c1540
+--- /dev/null
++++ b/apps/mobile/lib/messages/outgoing-receipt.test.ts
+@@ -0,0 +1,46 @@
++import { describe, expect, it } from "vitest";
++import { outgoingReceipt } from "./outgoing-receipt";
++
++const newestOwnInADirectChat = {
++  own: true,
++  latest: true,
++  inGroup: false,
++  sharesLineBelow: false,
++};
++
++describe("outgoingReceipt", () => {
++  it("shows the mark once the echo has its seq", () => {
++    expect(outgoingReceipt({ ...newestOwnInADirectChat, seq: 7, botSeenThroughSeq: 7 })).toBe(
++      "read",
++    );
++    expect(outgoingReceipt({ ...newestOwnInADirectChat, seq: 8, botSeenThroughSeq: 7 })).toBe(
++      "delivered",
++    );
++  });
++
++  it("holds the receipt's place while the echo has no seq, so the mark cannot lift the chat", () => {
++    expect(outgoingReceipt({ ...newestOwnInADirectChat, botSeenThroughSeq: -1 })).toBe("pending");
++    expect(outgoingReceipt({ ...newestOwnInADirectChat, seq: 9 })).toBe("pending");
++  });
++
++  it("leaves every other row without a line", () => {
++    expect(outgoingReceipt({ ...newestOwnInADirectChat, latest: false })).toBeNull();
++    expect(outgoingReceipt({ ...newestOwnInADirectChat, own: false })).toBeNull();
++  });
++
++  it("holds nothing where the mark may not come or the line is already set", () => {
++    expect(outgoingReceipt({ ...newestOwnInADirectChat, inGroup: true })).toBeNull();
++    expect(outgoingReceipt({ ...newestOwnInADirectChat, sharesLineBelow: true })).toBeNull();
++    // A group that does know the seen mark still shows it.
++    expect(
++      outgoingReceipt({
++        own: true,
++        latest: true,
++        inGroup: true,
++        sharesLineBelow: false,
++        seq: 3,
++        botSeenThroughSeq: 3,
++      }),
++    ).toBe("read");
++  });
++});
+diff --git a/apps/mobile/lib/messages/outgoing-receipt.ts b/apps/mobile/lib/messages/outgoing-receipt.ts
+new file mode 100644
+index 0000000..1210a47
+--- /dev/null
++++ b/apps/mobile/lib/messages/outgoing-receipt.ts
+@@ -0,0 +1,44 @@
++/**
++ * What the line under an own message shows: the bot's mark, or the place held for a mark that is
++ * still on its way. `pending` draws nothing but keeps the receipt's height; `null` leaves no line.
++ */
++export type OutgoingReceipt = "read" | "delivered" | "pending";
++
++/**
++ * The state of the read receipt under an own message.
++ *
++ * Only the newest own message carries one. A receipt beside reactions shares their height.
++ * A link preview puts the receipt on a separate line even if the card ends up rendering nothing.
++ *
++ * The server's echo of a send arrives before it has a seq, so a fresh message has no receipt to
++ * draw yet. When the seq and the seen mark land a moment later, mounting the receipt would add its
++ * own height under the bubble and lift the bubble and every message above it. `pending` holds that
++ * height from the first frame, in a direct chat, where the mark always follows.
++ */
++export function outgoingReceipt({
++  own,
++  latest,
++  seq,
++  botSeenThroughSeq,
++  inGroup,
++  sharesLineBelow,
++}: {
++  /** This row is the person's own message. */
++  own: boolean;
++  /** This row is the newest own message, the only one that shows a receipt. */
++  latest: boolean;
++  seq?: number;
++  botSeenThroughSeq?: number;
++  inGroup: boolean;
++  /** The receipt will be drawn inline with reactions. */
++  sharesLineBelow: boolean;
++}): OutgoingReceipt | null {
++  if (!own || !latest) return null;
++  if (typeof seq === "number" && botSeenThroughSeq !== undefined) {
++    return seq <= botSeenThroughSeq ? "read" : "delivered";
++  }
++  // In a group the seen mark can stay unknown, so holding the place there would leave a blank line
++  // under the bubble that never fills.
++  if (inGroup || sharesLineBelow) return null;
++  return "pending";
++}

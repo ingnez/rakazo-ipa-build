@@ -603,17 +603,9 @@ index 000000000..8da604060
 +swift-parse: 45 file(s), 0 with problems
 +```
 diff --git a/apps/mobile/app.json b/apps/mobile/app.json
-index 83923b476..758732202 100644
+index 83923b476..876e49fda 100644
 --- a/apps/mobile/app.json
 +++ b/apps/mobile/app.json
-@@ -1,6 +1,6 @@
- {
-   "expo": {
--    "name": "Rakazo",
-+    "name": "Pig Duet",
-     "slug": "rakazo",
-     "owner": "inbox-zero",
-     "scheme": "rakazo",
 @@ -55,15 +55,15 @@
        [
          "expo-media-library",
@@ -181001,6 +180993,149 @@ index 000000000..1801ff320
 +   Widget 扩展的 resources，属于 Build 53 的预构建检查项。
 +4. **版权**：与 staged 包其他资源一致，只限本地装机自用；公开分发前换成自绘等价物（`showAppIcon_universal`、
 +   `linkMark*` 品牌 mark 尤其如此）。
+diff --git a/docs/native-full/MERGE_REPORT.md b/docs/native-full/MERGE_REPORT.md
+new file mode 100644
+index 000000000..151edb36a
+--- /dev/null
++++ b/docs/native-full/MERGE_REPORT.md
+@@ -0,0 +1,137 @@
++# 四线合流报告（A/B/C/D → `feat/native-merged` → Build 53）
++
++基线 `bf47571`（`wt-ios-native-chat` @ `feat/native-uikit-chat`，上游 `9848464` + client stage53–62）。
++合流工作树 `/root/rzbuild/v3/wt-native-merge`，分支 `feat/native-merged`。
++
++| 项 | 值 |
++|---|---|
++| 本地分支头 | `9f0b71b8bab8f2c0461b5c1e558f12cc79eebf0d` |
++| 该提交的树 | `6aa9154d7d01e39ffb4f965d7e649d6e3d3158ed` |
++| 距基线 | 44 个提交、828 个路径 |
++| 发布到 `ingnez/rakazo-server` | `feat/native-merged`（同树，见 §一末） |
++| Build 53 分支 | `ingnez/rakazo-ipa-build` @ `feat/ios-b53-native-uikit` · `5b32b21` |
++| Build 53 运行 | <https://github.com/ingnez/rakazo-ipa-build/actions/runs/50107210159> |
++
++## 一、合并结果
++
++四条线按 A → C → D → B 顺序 `--no-ff` 合并，**零冲突**：文件级零重叠（A 261 路径 / B 109 / C 31 / D 76，两两交集均为 0），
++白名单互不重叠这一前提被实际验证，不是假设。合并提交：`5b0e4f2`(A) `d96ab1c`(C) `0b05aa7`(D) `ca9160b`(B)；
++其后三次合流负责人提交：`1154013`(资产/CarPlay 插件/抽屉)、`8cd46d3`(改名 Pig Duet)、`9f0b71b`(buildNumber 53)。
++
++`node_modules` 用 `cp -al` 硬链接（新树 3.9 G，根盘全程剩 33 G），**没有 `pnpm install`**；
++`Credentials/**`、`*.entitlements`、`ExportOptions.plist`、`/opt/rakazo/*`、任何重置卡一律未动：
++`git diff --name-status bf47571..HEAD` 里没有 `package.json`、`pnpm-lock.yaml`、`tsconfig*`、`metro.config.js`、
++`babel.config.js`、`app.config.ts`、签名文件中的任何一项。
++
++### 发布分支的 SHA 说明
++
++114 上的仓库是 **shallow**（`.git/shallow` 指向上游 `9848464`），且缺少 `b36d7304`（`9848464` 的树里一个对象），
++直接 `git push` 被服务端拒绝（`remote: fatal: did not receive expected object`）。处理方式：把 `9848464` 之后的 43 个提交
++按原树、原作者、原时间重建，根提交为 `31ded61`（"Baseline: upstream 9848464 + client stage53-stage62 patches"），
++再推送。因此**发布分支上的 SHA 与本地不同，树完全相同**（`8cd46d3` 与改名提交同树；`9f0b71b` 在其上）。
++
++## 二、合流负责人改了什么
++
++四条线的白名单互不重叠，合并本身没有一行冲突；真正要人做的是三件“属于合流、不属于任何单线”的事，加一次改名。
++
++### 1. `apps/mobile/app.json`
++
++| 改动 | 来源 | 说明 |
++|---|---|---|
++| `plugins` 增加 `["./plugins/with-carplay", { "category": "communication" }]`（`with-app-intents` 之后） | D | 写车机场景、`RakazoCarSceneDelegate`、`RakazoCarPlay`；`category` 只选模板，不申请权限 |
++| `ios.infoPlist.NSFaceIDUsageDescription` | B | `LAContext.deviceOwnerAuthentication` 缺这条描述会崩；用英文与文件内其它 20 条 usage 一致 |
++| `expo.name`、`CFBundleDisplayName`、`android.label`、13 条 usage 文案 `Pig Bot` → `Pig Duet` | 用户 2026-12-18 决定 | 用户确认后一次替换到位；应用内 `apps/mobile/locales/**` 的既有译文未动 |
++| `ios.buildNumber` `51` → `53` | 出包惯例 | 阶段 63 的补丁把 `51` 提到 `52`，本次接手为 `53` |
++
++`expo config --type prebuild --json` 返回 0：`name`/`CFBundleDisplayName` 都是 `Pig Duet`、`buildNumber` 53、
++`./plugins/with-carplay` 在插件表里、Face ID 文案在。
++
++### 2. `components/thread/thread-drawer.tsx`（纯原生检查的唯一命中）
++
++该文件在基线上就 `import react-native-reanimated`，四条线都没动它，所以每棵线树跑默认 `native-purity.sh` 都退出 1。
++它只被 `components/thread/thread-screen.tsx` 引用，而 `thread-screen` 只被 `app/thread.tsx`（非 iOS 入口）挂载 ——
++iOS 走 `app/thread.ios.tsx` → B 的 `ShellPageHost` → A 的 `TranscriptView`，抽屉由 B 的原生 `ChannelDrawer` 负责。
++
++处理：导出接口与手势语义全部保留（`useThreadDrawer` 的 `reveal/dismiss/mutex/panel/card/shadow/clip/dim`、
++`ThreadDrawerFrame` 签名、`THREAD_*` 阈值、`threadDrawerProgress/Destination`），只换驱动：
++`Gesture.Pan()` 加 `.runOnJS(true)`（RNGH 3.3.0 的 peer 依赖只有 react/react-native），动画节点换成 RN 自带
++`Animated.Value` + `Animated.spring`（stiffness 360 / damping 34 / mass 0.85 / overshootClamping，与原参数一致），
++逐帧偏移镜像在 ref 里，`useReducedMotion` → `AccessibilityInfo.isReduceMotionEnabled()`。`thread-screen.tsx` 一行未改。
++
++**风险**：这是 Android/旧 RN 路径，宿主机没有安卓构建与设备；只能证明类型、既有单测与静态检查，手感需真机确认。
++原注释记载“改用 Reanimated 是为了消除逐帧 JS 提交抖动”，本改动反转了这一动机，属于“门禁必须为 0”与“安卓手感”之间的取舍。
++
++### 3. `assets-car-png/` 接入
++
++细节见 [`ASSETS_CAR.md`](ASSETS_CAR.md)。303 份 SVG 母版 + 33 份解码 PNG + 4 份 Pig Duet 占位图落到
++`modules/rakazo-native-transcript/ios/Resources/assets-car/`，podspec 只加两条 glob，新增 `RakazoAssetsCar.swift`
++（`image(_:scale:)` / `url` / `names()` / `isDecoded` / `placeholders`）。4 个解不出的图标
++（`showClaudeAppIcon_universal`、`showOrbitCore_universal`、`linkMarkCanva_universal`、`chromeCardArt_universal`）
++按原尺寸放中性占位图并在 `AssetsCarIndex.plist` 标 `placeholder`。**目前没有视图在使用这批图**：资源层接入已完成，
++接 UI 属于下一轮，且必须先由出包证明资源包真的进了主应用与 Widget 目标。
++
++## 三、门禁实测（提交 `9f0b71b`）
++
++`gates-native.sh` 第 5 行写死 `cd wt-ios-native-chat`，因此按四条线的同一做法**只在内存里**替换工作目录与
++`/tmp/native-` 前缀（脚本 `/tmp/wt-native-merge-gate-run.sh`），未改共享脚本、未改并发、未改退出判据。
++
++| 检查 | 结果 |
++|---|---|
++| 1. `tsrs packages/ui-tokens` | rc=0 |
++| 2. `tsrs apps/mobile` | rc=0（四线交叉引用在合并树上一次通过，未做任何类型修补） |
++| 3. `lingui compile --strict --typescript` | rc=0 |
++| 4. `biome check`（233 个改动代码文件） | rc=0 |
++| 5. `vitest apps/mobile` | **527 文件 / 5860 测试全过** |
++| 6. `vitest packages/ui-tokens` | 2 文件 / 115 测试全过 |
++| 7. `swift-parse apps/mobile/modules` | **156 文件 / 0 问题** |
++| 汇总 | **`gates failed=0`** |
++| `native-purity.sh`（brief 指定两目录） | `violations=0` clean |
++| `native-purity.sh`（默认四目录） | `violations=0` clean |
++| `expo config --type prebuild --json` | rc=0（Pig Duet / 53 / with-carplay / Face ID 文案） |
++| `expo-modules-autolinking resolve --platform apple` | 70 个模块，含 `RakazoCarPlay`、`RakazoHaptics`、`RakazoLocalStore`、`RakazoNativeShell`、`RakazoNativeTranscript`、`RakazoTTS`、`RakazoVoiceBlob`、`RakazoBrowserCard` 等 12 个本地 pod |
++
++脚本层面两处噪音，都不影响 `failed=0`：biome 把 32 个“已删除文件”也当输入，输出 `No such file or directory`
++（biome 自身退出 0）；诊断被 `--max-diagnostics` 截断 12 条，全是同一类删除路径噪音。
++
++## 四、Build 53 出包链路
++
++`rakazo-ipa-build` 的 `rakazo-ultimate/build.sh` 不携带应用源码：它克隆 `elie222/rakazo`、`checkout 98484648`，
++再依次 `git apply` `client-stage53…stage63` 补丁，最后打 `.ipa`。因此 Build 53 = 新增 `client-stage64.patch`
++（14,707,422 B，833 个文件）+ `build.sh` 接线。
++
++为保证补丁基线与构建机完全一致，补丁不是从本地基线直接 diff 出来的，而是：在干净的上游 `9848464` 上按序应用
++stage53–63（11 个补丁全部干净应用）→ 提交为“Build 52 source”→ 用本轮合流树整体覆盖 → 提交为“Build 53 source”
++→ 两者 `git diff --binary` 即补丁。**验证**：把补丁 `git apply` 回“Build 52 source”，产出的树为
++`6aa9154d7d01e39ffb4f965d7e649d6e3d3158ed`，与 `9f0b71b` 的树逐字节相同。
++
++`build.sh` 的改动：
++
++1. 阶段 64 块：`git apply -v "$HERE/client-stage64.patch"` + 19 条新断言（原生模块、插件、`local-store`/`native-sse`、
++   `thread.ios.tsx`/`_layout.ios.tsx` 接线、`message-row`/`message-bubble` 已退役）。
++2. `buildNumber` 52 → 53（1 处 node 断言 + 9 处 `grep`）；`Pig Bot` → `Pig Duet`（显示名断言 + `app.json` 断言）。
++3. 阶段 53–62 留下的断言中，凡指向被原生取代的 RN 组件的（`message-row`、`message-bubble`、`reply-line`、
++   `special-message-card`、`work-mark`、`duet-status-line`、`failed-send-bubble`、`link-preview-card` 的旧行、
++   `CallCard` 的 testID、`+native-intent`、`api-live` 的 `SHARED_SSE_DECODER` 等共 31 条）改为检查对应的原生文件或现存符号。
++4. `SYNC.md` 追加“阶段 64（Build 53）”一节。
++
++断言实测：在“Build 53 source”树上跑 `build.sh` 全部 556 条断言，**544 条通过**，其余 12 条只在预构建/打包后才有对象
++（`ios/Rakazo/Info.plist`、`ios/expo-sharing-extension/*`、IPA payload 列表），只能在 CI 里通过。
++
++## 五、未验证与剩余风险
++
++1. **Swift 编译**：宿主没有 `swiftc`/Xcode/SDK，tree-sitter 只证明语法；Swift 6 严格并发、CocoaPods 链接
++   （12 个本地 pod、`RakazoHaptics` 依赖、资源包）、`expo-modules-autolinking` 的视图注册都只能由本次 CI 出包验证。
++2. **预构建产物**：场景清单（手机场景仍在、车机场景恰好一条）、`NSSupportsLiveActivities`、App Group、
++   分享扩展补丁、Widget 字体资源，要在 CI 的 `expo prebuild` 后看。
++3. **真机/模拟器**：A 的气泡几何与手势/音效、B 的 128 项设置与 Widget/灵动岛、C 的断网续传与迁移、D 的通话/触感/PiP/
++   浏览器接管，都还没有设备证据。
++4. **CarPlay**：代码与场景配置齐了，但 `com.apple.developer.carplay-communication` 需 Apple 特批，本证书拿不到。
++5. **离线推送**：证书限制不变，仍只有 App 存活时的长连接与服务器自建通道。
++6. **安卓的 RN 抽屉**：改成 RN `Animated` 后未在设备上验过手感。
++7. **品牌**：`apps/mobile/locales/**` 的既有译文里仍有 `Pig Bot`；界面标题类文案属于翻译批，未在本次一并改。
++
++## 六、回滚
++
++- 出包分支：`git push origin --delete feat/ios-b53-native-uikit` 即可，`main` 未受影响（本次没有碰 `main`）。
++- 发布分支：`feat/native-merged` 是新分支，删除即回到原状。
++- 服务器：**没有部署**，`/opt/rakazo/*` 未动。
 diff --git a/docs/native-full/TRACK_A_REPORT.md b/docs/native-full/TRACK_A_REPORT.md
 new file mode 100644
 index 000000000..f7358ce8b

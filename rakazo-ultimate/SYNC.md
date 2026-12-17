@@ -1256,7 +1256,7 @@ iOS 的原生 `UINavigationBar` 仍然是不透明的覆盖层（`headerTranspar
 - 会话页：顶栏标题改为头像+名称，缩小按钮换用必定存在的系统符号（修掉 iOS 26 上超宽空白玻璃胶囊）；`rakazo-native-shell/transcript.ts` 补传 `contentInsets`（左右 16pt 栏距），修掉左侧被屏幕边缘裁掉一半的 `task-left` 连接弧（`v 公开查询 · 已完成` 行）以及气泡贴左边缘的问题。
 - 输入框：对齐 Aibo 的圆角胶囊输入栏（亮/暗双模式、1...6 行自增高），左侧 `+` 接入照片/拍照/文件选择（`attach.pick`/`attach.remove`），选中的附件以胶囊显示，发送时上传并随消息带 `artifactIds`。
 - 启动等待室：暗色「重试」按钮显式设置前景与强调色，不再白底白字。
-- 本地门禁（提交 `661d411`，树 `a9dd869a`）：七步 `gates failed=0`（mobile vitest 527 文件 / 5,860 测试、ui-tokens 115、biome 0、tsrs 0、lingui 0）、`swift-parse` 157 文件 0 问题、`native-purity.sh` 0；新 `client-stage64.patch`（835 文件）打在 Build 52 source 上树哈希与合流树一致。
+- 本地门禁（提交 `ad52300`，树 `eaaf439e`）：七步 `gates failed=0`（mobile vitest 527 文件 / 5,860 测试、ui-tokens 115、biome 0、tsrs 0、lingui 0）、`swift-parse` 157 文件 0 问题、`native-purity.sh` 0；新 `client-stage64.patch`（835 文件）打在 Build 52 source 上树哈希与合流树一致。
 - **未验证**：Swift 编译、CocoaPods 链接、预构建产物、模拟器启动与真机手感，全部由本次 CI 出包验证。
 
 ## 下一步（按 build.sh 里补丁顺序往后加）

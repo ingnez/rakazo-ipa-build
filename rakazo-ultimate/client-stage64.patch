@@ -42302,10 +42302,10 @@ index 000000000..3fdc7bdbf
 +end
 diff --git a/apps/mobile/modules/rakazo-haptics/ios/RakazoHapticsModule.swift b/apps/mobile/modules/rakazo-haptics/ios/RakazoHapticsModule.swift
 new file mode 100644
-index 000000000..fc3198ea2
+index 000000000..f16e3c687
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-haptics/ios/RakazoHapticsModule.swift
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,144 @@
 +// Target RakazoHaptics, RakazoHaptics.podspec s.frameworks = CoreHaptics, UIKit. No resources.
 +import CoreHaptics
 +import ExpoModulesCore
@@ -42424,8 +42424,10 @@ index 000000000..fc3198ea2
 +  }
 +
 +  private func discardEngine() {
-+    engine?.stoppedHandler = nil
-+    engine?.resetHandler = nil
++    // CoreHaptics' handlers are not optional. Replacing them with no-ops keeps a handler that
++    // captures self from restarting an engine this method is about to stop and release.
++    engine?.stoppedHandler = { _ in }
++    engine?.resetHandler = {}
 +    engine?.stop(completionHandler: nil)
 +    engine = nil
 +    players.removeAll()
@@ -48378,7 +48380,7 @@ index 000000000..7e16d3fba
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Navigation/ShellNavigation.swift b/apps/mobile/modules/rakazo-native-shell/ios/Navigation/ShellNavigation.swift
 new file mode 100644
-index 000000000..b2d363862
+index 000000000..79b48ed20
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Navigation/ShellNavigation.swift
 @@ -0,0 +1,222 @@
@@ -48541,7 +48543,7 @@ index 000000000..b2d363862
 +    if animation == nil { position(amount) }
 +  }
 +
-+  func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
++  override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
 +    if gestureRecognizer is UIScreenEdgePanGestureRecognizer { return amount == 0 && canReveal() }
 +    guard let gesture = gestureRecognizer as? UIPanGestureRecognizer else { return false }
 +    let velocity = gesture.velocity(in: self)
@@ -180995,10 +180997,10 @@ index 000000000..1801ff320
 +   `linkMark*` 品牌 mark 尤其如此）。
 diff --git a/docs/native-full/MERGE_REPORT.md b/docs/native-full/MERGE_REPORT.md
 new file mode 100644
-index 000000000..151edb36a
+index 000000000..d462a0de6
 --- /dev/null
 +++ b/docs/native-full/MERGE_REPORT.md
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,149 @@
 +# 四线合流报告（A/B/C/D → `feat/native-merged` → Build 53）
 +
 +基线 `bf47571`（`wt-ios-native-chat` @ `feat/native-uikit-chat`，上游 `9848464` + client stage53–62）。
@@ -181041,7 +181043,8 @@ index 000000000..151edb36a
 +|---|---|---|
 +| `plugins` 增加 `["./plugins/with-carplay", { "category": "communication" }]`（`with-app-intents` 之后） | D | 写车机场景、`RakazoCarSceneDelegate`、`RakazoCarPlay`；`category` 只选模板，不申请权限 |
 +| `ios.infoPlist.NSFaceIDUsageDescription` | B | `LAContext.deviceOwnerAuthentication` 缺这条描述会崩；用英文与文件内其它 20 条 usage 一致 |
-+| `expo.name`、`CFBundleDisplayName`、`android.label`、13 条 usage 文案 `Pig Bot` → `Pig Duet` | 用户 2026-12-18 决定 | 用户确认后一次替换到位；应用内 `apps/mobile/locales/**` 的既有译文未动 |
++| `CFBundleDisplayName`、`android.label`、13 条 usage 文案 `Pig Bot` → `Pig Duet` | 用户 2026-12-18 决定 | 用户看到的 App 名就是这一项；应用内 `apps/mobile/locales/**` 的既有译文未动 |
++| `expo.name` 保持 `Rakazo` | 出包链约束 | `expo.name` 决定生成的 Xcode 工程名、scheme 与打包出的 `.app` 名，build.sh、entitlements、分享扩展、IPA 路径全部按 `ios/Rakazo` 寻址；expo 自己也提示 `CFBundleDisplayName` 已设置时会忽略 `name` 作显示名。改成 Pig Duet 会让 prebuild 写到别的目录（第二次 CI 就停在这里），因此只改显示名 |
 +| `ios.buildNumber` `51` → `53` | 出包惯例 | 阶段 63 的补丁把 `51` 提到 `52`，本次接手为 `53` |
 +
 +`expo config --type prebuild --json` 返回 0：`name`/`CFBundleDisplayName` 都是 `Pig Duet`、`buildNumber` 53、
@@ -181098,7 +181101,7 @@ index 000000000..151edb36a
 +
 +`rakazo-ipa-build` 的 `rakazo-ultimate/build.sh` 不携带应用源码：它克隆 `elie222/rakazo`、`checkout 98484648`，
 +再依次 `git apply` `client-stage53…stage63` 补丁，最后打 `.ipa`。因此 Build 53 = 新增 `client-stage64.patch`
-+（14,707,422 B，833 个文件）+ `build.sh` 接线。
++（14,718,242 B，834 个文件）+ `build.sh` 接线。
 +
 +为保证补丁基线与构建机完全一致，补丁不是从本地基线直接 diff 出来的，而是：在干净的上游 `9848464` 上按序应用
 +stage53–63（11 个补丁全部干净应用）→ 提交为“Build 52 source”→ 用本轮合流树整体覆盖 → 提交为“Build 53 source”
@@ -181117,6 +181120,17 @@ index 000000000..151edb36a
 +
 +断言实测：在“Build 53 source”树上跑 `build.sh` 全部 556 条断言，**544 条通过**，其余 12 条只在预构建/打包后才有对象
 +（`ios/Rakazo/Info.plist`、`ios/expo-sharing-extension/*`、IPA payload 列表），只能在 CI 里通过。
++
++### 出包链上的两次修正（2026-12-18）
++
++1. **第一次 run 27 秒失败**：阶段 55 的“必须存在”列表还列着 `components/thread/products-block.tsx`（A 线已并入原生消息卡并删除）。
++   修法：从列表移除并加 `test ! -e …/products-block.tsx`；同时把读 `message-bubble.tsx` 的 `node -e` 块改到合流后真正在用的位置
++   （`lib/messages/conversational-bubbles.ts` + `components/thread/transcript-records.ts`）。
++   教训：最初的断言核对脚本只覆盖单行 `grep`/`test`，漏了 `for kept in …` 循环与多行 `node -e` 块；现在用三种检查器
++   （单行 547 条 / 84 个循环与条件块 / 8 个 node 块）对合流树全量复核，并逐条反查合并删除的 32 个路径。
++2. **第二次 run 在 `prebuild did not write ios/Rakazo/Info.plist` 失败**：改名把 `expo.name` 一起改了，而它决定 Xcode 工程名与
++   `.app` 名。修法见 §二表格：`expo.name` 保持 `Rakazo`，只改显示名。补丁随之重生成并重新验证树相等（`075a96bc4c062f2814d908ceedc9e80171d20707`）。
++   第二次 run 已通过全仓 vitest 硬门禁（846 文件 / 12,247 测试 / failed=0）与全部断言。
 +
 +## 五、未验证与剩余风险
 +

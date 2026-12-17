@@ -1,3 +1,14 @@
+# 客户端同步记录 · 阶段 63（Build 52，2026-12-17）
+
+在 `client-stage62.patch` 后应用 `client-stage63.patch`，版本为 1.0.24，iOS 构建号为 52。
+
+- 新增本地 Expo 模块 [rakazo-native-transcript](apps/mobile/modules/rakazo-native-transcript)：9 个 Swift 文件加 `RakazoNativeTranscript.podspec`、`expo-module.config.json`、`package.json`，导出模块 `RakazoNativeTranscript`、主视图 `RakazoNativeTranscriptView` 与四个子视图，iOS 16.4 起、静态框架，由 `apps/mobile/modules` 自动发现。
+- 「外观 → 实验」新增「原生聊天渲染」开关，默认关闭，写在 SecureStore（`rakazo.native-transcript`），中英简繁三份词条；非 iOS、原生模块缺失或子视图注册不全时一律退回原 RN 列表，已保存开启也不会把旧包卡住。
+- 开关打开后，实时会话的滚动容器换成 UIKit 倒置容器：按稳定键承载原有 RN 行，列表两端分别保留待发消息与工作状态、历史加载控件；搜索跳转打开的固定分页仍由原有 ScrollView 显示，群聊与只读视图不变。
+- 列表以下四层移到原生侧实现：发送飞入（首帧即有本人气泡墨色，`SEND_FLIGHT_MS` 内结束、落地无二次推挤）、右滑引用（横移超过 12 pt 且超过纵移两倍才接管，到 56 pt 一次选择反馈）与长按菜单（0.35 秒、允许移动 10 pt、回传窗口坐标）、流式段落只渐亮新增文字、工作胶囊 14 态矢量字形加打字点与连接弧线，明暗两套调色板按当前 trait 解析 RN 令牌。
+- 新增三份离线测试覆盖开关快速切换与重启恢复、能力检测降级、可见窗口与槽位换算、发送时间窗与乱序确认、长按与右滑路由；另附真机功能对照清单、性能预算与 Swift 静态自查，逐项标注待 Mac runner 验证。
+- 上游 `98484648` 按 `build.sh` 顺序重放阶段 53–63 补丁 0 冲突 0 fuzz，`git write-tree` 与源码 `bf47571` 加 `buildNumber 52` 整树一致。补丁只含 `apps/mobile`、`packages/i18n` 与 `app.json`，施工文档（`BRIEF_NATIVE_UIKIT_CHAT.md`、`NATIVE_TRANSCRIPT_*.md`、`SWIFT_SELF_CHECK.md`）不入包。Swift 编译、Fabric 挂载、触摸命中、帧率与真机观感仍需在 Mac runner 与设备上验证。
+
 # 客户端同步记录 · 阶段 62（Build 51，2026-12-17）
 
 在 `client-stage61.patch` 后应用 `client-stage62.patch`，版本为 1.0.24，iOS 构建号为 51。

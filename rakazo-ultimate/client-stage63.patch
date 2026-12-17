@@ -1,0 +1,4118 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 8a9e0be..83923b4 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -153,7 +153,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.rakazo.app",
+-      "buildNumber": "51",
++      "buildNumber": "52",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/app/(settings)/appearance.tsx b/apps/mobile/app/(settings)/appearance.tsx
+index d36b2b8..37c2b8d 100644
+--- a/apps/mobile/app/(settings)/appearance.tsx
++++ b/apps/mobile/app/(settings)/appearance.tsx
+@@ -36,6 +36,10 @@ import {
+ } from "../../lib/appearance/chat-appearance";
+ import type { ChatBubbleWidth } from "../../lib/appearance/chat-bubble-width";
+ import { CHAT_BUBBLE_WIDTHS } from "../../lib/appearance/chat-bubble-width";
++import {
++  setNativeTranscriptSetting,
++  useNativeTranscriptSetting,
++} from "../../lib/appearance/native-transcript-setting";
+ import { setPageBackground, usePageBackgroundPreset } from "../../lib/appearance/page-background";
+ import { useSideInsets } from "../../lib/layout/side-insets";
+ import {
+@@ -44,6 +48,7 @@ import {
+   useResolvedAppearance,
+   useThemedStyles,
+ } from "../../lib/native/native";
++import { supportsNativeTranscript } from "../../lib/native/native-transcript";
+ 
+ /**
+  * The chat's own look: size, weight, how wide a bot's bubble runs, ink, the person's bubble and the
+@@ -56,6 +61,7 @@ export default function ChatAppearanceSettings() {
+   const styles = useThemedStyles(createStyles);
+   const tokens = useMobileTokens();
+   const appearance = useChatAppearance();
++  const nativeTranscript = useNativeTranscriptSetting();
+   const mode = useResolvedAppearance();
+   const pageBackground = usePageBackgroundPreset();
+   const prose = chatProseMetrics(appearance, [tokens.muted, tokens.card]);
+@@ -357,6 +363,17 @@ export default function ChatAppearanceSettings() {
+         </>
+       )}
+ 
++      {supportsNativeTranscript ? (
++        <SettingsGroup label={t`Experiments`}>
++          <SettingsSwitch
++            label={t`Native chat rendering`}
++            detail={t`Use UIKit for the chat list. Turn this off to return to the original list immediately.`}
++            value={nativeTranscript}
++            onChange={(on) => void setNativeTranscriptSetting(on)}
++          />
++        </SettingsGroup>
++      ) : null}
++
+       <SettingsGroup>
+         <SettingsRow
+           accessibilityRole="button"
+diff --git a/apps/mobile/components/composer/thread-composer.tsx b/apps/mobile/components/composer/thread-composer.tsx
+index 09ffaff..f1fa3a2 100644
+--- a/apps/mobile/components/composer/thread-composer.tsx
++++ b/apps/mobile/components/composer/thread-composer.tsx
+@@ -33,7 +33,7 @@ import {
+ import { duetWorkspaceTokens, MAX_FONT_SCALE, tokensForAppearance } from "@rakazo/ui-tokens";
+ import type { ReactNode, Ref } from "react";
+ import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+-import type { TextInputInstance, ViewStyle } from "react-native";
++import type { TextInputInstance, ViewInstance, ViewStyle } from "react-native";
+ import {
+   ActivityIndicator,
+   AppState,
+@@ -123,6 +123,7 @@ const MENTION_AVATAR_SIZE = 24;
+ 
+ type ThreadComposerProps = {
+   ref: Ref<ThreadComposerHandle>;
++  flightSource?: Ref<ViewInstance>;
+   /** Where the unsent text is kept; without it the draft lives only while mounted. */
+   draftScope?: ComposerDraftScope;
+   onMentionRequested?: () => void;
+@@ -224,6 +225,7 @@ function computeTextEditSpan(
+ 
+ export const ThreadComposer = memo(function ThreadComposer({
+   ref,
++  flightSource,
+   draftScope,
+   onMentionRequested,
+   agentSkills,
+@@ -1211,6 +1213,8 @@ export const ThreadComposer = memo(function ThreadComposer({
+         </ScrollView>
+       ) : null}
+       <View
++        ref={flightSource}
++        collapsable={flightSource ? false : undefined}
+         testID={attachMode ? "composerAttachCard" : undefined}
+         style={{ flexDirection: "row", alignItems: "flex-end", marginTop: 4 }}
+       >
+diff --git a/apps/mobile/components/messages/message-action-menu.tsx b/apps/mobile/components/messages/message-action-menu.tsx
+index 34faa1f..313aae4 100644
+--- a/apps/mobile/components/messages/message-action-menu.tsx
++++ b/apps/mobile/components/messages/message-action-menu.tsx
+@@ -45,6 +45,8 @@ export type MessageMenuSpec = {
+    * anchored to the finger: what a message opens on iOS, where a hold should not hide the chat.
+    */
+   sheet?: boolean;
++  /** UIKit already gave the hold its feedback and sent a window anchor. */
++  nativeHold?: boolean;
+ };
+ 
+ let current: MessageMenuSpec | null = null;
+@@ -58,7 +60,7 @@ function setMenu(next: MessageMenuSpec | null) {
+ /** Opens the reaction and action menu for a long-pressed message. */
+ export function presentMessageMenu(spec: MessageMenuSpec) {
+   // The hold's own weight, not a tap's: the menu answers a held thumb.
+-  hapticLongPress();
++  if (!spec?.nativeHold) hapticLongPress();
+   setMenu(spec);
+ }
+ 
+@@ -120,11 +122,30 @@ function MessageSheet({
+   const { t } = useLingui();
+   const insets = useSafeAreaInsets();
+   const { height, width } = useWindowDimensions();
++  // A UIKit hold leaves the touched line visible. Keep the same iOS actions and
++  // switch to the full-width sheet for the searchable emoji keyboard.
++  const anchor = menu.nativeHold && !picking ? menu.anchor : null;
++  const above = anchor && anchor.y > (height + insets.top - insets.bottom) / 2;
++  const placement =
++    anchor &&
++    messageMenuPlacement({
++      width,
++      height,
++      insets,
++      anchor,
++      measuredHeight: 0,
++      maxWidth: MENU_MAX_WIDTH,
++    });
+   const [query, setQuery] = useState("");
+   const titles = useEmojiTitles();
+   const categories = useMemo(() => searchEmoji(query, titles), [query, titles]);
+   return (
+-    <Modal transparent visible animationType="slide" onRequestClose={onClose}>
++    <Modal
++      transparent
++      visible
++      animationType={menu.nativeHold ? "fade" : "slide"}
++      onRequestClose={onClose}
++    >
+       <Pressable
+         accessibilityRole="button"
+         accessibilityLabel={t`Close`}
+@@ -134,17 +155,26 @@ function MessageSheet({
+       <View
+         style={{
+           position: "absolute",
+-          left: 0,
+-          right: 0,
+-          bottom: 0,
+-          maxHeight: height * 0.9,
++          ...(anchor && placement
++            ? {
++                left: placement.left,
++                width: placement.menuWidth,
++                maxHeight: Math.max(
++                  0,
++                  (above ? anchor.y - insets.top : height - insets.bottom - anchor.y) - 36,
++                ),
++                ...(above ? { bottom: height - anchor.y + 24 } : { top: anchor.y + 24 }),
++                borderBottomLeftRadius: 30,
++                borderBottomRightRadius: 30,
++              }
++            : { left: 0, right: 0, bottom: 0, maxHeight: height * 0.9 }),
+           backgroundColor: appearance === "light" ? tokens.popover : tokens.card,
+           borderTopLeftRadius: 30,
+           borderTopRightRadius: 30,
+           borderCurve: "continuous",
+           borderTopWidth: StyleSheet.hairlineWidth,
+           borderColor: duet.reactionBorder,
+-          paddingBottom: insets.bottom + 10,
++          paddingBottom: anchor ? 10 : insets.bottom + 10,
+           paddingTop: 6,
+           shadowColor: duet.reactionShadow,
+           shadowOpacity: appearance === "light" ? 0.14 : 0.24,
+@@ -152,7 +182,7 @@ function MessageSheet({
+           shadowOffset: { width: 0, height: -6 },
+         }}
+       >
+-        <View style={{ alignItems: "center", paddingBottom: 6 }}>
++        <View style={{ alignItems: "center", paddingBottom: 6, display: anchor ? "none" : "flex" }}>
+           <View
+             style={{
+               width: 36,
+diff --git a/apps/mobile/components/messages/message-context-menu.tsx b/apps/mobile/components/messages/message-context-menu.tsx
+index 7d9f73c..1fe1c7c 100644
+--- a/apps/mobile/components/messages/message-context-menu.tsx
++++ b/apps/mobile/components/messages/message-context-menu.tsx
+@@ -1,8 +1,10 @@
+ import type { ReactNode } from "react";
+-import { useMemo } from "react";
++import { useContext, useId, useLayoutEffect, useMemo } from "react";
+ import type { GestureResponderEvent } from "react-native";
+ import { Pressable } from "react-native";
+ import { createDoubleTapDetector } from "../../lib/messages/double-tap";
++import type { TranscriptActions } from "../../lib/native/transcript-context";
++import { NativeTranscriptContext } from "../../lib/native/transcript-context";
+ 
+ const tapPoint = (event: GestureResponderEvent) => ({
+   x: event.nativeEvent.pageX,
+@@ -20,6 +22,7 @@ export function MessageContextMenu({
+   maxWidth,
+   fullWidth = false,
+   onLongPress,
++  nativeActions,
+   onTap,
+   onDoubleTap,
+   onSwipeStart,
+@@ -29,6 +32,7 @@ export function MessageContextMenu({
+   maxWidth: number;
+   fullWidth?: boolean;
+   onLongPress?: (event: GestureResponderEvent) => void;
++  nativeActions?: TranscriptActions;
+   /** Each short tap on the bubble, before a second one makes it a double tap. */
+   onTap?: () => void;
+   /** Double tapping the message. */
+@@ -36,6 +40,14 @@ export function MessageContextMenu({
+   onSwipeStart?: (event: GestureResponderEvent) => void;
+   onSwipeCancel?: () => void;
+ }) {
++  const transcript = useContext(NativeTranscriptContext);
++  const id = useId();
++  const targetId =
++    transcript && nativeActions ? `nt:${nativeActions.quote ? "quote" : "menu"}:${id}` : undefined;
++  useLayoutEffect(() => {
++    if (transcript && targetId && nativeActions)
++      return transcript.register(targetId, nativeActions);
++  }, [transcript, targetId, nativeActions]);
+   const detector = useMemo(() => createDoubleTapDetector(), [onDoubleTap]);
+   const ticks = Boolean(onTap || onDoubleTap);
+   // Touches reach these handlers only when no inner link, image or control claimed them,
+@@ -53,7 +65,8 @@ export function MessageContextMenu({
+     <Pressable
+       accessible={false}
+       delayLongPress={320}
+-      onLongPress={onLongPress}
++      testID={targetId}
++      onLongPress={targetId ? undefined : onLongPress}
+       onPressIn={ticks || onSwipeStart ? start : undefined}
+       // A touch that slides is not a tap, so movement and cancellation end it here.
+       onTouchMove={ticks ? (event) => detector.move(tapPoint(event)) : undefined}
+diff --git a/apps/mobile/components/thread/message-bubble.tsx b/apps/mobile/components/thread/message-bubble.tsx
+index 57e1eef..ed69e96 100644
+--- a/apps/mobile/components/thread/message-bubble.tsx
++++ b/apps/mobile/components/thread/message-bubble.tsx
+@@ -55,6 +55,7 @@ import type { RoutineEventBlock } from "../../lib/messages/routine-event-label";
+ import type { UserBubble } from "../../lib/messages/user-bubble";
+ import { useUserBubbleTokens } from "../../lib/messages/user-bubble";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
++import { NativeTranscriptContext } from "../../lib/native/transcript-context";
+ import { PageCard } from "../../lib/pages/page-card";
+ import { botDisplayName, speakerColorFor } from "../../lib/thread/thread-message-text";
+ import { BotAvatar } from "../bots/bot-avatar";
+@@ -1363,6 +1364,7 @@ const MessageTextCard = memo(function MessageTextCard({
+   const reveal = useReplyMotion(liveText, arrival);
+   // TextKit keeps the full layout stable while fresh character clusters fade in.
+   const paced = useParagraphReveal(contentText, liveText);
++  const native = useContext(NativeTranscriptContext);
+   const shownChunks = useRef(0);
+   if (!contentText) return null;
+   if (liveText && !paced.shown) return <ReplyDots color={tokens.muted} />;
+@@ -1458,7 +1460,11 @@ const MessageTextCard = memo(function MessageTextCard({
+             </StaggeredBeat>
+           );
+           const paced = liveText ? (
+-            <ParagraphBeat key={beatKey} fade={chunkIndex >= fadeFrom && chunkIndex > 0}>
++            <ParagraphBeat
++              key={beatKey}
++              paragraphIndex={chunkIndex}
++              fade={chunkIndex >= fadeFrom && chunkIndex > 0}
++            >
+               {beatNode}
+             </ParagraphBeat>
+           ) : (
+@@ -1474,6 +1480,17 @@ const MessageTextCard = memo(function MessageTextCard({
+       </View>
+     );
+   }
++  const caption = (
++    <SecretAwareMessageCaption
++      role={message.role}
++      received={!outgoing}
++      text={visibleText}
++      tokens={tokens}
++      colorScheme={colorScheme}
++      streaming={streaming}
++      reveal={directReply ? reveal : undefined}
++    />
++  );
+   return (
+     <SendSurface
+       seq={
+@@ -1508,15 +1525,17 @@ const MessageTextCard = memo(function MessageTextCard({
+           {speaker}
+         </Text>
+       ) : null}
+-      <SecretAwareMessageCaption
+-        role={message.role}
+-        received={!outgoing}
+-        text={visibleText}
+-        tokens={tokens}
+-        colorScheme={colorScheme}
+-        streaming={streaming}
+-        reveal={directReply ? reveal : undefined}
+-      />
++      {liveText && native ? (
++        <ParagraphBeat
++          fade
++          appendedOnly
++          paragraphIndex={visibleText.trimEnd().split(/\n(?:[ \t]*\n)+/).length - 1}
++        >
++          {caption}
++        </ParagraphBeat>
++      ) : (
++        caption
++      )}
+       {betweenBeats ? <ReplyDots /> : null}
+     </SendSurface>
+   );
+diff --git a/apps/mobile/components/thread/message-row.tsx b/apps/mobile/components/thread/message-row.tsx
+index 9292c1b..e9be728 100644
+--- a/apps/mobile/components/thread/message-row.tsx
++++ b/apps/mobile/components/thread/message-row.tsx
+@@ -23,7 +23,7 @@ import { skippedImageLabel } from "@rakazo/i18n/image-skip";
+ import { duetWorkspaceTokens, typeScale } from "@rakazo/ui-tokens";
+ import * as Clipboard from "expo-clipboard";
+ import type { ReactNode } from "react";
+-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
++import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+ import type { GestureResponderEvent, LayoutChangeEvent } from "react-native";
+ import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+ import { Gesture, GestureDetector } from "react-native-gesture-handler";
+@@ -59,6 +59,8 @@ import { selectableTextFromMarkdown } from "../../lib/messages/selectable-text";
+ import type { UserBubble } from "../../lib/messages/user-bubble";
+ import { hapticImpact, hapticSelection, hapticSuccess } from "../../lib/native/haptics";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
++import type { TranscriptActions } from "../../lib/native/transcript-context";
++import { NativeTranscriptContext } from "../../lib/native/transcript-context";
+ import {
+   attachRowGestureMutex,
+   computeRowSwipeOffsets,
+@@ -370,7 +372,10 @@ export const MessageRow = memo(function MessageRow({
+     return merged;
+   }, [extraReactions, hasLike, messageReactions, optimisticLike]);
+   const canReply = !readOnly && !message.id.startsWith("progress:");
+-  const { actionProps, doubleTap, openChunkSheet, doubleTapChunk } = useMemo<{
++  const native = useContext(NativeTranscriptContext);
++  const menu = useMemo<{
++    openNativeMenu: (point: { x: number; y: number }, chunk?: string) => void;
++    nativeQuote?: () => void;
+     actionProps: MessageActionProps;
+     likeMessage?: () => void;
+     doubleTap?: () => void;
+@@ -492,7 +497,10 @@ export const MessageRow = memo(function MessageRow({
+         ? [{ name: "copyCode", text: t`Copy code`, onPress: copyCode }]
+         : []),
+     ];
+-    const openSheetFor = (event: GestureResponderEvent, chunkText?: string) => {
++    const openSheetFor = (
++      event: GestureResponderEvent | { x: number; y: number },
++      chunkText?: string,
++    ) => {
+       const cleanChunk = chunkText?.trim();
+       const targetMessage = cleanChunk
+         ? { ...message, blocks: [{ kind: "text" as const, text: cleanChunk }] }
+@@ -539,12 +547,16 @@ export const MessageRow = memo(function MessageRow({
+             }
+           : undefined;
+       presentMessageMenu({
+-        anchor: { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY },
++        anchor:
++          "nativeEvent" in event
++            ? { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY }
++            : event,
+         quotePreview: safePreview ? { author: previewAuthor, text: safePreview } : undefined,
+         reactions: includeReact
+           ? MESSAGE_REACTIONS.map((emoji) => ({ emoji, onPress: () => react(emoji) }))
+           : [],
+         ...(Platform.OS === "ios" ? { sheet: true } : {}),
++        ...("nativeEvent" in event ? {} : { nativeHold: true }),
+         // Any emoji the picker offers reacts, not only the six presets.
+         onReact: (emoji) => {
+           if (isReactionEmoji(emoji)) react(emoji);
+@@ -724,6 +736,8 @@ export const MessageRow = memo(function MessageRow({
+     });
+     return {
+       likeMessage: like,
++      openNativeMenu: openSheetFor,
++      nativeQuote: includeQuote ? quote : undefined,
+       openChunkSheet: (event: GestureResponderEvent, chunk: string) => openSheetFor(event, chunk),
+       doubleTapChunk: (chunk: string) => {
+         const cleanChunk = chunk.trim();
+@@ -796,6 +810,8 @@ export const MessageRow = memo(function MessageRow({
+     optimisticLike,
+     canReply,
+   ]);
++  const { actionProps, doubleTap, openChunkSheet, doubleTapChunk, openNativeMenu, nativeQuote } =
++    menu;
+   const ownUserRow = message.role === "user" && !authorName;
+   const isOwnOutgoing =
+     ownUserRow && !isPeerReceiptBlocks(message.blocks) && !message.id.startsWith("progress:");
+@@ -884,13 +900,19 @@ export const MessageRow = memo(function MessageRow({
+       message.blocks.some((block) => block.kind === "products"),
+     [message.blocks],
+   );
++  // Leave the leftward clock and non-text replies with their existing recognizer.
++  const nativeRowActions: TranscriptActions | undefined =
++    native && !selectionActive && !messageHasInlineImages(message.blocks)
++      ? { hold: openNativeMenu, quote: hasHorizontalCarousel ? undefined : nativeQuote }
++      : undefined;
++  const nativeSwipe = Boolean(nativeRowActions?.quote);
+   const pan = useMemo(
+     () =>
+       hasMultiChunkBotText || selectionActive
+         ? null
+         : createMessageSwipePan({
+             enabled: !hasHorizontalCarousel && !selectionActive,
+-            canReply,
++            canReply: canReply && !nativeSwipe,
+             replyX,
+             swipe,
+             crossedCommit,
+@@ -905,6 +927,7 @@ export const MessageRow = memo(function MessageRow({
+       hasHorizontalCarousel,
+       hasMultiChunkBotText,
+       message,
++      nativeSwipe,
+       replyX,
+       selectionActive,
+       swipe,
+@@ -920,6 +943,14 @@ export const MessageRow = memo(function MessageRow({
+         menuMaxWidth={layout.menuMaxWidth}
+         iconColor={tokens.mutedForeground}
+         onReplyChunk={() => actions.reply(message, chunk)}
++        nativeActions={
++          native && !selectionActive
++            ? {
++                hold: (point) => openNativeMenu(point, chunk),
++                quote: canReply ? () => actions.quote(message, chunk) : undefined,
++              }
++            : undefined
++        }
+         onLongPressChunk={(event) => openChunkSheet(event, chunk)}
+         onDoubleTapChunk={doubleTapChunk(chunk)}
+       >
+@@ -933,6 +964,9 @@ export const MessageRow = memo(function MessageRow({
+       layout.menuFullWidth,
+       layout.menuMaxWidth,
+       message,
++      native,
++      openNativeMenu,
++      selectionActive,
+       openChunkSheet,
+       swipe,
+       tokens.mutedForeground,
+@@ -1009,6 +1043,7 @@ export const MessageRow = memo(function MessageRow({
+             fullWidth={layout.menuFullWidth}
+             maxWidth={layout.menuMaxWidth}
+             onLongPress={actionProps.onLongPress}
++            nativeActions={nativeRowActions}
+             onDoubleTap={doubleTap}
+           >
+             {content}
+@@ -1338,6 +1373,7 @@ const ConversationalChunkInteractiveBubble = memo(function ConversationalChunkIn
+   menuMaxWidth,
+   iconColor,
+   onReplyChunk,
++  nativeActions,
+   onLongPressChunk,
+   onDoubleTapChunk,
+   children,
+@@ -1349,6 +1385,7 @@ const ConversationalChunkInteractiveBubble = memo(function ConversationalChunkIn
+   menuMaxWidth: number;
+   iconColor: string;
+   onReplyChunk: () => void;
++  nativeActions?: TranscriptActions;
+   onLongPressChunk: (event: GestureResponderEvent) => void;
+   onDoubleTapChunk?: () => void;
+   children: ReactNode;
+@@ -1367,17 +1404,18 @@ const ConversationalChunkInteractiveBubble = memo(function ConversationalChunkIn
+       },
+     ],
+   }));
++  const nativeSwipe = Boolean(nativeActions?.quote);
+   const chunkPan = useMemo(
+     () =>
+       createMessageSwipePan({
+-        canReply,
++        canReply: canReply && !nativeSwipe,
+         replyX: chunkReplyX,
+         swipe,
+         crossedCommit: chunkCrossedCommit,
+         onReply: onReplyChunk,
+         gestureMutex,
+       }),
+-    [canReply, chunkCrossedCommit, chunkReplyX, gestureMutex, onReplyChunk, swipe],
++    [canReply, chunkCrossedCommit, chunkReplyX, gestureMutex, nativeSwipe, onReplyChunk, swipe],
+   );
+   return (
+     <View
+@@ -1410,6 +1448,7 @@ const ConversationalChunkInteractiveBubble = memo(function ConversationalChunkIn
+             <MessageContextMenu
+               fullWidth={menuFullWidth}
+               maxWidth={menuMaxWidth}
++              nativeActions={nativeActions}
+               onLongPress={onLongPressChunk}
+               onDoubleTap={onDoubleTapChunk}
+             >
+diff --git a/apps/mobile/components/thread/native-transcript.test.tsx b/apps/mobile/components/thread/native-transcript.test.tsx
+new file mode 100644
+index 0000000..6785ac1
+--- /dev/null
++++ b/apps/mobile/components/thread/native-transcript.test.tsx
+@@ -0,0 +1,446 @@
++// @vitest-environment jsdom
++
++import { duetWorkspaceTokens } from "@rakazo/ui-tokens";
++import type { ComponentProps } from "react";
++import { act } from "react";
++import { createRoot } from "react-dom/client";
++import { useReducedMotion } from "react-native-reanimated";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import { setNativeTranscriptSetting } from "../../lib/appearance/native-transcript-setting";
++import type {
++  NativeTranscriptProps,
++  TranscriptArcProps,
++  TranscriptFadeProps,
++  TranscriptItemProps,
++  TranscriptMarkProps,
++} from "../../lib/native/native-transcript";
++import { nativeSendFlight } from "../../lib/native/transcript-context";
++import type { ThreadListScroll } from "../../lib/thread/scroll/thread-list-scroll";
++import { threadMediaViewport } from "../../lib/thread/scroll/thread-media-viewport";
++import { SEND_FLIGHT_MS } from "../../lib/thread/send/own-send-motion";
++import { transcriptRowViewport } from "./native-transcript";
++import { ParagraphBeat, useParagraphReveal } from "./reply-motion";
++import { SendSurface } from "./send-flight";
++import { ThreadConnectorStem } from "./thread-connector-stem";
++import { ThreadWorkingFooter } from "./thread-list-controls";
++import { ThreadMessageList } from "./thread-message-list";
++
++const host = vi.hoisted(() => ({
++  props: null as NativeTranscriptProps | null,
++  jump: vi.fn(),
++  bottom: vi.fn(),
++  offset: vi.fn(),
++}));
++
++vi.mock("expo", async (load) => {
++  const { useImperativeHandle } = await import("react");
++  return {
++    ...(await load<typeof import("expo")>()),
++    requireOptionalNativeModule: (name: string) => (name === "RakazoNativeTranscript" ? {} : null),
++    requireNativeView: (_module: string, name: string) => {
++      if (name === "RakazoNativeTranscriptView")
++        return function NativeList(props: NativeTranscriptProps) {
++          host.props = props;
++          useImperativeHandle(props.ref, () => ({
++            scrollToIndex: host.jump,
++            scrollToBottom: host.bottom,
++            scrollToOffset: host.offset,
++            keepOffsetOnNextInsert: vi.fn(),
++            snapshotRectForIndex: vi.fn(),
++          }));
++          return <section>{props.children}</section>;
++        };
++      if (name === "RakazoTranscriptItemView")
++        return ({ children, itemKey }: TranscriptItemProps) => (
++          <article data-slot={itemKey}>{children}</article>
++        );
++      if (name === "RakazoWorkingArcView")
++        return ({ color, mirror, variant, tone }: TranscriptArcProps) => (
++          <span data-arc={variant} data-color={color} data-mirror={mirror} data-tone={tone} />
++        );
++      if (name === "RakazoWorkingMarkView")
++        return ({ onTap, glyph, text }: TranscriptMarkProps) => (
++          <button type="button" data-glyph={glyph} onClick={onTap}>
++            {text}
++          </button>
++        );
++      if (name === "RakazoLiveTextFadeView")
++        return ({ children, liveFade, appendedOnly }: TranscriptFadeProps) => (
++          <div
++            data-append={appendedOnly}
++            data-fade={liveFade?.paragraphIndex}
++            data-row={liveFade?.index}
++          >
++            {children}
++          </div>
++        );
++      return () => null;
++    },
++  };
++});
++
++vi.mock("react-native-screens/experimental", () => ({ ScrollViewMarker: "div" }));
++vi.mock("react-native-svg", () => ({ default: "svg", Path: "path" }));
++vi.mock("expo-haptics", () => ({}));
++vi.mock("../../lib/ui-sounds", () => ({ playSound: vi.fn() }));
++vi.mock("../bots/activity-mark", () => ({ ActivityMark: () => null }));
++vi.mock("../native/native-symbol", () => ({ NativeSymbol: () => null }));
++vi.mock("./scroll-to-bottom-button", () => ({ ScrollToBottomButton: () => null }));
++vi.mock("./reply-line", async () => ({
++  ExpandedQuotesContext: (await import("react")).createContext(null),
++}));
++
++type Props = ComponentProps<typeof ThreadMessageList>;
++
++function item(id: string): Props["liveItems"][number] {
++  return { kind: "message", message: { role: "user", blocks: [], id } };
++}
++
++function fixture(count: number): Props {
++  return {
++    scroll: {
++      helperViewport: { current: null },
++      list: { current: null },
++      currentOffsetRef: { current: 0 },
++      behavior: { current: { isTrackingUserScroll: () => false } },
++      state: { detached: false },
++      liveListHandlers: {
++        onScroll: vi.fn(),
++        onScrollBeginDrag: vi.fn(),
++        onScrollEndDrag: vi.fn(),
++        onMomentumScrollEnd: vi.fn(),
++        onContentSizeChange: vi.fn(),
++      },
++    } as unknown as ThreadListScroll,
++    pinnedListHandlers: {} as Props["pinnedListHandlers"],
++    threadKey: "conversation",
++    headerClearance: { padding: 70, minHeight: 70 },
++    bottomInset: 60,
++    settledKeyboardHeight: 200,
++    columnPadding: { paddingStart: 16, paddingEnd: 32 },
++    visibleMessages: [],
++    liveItems: Array.from({ length: count }, (_, i) => item(`m${i}`)),
++    renderItem: ({ item }) => (
++      <span data-id={item.kind === "message" ? item.message.id : item.key} />
++    ),
++    renderMessageRow: () => <span />,
++    loadEarlierControl: <span data-earlier />,
++    failedSendBubbles: null,
++    errorNotice: null,
++    workingFooter: <span data-working />,
++    loadingNewer: false,
++    showLatest: vi.fn(),
++    onViewableMessageIds: vi.fn(),
++    onApproachHistoryStart: vi.fn(),
++  };
++}
++
++let container: HTMLDivElement;
++let root: ReturnType<typeof createRoot>;
++
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  container = document.createElement("div");
++  root = createRoot(container);
++});
++
++afterEach(async () => {
++  act(() => root.unmount());
++  await setNativeTranscriptSetting(false);
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++  vi.clearAllMocks();
++  host.props = null;
++});
++
++function render(props: Props) {
++  act(() => root.render(<ThreadMessageList {...props} />));
++}
++
++it("switches a mounted conversation five times without losing or duplicating rows and controls", async () => {
++  const props = fixture(10);
++  props.scroll.currentOffsetRef.current = 320;
++  render(props);
++  expect(container.querySelector("section")).toBeNull();
++  for (const enabled of [true, false, true, false, true]) {
++    await act(async () => setNativeTranscriptSetting(enabled));
++    expect(Boolean(container.querySelector("section"))).toBe(enabled);
++    expect(container.querySelectorAll("[data-id]")).toHaveLength(10);
++    expect(container.querySelectorAll("[data-earlier]")).toHaveLength(1);
++    expect(container.querySelectorAll("[data-working]")).toHaveLength(1);
++  }
++  expect(host.offset).toHaveBeenCalledTimes(3);
++  expect(host.offset).toHaveBeenLastCalledWith(320, false);
++});
++
++it("translates inclusive UIKit slots to messages and mounts a distant target without the intervening history", async () => {
++  await setNativeTranscriptSetting(true);
++  const props = fixture(500);
++  render(props);
++  expect(host.props?.itemCount).toBe(502);
++  expect(host.props?.contentInsets).toEqual({ top: 270, bottom: 84, left: 16, right: 32 });
++  const metrics = { width: 390, height: 744, contentHeight: 36000, offset: 1200 };
++  function move(first: number, last: number) {
++    const nativeEvent = { ...metrics, first, last, rowOffsets: {} };
++    act(() => host.props?.onVisibleRange({ nativeEvent }));
++  }
++  const row = (index: number) => container.querySelector(`[data-id="m${index}"]`);
++  act(() => host.props?.onScrollBegin({ nativeEvent: metrics }));
++  move(101, 103);
++  expect(props.onViewableMessageIds).toHaveBeenLastCalledWith(new Set(["m100", "m101", "m102"]));
++  expect(row(0)).toBeNull();
++  expect(row(100)).toBeTruthy();
++  expect(row(104)).toBeTruthy();
++  expect(props.scroll.liveListHandlers.onScroll).toHaveBeenLastCalledWith(
++    expect.objectContaining({
++      nativeEvent: expect.objectContaining({ contentOffset: { x: 0, y: 1200 } }),
++    }),
++  );
++  act(() => host.props?.onScrollEnd({ nativeEvent: metrics }));
++  expect(props.scroll.liveListHandlers.onScrollBeginDrag).toHaveBeenCalledOnce();
++  expect(props.scroll.liveListHandlers.onMomentumScrollEnd).toHaveBeenCalledOnce();
++  act(() => props.scroll.list.current?.scrollToIndex({ index: 405, viewPosition: 0.55 }));
++  expect(host.jump).toHaveBeenCalledWith(406, 0.55);
++  expect(row(100)).toBeTruthy();
++  expect(row(405)).toBeTruthy();
++  expect(row(220)).toBeNull();
++  move(404, 408);
++  expect(row(100)).toBeNull();
++  expect(row(405)).toBeTruthy();
++  expect(props.scroll.liveListHandlers.onContentSizeChange).toHaveBeenCalledOnce();
++  move(500, 501);
++  expect(props.onViewableMessageIds).toHaveBeenLastCalledWith(new Set(["m499"]));
++  act(() => host.props?.onReachTop?.());
++  expect(props.onApproachHistoryStart).toHaveBeenCalledOnce();
++  act(() => props.scroll.list.current?.scrollToOffset({ offset: 0, animated: false }));
++  expect(host.bottom).toHaveBeenCalledWith(false);
++  move(0, 1);
++  expect(props.onViewableMessageIds).toHaveBeenLastCalledWith(new Set(["m0"]));
++});
++
++it("keeps row identity and transfers exactly one 17pt receipt slot to a new outgoing row", async () => {
++  await setNativeTranscriptSetting(true);
++  const props = fixture(10);
++  const extra = { columnWidth: 320, userBubble: undefined };
++  render({ ...props, extraData: { ...extra, latestOutgoingUserMessageId: "m0" } });
++  const first = container.querySelector('[data-id="m0"]');
++  const old = host.props?.estimatedHeights;
++  expect(first).toBeTruthy();
++  expect(old?.[1]).toBe(Number(old?.[2]) + 17);
++  render({
++    ...props,
++    liveItems: [item("new"), ...props.liveItems],
++    extraData: { ...extra, latestOutgoingUserMessageId: "new" },
++  });
++  expect(container.querySelector('[data-id="m0"]')).toBe(first);
++  expect(host.props?.estimatedHeights?.[1]).toBe(old?.[1]);
++  expect(host.props?.estimatedHeights?.[2]).toBe(old?.[2]);
++});
++
++it("anchors only the current plain send, carrying the same clock from pending to acknowledged", async () => {
++  await setNativeTranscriptSetting(true);
++  const clock = vi.spyOn(Date, "now").mockReturnValue(1016);
++  const props = fixture(1);
++  const origin = { x: 22, y: 644, width: 305, height: 56 };
++  const latest = { nonce: "local", seq: 7, plain: true, startedAt: 1000 };
++  props.scroll.flight = {
++    latest: { current: latest },
++    recent: { current: [latest] },
++    started: { value: latest.startedAt },
++    column: { current: 320 },
++    origin: { current: origin },
++  } as NonNullable<ThreadListScroll["flight"]>;
++  const ink = "#145399";
++  props.extraData = {
++    columnWidth: 320,
++    latestOutgoingUserMessageId: undefined,
++    userBubble: { background: ink, foreground: "#fff" },
++  };
++  const highlighted = () => container.querySelectorAll('[data-testid="nt:flight:1000"]');
++  for (const acknowledged of [false, true]) {
++    props.failedSendBubbles = (
++      <>
++        <SendSurface nonce="other" seq={7} ink={ink}>
++          stale
++        </SendSurface>
++        <SendSurface seq={6} ink={ink}>
++          history
++        </SendSurface>
++        {acknowledged ? (
++          <SendSurface key="ack" seq={7} ink={ink}>
++            confirmed
++          </SendSurface>
++        ) : (
++          <SendSurface key="pending" nonce="local" ink={ink}>
++            pending
++          </SendSurface>
++        )}
++      </>
++    );
++    render(props);
++    expect(highlighted()).toHaveLength(1);
++    expect(highlighted()[0]?.textContent).toBe(acknowledged ? "confirmed" : "pending");
++    expect(host.props?.sendFlight).toEqual({
++      fromRect: origin,
++      toRect: null,
++      inkColor: ink,
++      durationMs: SEND_FLIGHT_MS,
++      startedAt: 1000,
++    });
++  }
++  clock.mockReturnValue(999);
++  expect(nativeSendFlight(props.scroll, ink)).toBeNull();
++  clock.mockReturnValue(1000 + SEND_FLIGHT_MS);
++  expect(nativeSendFlight(props.scroll, ink)).toBeNull();
++  clock.mockReturnValue(1001);
++  latest.plain = false;
++  expect(nativeSendFlight(props.scroll, ink)).toBeNull();
++  latest.plain = true;
++  props.scroll.flight.origin.current = null;
++  expect(nativeSendFlight(props.scroll, ink)).toBeNull();
++});
++
++it("retains each of five flight clocks when confirmations arrive out of send order", async () => {
++  await setNativeTranscriptSetting(true);
++  vi.spyOn(Date, "now").mockReturnValue(1350);
++  const props = fixture(1);
++  const sends = [5, 1, 4, 2, 3].map((seq, i) => ({
++    nonce: `local-${i}`,
++    seq,
++    plain: true,
++    startedAt: 1000 + i * 60,
++  }));
++  const latest = sends[4]!;
++  props.scroll.flight = {
++    latest: { current: latest },
++    recent: { current: sends },
++    started: { value: latest.startedAt },
++    column: { current: 320 },
++    origin: { current: { x: 20, y: 660, width: 320, height: 44 } },
++  } as NonNullable<ThreadListScroll["flight"]>;
++  for (const acknowledged of [false, true]) {
++    const messages = acknowledged ? sends.toSorted((a, b) => a.seq - b.seq) : sends;
++    props.failedSendBubbles = messages.map(({ nonce, seq }) => (
++      <SendSurface
++        key={acknowledged ? seq : nonce}
++        nonce={acknowledged ? undefined : nonce}
++        seq={acknowledged ? seq : undefined}
++        ink="#145399"
++      >
++        {nonce}
++      </SendSurface>
++    ));
++    render(props);
++    for (const { startedAt, nonce } of sends) {
++      const bubble = container.querySelector(`[data-testid="nt:flight:${startedAt}"]`);
++      expect(bubble?.textContent).toBe(nonce);
++    }
++  }
++});
++
++it("resolves mirrored and channel connectors inside the native list and restores SVG outside", async () => {
++  const props = fixture(1);
++  props.workingFooter = (
++    <>
++      <ThreadConnectorStem variant="task-left" tone="completed" appearance="dark" />
++      <ThreadConnectorStem variant="quote-left" color="#5432ad" />
++      <ThreadConnectorStem variant="quote-below" appearance="dark" mirror />
++      <ThreadConnectorStem variant="transfer-right" appearance="light" />
++    </>
++  );
++  render(props);
++  expect(container.querySelectorAll("svg")).toHaveLength(4);
++  await act(async () => setNativeTranscriptSetting(true));
++  expect(container.querySelector("svg")).toBeNull();
++  const task = container.querySelector('[data-arc="task-left"]');
++  expect(task?.getAttribute("data-color")).toBe(duetWorkspaceTokens("dark").stemChannelStroke);
++  expect(task?.getAttribute("data-tone")).toBe("completed");
++  const custom = container.querySelector('[data-arc="quote-left"]');
++  expect(custom?.getAttribute("data-color")).toBe("#5432ad");
++  const quote = container.querySelector('[data-arc="quote-below"]');
++  expect(quote?.getAttribute("data-mirror")).toBe("true");
++  expect(quote?.getAttribute("data-color")).toBe(duetWorkspaceTokens("dark").stemNeutralStroke);
++  const transfer = container.querySelector('[data-arc="transfer-right"]');
++  expect(transfer?.getAttribute("data-color")).toBe(duetWorkspaceTokens("light").stemChannelStroke);
++  await act(async () => setNativeTranscriptSetting(false));
++  expect(container.querySelectorAll("svg")).toHaveLength(4);
++});
++
++it("opens the original work details from the native typing capsule", async () => {
++  await setNativeTranscriptSetting(true);
++  const props = fixture(1);
++  props.workingFooter = (
++    <ThreadWorkingFooter
++      direct
++      awaitingReply
++      bots={[{ id: "writer", color: "blue", composing: true }]}
++      atBottom
++      label="Reply"
++    />
++  );
++  render(props);
++  const details = () => container.querySelector('[data-testid="working-mark-sheet"]');
++  expect(details()).toBeNull();
++  const typing = container.querySelector<HTMLButtonElement>('[data-glyph="typing"]');
++  expect(typing).toBeTruthy();
++  act(() => typing?.click());
++  expect(details()).toBeTruthy();
++});
++
++it("paints the first readable token immediately and disables both paragraph fades with reduced motion", async () => {
++  await setNativeTranscriptSetting(true);
++  function Reply() {
++    const { shown } = useParagraphReveal("首", true);
++    const code = useParagraphReveal("~~~ts\npartial", true);
++    return (
++      <>
++        <ParagraphBeat fade paragraphIndex={0}>
++          {shown}
++        </ParagraphBeat>
++        <ParagraphBeat fade appendedOnly paragraphIndex={2}>
++          {code.shown}
++        </ParagraphBeat>
++      </>
++    );
++  }
++  const props = fixture(1);
++  props.renderItem = () => <Reply />;
++  render(props);
++  expect(container.querySelector('[data-append="false"][data-row="1"]')?.textContent).toBe("首");
++  expect(container.querySelector('[data-append="true"][data-fade="2"]')?.textContent).toBe("");
++  vi.mocked(useReducedMotion).mockReturnValue(true);
++  render({ ...props, renderItem: () => <Reply /> });
++  expect(container.querySelectorAll("[data-fade]")).toHaveLength(0);
++  expect(container.querySelector('[data-append="false"]')?.textContent).toBe("首");
++});
++
++it("uses current UIKit offsets for media preload and suspends offscreen and recycled surfaces", () => {
++  const viewport = threadMediaViewport(() => ({
++    getBoundingClientRect: () => ({ top: 80, bottom: 480, height: 400 }),
++  }));
++  let offset: number | undefined;
++  const row = transcriptRowViewport(viewport, () => offset);
++  const image = { getBoundingClientRect: () => ({ top: 100, bottom: 140, height: 40 }) };
++  const preload = vi.fn();
++  const visibility = vi.fn();
++  row.observe(image, preload);
++  const stop = row.observeVisibility(image, visibility);
++  viewport.refresh();
++  offset = 380;
++  viewport.refresh();
++  expect(preload).not.toHaveBeenCalled();
++  offset = -59;
++  viewport.refresh();
++  expect(preload).toHaveBeenCalledOnce();
++  offset = -60;
++  viewport.refresh();
++  offset = 0;
++  viewport.refresh();
++  offset = undefined;
++  viewport.refresh();
++  stop();
++  offset = 0;
++  viewport.refresh();
++  expect(preload).toHaveBeenCalledOnce();
++  expect(visibility.mock.calls.flat()).toEqual([false, true, false, true, false]);
++});
+diff --git a/apps/mobile/components/thread/native-transcript.tsx b/apps/mobile/components/thread/native-transcript.tsx
+new file mode 100644
+index 0000000..d32e6bb
+--- /dev/null
++++ b/apps/mobile/components/thread/native-transcript.tsx
+@@ -0,0 +1,325 @@
++import type { ThreadItem } from "@rakazo/core";
++import { bestEffort } from "@rakazo/logging/best-effort";
++import type { ContextType, ReactElement, ReactNode, RefObject } from "react";
++import {
++  memo,
++  useContext,
++  useImperativeHandle,
++  useMemo,
++  useRef,
++  useState,
++  useSyncExternalStore,
++} from "react";
++import type { ListRenderItem, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
++import { I18nManager, useWindowDimensions } from "react-native";
++import { useReducedMotion } from "react-native-reanimated";
++import type { MobileMessage } from "../../lib/api/mobile-types";
++import { threadCardWidth } from "../../lib/messages/message-presentation";
++import { useUserBubbleTokens } from "../../lib/messages/user-bubble";
++import { getHapticsEnabled, subscribeHaptics } from "../../lib/native/haptics";
++import type {
++  NativeTranscriptHandle,
++  TranscriptMetrics,
++  TranscriptRange,
++} from "../../lib/native/native-transcript";
++import { NativeTranscriptItem, NativeTranscriptView } from "../../lib/native/native-transcript";
++import {
++  createTranscriptInteractions,
++  NativeItemIndexContext,
++  NativeTranscriptContext,
++  nativeSendFlight,
++} from "../../lib/native/transcript-context";
++import type { HistoryBar } from "../../lib/thread/scroll/history-bar";
++import type { ThreadColumnPadding } from "../../lib/thread/scroll/thread-edges";
++import type { ThreadListScroll } from "../../lib/thread/scroll/thread-list-scroll";
++import { ThreadMediaViewportContext } from "../../lib/thread/scroll/thread-media-viewport";
++import {
++  THREAD_DRAWER_EDGE_BEZEL_WIDTH,
++  THREAD_SWIPE_REVEAL_MAX_DX,
++} from "../../lib/thread/thread-gesture-mutex";
++import type { useThreadRows } from "./thread-rows";
++
++type Item = ThreadItem<MobileMessage>;
++type Visible = Pick<TranscriptRange, "first" | "last">;
++type MediaViewport = NonNullable<ContextType<typeof ThreadMediaViewportContext>>;
++type Commands = NonNullable<ThreadListScroll["list"]["current"]>;
++type MediaHandlers = Pick<
++  ThreadListScroll["liveListHandlers"],
++  "onLayout" | "onScroll" | "onContentSizeChange"
++>;
++export type TranscriptRowData = Pick<
++  ReturnType<typeof useThreadRows>["listExtraData"],
++  "columnWidth" | "latestOutgoingUserMessageId" | "userBubble"
++>;
++
++const ROW_ESTIMATE = 72;
++// OutgoingReceiptSlot and OutgoingReadReceipt have the same height and top margin.
++const RECEIPT_HEIGHT = 14 + 3;
++const separators = { highlight() {}, unhighlight() {}, updateProps() {} };
++
++export function transcriptSlots(
++  data: readonly Item[],
++  keyExtractor: (item: Item) => string,
++  receiptId?: string,
++) {
++  const itemKeys = ["header"];
++  const estimatedHeights = [0];
++  for (const item of data) {
++    itemKeys.push(`item:${keyExtractor(item)}`);
++    const receipt = item.kind === "message" && item.message.id === receiptId;
++    estimatedHeights.push(ROW_ESTIMATE + (receipt ? RECEIPT_HEIGHT : 0));
++  }
++  itemKeys.push("footer");
++  estimatedHeights.push(0);
++  return { itemKeys, estimatedHeights, itemCount: itemKeys.length };
++}
++
++// The native range is inclusive and contains the header. JS array slices exclude their end.
++export function transcriptWindow(count: number, { first, last }: Visible) {
++  const start = Math.max(0, Math.min(count, first - 1));
++  const end = Math.max(start, Math.min(count, last));
++  const padding = Math.max(12, 2 * (end - start));
++  return { start: Math.max(0, start - padding), end: Math.min(count, end + padding) };
++}
++
++function scrollEvent({ offset, width, height, contentHeight }: TranscriptMetrics) {
++  return {
++    nativeEvent: {
++      contentOffset: { x: 0, y: offset },
++      layoutMeasurement: { width, height },
++      contentSize: { width, height: contentHeight },
++    },
++  } as NativeSyntheticEvent<NativeScrollEvent>;
++}
++
++// Fabric measures the row at its Yoga origin. Only UIKit knows where its cell is now.
++export function transcriptRowViewport(
++  viewport: MediaViewport,
++  offset: () => number | undefined,
++): MediaViewport {
++  function positioned(element: Parameters<MediaViewport["observe"]>[0]) {
++    return {
++      getBoundingClientRect() {
++        const y = offset();
++        if (y === undefined) return { top: 0, bottom: 0, height: 0 };
++        const { top, bottom, height } = element.getBoundingClientRect();
++        return { top: top + y, bottom: bottom + y, height };
++      },
++    };
++  }
++  return {
++    ...viewport,
++    observe: (element, visible) => viewport.observe(positioned(element), visible),
++    observeVisibility: (element, changed) =>
++      viewport.observeVisibility(positioned(element), changed),
++  };
++}
++
++function RowScope({
++  slot,
++  offsets,
++  children,
++}: {
++  slot: number;
++  offsets: RefObject<TranscriptRange["rowOffsets"]>;
++  children: ReactNode;
++}) {
++  const viewport = useContext(ThreadMediaViewportContext);
++  const row = useMemo(
++    () => viewport && transcriptRowViewport(viewport, () => offsets.current[slot]),
++    [viewport, offsets, slot],
++  );
++  return (
++    <NativeItemIndexContext.Provider value={slot}>
++      <ThreadMediaViewportContext.Provider value={row}>
++        {children}
++      </ThreadMediaViewportContext.Provider>
++    </NativeItemIndexContext.Provider>
++  );
++}
++
++// renderItem is stable across stream chunks. The same cross-row inputs that invalidate a
++// FlatList cell also invalidate this memo when a reaction, selection or receipt changes.
++const Message = memo(function Message({
++  item,
++  index,
++  renderItem,
++}: {
++  item: Item;
++  index: number;
++  renderItem: ListRenderItem<Item>;
++  extraData: unknown;
++}) {
++  return renderItem({ item, index, separators });
++});
++
++export function NativeTranscript({
++  data,
++  extraData,
++  keyExtractor,
++  renderItem,
++  header,
++  footer,
++  scroll,
++  historyBar,
++  mediaHandlers,
++  onViewableItemsChanged,
++  onApproachHistoryStart,
++  columnPadding,
++  topInset,
++  bottomInset,
++}: {
++  data: readonly Item[];
++  extraData?: TranscriptRowData;
++  keyExtractor: (item: Item) => string;
++  renderItem: ListRenderItem<Item>;
++  header: ReactElement;
++  footer: ReactElement | null;
++  scroll: ThreadListScroll;
++  historyBar?: HistoryBar;
++  mediaHandlers: MediaHandlers;
++  onViewableItemsChanged: (event: { viewableItems: Array<{ item: Item }> }) => void;
++  onApproachHistoryStart?: () => void;
++  columnPadding: ThreadColumnPadding;
++  topInset: number;
++  bottomInset: number;
++}) {
++  const view = useRef<NativeTranscriptHandle>(null);
++  const offsets = useRef<TranscriptRange["rowOffsets"]>({});
++  const interactions = useMemo(createTranscriptInteractions, []);
++  const reducedMotion = useReducedMotion();
++  const hapticsEnabled = useSyncExternalStore(
++    subscribeHaptics,
++    getHapticsEnabled,
++    getHapticsEnabled,
++  );
++  const tokens = useUserBubbleTokens(extraData?.userBubble);
++  const { width } = useWindowDimensions();
++  const { paddingStart, paddingEnd } = columnPadding;
++  const columnWidth = extraData
++    ? threadCardWidth(extraData.columnWidth)
++    : Math.max(0, width - paddingStart - paddingEnd);
++  const slots = useMemo(
++    () => transcriptSlots(data, keyExtractor, extraData?.latestOutgoingUserMessageId),
++    [data, keyExtractor, extraData?.latestOutgoingUserMessageId],
++  );
++  const [visible, setVisible] = useState<Visible>({ first: 0, last: 0 });
++  const [jump, setJump] = useState<number | null>(null);
++  const previous = useRef<{ height: number; newest?: string } | null>(null);
++
++  useImperativeHandle<Commands, Commands>(
++    scroll.list,
++    () => ({
++      scrollToIndex({ index, viewPosition = 0 }) {
++        const slot = index + 1;
++        setJump(slot);
++        void bestEffort(
++          "jump to transcript message",
++          view.current?.scrollToIndex(slot, viewPosition),
++        );
++      },
++      scrollToOffset({ offset, animated = true }) {
++        if (offset === 0) setJump(0);
++        void bestEffort(
++          "scroll transcript",
++          offset === 0
++            ? view.current?.scrollToBottom(animated)
++            : view.current?.scrollToOffset(offset, animated),
++        );
++      },
++    }),
++    [],
++  );
++
++  function handleRange(metrics: TranscriptRange) {
++    offsets.current = metrics.rowOffsets;
++    const { first, last, width, contentHeight } = metrics;
++    setVisible((old) => (old.first === first && old.last === last ? old : { first, last }));
++    if (jump !== null && ((first <= jump && last >= jump) || (jump === 0 && metrics.offset <= 1)))
++      setJump(null);
++    const newest = slots.itemKeys[1];
++    if (previous.current?.height !== contentHeight || previous.current.newest !== newest) {
++      previous.current = { height: contentHeight, newest };
++      mediaHandlers.onContentSizeChange(width, contentHeight);
++    }
++    mediaHandlers.onScroll(scrollEvent(metrics));
++    onViewableItemsChanged({
++      viewableItems: data
++        .slice(Math.max(0, first - 1), Math.max(0, last))
++        .map((item) => ({ item })),
++    });
++  }
++
++  const ItemView = NativeTranscriptItem;
++  if (!NativeTranscriptView || !ItemView) return null;
++  const style = { position: "absolute", top: 0, left: 0, width: columnWidth } as const;
++  const cell = (slot: number, children: ReactNode) => {
++    const key = slots.itemKeys[slot]!;
++    return (
++      <ItemView key={key} itemKey={key} collapsable={false} style={style}>
++        <RowScope slot={slot} offsets={offsets}>
++          {children}
++        </RowScope>
++      </ItemView>
++    );
++  };
++  const rows = (range: Visible) => {
++    const { start, end } = transcriptWindow(data.length, range);
++    return Array.from({ length: end - start }, (_, n) => start + n);
++  };
++  // Keep the current viewport mounted while a distant jump is in flight.
++  const indices = new Set(rows(visible));
++  if (jump !== null) for (const index of rows({ first: jump, last: jump })) indices.add(index);
++  return (
++    <NativeTranscriptContext.Provider value={interactions}>
++      <NativeTranscriptView
++        ref={view}
++        style={{ flex: 1 }}
++        {...slots}
++        columnWidth={columnWidth}
++        contentInsets={{
++          top: topInset,
++          bottom: bottomInset,
++          left: I18nManager.isRTL ? paddingEnd : paddingStart,
++          right: I18nManager.isRTL ? paddingStart : paddingEnd,
++        }}
++        bottomInsetFollowsKeyboard
++        inverted
++        reducedMotion={reducedMotion}
++        hapticsEnabled={hapticsEnabled}
++        swipeThreshold={THREAD_SWIPE_REVEAL_MAX_DX}
++        drawerEdge={THREAD_DRAWER_EDGE_BEZEL_WIDTH}
++        sendFlight={nativeSendFlight(scroll, tokens.chatUser)}
++        onLayout={mediaHandlers.onLayout}
++        onVisibleRange={({ nativeEvent }) => handleRange(nativeEvent)}
++        onReachTop={onApproachHistoryStart}
++        onScrollBegin={({ nativeEvent }) => {
++          setJump(null);
++          historyBar?.begin(nativeEvent.offset);
++          scroll.liveListHandlers.onScrollBeginDrag(scrollEvent(nativeEvent));
++        }}
++        onScrollEnd={({ nativeEvent }) => {
++          const event = scrollEvent(nativeEvent);
++          scroll.liveListHandlers.onScrollEndDrag(event);
++          scroll.liveListHandlers.onMomentumScrollEnd(event);
++        }}
++        onSwipeQuote={interactions.onSwipeQuote}
++        onLongPress={interactions.onLongPress}
++      >
++        {cell(0, header)}
++        {Array.from(indices, (index) =>
++          cell(
++            index + 1,
++            <Message
++              item={data[index]!}
++              index={index}
++              renderItem={renderItem}
++              extraData={extraData}
++            />,
++          ),
++        )}
++        {cell(slots.itemCount - 1, footer)}
++      </NativeTranscriptView>
++    </NativeTranscriptContext.Provider>
++  );
++}
+diff --git a/apps/mobile/components/thread/reply-motion.tsx b/apps/mobile/components/thread/reply-motion.tsx
+index 5ec62b2..9bd6492 100644
+--- a/apps/mobile/components/thread/reply-motion.tsx
++++ b/apps/mobile/components/thread/reply-motion.tsx
+@@ -1,5 +1,5 @@
+ import type { ReactNode } from "react";
+-import { useEffect, useRef, useState } from "react";
++import { useContext, useEffect, useRef, useState } from "react";
+ import { StyleSheet, View } from "react-native";
+ import Animated, {
+   Easing,
+@@ -14,6 +14,11 @@ import {
+   revealedParagraphs,
+ } from "../../lib/messages/paragraph-reveal";
+ import { useMobileTokens } from "../../lib/native/native";
++import { NativeLiveTextFade } from "../../lib/native/native-transcript";
++import {
++  NativeItemIndexContext,
++  NativeTranscriptContext,
++} from "../../lib/native/transcript-context";
+ import { TypingBeat } from "./typing-beat";
+ 
+ /** Never put a timer between a reply and the reader. Only the fill grows.
+@@ -88,13 +93,19 @@ export function useReplyMotion(live: boolean, arriving: boolean) {
+  * A settled message bypasses this gate, including any incomplete Markdown.
+  */
+ export function useParagraphReveal(text: string, live: boolean) {
++  const native = useContext(NativeTranscriptContext);
+   const [, rerender] = useState(0);
+   const held = useRef<{ shown: string; since: number } | null>(null);
+   const settled = live ? revealedParagraphs(text, 0).shown : text;
+   if (held.current?.shown !== settled) held.current = { shown: settled, since: Date.now() };
+   const since = held.current.since;
++  // Let the first readable ink through immediately. Incomplete code and tables
++  // still follow the same paragraph boundary rules as the original list.
+   const result = live
+-    ? revealedParagraphs(text, Date.now() - since)
++    ? revealedParagraphs(
++        text,
++        native && !settled ? PARAGRAPH_REVEAL_MAX_HOLD_MS : Date.now() - since,
++      )
+     : { shown: text, holding: false };
+   // A slow paragraph is let out once it has waited long enough, even if no more text arrives.
+   useEffect(() => {
+@@ -108,7 +119,44 @@ export function useParagraphReveal(text: string, live: boolean) {
+ }
+ 
+ /** A paragraph bubble that fades in as it is let out while the reply streams. */
+-export function ParagraphBeat({ fade, children }: { fade: boolean; children: ReactNode }) {
++export function ParagraphBeat({
++  fade,
++  children,
++  paragraphIndex,
++  appendedOnly = false,
++}: {
++  fade: boolean;
++  children: ReactNode;
++  paragraphIndex: number;
++  appendedOnly?: boolean;
++}) {
++  const native = useContext(NativeTranscriptContext);
++  const index = useContext(NativeItemIndexContext);
++  const reducedMotion = useReducedMotion();
++  const [arriving] = useState(fade);
++  if (native && NativeLiveTextFade) {
++    // The empty rect asks UIKit to use the final bounds of this exact paragraph,
++    // or the newly laid-out lines of a continuous TextKit view. No JS layout round trip.
++    return (
++      <NativeLiveTextFade
++        style={{ maxWidth: "100%", alignSelf: "flex-start" }}
++        reducedMotion={reducedMotion}
++        appendedOnly={appendedOnly}
++        liveFade={
++          arriving && !reducedMotion
++            ? {
++                index,
++                paragraphIndex,
++                rect: { x: 0, y: 0, width: 0, height: 0 },
++                durationMs: 180,
++              }
++            : null
++        }
++      >
++        {children}
++      </NativeLiveTextFade>
++    );
++  }
+   return (
+     <Animated.View
+       entering={fade ? FadeIn.duration(280) : undefined}
+diff --git a/apps/mobile/components/thread/send-flight.tsx b/apps/mobile/components/thread/send-flight.tsx
+index a5f0f47..ad9fb7e 100644
+--- a/apps/mobile/components/thread/send-flight.tsx
++++ b/apps/mobile/components/thread/send-flight.tsx
+@@ -9,6 +9,7 @@ import Animated, {
+   useSharedValue,
+   withTiming,
+ } from "react-native-reanimated";
++import { NativeTranscriptContext } from "../../lib/native/transcript-context";
+ import type { SendFlight } from "../../lib/thread/send/own-send-motion";
+ import {
+   flightGeometry,
+@@ -20,6 +21,7 @@ import {
+ 
+ export const SendFlightContext = createContext<{
+   latest: RefObject<SendFlight | null>;
++  recent?: RefObject<SendFlight[]>;
+   column: RefObject<number>;
+   started: SharedValue<number>;
+ } | null>(null);
+@@ -63,10 +65,17 @@ type SurfaceProps = ViewProps & { ink: string; nonce?: string; seq?: number };
+ /** The pending and confirmed cards share a clock even when React replaces their native views. */
+ export function SendSurface({ nonce, seq, ink, ...props }: SurfaceProps) {
+   const scope = useContext(SendFlightContext);
+-  const [flight] = useState(
+-    () => scope && matchSendFlight(scope.latest.current, nonce, seq, Date.now()),
+-  );
++  const native = useContext(NativeTranscriptContext);
++  const [flight] = useState(() => {
++    if (!scope) return null;
++    const now = Date.now();
++    const latest = matchSendFlight(scope.latest.current, nonce, seq, now);
++    if (!native || latest) return latest;
++    return scope.recent?.current.find((entry) => matchSendFlight(entry, nonce, seq, now));
++  });
+   if (!flight || !scope || (nonce === undefined && seq === undefined)) return <View {...props} />;
++  if (native)
++    return <View {...props} collapsable={false} testID={`nt:flight:${flight.startedAt}`} />;
+   return (
+     <MovingSurface
+       {...props}
+diff --git a/apps/mobile/components/thread/thread-connector-stem.tsx b/apps/mobile/components/thread/thread-connector-stem.tsx
+index 1aa617c..67c4152 100644
+--- a/apps/mobile/components/thread/thread-connector-stem.tsx
++++ b/apps/mobile/components/thread/thread-connector-stem.tsx
+@@ -1,11 +1,15 @@
+ import type { ResolvedAppearance } from "@rakazo/ui-tokens";
+ import { appearanceOfPalette, duetWorkspaceTokens } from "@rakazo/ui-tokens";
++import { useContext } from "react";
+ import type { StyleProp, ViewStyle } from "react-native";
+ import * as ReactNative from "react-native";
+ import { View } from "react-native";
+ import Svg, { Path } from "react-native-svg";
+ import { useMobileTokens } from "../../lib/native/native";
+ 
++import { NativeWorkingArc } from "../../lib/native/native-transcript";
++import { NativeTranscriptContext } from "../../lib/native/transcript-context";
++
+ export type ThreadConnectorStemVariant =
+   | "task-left"
+   | "quote-left"
+@@ -82,6 +86,23 @@ export function ThreadConnectorStem({
+       : duet.stemNeutralStroke);
+   const rtl = ("I18nManager" in ReactNative ? ReactNative.I18nManager?.isRTL : false) === true;
+   const effectiveMirror = rtl ? !mirror : mirror;
++  const native = useContext(NativeTranscriptContext);
++  if (native && NativeWorkingArc) {
++    return (
++      <NativeWorkingArc
++        testID={testID ?? `thread-stem-${variant}`}
++        pointerEvents="none"
++        accessibilityElementsHidden
++        importantForAccessibility="no-hide-descendants"
++        style={[{ width, height }, style]}
++        variant={variant}
++        tone={effectiveTone}
++        mirror={effectiveMirror}
++        strokeWidth={strokeWidth}
++        color={stroke}
++      />
++    );
++  }
+   const path = stemPathForVariant(variant, effectiveMirror);
+ 
+   return (
+diff --git a/apps/mobile/components/thread/thread-list-controls.tsx b/apps/mobile/components/thread/thread-list-controls.tsx
+index 6bb7703..6dba796 100644
+--- a/apps/mobile/components/thread/thread-list-controls.tsx
++++ b/apps/mobile/components/thread/thread-list-controls.tsx
+@@ -1,9 +1,9 @@
+ import { ph, plural } from "@lingui/core/macro";
+ import { useLingui } from "@lingui/react/macro";
+ import type { ThreadReasoningSummary } from "@rakazo/contracts";
+-import { duetWorkspaceTokens } from "@rakazo/ui-tokens";
++import { duetWorkspaceTokens, MAX_FONT_SCALE } from "@rakazo/ui-tokens";
+ import type { ComponentType } from "react";
+-import { useEffect, useState, useSyncExternalStore } from "react";
++import { useContext, useEffect, useState, useSyncExternalStore } from "react";
+ import {
+   ActivityIndicator,
+   Modal,
+@@ -11,6 +11,7 @@ import {
+   ScrollView,
+   StyleSheet,
+   Text,
++  useWindowDimensions,
+   View,
+ } from "react-native";
+ import Animated, {
+@@ -18,11 +19,18 @@ import Animated, {
+   FadeIn,
+   FadeOut,
+   useAnimatedStyle,
++  useReducedMotion,
+   useSharedValue,
+   withTiming,
+ } from "react-native-reanimated";
+ import { mobileLogoAvatarActivity } from "../../lib/bots/logo-avatar-activity";
++import { getHapticsEnabled, subscribeHaptics } from "../../lib/native/haptics";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
++import { NativeWorkingMark } from "../../lib/native/native-transcript";
++import {
++  NativeTranscriptContext,
++  transcriptMarkContent,
++} from "../../lib/native/transcript-context";
+ import { duetStatusView, replyToolKey, statusForKey } from "../../lib/thread/duet-status";
+ import type { HistoryProgress } from "../../lib/thread/scroll/history-bar";
+ import { WORKSPACE_TRAVEL } from "../../lib/thread/scroll/history-bar";
+@@ -151,6 +159,50 @@ function useReplyMark(wait?: ReplyWaitTarget) {
+   return pulse;
+ }
+ 
++function NativeStatusCapsule({
++  view,
++  label,
++  expanded,
++  onTap,
++}: {
++  view: ReturnType<typeof duetStatusView>;
++  label: string;
++  expanded: boolean;
++  onTap: () => void;
++}) {
++  const { t } = useLingui();
++  const tokens = useMobileTokens();
++  const duet = duetWorkspaceTokens(useResolvedAppearance());
++  const reducedMotion = useReducedMotion();
++  const { fontScale } = useWindowDimensions();
++  const hapticsEnabled = useSyncExternalStore(
++    subscribeHaptics,
++    getHapticsEnabled,
++    getHapticsEnabled,
++  );
++  if (!NativeWorkingMark) return null;
++  const { glyph, text } = transcriptMarkContent(view);
++  return (
++    <NativeWorkingMark
++      accessible
++      accessibilityRole="button"
++      accessibilityLabel={`${t`Work details`}, ${text || label}`}
++      style={{ height: 36, minWidth: 54, maxWidth: "100%", alignSelf: "flex-start" }}
++      glyph={glyph}
++      text={text}
++      expanded={expanded}
++      tone={duet.statusWorkingInk}
++      foreground={tokens.foreground}
++      background={glyph === "typing" ? tokens.muted : tokens.background}
++      border={tokens.border}
++      fontSize={15 * Math.min(fontScale, MAX_FONT_SCALE)}
++      reducedMotion={reducedMotion}
++      hapticsEnabled={hapticsEnabled}
++      onTap={onTap}
++    />
++  );
++}
++
+ function DirectReplyIndicator({
+   showWithoutMark,
+   label,
+@@ -213,7 +265,9 @@ function DirectReplyIndicator({
+       ? mobileLogoAvatarActivity.getReplySteps(wait.threadId, wait.runId)
+       : undefined,
+   );
++  const native = useContext(NativeTranscriptContext);
+   if (!visible) return null;
++  const openDetails = helper ? helper.open : () => setOpenScope(scope);
+   const outcomes = {
+     succeeded: ["check", t`Completed`],
+     error: ["warning", t`Failed`],
+@@ -226,30 +280,34 @@ function DirectReplyIndicator({
+       testID="direct-reply-slot"
+       style={{ height: 44, marginTop: 12, justifyContent: "center", alignItems: "flex-start" }}
+     >
+-      <Animated.View
+-        entering={awaitingReply ? FadeIn.delay(170).duration(165) : undefined}
+-        exiting={FadeOut.duration(130)}
+-        style={{ alignSelf: "flex-start" }}
+-      >
+-        <Pressable
+-          accessibilityRole="button"
+-          accessibilityLabel={t`Work details`}
+-          onPress={helper ? helper.open : () => setOpenScope(scope)}
+-          hitSlop={4}
++      {native && NativeWorkingMark ? (
++        <NativeStatusCapsule view={view} label={label} expanded={sheetOpen} onTap={openDetails} />
++      ) : (
++        <Animated.View
++          entering={awaitingReply ? FadeIn.delay(170).duration(165) : undefined}
++          exiting={FadeOut.duration(130)}
++          style={{ alignSelf: "flex-start" }}
+         >
+-          <View
+-            testID={
+-              view.kind === "typing"
+-                ? "reply-typing"
+-                : view.kind === "wait"
+-                  ? "duet-wait-bubble"
+-                  : "duet-status-pill"
+-            }
++          <Pressable
++            accessibilityRole="button"
++            accessibilityLabel={t`Work details`}
++            onPress={openDetails}
++            hitSlop={4}
+           >
+-            <DuetReplyCell view={view} accessibilityLabel={label} />
+-          </View>
+-        </Pressable>
+-      </Animated.View>
++            <View
++              testID={
++                view.kind === "typing"
++                  ? "reply-typing"
++                  : view.kind === "wait"
++                    ? "duet-wait-bubble"
++                    : "duet-status-pill"
++              }
++            >
++              <DuetReplyCell view={view} accessibilityLabel={label} />
++            </View>
++          </Pressable>
++        </Animated.View>
++      )}
+       {sheetOpen ? (
+         <Modal
+           transparent
+diff --git a/apps/mobile/components/thread/thread-message-list.tsx b/apps/mobile/components/thread/thread-message-list.tsx
+index d4ac9e9..6a833af 100644
+--- a/apps/mobile/components/thread/thread-message-list.tsx
++++ b/apps/mobile/components/thread/thread-message-list.tsx
+@@ -6,8 +6,10 @@ import type { LayoutChangeEvent, ListRenderItem } from "react-native";
+ import { ActivityIndicator, FlatList, Platform, ScrollView, StyleSheet, View } from "react-native";
+ import { useSharedValue } from "react-native-reanimated";
+ import type { MobileMessage } from "../../lib/api/mobile-types";
++import { useNativeTranscriptSetting } from "../../lib/appearance/native-transcript-setting";
+ import { AvatarViewportScope, createAvatarViewport } from "../../lib/bots/avatar-focus";
+ import { useMobileTokens } from "../../lib/native/native";
++import { supportsNativeTranscript } from "../../lib/native/native-transcript";
+ import type { HistoryBar } from "../../lib/thread/scroll/history-bar";
+ import type { ThreadColumnPadding } from "../../lib/thread/scroll/thread-edges";
+ import type { ThreadListScroll } from "../../lib/thread/scroll/thread-list-scroll";
+@@ -18,6 +20,8 @@ import {
+ } from "../../lib/thread/scroll/thread-media-viewport";
+ import type { useThreadPaging } from "../../lib/thread/thread-paging";
+ import { MessageSwipeContext } from "./message-swipe-context";
++import type { TranscriptRowData } from "./native-transcript";
++import { NativeTranscript } from "./native-transcript";
+ import type { ExpandedQuotesStore } from "./reply-line";
+ import { ExpandedQuotesContext } from "./reply-line";
+ import { SendFlightContext, TranscriptCell } from "./send-flight";
+@@ -118,7 +122,7 @@ export function ThreadMessageList({
+     message: MobileMessage,
+     options?: { enableJump?: boolean; index?: number },
+   ) => ReactElement;
+-  extraData?: unknown;
++  extraData?: TranscriptRowData;
+   loadEarlierControl: ReactElement | null;
+   onApproachHistoryStart?: () => void;
+   historyBar?: HistoryBar;
+@@ -130,6 +134,13 @@ export function ThreadMessageList({
+   onViewableMessageIds?: (visibleIds: ReadonlySet<string>) => void;
+ }) {
+   const tokens = useMobileTokens();
++  const native = useNativeTranscriptSetting() && supportsNativeTranscript;
++  const setLiveList = useCallback(
++    (list: FlatList<ThreadItem<MobileMessage>> | null) => {
++      scroll.list.current = list;
++    },
++    [scroll.list],
++  );
+   // One drag moves every bubble aside; the rows read this and each shows its own time.
+   const messageSwipe = useSharedValue(0);
+   const { showPinnedPage, pinnedTarget, pinnedNewerCursor, behavior, state } = scroll;
+@@ -305,16 +316,15 @@ export function ThreadMessageList({
+ 
+   // When a bar above the composer (ThreadWorkspaceBar, pinned strip, notice) opens or closes while
+   // scrolled up (`offset > 0`), compensate scroll offset so visible messages stay pixel-anchored.
+-  const prevBottomInsetRef = useRef({ threadKey, showPinnedPage, bottomInset });
++  const prevBottomInsetRef = useRef({ threadKey, showPinnedPage, bottomInset, native });
+   useLayoutEffect(() => {
+     const prev = prevBottomInsetRef.current;
+-    if (prev.threadKey !== threadKey || prev.showPinnedPage !== showPinnedPage) {
+-      prevBottomInsetRef.current = { threadKey, showPinnedPage, bottomInset };
++    prevBottomInsetRef.current = { threadKey, showPinnedPage, bottomInset, native };
++    if (prev.threadKey !== threadKey || prev.showPinnedPage !== showPinnedPage || showPinnedPage)
+       return;
+-    }
+     const deltaDockHeight = bottomInset - prev.bottomInset;
+-    prevBottomInsetRef.current = { threadKey, showPinnedPage, bottomInset };
+-    if (showPinnedPage || deltaDockHeight === 0) return;
++    // UIKit already anchors dock changes. Both lists share the same distance from the bottom.
++    if (prev.native === native && (native || deltaDockHeight === 0)) return;
+     const offset = scroll.currentOffsetRef?.current ?? 0;
+     // A programmatic offset interrupts the native drag or deceleration.
+     if (offset > 0 && !behavior.current.isTrackingUserScroll()) {
+@@ -322,7 +332,7 @@ export function ThreadMessageList({
+       if (scroll.currentOffsetRef) scroll.currentOffsetRef.current = nextOffset;
+       scroll.list.current?.scrollToOffset({ offset: nextOffset, animated: false });
+     }
+-  }, [behavior, bottomInset, scroll, showPinnedPage, threadKey]);
++  }, [behavior, bottomInset, native, scroll, showPinnedPage, threadKey]);
+ 
+   const listContentStyle = useMemo(
+     () => ({
+@@ -408,13 +418,36 @@ export function ThreadMessageList({
+                   ) : null}
+                 </ScrollView>
+               </ThreadScrollSurface>
++            ) : native ? (
++              <SendFlightContext.Provider value={scroll.flight ?? null}>
++                <AvatarViewportScope viewport={avatarViewport}>
++                  {/* ScrollViewMarker only accepts a direct scroll view. UIKit configures its own edges. */}
++                  <NativeTranscript
++                    key={threadKey}
++                    data={liveItems}
++                    extraData={extraData}
++                    keyExtractor={keyExtractor}
++                    renderItem={renderItem}
++                    header={listHeaderComponent}
++                    footer={loadEarlierControl}
++                    scroll={scroll}
++                    historyBar={historyBar}
++                    mediaHandlers={mediaHandlers}
++                    onViewableItemsChanged={onViewableItemsChanged}
++                    onApproachHistoryStart={onApproachHistoryStart}
++                    columnPadding={columnPadding}
++                    topInset={listContentStyle.paddingBottom}
++                    bottomInset={listContentStyle.paddingTop}
++                  />
++                </AvatarViewportScope>
++              </SendFlightContext.Provider>
+             ) : (
+               <SendFlightContext.Provider value={scroll.flight ?? null}>
+                 <AvatarViewportScope viewport={avatarViewport}>
+                   <ThreadScrollSurface key={`live:${threadKey}`}>
+                     <FlatList
+                       key={threadKey}
+-                      ref={scroll.list}
++                      ref={setLiveList}
+                       data={liveItems}
+                       inverted
+                       CellRendererComponent={scroll.flight ? TranscriptCell : undefined}
+diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
+index a45cd86..45a7087 100644
+--- a/apps/mobile/components/thread/thread-screen.tsx
++++ b/apps/mobile/components/thread/thread-screen.tsx
+@@ -2631,6 +2631,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+                     historyBar={historyBar}
+                     key={threadKey}
+                     ref={composer.composerRef}
++                    flightSource={scroll.composerRow}
+                     // The keyboard may only be up while this input holds it: letting go of the focus
+                     // drops the composer back to its resting place, however the keyboard went away.
+                     onInputFocus={() => {
+diff --git a/apps/mobile/lib/appearance/native-transcript-setting.test.ts b/apps/mobile/lib/appearance/native-transcript-setting.test.ts
+new file mode 100644
+index 0000000..1fe023b
+--- /dev/null
++++ b/apps/mobile/lib/appearance/native-transcript-setting.test.ts
+@@ -0,0 +1,48 @@
++import { deferred, flush } from "@rakazo/core/test-async";
++import { expect, it, vi } from "vitest";
++
++async function coldStart() {
++  vi.resetModules();
++  return import("./native-transcript-setting");
++}
++
++it("opens on the original list and restores an explicit choice before mounting the next chat", async () => {
++  const settings = await coldStart();
++  expect(settings.getNativeTranscriptSetting()).toBe(false);
++  await settings.setNativeTranscriptSetting(true);
++  const restored = await coldStart();
++  expect(restored.getNativeTranscriptSetting()).toBe(true);
++  await restored.setNativeTranscriptSetting(false);
++  expect((await coldStart()).getNativeTranscriptSetting()).toBe(false);
++});
++
++it("keeps a slow earlier write from overwriting the latest switch position on restart", async () => {
++  const settings = await coldStart();
++  const storage = await import("expo-secure-store");
++  const slow = deferred();
++  vi.mocked(storage.setItemAsync).mockImplementationOnce(async (key, value) => {
++    await slow.promise;
++    storage.setItem(key, value);
++  });
++
++  const writes = [true, false, true, false, true, false].map((value) => {
++    const write = settings.setNativeTranscriptSetting(value);
++    expect(settings.getNativeTranscriptSetting()).toBe(value);
++    return write;
++  });
++  await flush();
++  slow.resolve();
++  await Promise.all(writes);
++  expect((await coldStart()).getNativeTranscriptSetting()).toBe(false);
++});
++
++it("keeps a session usable if the keychain is locked and saves later changes when unlocked", async () => {
++  const settings = await coldStart();
++  const storage = await import("expo-secure-store");
++  vi.mocked(storage.setItemAsync).mockRejectedValueOnce(new Error("locked"));
++  await settings.setNativeTranscriptSetting(true);
++  expect(settings.getNativeTranscriptSetting()).toBe(true);
++  await settings.setNativeTranscriptSetting(false);
++  await settings.setNativeTranscriptSetting(true);
++  expect((await coldStart()).getNativeTranscriptSetting()).toBe(true);
++});
+diff --git a/apps/mobile/lib/appearance/native-transcript-setting.ts b/apps/mobile/lib/appearance/native-transcript-setting.ts
+new file mode 100644
+index 0000000..4cc0212
+--- /dev/null
++++ b/apps/mobile/lib/appearance/native-transcript-setting.ts
+@@ -0,0 +1,48 @@
++import * as SecureStore from "expo-secure-store";
++import { useSyncExternalStore } from "react";
++import { Platform } from "react-native";
++
++const storageKey = "rakazo.native-transcript";
++const listeners = new Set<() => void>();
++
++function readSetting() {
++  try {
++    return Platform.OS === "ios" && SecureStore.getItem(storageKey) === "1";
++  } catch {
++    return false;
++  }
++}
++
++// Read before the list mounts so restoring a saved choice never mounts both lists in turn.
++let enabled = readSetting();
++let writing = Promise.resolve();
++
++export function getNativeTranscriptSetting() {
++  return enabled;
++}
++
++function subscribe(listener: () => void) {
++  listeners.add(listener);
++  return () => {
++    listeners.delete(listener);
++  };
++}
++
++export function useNativeTranscriptSetting() {
++  return useSyncExternalStore(subscribe, getNativeTranscriptSetting, getNativeTranscriptSetting);
++}
++
++export function setNativeTranscriptSetting(value: boolean) {
++  if (enabled === value) return writing;
++  enabled = value;
++  // Keep rapid toggles in order on disk while switching the mounted list immediately.
++  writing = writing.then(async () => {
++    try {
++      await SecureStore.setItemAsync(storageKey, value ? "1" : "0");
++    } catch {
++      // A locked keychain still allows the choice for this session.
++    }
++  });
++  for (const listener of listeners) listener();
++  return writing;
++}
+diff --git a/apps/mobile/lib/native/native-transcript.test.ts b/apps/mobile/lib/native/native-transcript.test.ts
+new file mode 100644
+index 0000000..150d5f7
+--- /dev/null
++++ b/apps/mobile/lib/native/native-transcript.test.ts
+@@ -0,0 +1,81 @@
++import { afterEach, expect, it, vi } from "vitest";
++import { duetStatusView, statusForKey } from "../thread/duet-status";
++import { createTranscriptInteractions, transcriptMarkContent } from "./transcript-context";
++
++afterEach(() => vi.unstubAllGlobals());
++
++it("keeps the original list on unsupported platforms and binaries without the module", async () => {
++  vi.resetModules();
++  expect((await import("./native-transcript")).supportsNativeTranscript).toBe(false);
++  vi.resetModules();
++  const { Platform } = await import("react-native");
++  const { requireOptionalNativeModule } = await import("expo");
++  const os = Platform.OS;
++  try {
++    Platform.OS = "android";
++    vi.mocked(requireOptionalNativeModule).mockReturnValue({});
++    expect((await import("./native-transcript")).supportsNativeTranscript).toBe(false);
++  } finally {
++    Platform.OS = os;
++  }
++});
++
++it("declines the whole list if only a subset of the inline views is installed", async () => {
++  vi.resetModules();
++  const { requireOptionalNativeModule } = await import("expo");
++  vi.mocked(requireOptionalNativeModule).mockReturnValue({});
++  vi.stubGlobal("expo", {
++    getViewConfig: (_module: string, name: string) =>
++      name === "RakazoLiveTextFadeView" ? null : {},
++  });
++  const bridge = await import("./native-transcript");
++  expect(bridge.NativeTranscriptView).toBeTruthy();
++  expect(bridge.supportsNativeTranscript).toBe(false);
++});
++
++it("routes gesture events by bubble identity through insertions, replacement and removal", () => {
++  const gestures = createTranscriptInteractions();
++  const first = { quote: vi.fn(), hold: vi.fn() };
++  const second = { quote: vi.fn(), hold: vi.fn() };
++  gestures.register("a", first);
++  const removeOld = gestures.register("b", first);
++  const remove = gestures.register("b", second);
++  removeOld();
++  const quote = { nativeEvent: { index: 2, targetId: "b", translationX: 61 } };
++  const hold = { nativeEvent: { index: 3, targetId: "b", point: { x: 17, y: 51 } } };
++  gestures.onSwipeQuote(quote);
++  gestures.onLongPress(hold);
++  remove();
++  gestures.onSwipeQuote(quote);
++  gestures.onLongPress(hold);
++  expect(second.quote).toHaveBeenCalledOnce();
++  expect(second.hold).toHaveBeenCalledExactlyOnceWith({ x: 17, y: 51 });
++  expect(first.quote).not.toHaveBeenCalled();
++  expect(first.hold).not.toHaveBeenCalled();
++});
++
++it("keeps localized captions for every work glyph and reserves silent dots for composing", () => {
++  const cases = [
++    ["thinking", "orbit"],
++    ["searching", "search"],
++    ["reading", "book"],
++    ["typing", "pencil"],
++    ["checkingApps", "grid"],
++    ["startingTask", "task"],
++    ["taskDone", "check"],
++    ["taskFailed", "warning"],
++    ["taskNeedsYou", "question"],
++    ["taskStopped", "stop"],
++    ["runningCommand", "terminal"],
++    ["clicking", "cursor"],
++    ["uploadingFile", "upload"],
++  ] as const;
++  for (const [key, glyph] of cases) {
++    const view = statusForKey(key);
++    expect(transcriptMarkContent(view)).toEqual({ glyph, text: view.text });
++  }
++  const wait = { kind: "wait", key: "waitingSlot", text: "等待中" } as const;
++  expect(transcriptMarkContent(wait)).toEqual({ glyph: "clock", text: wait.text });
++  const composing = duetStatusView({ composing: true, status: "Typing" });
++  expect(transcriptMarkContent(composing)).toEqual({ glyph: "typing", text: "" });
++});
+diff --git a/apps/mobile/lib/native/native-transcript.ts b/apps/mobile/lib/native/native-transcript.ts
+new file mode 100644
+index 0000000..fa1cf60
+--- /dev/null
++++ b/apps/mobile/lib/native/native-transcript.ts
+@@ -0,0 +1,135 @@
++import { requireNativeView, requireOptionalNativeModule } from "expo";
++import type { Ref } from "react";
++import type { ViewProps } from "react-native";
++import { Platform } from "react-native";
++import type { WorkGlyph } from "../thread/work-mark-motion";
++
++export type TranscriptRect = { x: number; y: number; width: number; height: number };
++export type TranscriptEvent<T> = (event: { nativeEvent: T }) => void;
++export type TranscriptMetrics = {
++  offset: number;
++  contentHeight: number;
++  width: number;
++  height: number;
++};
++export type TranscriptRange = TranscriptMetrics & {
++  first: number;
++  last: number;
++  rowOffsets: Record<string, number>;
++};
++export type TranscriptSwipe = { index: number; targetId: string; translationX: number };
++export type TranscriptHold = { index: number; targetId: string; point: { x: number; y: number } };
++export type TranscriptFlight = {
++  fromRect: TranscriptRect;
++  toRect: TranscriptRect | null;
++  inkColor: string;
++  startedAt: number;
++  durationMs: number;
++};
++export type TranscriptFade = {
++  index: number;
++  paragraphIndex: number;
++  rect: TranscriptRect;
++  durationMs: number;
++};
++export type TranscriptMark = {
++  glyph: WorkGlyph | "typing";
++  text: string;
++  expanded: boolean;
++  tone: string;
++  foreground: string;
++  background: string;
++  border: string;
++  fontSize: number;
++};
++export type TranscriptArc = {
++  variant: "task-left" | "quote-left" | "quote-below" | "transfer-right";
++  tone: "neutral" | "channel" | "completed";
++  color: string;
++  mirror: boolean;
++  strokeWidth: number;
++};
++
++export type NativeTranscriptHandle = {
++  scrollToIndex(index: number, anchor: number): Promise<void>;
++  scrollToBottom(animated: boolean): Promise<void>;
++  scrollToOffset(offset: number, animated: boolean): Promise<void>;
++  keepOffsetOnNextInsert(): Promise<void>;
++  snapshotRectForIndex(index: number): Promise<TranscriptRect | null>;
++};
++
++export type NativeTranscriptProps = ViewProps & {
++  ref?: Ref<NativeTranscriptHandle>;
++  itemCount: number;
++  itemKeys: string[];
++  estimatedHeights?: number[] | null;
++  columnWidth: number;
++  contentInsets: { top: number; bottom: number; left: number; right: number };
++  bottomInsetFollowsKeyboard?: boolean;
++  inverted?: boolean;
++  reducedMotion: boolean;
++  hapticsEnabled: boolean;
++  swipeThreshold: number;
++  drawerEdge: number;
++  sendFlight?: TranscriptFlight | null;
++  liveFade?: TranscriptFade | null;
++  workMark?: TranscriptMark | null;
++  workArc?: TranscriptArc | null;
++  onVisibleRange: TranscriptEvent<TranscriptRange>;
++  onReachTop?: () => void;
++  onScrollBegin: TranscriptEvent<TranscriptMetrics>;
++  onScrollEnd: TranscriptEvent<TranscriptMetrics>;
++  onSwipeQuote: TranscriptEvent<TranscriptSwipe>;
++  onLongPress: TranscriptEvent<TranscriptHold>;
++  onWorkMarkTap?: () => void;
++  onHeightMeasured?: TranscriptEvent<{ index: number; height: number }>;
++};
++export type TranscriptItemProps = ViewProps & { itemKey: string };
++export type TranscriptFadeProps = ViewProps & {
++  liveFade: TranscriptFade | null;
++  appendedOnly?: boolean;
++  reducedMotion: boolean;
++};
++export type TranscriptMarkProps = ViewProps &
++  TranscriptMark & {
++    reducedMotion: boolean;
++    hapticsEnabled: boolean;
++    onTap: () => void;
++  };
++export type TranscriptArcProps = ViewProps & TranscriptArc;
++
++const moduleName = "RakazoNativeTranscript";
++const available = (() => {
++  try {
++    return Boolean(requireOptionalNativeModule(moduleName)) && Platform.OS === "ios";
++  } catch {
++    return false;
++  }
++})();
++
++function transcriptView<Props extends object>(name: string) {
++  if (!available) return null;
++  try {
++    // Expo registers an incomplete component for unknown view names on older binaries.
++    if (globalThis.expo?.getViewConfig && !globalThis.expo.getViewConfig(moduleName, name))
++      return null;
++    return requireNativeView<Props>(moduleName, name);
++  } catch {
++    return null;
++  }
++}
++
++export const NativeTranscriptView = transcriptView<NativeTranscriptProps>(
++  "RakazoNativeTranscriptView",
++);
++export const NativeTranscriptItem = transcriptView<TranscriptItemProps>("RakazoTranscriptItemView");
++export const NativeLiveTextFade = transcriptView<TranscriptFadeProps>("RakazoLiveTextFadeView");
++export const NativeWorkingMark = transcriptView<TranscriptMarkProps>("RakazoWorkingMarkView");
++export const NativeWorkingArc = transcriptView<TranscriptArcProps>("RakazoWorkingArcView");
++export const supportsNativeTranscript = Boolean(
++  NativeTranscriptView &&
++    NativeTranscriptItem &&
++    NativeLiveTextFade &&
++    NativeWorkingMark &&
++    NativeWorkingArc,
++);
+diff --git a/apps/mobile/lib/native/transcript-context.ts b/apps/mobile/lib/native/transcript-context.ts
+new file mode 100644
+index 0000000..d8f2657
+--- /dev/null
++++ b/apps/mobile/lib/native/transcript-context.ts
+@@ -0,0 +1,71 @@
++import { createContext } from "react";
++import type { DuetStatusView } from "../thread/duet-status";
++import type { ThreadListScroll } from "../thread/scroll/thread-list-scroll";
++import { SEND_FLIGHT_MS } from "../thread/send/own-send-motion";
++import { workGlyph } from "../thread/work-mark-motion";
++import type {
++  TranscriptEvent,
++  TranscriptFlight,
++  TranscriptHold,
++  TranscriptMark,
++  TranscriptSwipe,
++} from "./native-transcript";
++
++export type TranscriptActions = {
++  hold: (point: TranscriptHold["point"]) => void;
++  quote?: () => void;
++};
++
++// A single row can contain several independently quotable bubbles. An index alone can
++// also point at a different message by the time a gesture crosses the bridge.
++export function createTranscriptInteractions() {
++  const targets = new Map<string, TranscriptActions>();
++  const onSwipeQuote: TranscriptEvent<TranscriptSwipe> = ({ nativeEvent }) => {
++    targets.get(nativeEvent.targetId)?.quote?.();
++  };
++  const onLongPress: TranscriptEvent<TranscriptHold> = ({ nativeEvent }) => {
++    targets.get(nativeEvent.targetId)?.hold(nativeEvent.point);
++  };
++  return {
++    onSwipeQuote,
++    onLongPress,
++    register(id: string, actions: TranscriptActions) {
++      targets.set(id, actions);
++      return () => {
++        if (targets.get(id) === actions) targets.delete(id);
++      };
++    },
++  };
++}
++
++export const NativeTranscriptContext = createContext<ReturnType<
++  typeof createTranscriptInteractions
++> | null>(null);
++export const NativeItemIndexContext = createContext(0);
++
++export function nativeSendFlight(
++  scroll: Pick<ThreadListScroll, "flight">,
++  inkColor: string,
++): TranscriptFlight | null {
++  const flight = scroll.flight?.latest.current;
++  const origin = scroll.flight?.origin.current;
++  if (!flight?.plain || !origin) return null;
++  const age = Date.now() - flight.startedAt;
++  if (age < 0 || age >= SEND_FLIGHT_MS) return null;
++  // UIKit resolves the destination against the mounted bubble in the same layout pass.
++  return {
++    fromRect: origin,
++    toRect: null,
++    inkColor,
++    startedAt: flight.startedAt,
++    durationMs: SEND_FLIGHT_MS,
++  };
++}
++
++export function transcriptMarkContent(
++  view: DuetStatusView,
++): Pick<TranscriptMark, "glyph" | "text"> {
++  return view.kind === "typing"
++    ? { glyph: "typing", text: "" }
++    : { glyph: workGlyph(view.key), text: view.text };
++}
+diff --git a/apps/mobile/lib/thread/scroll/thread-list-scroll.ts b/apps/mobile/lib/thread/scroll/thread-list-scroll.ts
+index ebde658..60b4f54 100644
+--- a/apps/mobile/lib/thread/scroll/thread-list-scroll.ts
++++ b/apps/mobile/lib/thread/scroll/thread-list-scroll.ts
+@@ -13,9 +13,12 @@ import type {
+ import { Platform } from "react-native";
+ import { useReducedMotion, useSharedValue } from "react-native-reanimated";
+ import type { MobileMessage } from "../../api/mobile-types";
++import { useNativeTranscriptSetting } from "../../appearance/native-transcript-setting";
+ import { helperHeaderOffset, helperOpenTarget } from "../../layout/helper-header-offset";
++import type { TranscriptRect } from "../../native/native-transcript";
++import { supportsNativeTranscript } from "../../native/native-transcript";
+ import type { SendFlight } from "../send/own-send-motion";
+-import { startSendFlight } from "../send/own-send-motion";
++import { SEND_FLIGHT_MS, startSendFlight } from "../send/own-send-motion";
+ import type { SendAttempt } from "../send/thread-feedback";
+ import type { ThreadHistory } from "../thread-history";
+ import { KeyboardScrollBack } from "./keyboard-scroll-back";
+@@ -61,7 +64,13 @@ export function useThreadListScroll({
+     loadingOlderContent,
+     pinnedScrollMetrics,
+   } = history;
+-  const list = useRef<FlatList<ThreadItem<MobileMessage>>>(null);
++  const list = useRef<Pick<
++    FlatList<ThreadItem<MobileMessage>>,
++    "scrollToOffset" | "scrollToIndex"
++  > | null>(null);
++  const nativeTranscript = useNativeTranscriptSetting() && supportsNativeTranscript;
++  const composerRow = useRef<ViewInstance>(null);
++  const origin = useRef<TranscriptRect | null>(null);
+   const pinnedList = useRef<ScrollViewInstance>(null);
+   const helperViewport = useRef<ViewInstance>(null);
+   const helperScrollOffset = useRef(0);
+@@ -79,11 +88,13 @@ export function useThreadListScroll({
+   );
+   const reducedMotion = useReducedMotion();
+   const latest = useRef<SendFlight | null>(null);
++  const recent = useRef<SendFlight[]>([]);
+   const started = useSharedValue(0);
+   const column = useRef(0);
+-  const flight = useMemo(() => ({ latest, started, column }), [started]);
++  const flight = useMemo(() => ({ latest, recent, started, column, origin }), [started]);
+   useLayoutEffect(() => {
+     latest.current = null;
++    recent.current = [];
+     lastFollow.current = null;
+     started.value = 0;
+   }, [threadKey, snap?.threadId, started]);
+@@ -162,6 +173,19 @@ export function useThreadListScroll({
+       !behavior.current.isTrackingUserScroll() &&
+       Math.abs(helperScrollOffset.current) <= 3;
+     latest.current = animate ? startSendFlight(attempt, Date.now()) : null;
++    // Acknowledgements mutate the original flight. Keep the other in-flight sends
++    // available for a confirmed row that mounts after a later send has started.
++    if (nativeTranscript && latest.current?.plain) {
++      const now = latest.current.startedAt;
++      recent.current = recent.current.filter((flight) => now - flight.startedAt < SEND_FLIGHT_MS);
++      recent.current.push(latest.current);
++    }
++    // Read the laid-out input before React clears it, including the keyboard translation.
++    const frame = animate && nativeTranscript ? composerRow.current?.getBoundingClientRect() : null;
++    origin.current =
++      frame && frame.width > 0 && frame.height > 0
++        ? { x: frame.x, y: frame.y, width: frame.width, height: frame.height }
++        : null;
+     started.value = latest.current?.startedAt ?? 0;
+     const action = behavior.current.onOwnSend();
+     performScroll(action, true);
+@@ -289,6 +313,7 @@ export function useThreadListScroll({
+     lastFollow.current = null;
+     started.value = 0;
+     latest.current = null;
++    recent.current = [];
+     behavior.current.onProgrammaticScroll();
+     pendingLiveJump.current = { index, messageId, retries: 0 };
+     setHighlight({ messageId });
+@@ -332,6 +357,7 @@ export function useThreadListScroll({
+     onScrollBeginDrag: (event: ScrollEvent) => {
+       started.value = 0;
+       latest.current = null;
++      recent.current = [];
+       lastFollow.current = null;
+       pendingLiveJump.current = null;
+       clearTimeout(scrollIdleTimer.current);
+@@ -393,6 +419,7 @@ export function useThreadListScroll({
+ 
+   return {
+     list,
++    composerRow: nativeTranscript ? composerRow : undefined,
+     pinnedList,
+     helperViewport,
+     currentOffsetRef: helperScrollOffset,
+diff --git a/apps/mobile/modules/rakazo-native-transcript/expo-module.config.json b/apps/mobile/modules/rakazo-native-transcript/expo-module.config.json
+new file mode 100644
+index 0000000..d954dea
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-transcript/expo-module.config.json
+@@ -0,0 +1,6 @@
++{
++  "platforms": ["apple"],
++  "apple": {
++    "modules": ["RakazoNativeTranscriptModule"]
++  }
++}
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoLiveTextFade.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoLiveTextFade.swift
+new file mode 100644
+index 0000000..93446bc
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoLiveTextFade.swift
+@@ -0,0 +1,144 @@
++import ExpoModulesCore
++import UIKit
++
++final class RakazoLiveTextFadeView: ExpoView {
++  var liveFade: TranscriptFade?
++  var reducedMotion = false
++  var appendedOnly = false
++  private var revealed: Int?
++  private var previousSize = CGSize.zero
++  private var revealRect: CGRect?
++  private let liftKey = "rakazo.paragraphLift"
++  private let lifted = NSHashTable<UIView>.weakObjects()
++
++  override func didMoveToWindow() {
++    super.didMoveToWindow()
++    if window == nil {
++      previousSize = .zero
++      finish()
++    } else {
++      setNeedsLayout()
++    }
++  }
++
++  private func finish() {
++    guard revealRect != nil else { return }
++    revealRect = nil
++    layer.mask = nil
++    layer.removeAnimation(forKey: liftKey)
++    for view in lifted.allObjects { view.layer.removeAnimation(forKey: liftKey) }
++    lifted.removeAllObjects()
++  }
++
++  // The Markdown renderer gives code, tables and adjoining prose separate views.
++  // A single TextKit surface spanning both old and new ink can only be masked safely.
++  private func liftSegments(in parent: UIView, inside rect: CGRect, with lift: CABasicAnimation) {
++    for child in parent.subviews where !child.isHidden && !child.bounds.isEmpty {
++      let frame = child.convert(child.bounds, to: self)
++      guard rect.intersects(frame) else { continue }
++      if rect.contains(frame) {
++        child.layer.add(lift, forKey: liftKey)
++        lifted.add(child)
++      } else if !(child is UIScrollView || child is UIControl || child is UILabel) {
++        liftSegments(in: child, inside: rect, with: lift)
++      }
++    }
++  }
++
++  // The cutout leaves every previously painted paragraph fully opaque.
++  private func fit(_ mask: CAShapeLayer, to rect: CGRect) {
++    mask.frame = bounds
++    let outside = CGMutablePath()
++    outside.addRect(bounds)
++    outside.addRect(rect)
++    mask.path = outside
++    mask.fillRule = .evenOdd
++  }
++
++  override func layoutSubviews() {
++    super.layoutSubviews()
++    guard window != nil else { return }
++    guard !bounds.isEmpty, let fade = liveFade else {
++      finish()
++      if appendedOnly {
++        previousSize = .zero
++        revealed = nil
++      }
++      return
++    }
++    let previous = previousSize
++    previousSize = bounds.size
++    // TextKit keeps tables and code in one bubble. A reflow or remount establishes
++    // a new baseline, never an arrival animation for words already on screen.
++    if reducedMotion || UIAccessibility.isReduceMotionEnabled || fade.durationMs <= 0 ||
++      (appendedOnly && (previous == .zero || bounds.width < previous.width ||
++        bounds.height < previous.height || fade.paragraphIndex < (revealed ?? 0))) {
++      revealed = fade.paragraphIndex
++      finish()
++      return
++    }
++    CATransaction.begin()
++    CATransaction.setDisableActions(true)
++    defer { CATransaction.commit() }
++    // Growth during the sweep must not clip the next line or restart the animation.
++    if let revealRect, let mask = layer.mask as? CAShapeLayer, mask.frame != bounds {
++      fit(mask, to: revealRect)
++      for view in lifted.allObjects {
++        if !view.isDescendant(of: self) || !revealRect.contains(view.convert(view.bounds, to: self)) {
++          view.layer.removeAnimation(forKey: liftKey)
++          lifted.remove(view)
++        }
++      }
++    }
++    guard fade.paragraphIndex != revealed else { return }
++    let region = appendedOnly
++      ? CGRect(x: bounds.minX, y: bounds.minY + previous.height, width: bounds.width,
++               height: bounds.height - previous.height)
++      : bounds
++    let rect = fade.rect == .zero ? region : fade.rect.intersection(region)
++    // TextKit may finish layout after the prop change. Nothing waits for the mask.
++    guard !rect.isEmpty else { return }
++    finish()
++    revealed = fade.paragraphIndex
++    revealRect = rect
++    let mask = CAShapeLayer()
++    fit(mask, to: rect)
++    let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
++    let sweep = CAGradientLayer()
++    sweep.frame = CGRect(
++      x: rtl ? rect.minX - rect.width : rect.minX, y: rect.minY,
++      width: 2 * rect.width, height: rect.height
++    )
++    sweep.startPoint = CGPoint(x: rtl ? 1 : 0, y: 0.5)
++    sweep.endPoint = CGPoint(x: rtl ? 0 : 1, y: 0.5)
++    let opaque = CGColor(gray: 0, alpha: 1)
++    sweep.colors = [opaque, opaque, CGColor(gray: 0, alpha: 0)]
++    mask.addSublayer(sweep)
++
++    CATransaction.setCompletionBlock { [weak self, weak mask] in
++      DispatchQueue.main.async { [weak self, weak mask] in
++        guard let self, let mask, self.layer.mask === mask else { return }
++        self.finish()
++      }
++    }
++    layer.mask = mask
++    let reveal = CABasicAnimation(keyPath: "transform.translation.x")
++    reveal.fromValue = (rtl ? 2 : -2) * rect.width
++    reveal.toValue = 0
++    reveal.duration = fade.durationMs / 1000
++    reveal.timingFunction = CAMediaTimingFunction(name: .easeOut)
++    sweep.add(reveal, forKey: "reveal")
++    // An additive position leaves Fabric's model frames and the renderer's transforms intact.
++    let lift = CABasicAnimation(keyPath: "position.y")
++    lift.isAdditive = true
++    lift.fromValue = 2
++    lift.toValue = 0
++    lift.duration = reveal.duration
++    lift.timingFunction = reveal.timingFunction
++    if !appendedOnly, rect == bounds {
++      layer.add(lift, forKey: liftKey)
++    } else {
++      liftSegments(in: self, inside: rect, with: lift)
++    }
++  }
++}
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscript.podspec b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscript.podspec
+new file mode 100644
+index 0000000..c72f1bf
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscript.podspec
+@@ -0,0 +1,15 @@
++Pod::Spec.new do |s|
++  s.name           = 'RakazoNativeTranscript'
++  s.version        = '0.1.0'
++  s.summary        = 'Hosts chat rows and their interactions in a UIKit transcript'
++  s.author         = ''
++  s.homepage       = 'https://docs.expo.dev/modules/'
++  s.platforms      = { :ios => '16.4' }
++  s.source         = { git: '' }
++  s.static_framework = true
++
++  s.dependency 'ExpoModulesCore'
++
++  s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
++  s.source_files = '**/*.swift'
++end
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscriptModule.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscriptModule.swift
+new file mode 100644
+index 0000000..e59e1d4
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscriptModule.swift
+@@ -0,0 +1,166 @@
++import ExpoModulesCore
++import UIKit
++
++struct TranscriptInsets: Record {
++  @Field var top: CGFloat = 0
++  @Field var bottom: CGFloat = 0
++  @Field var left: CGFloat = 0
++  @Field var right: CGFloat = 0
++}
++
++struct TranscriptFlight: Record {
++  @Field var fromRect: CGRect = .zero
++  @Field var toRect: CGRect?
++  @Field var inkColor: UIColor?
++  @Field var startedAt: Double = 0
++  @Field var durationMs: Double = 0
++}
++
++struct TranscriptFade: Record {
++  @Field var index: Int = 0
++  @Field var paragraphIndex: Int = 0
++  @Field var rect: CGRect = .zero
++  @Field var durationMs: Double = 180
++}
++
++struct TranscriptMark: Record {
++  @Field var glyph: String = "typing"
++  @Field var text: String = ""
++  @Field var expanded: Bool = false
++  @Field var tone: UIColor?
++  @Field var foreground: UIColor?
++  @Field var background: UIColor?
++  @Field var border: UIColor?
++  @Field var fontSize: CGFloat = 15
++}
++
++struct TranscriptArc: Record {
++  @Field var variant: String = "task-left"
++  @Field var tone: String = "neutral"
++  @Field var color: UIColor?
++  @Field var mirror: Bool = false
++  @Field var strokeWidth: CGFloat = 1.25
++}
++
++public final class RakazoNativeTranscriptModule: Module {
++  public func definition() -> ModuleDefinition {
++    Name("RakazoNativeTranscript")
++
++    View(RakazoTranscriptView.self) {
++      ViewName("RakazoNativeTranscriptView")
++      Events(
++        "onVisibleRange", "onReachTop", "onScrollBegin", "onScrollEnd",
++        "onSwipeQuote", "onLongPress", "onWorkMarkTap", "onHeightMeasured"
++      )
++      Prop("itemCount") { (view: RakazoTranscriptView, value: Int) in view.itemCount = value }
++      Prop("itemKeys") { (view: RakazoTranscriptView, value: [String]) in view.itemKeys = value }
++      Prop("estimatedHeights") { (view: RakazoTranscriptView, value: [CGFloat]?) in view.estimatedHeights = value }
++      Prop("columnWidth") { (view: RakazoTranscriptView, value: CGFloat) in view.columnWidth = value }
++      Prop("contentInsets") { (view: RakazoTranscriptView, value: TranscriptInsets) in view.contentInsets = value }
++      Prop("bottomInsetFollowsKeyboard", true) { (view: RakazoTranscriptView, value: Bool) in
++        view.bottomInsetFollowsKeyboard = value
++      }
++      Prop("inverted", true) { (view: RakazoTranscriptView, value: Bool) in view.inverted = value }
++      Prop("reducedMotion") { (view: RakazoTranscriptView, value: Bool) in view.reducedMotion = value }
++      Prop("hapticsEnabled") { (view: RakazoTranscriptView, value: Bool) in view.hapticsEnabled = value }
++      Prop("swipeThreshold") { (view: RakazoTranscriptView, value: CGFloat) in view.swipeThreshold = value }
++      Prop("drawerEdge") { (view: RakazoTranscriptView, value: CGFloat) in view.drawerEdge = value }
++      Prop("sendFlight") { (view: RakazoTranscriptView, value: TranscriptFlight?) in view.sendFlight = value }
++      Prop("liveFade") { (view: RakazoTranscriptView, value: TranscriptFade?) in view.liveFade = value }
++      Prop("workMark") { (view: RakazoTranscriptView, value: TranscriptMark?) in view.workMark = value }
++      Prop("workArc") { (view: RakazoTranscriptView, value: TranscriptArc?) in view.workArc = value }
++      OnViewDidUpdateProps { (view: RakazoTranscriptView) in view.setNeedsLayout() }
++
++      AsyncFunction("scrollToIndex") { (view: RakazoTranscriptView, index: Int, anchor: CGFloat) in
++        MainActor.assumeIsolated { view.scrollToIndex(index, anchor: anchor) }
++      }.runOnQueue(.main)
++      AsyncFunction("scrollToBottom") { (view: RakazoTranscriptView, animated: Bool) in
++        MainActor.assumeIsolated { view.scrollToBottom(animated) }
++      }.runOnQueue(.main)
++      AsyncFunction("scrollToOffset") { (view: RakazoTranscriptView, offset: CGFloat, animated: Bool) in
++        MainActor.assumeIsolated { view.scrollToOffset(offset, animated: animated) }
++      }.runOnQueue(.main)
++      AsyncFunction("keepOffsetOnNextInsert") { (view: RakazoTranscriptView) in
++        MainActor.assumeIsolated { view.keepOffsetOnNextInsert() }
++      }.runOnQueue(.main)
++      AsyncFunction("snapshotRectForIndex") { (view: RakazoTranscriptView, index: Int) -> [String: CGFloat]? in
++        MainActor.assumeIsolated {
++          guard let rect = view.snapshotRectForIndex(index) else { return nil }
++          return ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height]
++        }
++      }.runOnQueue(.main)
++    }
++
++    // Fabric's child position is a window-local index. The key survives both scrolling and inserts.
++    View(RakazoTranscriptItemView.self) {
++      Prop("itemKey") { (view: RakazoTranscriptItemView, value: String) in view.itemKey = value }
++    }
++
++    // Inline views also work in nested replies where multiple marks or arcs can share a row.
++    View(RakazoLiveTextFadeView.self) {
++      Prop("liveFade") { (view: RakazoLiveTextFadeView, value: TranscriptFade?) in view.liveFade = value }
++      Prop("appendedOnly", false) { (view: RakazoLiveTextFadeView, value: Bool) in view.appendedOnly = value }
++      Prop("reducedMotion") { (view: RakazoLiveTextFadeView, value: Bool) in view.reducedMotion = value }
++      OnViewDidUpdateProps { (view: RakazoLiveTextFadeView) in view.setNeedsLayout() }
++    }
++    View(RakazoWorkingMarkView.self) {
++      Events("onTap")
++      Prop("glyph") { (view: RakazoWorkingMarkView, value: String) in view.mark.glyph = value }
++      Prop("text") { (view: RakazoWorkingMarkView, value: String) in view.mark.text = value }
++      Prop("expanded") { (view: RakazoWorkingMarkView, value: Bool) in view.mark.expanded = value }
++      Prop("tone") { (view: RakazoWorkingMarkView, value: UIColor) in view.mark.tone = value }
++      Prop("foreground") { (view: RakazoWorkingMarkView, value: UIColor) in view.mark.foreground = value }
++      Prop("background") { (view: RakazoWorkingMarkView, value: UIColor) in view.mark.background = value }
++      Prop("border") { (view: RakazoWorkingMarkView, value: UIColor) in view.mark.border = value }
++      Prop("fontSize") { (view: RakazoWorkingMarkView, value: CGFloat) in view.mark.fontSize = value }
++      Prop("hapticsEnabled", true) { (view: RakazoWorkingMarkView, value: Bool) in view.hapticsEnabled = value }
++      Prop("reducedMotion") { (view: RakazoWorkingMarkView, value: Bool) in view.reducedMotion = value }
++      OnViewDidUpdateProps { (view: RakazoWorkingMarkView) in view.setNeedsLayout() }
++    }
++    View(RakazoWorkingArcView.self) {
++      Prop("variant") { (view: RakazoWorkingArcView, value: String) in view.arc.variant = value }
++      Prop("tone") { (view: RakazoWorkingArcView, value: String) in view.arc.tone = value }
++      Prop("color") { (view: RakazoWorkingArcView, value: UIColor) in view.arc.color = value }
++      Prop("mirror") { (view: RakazoWorkingArcView, value: Bool) in view.arc.mirror = value }
++      Prop("strokeWidth") { (view: RakazoWorkingArcView, value: CGFloat) in view.arc.strokeWidth = value }
++      OnViewDidUpdateProps { (view: RakazoWorkingArcView) in view.setNeedsLayout() }
++    }
++  }
++}
++
++// Container-level props address the live footer and a particular message. Inline
++// views can instead carry their own props for independently updating siblings.
++@MainActor
++func applyTranscriptDecorations(_ view: RakazoTranscriptView) {
++  func first<T: UIView>(_ type: T.Type, in root: UIView?) -> T? {
++    guard let root else { return nil }
++    if let match = root as? T { return match }
++    for child in root.subviews {
++      if let match = first(type, in: child) { return match }
++    }
++    return nil
++  }
++  if let fade = view.liveFade,
++    let host = first(RakazoLiveTextFadeView.self, in: view.itemHost(for: fade.index)) {
++    host.liveFade = fade
++    host.reducedMotion = view.reducedMotion
++    host.setNeedsLayout()
++  }
++  if let mark = view.workMark, let host = first(RakazoWorkingMarkView.self, in: view.itemHost(for: 0)) {
++    host.mark = mark
++    host.reducedMotion = view.reducedMotion
++    host.hapticsEnabled = view.hapticsEnabled
++    host.onContainerTap = { [weak view, weak host] in
++      if let view, view.workMark != nil {
++        view.onWorkMarkTap()
++      } else {
++        host?.onTap()
++      }
++    }
++    host.setNeedsLayout()
++  }
++  if let arc = view.workArc, let host = first(RakazoWorkingArcView.self, in: view.itemHost(for: 0)) {
++    host.arc = arc
++    host.setNeedsLayout()
++  }
++}
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoSendFlight.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoSendFlight.swift
+new file mode 100644
+index 0000000..be54842
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoSendFlight.swift
+@@ -0,0 +1,131 @@
++import UIKit
++
++/// One clock per send, even when the pending bubble moves from the live header
++/// to its confirmed message row. Only the matched bubble is ever made transparent.
++@MainActor
++final class RakazoSendFlight: NSObject, CAAnimationDelegate {
++  // The send's spring-like ease-out. Duration comes from SEND_FLIGHT_MS in JS.
++  private static let timing = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
++
++  private let request: TranscriptFlight
++  private let marker: String
++  private let deadline: CFTimeInterval
++  private let overlay = UIView()
++  private let ink = CAShapeLayer()
++  private weak var bubble: UIView?
++  private var originalAlpha: CGFloat = 1
++  private var destination = CGRect.zero
++  private(set) var finished = false
++
++  init?(request: TranscriptFlight) {
++    let age = max(0, Date().timeIntervalSince1970 * 1000 - request.startedAt)
++    guard let stamp = Int64(exactly: request.startedAt), request.durationMs > age,
++      !request.fromRect.isEmpty else { return nil }
++    self.request = request
++    marker = "nt:flight:\(stamp)"
++    deadline = CACurrentMediaTime() + (request.durationMs - age) / 1000
++    super.init()
++    overlay.isUserInteractionEnabled = false
++    overlay.accessibilityElementsHidden = true
++    overlay.clipsToBounds = true
++    overlay.layer.cornerRadius = 20
++    overlay.layer.cornerCurve = .continuous
++    overlay.layer.addSublayer(ink)
++  }
++
++  func update(in transcript: RakazoTranscriptView) {
++    guard !finished else { return }
++    let remaining = deadline - CACurrentMediaTime()
++    guard remaining > 0, let window = transcript.window else {
++      finish()
++      return
++    }
++    if bubble?.window !== window || bubble?.accessibilityIdentifier != marker {
++      restoreBubble()
++      guard let target = findBubble(in: transcript), !target.bounds.isEmpty else { return }
++      if overlay.superview == nil {
++        target.layoutIfNeeded()
++        guard let copy = target.snapshotView(afterScreenUpdates: true) else { return }
++        ink.fillColor = (request.inkColor ?? target.backgroundColor ?? .secondarySystemBackground).cgColor
++        copy.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++        overlay.bounds = target.bounds
++        copy.frame = overlay.bounds
++        overlay.addSubview(copy)
++        window.addSubview(overlay)
++      }
++      originalAlpha = target.alpha
++      bubble = target
++      target.alpha = 0
++    }
++    guard let bubble, let index = transcript.index(containing: bubble),
++      let row = transcript.itemHost(for: index),
++      let rowRect = transcript.snapshotRectForIndex(index)
++    else { return }
++    let rect = bubble.convert(bubble.bounds, to: row).offsetBy(dx: rowRect.minX, dy: rowRect.minY)
++    let end = rect.isEmpty ? request.toRect ?? .zero : rect
++    guard !end.isEmpty, end != destination else { return }
++
++    // A second send can move this one's destination. Continue from the displayed
++    // geometry with the original deadline rather than replaying the launch.
++    let start = destination.isEmpty ? request.fromRect : overlay.layer.presentation()?.frame ?? destination
++    destination = end
++    CATransaction.begin()
++    CATransaction.setDisableActions(true)
++    overlay.frame = end
++    ink.frame = overlay.bounds
++    // Grow the ink around an unscaled snapshot. Scaling the entire layer would
++    // stretch a short message to the width of the composer on its first frame.
++    let initialBounds = CGRect(
++      x: (end.width - start.width) / 2, y: (end.height - start.height) / 2,
++      width: start.width, height: start.height)
++    ink.path = UIBezierPath(roundedRect: overlay.bounds.union(initialBounds), cornerRadius: 20).cgPath
++    let size = CABasicAnimation(keyPath: "bounds")
++    size.fromValue = NSValue(cgRect: initialBounds)
++    size.toValue = NSValue(cgRect: overlay.bounds)
++    size.duration = remaining
++    let position = CABasicAnimation(keyPath: "position")
++    position.fromValue = NSValue(cgPoint: CGPoint(x: start.midX, y: start.midY))
++    position.toValue = NSValue(cgPoint: overlay.center)
++    position.duration = remaining
++    let travel = CAAnimationGroup()
++    travel.animations = [position, size]
++    travel.duration = remaining
++    travel.timingFunction = Self.timing
++    travel.delegate = self
++    overlay.layer.add(travel, forKey: "send")
++    CATransaction.commit()
++  }
++
++  private func findBubble(in view: UIView) -> UIView? {
++    if view.accessibilityIdentifier == marker { return view }
++    for child in view.subviews {
++      if let match = findBubble(in: child) { return match }
++    }
++    return nil
++  }
++
++  func detach(_ row: RakazoTranscriptItemView) {
++    if bubble?.isDescendant(of: row) == true { restoreBubble() }
++  }
++
++  private func restoreBubble() {
++    // React may already have cleared the marker when the flight window expired.
++    if bubble?.alpha == 0 { bubble?.alpha = originalAlpha }
++    bubble = nil
++  }
++
++  nonisolated func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
++    if flag { MainActor.assumeIsolated { finish() } }
++  }
++
++  func finish() {
++    guard !finished else { return }
++    finished = true
++    CATransaction.begin()
++    CATransaction.setDisableActions(true)
++    restoreBubble()
++    overlay.layer.removeAnimation(forKey: "send")
++    overlay.removeFromSuperview()
++    CATransaction.commit()
++  }
++}
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptGestures.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptGestures.swift
+new file mode 100644
+index 0000000..ead8c86
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptGestures.swift
+@@ -0,0 +1,181 @@
++import UIKit
++import UIKit.UIGestureRecognizerSubclass
++
++/// Leave the collection's built-in pan delegate intact. Horizontal rows and nested
++/// tables own their drags, and a vertical child keeps the drag while it has room.
++final class TranscriptCollectionView: UICollectionView {
++  override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
++    if gestureRecognizer === panGestureRecognizer {
++      let velocity = panGestureRecognizer.velocity(in: self)
++      if abs(velocity.x) > abs(velocity.y) { return false }
++      var candidate = hitTest(panGestureRecognizer.location(in: self), with: nil)
++      while let view = candidate, view !== self {
++        if let inner = view as? UIScrollView, inner.isScrollEnabled {
++          let top = -inner.adjustedContentInset.top
++          let bottom = inner.contentSize.height + inner.adjustedContentInset.bottom - inner.bounds.height
++          if bottom > top && (velocity.y < 0 ? inner.contentOffset.y < bottom : inner.contentOffset.y > top) {
++            return false
++          }
++        }
++        candidate = view.superview
++      }
++    }
++    return super.gestureRecognizerShouldBegin(gestureRecognizer)
++  }
++}
++
++/// A stock pan may begin before 12 pt. Delay recognition itself, so a rejected
++/// diagonal never cancels the collection's scroll or the RN leftward timestamp pan.
++private final class QuotePan: UIPanGestureRecognizer {
++  private var start = CGPoint.zero
++
++  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
++    super.touchesBegan(touches, with: event)
++    if let touch = touches.first { start = touch.location(in: nil) }
++  }
++
++  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
++    if state == .possible, let point = touches.first?.location(in: nil) {
++      let dx = point.x - start.x
++      let dy = abs(point.y - start.y)
++      if dx < -8 || dy > 12 || (dx > 12 && dx <= 2 * dy) {
++        state = .failed
++        return
++      }
++      guard dx > 12 else { return }
++    }
++    super.touchesMoved(touches, with: event)
++  }
++}
++
++@MainActor
++final class RakazoTranscriptGestures: NSObject, UIGestureRecognizerDelegate {
++  private weak var owner: RakazoTranscriptView?
++  private weak var target: UIView?
++  private var targetId = ""
++  private var crossed = false
++  private let tint = CALayer()
++  private let arrow = UIImageView(image: UIImage(systemName: "arrowshape.turn.up.left"))
++
++  init(owner: RakazoTranscriptView, list: UICollectionView) {
++    self.owner = owner
++    super.init()
++    let swipe = QuotePan(target: self, action: #selector(pan(_:)))
++    swipe.maximumNumberOfTouches = 1
++    swipe.delegate = self
++    list.addGestureRecognizer(swipe)
++    let press = UILongPressGestureRecognizer(target: self, action: #selector(hold(_:)))
++    press.minimumPressDuration = 0.35
++    press.allowableMovement = 10
++    press.delegate = self
++    list.addGestureRecognizer(press)
++    arrow.tintColor = .secondaryLabel
++    arrow.contentMode = .scaleAspectFit
++    arrow.isUserInteractionEnabled = false
++  }
++
++  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
++    guard let owner else { return false }
++    let swipe = gestureRecognizer is QuotePan
++    if swipe && (owner.swipeThreshold <= 0 || touch.location(in: owner).x < owner.drawerEdge) {
++      return false
++    }
++    var candidate = touch.view
++    while let view = candidate, view !== gestureRecognizer.view {
++      if let id = view.accessibilityIdentifier,
++        id.hasPrefix("nt:quote:") || (!swipe && id.hasPrefix("nt:menu:")) {
++        target = view
++        targetId = id
++        return true
++      }
++      if view is UIControl || view.accessibilityTraits.contains(.button)
++        || view.accessibilityTraits.contains(.link) { return false }
++      if let scroll = view as? UIScrollView, scroll.isScrollEnabled,
++        scroll.alwaysBounceHorizontal || scroll.alwaysBounceVertical
++          || scroll.contentSize.width > scroll.bounds.width
++          || scroll.contentSize.height > scroll.bounds.height { return false }
++      candidate = view.superview
++    }
++    return false
++  }
++
++  func detach(_ row: RakazoTranscriptItemView) {
++    if let target, target.isDescendant(of: row) { restore(animated: false) }
++  }
++
++  private var feedback: Bool {
++    owner?.hapticsEnabled == true && UIApplication.shared.applicationState == .active
++  }
++
++  @objc private func pan(_ gesture: UIPanGestureRecognizer) {
++    guard let owner, let target, target.accessibilityIdentifier == targetId,
++      let index = owner.index(containing: target)
++    else {
++      restore(animated: false)
++      return
++    }
++    let limit = owner.swipeThreshold
++    let dx = min(limit, max(0, gesture.translation(in: owner).x))
++    switch gesture.state {
++    case .began, .changed:
++      if gesture.state == .began {
++        target.layer.removeAnimation(forKey: "quoteReturn")
++        let rect = target.convert(target.bounds, to: owner)
++        arrow.frame = CGRect(x: rect.minX + 6, y: rect.midY - 9, width: 18, height: 18)
++        owner.addSubview(arrow)
++      }
++      arrow.alpha = dx / limit
++      target.transform = CGAffineTransform(translationX: dx, y: 0)
++      if dx >= limit && !crossed {
++        crossed = true
++        if feedback { UISelectionFeedbackGenerator().selectionChanged() }
++      }
++    case .ended:
++      if dx >= limit {
++        owner.onSwipeQuote(["index": index, "translationX": dx, "targetId": targetId])
++      }
++      restore(animated: !owner.reducedMotion)
++    case .cancelled, .failed:
++      restore(animated: !owner.reducedMotion)
++    default: break
++    }
++  }
++
++  @objc private func hold(_ gesture: UILongPressGestureRecognizer) {
++    if gesture.state == .changed { return }
++    guard gesture.state == .began, let owner, let target, target.accessibilityIdentifier == targetId,
++      let index = owner.index(containing: target)
++    else {
++      restore(animated: false)
++      return
++    }
++    if !owner.reducedMotion { target.transform = CGAffineTransform(scaleX: 0.98, y: 0.98) }
++    tint.frame = target.bounds
++    tint.cornerRadius = 20
++    tint.backgroundColor = UIColor.tertiarySystemFill.resolvedColor(with: target.traitCollection).cgColor
++    target.layer.addSublayer(tint)
++    if feedback { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
++    let point = gesture.location(in: owner.window)
++    owner.onLongPress(["index": index, "point": ["x": point.x, "y": point.y], "targetId": targetId])
++  }
++
++  private func restore(animated: Bool) {
++    arrow.removeFromSuperview()
++    tint.removeFromSuperlayer()
++    crossed = false
++    if let target {
++      let dx = target.transform.tx
++      target.transform = .identity
++      if animated && dx > 0 {
++        let spring = CASpringAnimation(keyPath: "transform.translation.x")
++        spring.damping = 20
++        spring.stiffness = 260
++        spring.fromValue = dx
++        spring.toValue = 0
++        spring.duration = spring.settlingDuration
++        target.layer.add(spring, forKey: "quoteReturn")
++      }
++    }
++    target = nil
++  }
++}
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptLayout.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptLayout.swift
+new file mode 100644
+index 0000000..92bd9cc
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptLayout.swift
+@@ -0,0 +1,118 @@
++import UIKit
++
++/// Item numbers are in React's newest-first order. UIKit always sees upright frames.
++final class RakazoTranscriptLayout: UICollectionViewLayout {
++  private(set) var keys: [String] = []
++  private(set) var frames: [CGRect] = []
++  private(set) var inverted = true
++  private var size = CGSize.zero
++  private var heightCache: [String: CGFloat] = [:]
++  private var reported = Set<String>()
++  private var measuredWidth: CGFloat = 0
++
++  override var collectionViewContentSize: CGSize { size }
++
++  func update(
++    keys: [String], estimates: [CGFloat]?, viewportWidth: CGFloat, column: CGRect,
++    inverted: Bool, rows: [String: RakazoTranscriptItemView],
++    measured: (Int, CGFloat) -> Void
++  ) {
++    if self.keys != keys {
++      let live = Set(keys)
++      reported.formIntersection(live)
++      heightCache = heightCache.filter { reported.contains($0.key) }
++      self.keys = keys
++    }
++    if measuredWidth != column.width {
++      measuredWidth = column.width
++      heightCache.removeAll(keepingCapacity: true)
++    }
++
++    // Yoga owns the size even before a cell becomes visible. The estimate includes the
++    // receipt slot; its measured replacement already contains that same 14 + 3 pt.
++    var next = Array(repeating: CGRect.zero, count: keys.count)
++    var y: CGFloat = 0
++    for position in keys.indices {
++      let index = inverted ? keys.count - 1 - position : position
++      let key = keys[index]
++      if let bounds = rows[key]?.bounds, bounds.width > 0, abs(bounds.width - column.width) < 1 {
++        heightCache[key] = bounds.height
++        if reported.insert(key).inserted { measured(index, bounds.height) }
++      }
++      let estimate = estimates.flatMap { $0.indices.contains(index) ? $0[index] : nil }
++      let height = heightCache[key] ?? max(0, estimate ?? 72)
++      heightCache[key] = height
++      next[index] = CGRect(x: column.minX, y: y, width: column.width, height: height)
++      y += height
++    }
++    self.inverted = inverted
++    let newSize = CGSize(width: viewportWidth, height: y)
++    if frames != next || size != newSize {
++      frames = next
++      size = newSize
++      invalidateLayout()
++    }
++  }
++
++  /// Locate the first physical row in logarithmic time. A long conversation costs
++  /// only the visible rows during a pan, including when the header is empty.
++  func indices(in rect: CGRect) -> [Int] {
++    func item(_ position: Int) -> Int { inverted ? frames.count - 1 - position : position }
++    var low = 0
++    var high = frames.count
++    while low < high {
++      let mid = (low + high) / 2
++      if frames[item(mid)].maxY <= rect.minY {
++        low = mid + 1
++      } else {
++        high = mid
++      }
++    }
++    var result: [Int] = []
++    for position in low..<frames.count {
++      let index = item(position)
++      if frames[index].minY >= rect.maxY { break }
++      if frames[index].height > 0 { result.append(index) }
++    }
++    return result
++  }
++
++  override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
++    indices(in: rect).compactMap { layoutAttributesForItem(at: IndexPath(item: $0, section: 0)) }
++  }
++
++  override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
++    guard frames.indices.contains(indexPath.item) else { return nil }
++    let attributes = UICollectionViewLayoutAttributes(forCellWith: indexPath)
++    attributes.frame = frames[indexPath.item]
++    return attributes
++  }
++}
++
++/// Only the empty UIKit shell is recycled. The Fabric child belongs to its stable key.
++final class RakazoTranscriptCell: UICollectionViewCell {
++  static let classes = ["line", "bubble", "card", "document"]
++  private weak var row: RakazoTranscriptItemView?
++
++  static func identifier(height: CGFloat) -> String {
++    switch height {
++    case ..<64: return classes[0]
++    case ..<144: return classes[1]
++    case ..<320: return classes[2]
++    default: return classes[3]
++    }
++  }
++
++  func host(_ next: RakazoTranscriptItemView?) {
++    if row !== next, row?.superview === contentView { row?.removeFromSuperview() }
++    row = next
++    guard let next, next.superview !== contentView else { return }
++    next.removeFromSuperview()
++    contentView.addSubview(next)
++  }
++
++  override func prepareForReuse() {
++    host(nil)
++    super.prepareForReuse()
++  }
++}
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptPalette.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptPalette.swift
+new file mode 100644
+index 0000000..58dd376
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptPalette.swift
+@@ -0,0 +1,28 @@
++import UIKit
++
++// RN resolves the user's theme before sending the tokens. Resolve dynamic UIKit fallbacks
++// against this view's traits each time we put a CGColor on a layer.
++@MainActor
++struct RakazoTranscriptPalette {
++  let foreground: UIColor
++  let fill: UIColor
++  let border: CGColor
++  let workingInk: CGColor
++
++  init(_ mark: TranscriptMark, traits: UITraitCollection) {
++    let surface: UIColor = mark.glyph == "typing" ? .secondarySystemBackground : .systemBackground
++    foreground = (mark.foreground ?? .label).resolvedColor(with: traits)
++    fill = (mark.background ?? surface).resolvedColor(with: traits)
++    border = (mark.border ?? .separator).resolvedColor(with: traits).cgColor
++    // duetWorkspaceTokens.statusWorkingInk: #B85432 in light, #E58965 in dark.
++    workingInk = (mark.tone ?? .systemOrange).resolvedColor(with: traits).cgColor
++  }
++
++  static func stroke(for arc: TranscriptArc, traits: UITraitCollection) -> CGColor {
++    // duetWorkspaceTokens.stemNeutralStroke: #B0ACA5 / #8E8A83.
++    // stemChannelStroke (also completed): #2E9B4E / #3CC166.
++    let channel = arc.tone == "channel" || arc.tone == "completed"
++    let fallback: UIColor = channel ? .systemGreen : .tertiaryLabel
++    return (arc.color ?? fallback).resolvedColor(with: traits).cgColor
++  }
++}
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptView.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptView.swift
+new file mode 100644
+index 0000000..cda397e
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptView.swift
+@@ -0,0 +1,459 @@
++import ExpoModulesCore
++import UIKit
++
++final class RakazoTranscriptItemView: ExpoView {
++  weak var transcript: RakazoTranscriptView?
++  var itemKey = "" { didSet { transcript?.setNeedsLayout() } }
++
++  // Fabric writes bounds even when an overscan row is not in a cell yet.
++  override var bounds: CGRect {
++    didSet {
++      if bounds.size != oldValue.size { transcript?.setNeedsLayout() }
++    }
++  }
++}
++
++final class RakazoTranscriptView: ExpoView, UICollectionViewDataSource, UICollectionViewDelegate {
++  let onVisibleRange = EventDispatcher()
++  let onReachTop = EventDispatcher()
++  let onScrollBegin = EventDispatcher()
++  let onScrollEnd = EventDispatcher()
++  let onSwipeQuote = EventDispatcher()
++  let onLongPress = EventDispatcher()
++  let onWorkMarkTap = EventDispatcher()
++  let onHeightMeasured = EventDispatcher()
++
++  var itemCount = 0
++  var itemKeys: [String] = []
++  var estimatedHeights: [CGFloat]?
++  var columnWidth: CGFloat = 0
++  var contentInsets = TranscriptInsets()
++  var bottomInsetFollowsKeyboard = true { didSet { installKeyboardGuide() } }
++  var inverted = true
++  var reducedMotion = false
++  var hapticsEnabled = true
++  var swipeThreshold: CGFloat = 0
++  var drawerEdge: CGFloat = 0
++  var sendFlight: TranscriptFlight?
++  var liveFade: TranscriptFade?
++  var workMark: TranscriptMark?
++  var workArc: TranscriptArc?
++
++  private let arrangement = RakazoTranscriptLayout()
++  private lazy var list = TranscriptCollectionView(frame: .zero, collectionViewLayout: arrangement)
++  private lazy var gestures = RakazoTranscriptGestures(owner: self, list: list)
++  private var mounted: [ObjectIdentifier: RakazoTranscriptItemView] = [:]
++  private var rows: [String: RakazoTranscriptItemView] = [:]
++  private var layingOut = false
++  private var keepNextInsert = false
++  private var pendingOffset: CGFloat?
++  private var pendingJump: (key: String, anchor: CGFloat)?
++  private var lastRangeTime: CFTimeInterval = 0
++  private var lastRange: NSDictionary?
++  private var rangeScheduled = false
++  private var trackingDrag = false
++  private var endingDrag = false
++  private var historyEdge: String?
++  private var flights: [Double: RakazoSendFlight] = [:]
++  private var lastFlightStart: Double = 0
++  private let keyboard = TranscriptKeyboardEdge()
++  private var syncKeyboardUntil: CFTimeInterval = 0
++  private var displayLink: CADisplayLink?
++
++  required init(appContext: AppContext? = nil) {
++    super.init(appContext: appContext)
++    list.backgroundColor = .clear
++    list.alwaysBounceVertical = true
++    list.keyboardDismissMode = .interactive
++    list.delaysContentTouches = false
++    list.canCancelContentTouches = true
++    list.panGestureRecognizer.requiresExclusiveTouchType = false
++    list.automaticallyAdjustsScrollIndicatorInsets = false
++    list.allowsSelection = false
++    list.isPrefetchingEnabled = false
++    // react-native-screens' marker only accepts direct scroll views. The Expo
++    // parent would hide this one, so apply threadScrollEdgeEffects here.
++    #if compiler(>=6.2)
++    if #available(iOS 26.0, *) {
++      list.topEdgeEffect.isHidden = true
++      list.bottomEdgeEffect.isHidden = true
++      list.leftEdgeEffect.isHidden = true
++      list.rightEdgeEffect.isHidden = true
++    }
++    #endif
++    for identifier in RakazoTranscriptCell.classes {
++      list.register(RakazoTranscriptCell.self, forCellWithReuseIdentifier: identifier)
++    }
++    list.dataSource = self
++    list.delegate = self
++    addSubview(list)
++    _ = gestures
++  }
++
++  deinit { displayLink?.invalidate() }
++
++  // Fabric indices describe the current React window, not the entire data source.
++  // UIKit owns the physical subviews, so neither hook calls the default index-based mount.
++  override func mountChildComponentView(_ childComponentView: UIView, index: Int) {
++    guard let row = childComponentView as? RakazoTranscriptItemView else { return }
++    mounted[ObjectIdentifier(row)] = row
++    row.transcript = self
++    setNeedsLayout()
++  }
++
++  override func unmountChildComponentView(_ childComponentView: UIView, index: Int) {
++    guard let row = mounted.removeValue(forKey: ObjectIdentifier(childComponentView)) else { return }
++    gestures.detach(row)
++    for flight in flights.values { flight.detach(row) }
++    row.transcript = nil
++    if rows[row.itemKey] === row { rows.removeValue(forKey: row.itemKey) }
++    row.removeFromSuperview()
++    setNeedsLayout()
++  }
++
++  func itemHost(for index: Int) -> RakazoTranscriptItemView? {
++    guard arrangement.keys.indices.contains(index) else { return nil }
++    return rows[arrangement.keys[index]]
++  }
++
++  func index(containing target: UIView) -> Int? {
++    var ancestor: UIView? = target
++    while let view = ancestor {
++      if let row = view as? RakazoTranscriptItemView, row.transcript === self {
++        return arrangement.keys.firstIndex(of: row.itemKey)
++      }
++      ancestor = view.superview
++    }
++    return nil
++  }
++
++  func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
++    arrangement.keys.count
++  }
++
++  func collectionView(_ collectionView: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
++    let identifier = RakazoTranscriptCell.identifier(height: arrangement.frames[path.item].height)
++    let cell = collectionView.dequeueReusableCell(withReuseIdentifier: identifier, for: path)
++    (cell as? RakazoTranscriptCell)?.host(itemHost(for: path.item))
++    return cell
++  }
++
++  override func safeAreaInsetsDidChange() {
++    super.safeAreaInsetsDidChange()
++    setNeedsLayout()
++  }
++
++  override func layoutSubviews() {
++    super.layoutSubviews()
++    guard !layingOut, !bounds.isEmpty, itemKeys.count == itemCount else { return }
++    layingOut = true
++    defer { layingOut = false }
++
++    let oldKeys = arrangement.keys
++    let follow = oldKeys.isEmpty || (distanceFromBottom <= 0.5 && !keepNextInsert)
++    let oldY = list.contentOffset.y
++    let visible = list.bounds.inset(by: list.verticalScrollIndicatorInsets)
++    let anchor = follow ? nil : arrangement.indices(in: visible).first { itemKeys.contains(oldKeys[$0]) }
++    let anchorY = anchor.map { arrangement.frames[$0].minY - oldY }
++
++    rows.removeAll(keepingCapacity: true)
++    for row in mounted.values { rows[row.itemKey] = row }
++    list.frame = bounds
++    let available = max(0, bounds.width - contentInsets.left - contentInsets.right)
++    let width = columnWidth > 0 ? min(columnWidth, available) : available
++    let column = CGRect(x: contentInsets.left + (available - width) / 2, y: 0, width: width, height: 0)
++    arrangement.update(
++      keys: itemKeys, estimates: estimatedHeights, viewportWidth: bounds.width,
++      column: column, inverted: inverted, rows: rows
++    ) { index, height in
++      onHeightMeasured(["index": index, "height": height])
++    }
++    if oldKeys != itemKeys { lastRange = nil }
++    if oldKeys.count != itemKeys.count {
++      if itemKeys.count > oldKeys.count { keepNextInsert = false }
++      list.reloadData()
++    }
++    // Resolve UICollectionView's new scroll extent before setting the offset.
++    if list.contentSize != arrangement.collectionViewContentSize { list.layoutIfNeeded() }
++    updateInsets()
++    var y = follow ? bottomY : oldY
++    if let anchor, let anchorY, let index = itemKeys.firstIndex(of: oldKeys[anchor]) {
++      y = arrangement.frames[index].minY - anchorY
++    }
++    // A jump into unmounted history first uses estimates. Centre the real row once
++    // its window arrives, unless the reader has since touched the list.
++    if let offset = pendingOffset, !itemKeys.isEmpty {
++      y = bottomY - offset
++      pendingOffset = nil
++    } else if let jump = pendingJump, let index = itemKeys.firstIndex(of: jump.key) {
++      y = alignedY(index, anchor: jump.anchor)
++      if rows[jump.key] != nil { pendingJump = nil }
++    }
++    move(to: y, animated: false)
++    list.layoutIfNeeded()
++    // A new Fabric window can fill visible empty cells without a data-source change.
++    for path in list.indexPathsForVisibleItems {
++      (list.cellForItem(at: path) as? RakazoTranscriptCell)?.host(itemHost(for: path.item))
++    }
++    applyTranscriptDecorations(self)
++    updateFlights()
++    scheduleRange()
++  }
++
++  private var topY: CGFloat { -list.adjustedContentInset.top }
++  private var bottomY: CGFloat {
++    max(topY, arrangement.collectionViewContentSize.height + list.adjustedContentInset.bottom - list.bounds.height)
++  }
++  private var distanceFromBottom: CGFloat { max(0, bottomY - list.contentOffset.y) }
++
++  private func move(to y: CGFloat, animated: Bool) {
++    let clamped = min(bottomY, max(topY, y))
++    guard abs(list.contentOffset.y - clamped) > 0.01 else { return }
++    // A distant jump mounts its destination, not hundreds of intervening rows.
++    // Glide only through a fully mounted stretch of the transcript.
++    let destination = CGRect(x: 0, y: clamped, width: bounds.width, height: bounds.height)
++    let glide = animated && !reducedMotion &&
++      arrangement.indices(in: list.bounds.union(destination)).allSatisfy { itemHost(for: $0) != nil }
++    list.setContentOffset(CGPoint(x: 0, y: clamped), animated: glide)
++  }
++
++  private func alignedY(_ index: Int, anchor: CGFloat) -> CGFloat {
++    let row = arrangement.frames[index]
++    let insets = list.verticalScrollIndicatorInsets
++    let travel = list.bounds.height - insets.top - insets.bottom - row.height
++    let fraction = min(1, max(0, anchor))
++    return row.minY - insets.top - travel * (inverted ? 1 - fraction : fraction)
++  }
++
++  func scrollToIndex(_ index: Int, anchor: CGFloat) {
++    pendingOffset = nil
++    lastRange = nil
++    layoutIfNeeded()
++    guard arrangement.frames.indices.contains(index) else { return }
++    pendingJump = itemHost(for: index) == nil ? (arrangement.keys[index], anchor) : nil
++    move(to: alignedY(index, anchor: anchor), animated: pendingJump == nil)
++    scheduleRange()
++  }
++
++  func scrollToBottom(_ animated: Bool) {
++    scrollToOffset(0, animated: animated)
++  }
++
++  func scrollToOffset(_ offset: CGFloat, animated: Bool) {
++    pendingJump = nil
++    pendingOffset = nil
++    lastRange = nil
++    layoutIfNeeded()
++    guard !list.bounds.isEmpty, !arrangement.keys.isEmpty else {
++      pendingOffset = offset
++      return
++    }
++    move(to: bottomY - offset, animated: animated)
++    scheduleRange()
++  }
++
++  func keepOffsetOnNextInsert() { keepNextInsert = true }
++
++  func snapshotRectForIndex(_ index: Int) -> CGRect? {
++    guard let window, arrangement.frames.indices.contains(index) else { return nil }
++    return list.convert(arrangement.frames[index], to: window)
++  }
++
++  // MARK: - Scroll events
++
++  private var metrics: [String: Any] {
++    let insets = list.adjustedContentInset
++    return [
++      "offset": distanceFromBottom,
++      "contentHeight": arrangement.collectionViewContentSize.height + insets.top + insets.bottom,
++      "width": bounds.width, "height": bounds.height,
++    ]
++  }
++
++  func scrollViewDidScroll(_ scrollView: UIScrollView) {
++    if !layingOut { scheduleRange() }
++  }
++
++  func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
++    pendingJump = nil
++    pendingOffset = nil
++    if endingDrag { onScrollEnd(metrics) }
++    historyEdge = nil
++    trackingDrag = true
++    endingDrag = false
++    cancelFlights()
++    onScrollBegin(metrics)
++  }
++
++  func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
++    if !decelerate { endDrag() }
++  }
++
++  func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { endDrag() }
++
++  private func endDrag() {
++    guard trackingDrag else { return }
++    endingDrag = true
++    scheduleRange()
++  }
++
++  private func scheduleRange() {
++    guard !rangeScheduled, window != nil, !bounds.isEmpty else { return }
++    let wait = max(0, lastRangeTime + 0.080 - CACurrentMediaTime())
++    rangeScheduled = true
++    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
++      guard let self else { return }
++      self.rangeScheduled = false
++      guard self.window != nil else { return }
++      self.lastRangeTime = CACurrentMediaTime()
++      self.publishRange()
++    }
++  }
++
++  private func publishRange() {
++    let visible = arrangement.indices(in: list.bounds.inset(by: list.verticalScrollIndicatorInsets))
++    // Fabric measurements use Yoga's absolute origin for every row. Media visibility
++    // needs the offset UIKit actually applied when placing these rows in the list.
++    var offsets: [String: CGFloat] = [:]
++    for index in visible { offsets[String(index)] = arrangement.frames[index].minY - list.bounds.minY }
++    var event = metrics
++    event["first"] = visible.min() ?? 0
++    event["last"] = visible.max() ?? 0
++    event["rowOffsets"] = offsets
++    if lastRange?.isEqual(to: event) != true {
++      lastRange = event as NSDictionary
++      onVisibleRange(event)
++    }
++    // thread-paging accepts only detached, user-driven requests. An initial
++    // short window must not consume the first request before the reader drags.
++    if trackingDrag && distanceFromBottom > 80 && list.contentOffset.y - topY < bounds.height * 0.8 {
++      let edge = arrangement.keys.dropLast().last
++      if edge != historyEdge {
++        historyEdge = edge
++        onReachTop()
++      }
++    } else {
++      historyEdge = nil
++    }
++    if endingDrag {
++      trackingDrag = false
++      endingDrag = false
++      onScrollEnd(metrics)
++    }
++  }
++
++  // MARK: - Keyboard and flights
++
++  override func didMoveToWindow() {
++    super.didMoveToWindow()
++    lastRange = nil
++    installKeyboardGuide()
++    if window == nil {
++      cancelFlights()
++      displayLink?.invalidate()
++      displayLink = nil
++      endingDrag = false
++      trackingDrag = false
++    } else {
++      setNeedsLayout()
++    }
++  }
++
++  private func installKeyboardGuide() {
++    keyboard.removeFromSuperview()
++    guard bottomInsetFollowsKeyboard, let window else { return }
++    // The parent already translates with the composer. Read the keyboard in window
++    // coordinates, so only its *remaining* overlap can add a second inset.
++    keyboard.owner = self
++    keyboard.isUserInteractionEnabled = false
++    keyboard.translatesAutoresizingMaskIntoConstraints = false
++    window.addSubview(keyboard)
++    NSLayoutConstraint.activate([
++      keyboard.topAnchor.constraint(equalTo: window.keyboardLayoutGuide.topAnchor),
++      keyboard.leftAnchor.constraint(equalTo: window.leftAnchor),
++      keyboard.rightAnchor.constraint(equalTo: window.leftAnchor, constant: 1),
++      keyboard.bottomAnchor.constraint(equalTo: window.bottomAnchor),
++    ])
++  }
++
++  fileprivate func trackKeyboard() {
++    syncKeyboardUntil = CACurrentMediaTime() + UIView.inheritedAnimationDuration + 0.1
++    startClock()
++  }
++
++  private func updateInsets() {
++    var overlap: CGFloat = 0
++    if bottomInsetFollowsKeyboard, let window, keyboard.superview === window {
++      let frame = keyboard.layer.presentation()?.frame ?? keyboard.frame
++      if frame.height > window.safeAreaInsets.bottom {
++        overlap = max(0, convert(bounds, to: window).maxY - frame.minY)
++      }
++    }
++    let extraTop = list.adjustedContentInset.top - list.contentInset.top
++    let extraBottom = list.adjustedContentInset.bottom - list.contentInset.bottom
++    let bottom = contentInsets.bottom + overlap
++    let top = inverted
++      ? max(contentInsets.top, bounds.height - bottom - arrangement.collectionViewContentSize.height)
++      : contentInsets.top
++    let insets = UIEdgeInsets(top: top - extraTop, left: 0, bottom: bottom - extraBottom, right: 0)
++    if list.contentInset != insets { list.contentInset = insets }
++    list.verticalScrollIndicatorInsets = UIEdgeInsets(top: contentInsets.top, left: 0, bottom: bottom, right: 0)
++  }
++
++  private func updateFlights() {
++    guard !reducedMotion, window != nil else {
++      // The send action has already fired its single light impact in thread-send.ts.
++      cancelFlights()
++      return
++    }
++    if let request = sendFlight, request.startedAt > lastFlightStart {
++      lastFlightStart = request.startedAt
++      flights[request.startedAt] = RakazoSendFlight(request: request)
++    }
++    guard !flights.isEmpty else { return }
++    for flight in flights.values { flight.update(in: self) }
++    flights = flights.filter { !$0.value.finished }
++    if !flights.isEmpty { startClock() }
++  }
++
++  private func cancelFlights() {
++    for flight in flights.values { flight.finish() }
++    flights.removeAll()
++  }
++
++  private func startClock() {
++    guard displayLink == nil, window != nil else { return }
++    let link = CADisplayLink(target: TranscriptFrameTarget(self), selector: #selector(TranscriptFrameTarget.tick))
++    link.add(to: .main, forMode: .common)
++    displayLink = link
++  }
++
++  fileprivate func tick() {
++    let syncing = CACurrentMediaTime() < syncKeyboardUntil || keyboard.layer.animationKeys()?.isEmpty == false
++    if syncing {
++      let follow = distanceFromBottom <= 0.5
++      updateInsets()
++      if follow { move(to: bottomY, animated: false) }
++    }
++    if !flights.isEmpty { updateFlights() }
++    if !syncing && flights.isEmpty {
++      displayLink?.invalidate()
++      displayLink = nil
++    }
++  }
++}
++
++private final class TranscriptKeyboardEdge: UIView {
++  weak var owner: RakazoTranscriptView?
++  override func layoutSubviews() {
++    super.layoutSubviews()
++    owner?.trackKeyboard()
++  }
++}
++
++@MainActor
++private final class TranscriptFrameTarget: NSObject {
++  weak var view: RakazoTranscriptView?
++  init(_ view: RakazoTranscriptView) { self.view = view }
++  @objc func tick() { view?.tick() }
++}
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingArc.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingArc.swift
+new file mode 100644
+index 0000000..d9d7668
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingArc.swift
+@@ -0,0 +1,68 @@
++import ExpoModulesCore
++import UIKit
++
++final class RakazoWorkingArcView: ExpoView {
++  var arc = TranscriptArc()
++  private let stroke = CAShapeLayer()
++
++  required init(appContext: AppContext? = nil) {
++    super.init(appContext: appContext)
++    isUserInteractionEnabled = false
++    accessibilityElementsHidden = true
++    stroke.fillColor = nil
++    stroke.lineCap = .round
++    stroke.lineJoin = .round
++    stroke.allowsEdgeAntialiasing = true
++    layer.addSublayer(stroke)
++  }
++
++  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
++    super.traitCollectionDidChange(previousTraitCollection)
++    setNeedsLayout()
++  }
++
++  override func layoutSubviews() {
++    super.layoutSubviews()
++    // Match the SVG's centered 20pt viewBox, including rectangular slots and RTL.
++    let scale = min(bounds.width, bounds.height) / 20
++    func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
++      CGPoint(
++        x: bounds.width / 2 + (arc.mirror ? 10 - x : x - 10) * scale,
++        y: bounds.height / 2 + (y - 10) * scale
++      )
++    }
++    let path = CGMutablePath()
++    switch arc.variant {
++    case "task-left":
++      path.move(to: point(2.2, 19))
++      path.addLine(to: point(2.2, 15.6))
++      path.addCurve(to: point(15.6, 2.6), control1: point(2.2, 8.2), control2: point(8.2, 2.6))
++      path.addLine(to: point(19, 2.6))
++    case "quote-left":
++      path.move(to: point(2, 1))
++      path.addLine(to: point(2, 6))
++      path.addCurve(to: point(14, 18), control1: point(2, 12.63), control2: point(7.37, 18))
++      path.addLine(to: point(19, 18))
++    case "quote-below":
++      path.move(to: point(18, 3))
++      path.addLine(to: point(13, 3))
++      path.addCurve(to: point(2, 14), control1: point(6.92, 3), control2: point(2, 7.92))
++      path.addLine(to: point(2, 18))
++    case "transfer-right":
++      path.move(to: point(1, 3))
++      path.addLine(to: point(6, 3))
++      path.addCurve(to: point(18, 15), control1: point(12.63, 3), control2: point(18, 8.37))
++      path.addLine(to: point(18, 19))
++    default:
++      break
++    }
++    CATransaction.begin()
++    CATransaction.setDisableActions(true)
++    stroke.frame = bounds
++    stroke.contentsScale = max(1, traitCollection.displayScale)
++    stroke.lineWidth = arc.strokeWidth * scale
++    stroke.strokeColor = RakazoTranscriptPalette.stroke(for: arc, traits: traitCollection)
++    stroke.path = path
++    CATransaction.commit()
++  }
++}
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingMark.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingMark.swift
+new file mode 100644
+index 0000000..1264b89
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingMark.swift
+@@ -0,0 +1,343 @@
++import ExpoModulesCore
++import UIKit
++
++private enum WorkGlyph: String {
++  case book, check, clock, cursor, grid, orbit, pencil, question
++  case search, stop, task, terminal, upload, warning, typing
++}
++
++final class RakazoWorkingMarkView: ExpoView {
++  let onTap = EventDispatcher()
++  var onContainerTap: (() -> Void)?
++  var mark = TranscriptMark()
++  var reducedMotion = false
++  var hapticsEnabled = true
++
++  private let capsule = UIView()
++  private let title = UILabel()
++  private let icon = CALayer()
++  private var lastWidth: CGFloat = 0
++  private var displayed: WorkGlyph?
++  private var wasReduced = false
++
++  required init(appContext: AppContext? = nil) {
++    super.init(appContext: appContext)
++    isAccessibilityElement = true
++    capsule.isUserInteractionEnabled = false
++    capsule.layer.cornerCurve = .continuous
++    title.lineBreakMode = .byTruncatingTail
++    capsule.addSubview(title)
++    addSubview(capsule)
++    layer.addSublayer(icon)
++    addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
++  }
++
++  @objc private func tapped() {
++    if let onContainerTap { onContainerTap() } else { onTap() }
++  }
++
++  override func accessibilityActivate() -> Bool {
++    tapped()
++    return true
++  }
++
++  override func didMoveToWindow() {
++    super.didMoveToWindow()
++    if window == nil {
++      clearIcon()
++      displayed = nil
++    } else {
++      setNeedsLayout()
++    }
++  }
++
++  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
++    super.traitCollectionDidChange(previousTraitCollection)
++    setNeedsLayout()
++  }
++
++  override func layoutSubviews() {
++    super.layoutSubviews()
++    guard window != nil else { return }
++    let glyph = WorkGlyph(rawValue: mark.glyph) ?? .typing
++    let typing = glyph == .typing
++    let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
++    let colors = RakazoTranscriptPalette(mark, traits: traitCollection)
++    accessibilityTraits = mark.expanded ? [.button, .selected] : .button
++    title.text = typing ? nil : mark.text
++    title.textAlignment = rtl ? .right : .left
++    title.font = .systemFont(ofSize: mark.fontSize, weight: .medium)
++    title.textColor = colors.foreground
++    // Feed the intrinsic width back to Yoga only when it changes. maxWidth stays in RN.
++    let inset: CGFloat = typing ? 12.5 : 10.7
++    let artWidth: CGFloat = typing ? 29 : 18
++    let textStart = inset + artWidth + (typing ? 0 : 6)
++    let width: CGFloat = typing ? 54 : ceil(textStart + title.intrinsicContentSize.width + inset)
++    if width != lastWidth {
++      lastWidth = width
++      setViewSize(CGSize(width: width, height: 36))
++    }
++    guard !bounds.isEmpty else { return }
++
++    CATransaction.begin()
++    CATransaction.setDisableActions(true)
++    defer { CATransaction.commit() }
++    capsule.frame = bounds
++    capsule.layer.cornerRadius = bounds.height / 2
++    capsule.layer.borderWidth = typing ? 0 : 0.7
++    capsule.layer.borderColor = colors.border
++    capsule.backgroundColor = colors.fill
++    title.frame = CGRect(
++      x: rtl ? inset : textStart, y: 0,
++      width: max(0, bounds.width - textStart - inset), height: bounds.height
++    )
++    icon.bounds = CGRect(x: 0, y: 0, width: artWidth, height: 18)
++    let anchor = inset + artWidth / 2
++    icon.position = CGPoint(x: rtl ? bounds.maxX - anchor : bounds.minX + anchor, y: bounds.midY)
++
++    let reduced = reducedMotion || UIAccessibility.isReduceMotionEnabled
++    if displayed != glyph || reduced != wasReduced {
++      let previous = displayed
++      clearIcon()
++      if glyph == .typing || glyph == .orbit {
++        drawDots(typing: typing, reduced: reduced)
++      } else {
++        drawSymbol(glyph, reduced: reduced)
++      }
++      if let previous, previous != glyph, !reduced {
++        transition(from: previous, to: glyph, rtl: rtl)
++      }
++      displayed = glyph
++      wasReduced = reduced
++    }
++    for case let part as CAShapeLayer in icon.sublayers ?? [] {
++      part.contentsScale = max(1, traitCollection.displayScale)
++      if glyph == .orbit || typing {
++        part.fillColor = typing ? colors.foreground.cgColor : colors.workingInk
++      } else {
++        part.strokeColor = colors.foreground.cgColor
++      }
++    }
++  }
++
++  private func clearIcon() {
++    icon.removeAllAnimations()
++    icon.sublayers?.forEach { $0.removeFromSuperlayer() }
++    capsule.layer.removeAnimation(forKey: "opacity")
++  }
++
++  private func transition(from previous: WorkGlyph, to glyph: WorkGlyph, rtl: Bool) {
++    if hapticsEnabled, window?.windowScene?.activationState == .foregroundActive {
++      UIImpactFeedbackGenerator(style: .light).impactOccurred()
++    }
++    let dissolve = CATransition()
++    dissolve.type = .fade
++    dissolve.duration = 0.12
++    icon.add(dissolve, forKey: "change")
++    if previous == .typing && glyph == .orbit {
++      // workArrival in work-mark-motion.ts. Only the dot travels over the outline.
++      frames(icon, "transform", duration: 0.32, repeatLoop: false) { t in
++        let end = exp(CGFloat(-5.85))
++        let x = max(0, (exp(-5.85 * t) - end) / (1 - end))
++        let move = CATransform3DMakeTranslation((rtl ? -98 : 98) * x, 11 * pow(x, 0.59), 0)
++        let scale = 1 - 0.17 * x
++        return NSValue(caTransform3D: CATransform3DScale(move, scale, scale, 1))
++      }
++      frames(capsule.layer, "opacity", duration: 0.32, repeatLoop: false) { t in
++        let a = max(0, (t - 0.42) / 0.58)
++        return a * a * (3 - 2 * a)
++      }
++    } else {
++      let spring = CABasicAnimation(keyPath: "transform.scale")
++      spring.fromValue = 0.78
++      spring.toValue = 1
++      spring.duration = dissolve.duration
++      spring.timingFunction = CAMediaTimingFunction(name: .easeOut)
++      icon.add(spring, forKey: "morph")
++    }
++  }
++
++  // Sample one period of the RN curves on a state change. Core Animation interpolates
++  // those samples at the display's refresh rate without retaining a display link.
++  private func frames(
++    _ part: CALayer, _ property: String, duration: TimeInterval = 1.5, repeatLoop: Bool = true,
++    sample: (CGFloat) -> Any
++  ) {
++    let animation = CAKeyframeAnimation(keyPath: property)
++    animation.values = (0...60).map { sample(CGFloat($0) / 60) }
++    animation.duration = duration
++    if repeatLoop { animation.repeatCount = .infinity }
++    part.add(animation, forKey: property)
++  }
++
++  private func drawDots(typing: Bool, reduced: Bool) {
++    let size: CGFloat = typing ? 7 : 9
++    for index in 0..<(typing ? 3 : 2) {
++      let slot = CGFloat(index)
++      let dot = CAShapeLayer()
++      dot.bounds = CGRect(x: 0, y: 0, width: size, height: size)
++      dot.path = CGPath(ellipseIn: dot.bounds, transform: nil)
++      dot.position = CGPoint(x: typing ? 3.5 + slot * 11 : 9, y: 9)
++      icon.addSublayer(dot)
++      if typing {
++        dot.opacity = reduced ? 0.6 : 0.37
++        guard !reduced else { continue }
++        func lift(_ t: CGFloat) -> CGFloat {
++          let wave = min(1, max(0, (t - 0.06 - slot * 0.145) / 0.37))
++          return pow(sin(wave * CGFloat.pi), 2)
++        }
++        frames(dot, "transform.translation.x", duration: 0.21, repeatLoop: false) {
++          (1 - slot) * 7 * (1 - $0)
++        }
++        frames(dot, "transform.translation.y", duration: 1) { -4.8 * lift($0) }
++        frames(dot, "opacity", duration: 1) { 0.37 + 0.33 * lift($0) }
++      } else {
++        func lobe(_ t: CGFloat) -> CATransform3D {
++          let p = min(1, max(0, (t - 0.13) / 0.74))
++          let radius = 4.8 * pow(sin(p * CGFloat.pi), 2)
++          let distance = index == 0 ? -radius : radius
++          let angle = (t * 300 - 110) * CGFloat.pi / 180
++          let offset = CATransform3DMakeTranslation(distance * cos(angle), distance * sin(angle), 0)
++          let scale = 1 / sqrt(1 + radius / 4.8)
++          return CATransform3DScale(offset, scale, scale, 1)
++        }
++        if reduced {
++          dot.transform = lobe(0.4)
++        } else {
++          frames(dot, "transform", duration: 2.2) { NSValue(caTransform3D: lobe($0)) }
++        }
++      }
++    }
++  }
++
++  private func drawSymbol(_ glyph: WorkGlyph, reduced: Bool) {
++    let outline = CGMutablePath()
++    let accent = CGMutablePath()
++    func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
++    func lines(_ path: CGMutablePath, _ points: (CGFloat, CGFloat)...) {
++      guard let start = points.first else { return }
++      path.move(to: point(start.0, start.1))
++      for (x, y) in points.dropFirst() { path.addLine(to: point(x, y)) }
++    }
++    func stroke(_ path: CGPath) -> CAShapeLayer {
++      let result = CAShapeLayer()
++      result.frame = icon.bounds
++      result.path = path
++      result.fillColor = nil
++      result.lineCap = .round
++      result.lineJoin = .round
++      result.lineWidth = 1.55
++      icon.addSublayer(result)
++      return result
++    }
++    // Original 18pt paths from work-mark.tsx. Details pivot around the same center.
++    switch glyph {
++    case .search:
++      outline.addEllipse(in: CGRect(x: 2.5, y: 2.5, width: 9.5, height: 9.5))
++      lines(outline, (10.8, 10.8), (15.6, 15.6))
++    case .book:
++      outline.move(to: point(9, 5))
++      outline.addQuadCurve(to: point(1.8, 3.4), control: point(6, 2.4))
++      outline.addLine(to: point(1.8, 13.7))
++      outline.addQuadCurve(to: point(9, 15), control: point(6, 12.8))
++      outline.addQuadCurve(to: point(16.2, 13.7), control: point(12, 12.8))
++      outline.addLine(to: point(16.2, 3.4))
++      outline.addQuadCurve(to: point(9, 5), control: point(12, 2.4))
++      outline.addLine(to: point(9, 15))
++      lines(accent, (9, 14.5), (13, 11.9), (13, 2), (9, 5))
++    case .pencil:
++      lines(outline, (3, 14), (4.1, 10.4), (12.6, 1.9))
++      outline.addQuadCurve(to: point(14.4, 1.9), control: point(13.5, 1))
++      outline.addLine(to: point(16, 3.5))
++      outline.addQuadCurve(to: point(15.8, 5), control: point(16.6, 4.2))
++      outline.addLine(to: point(7, 13.6))
++      outline.addLine(to: point(3, 14.6))
++      outline.closeSubpath()
++      lines(outline, (11, 3.6), (14.3, 6.7))
++      lines(accent, (3, 16), (13, 16))
++    case .grid:
++      outline.addRect(CGRect(x: 2.5, y: 2.5, width: 5, height: 5))
++      outline.addRect(CGRect(x: 2.5, y: 10.5, width: 5, height: 5))
++      outline.addRect(CGRect(x: 10.5, y: 10.5, width: 5, height: 5))
++      accent.addRect(CGRect(x: 10.5, y: 2.5, width: 5, height: 5))
++    case .task:
++      lines(outline, (2, 4), (3.4, 5.6), (6.1, 2.8))
++      lines(outline, (8.6, 4.2), (16, 4.2))
++      lines(outline, (2, 9), (3.4, 10.6), (6.1, 7.8))
++      lines(outline, (8.6, 9.2), (16, 9.2))
++      lines(outline, (2.7, 14.1), (5.1, 14.1))
++      lines(outline, (8.6, 14.1), (14.2, 14.1))
++    case .check:
++      lines(outline, (2.1, 9), (6.6, 13.6), (15.9, 4))
++    case .warning:
++      outline.move(to: point(7.6, 3))
++      outline.addQuadCurve(to: point(10.4, 3), control: point(9, 0.5))
++      outline.addLine(to: point(16.2, 13.5))
++      outline.addQuadCurve(to: point(15, 15.4), control: point(17, 15.4))
++      outline.addLine(to: point(3, 15.4))
++      outline.addQuadCurve(to: point(1.8, 13.5), control: point(1, 15.4))
++      outline.closeSubpath()
++      lines(outline, (9, 6.6), (9, 10))
++      lines(outline, (9, 12.5), (9, 12.7))
++    case .question:
++      outline.addEllipse(in: CGRect(x: 1.8, y: 1.8, width: 14.4, height: 14.4))
++      outline.move(to: point(6.8, 6.6))
++      outline.addCurve(to: point(11.3, 7), control1: point(7, 3.7), control2: point(12, 4))
++      outline.addCurve(to: point(9, 10.2), control1: point(11, 8.5), control2: point(9, 8.2))
++      lines(outline, (9, 12.8), (9, 12.95))
++    case .stop:
++      outline.addEllipse(in: CGRect(x: 1.7, y: 1.7, width: 14.6, height: 14.6))
++      outline.addRect(CGRect(x: 6.8, y: 6.8, width: 4.4, height: 4.4))
++    case .terminal:
++      lines(outline, (2.5, 4.5), (7, 9), (2.5, 13.5))
++      lines(accent, (9.8, 13.5), (16, 13.5))
++    case .cursor:
++      lines(outline, (3, 2.4), (15.8, 8), (10.7, 9.6), (14, 14.1), (11.8, 15.8), (8.4, 11.1), (5.5, 15))
++      outline.closeSubpath()
++    case .upload:
++      lines(outline, (9, 12), (9, 2.5))
++      lines(outline, (4.8, 6.5), (9, 2.3), (13.2, 6.5))
++      lines(outline, (2.5, 12), (2.5, 15.5), (15.5, 15.5), (15.5, 12))
++    case .clock:
++      outline.addEllipse(in: CGRect(x: 2, y: 2, width: 14, height: 14))
++      lines(outline, (9, 4.6), (9, 9))
++      lines(accent, (9, 9), (13, 9))
++    case .orbit, .typing:
++      return
++    }
++    let body = stroke(outline)
++    let detail = accent.isEmpty ? nil : stroke(accent)
++    guard !reduced else { return }
++    let turn = CGFloat.pi * 2
++    switch glyph {
++    case .search:
++      frames(body, "transform.translation.x") { 1.25 * sin($0 * turn) }
++      frames(body, "transform.translation.y") { -0.9 * sin($0 * turn * 2) }
++    case .pencil:
++      frames(body, "transform.translation.x") { sin($0 * turn * 2) }
++      frames(body, "transform.translation.y") { 0.85 * sin($0 * turn * 4) }
++      frames(body, "transform.rotation") { 6 * sin($0 * turn * 2) * CGFloat.pi / 180 }
++    case .task:
++      frames(body, "transform.rotation") { 4 * sin($0 * turn) * CGFloat.pi / 180 }
++    case .upload, .cursor:
++      frames(body, "transform.translation.y") { -1.1 * (1 - cos($0 * turn)) }
++    default:
++      break
++    }
++    guard let detail else { return }
++    switch glyph {
++    case .book:
++      frames(detail, "transform.scale.x") { cos($0 * turn) }
++    case .pencil:
++      frames(detail, "transform.scale.x") { 0.75 + 0.25 * cos($0 * turn) }
++    case .clock:
++      frames(detail, "transform.rotation") { $0 * turn }
++    case .grid:
++      frames(detail, "transform.translation.y") { 0.85 * (cos($0 * turn) - 1) }
++    case .terminal:
++      frames(detail, "opacity") { 0.7 + 0.3 * cos($0 * turn) }
++    default:
++      break
++    }
++  }
++}
+diff --git a/apps/mobile/modules/rakazo-native-transcript/package.json b/apps/mobile/modules/rakazo-native-transcript/package.json
+new file mode 100644
+index 0000000..74f2791
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-transcript/package.json
+@@ -0,0 +1,5 @@
++{
++  "name": "rakazo-native-transcript",
++  "version": "0.1.0",
++  "private": true
++}
+diff --git a/packages/i18n/locales/en/messages.po b/packages/i18n/locales/en/messages.po
+index e8a810d..deca379 100644
+--- a/packages/i18n/locales/en/messages.po
++++ b/packages/i18n/locales/en/messages.po
+@@ -10069,6 +10069,10 @@ msgstr "Expand table"
+ msgid "Expense filer"
+ msgstr "Expense filer"
+ 
++#: apps/mobile/app/(settings)/appearance.tsx
++msgid "Experiments"
++msgstr "Experiments"
++
+ #: apps/mobile/components/thread/special-message-card.tsx
+ #: apps/web/src/components/messages/CloudAgentCard.tsx
+ msgid "expired"
+@@ -13849,6 +13853,10 @@ msgstr "Name your Bot"
+ msgid "Names and terms (optional)"
+ msgstr "Names and terms (optional)"
+ 
++#: apps/mobile/app/(settings)/appearance.tsx
++msgid "Native chat rendering"
++msgstr "Native chat rendering"
++
+ #: apps/mobile/components/models/chat-runtime-picker.tsx
+ #: apps/mobile/lib/composer/composer-model.ts
+ msgid "Native Codex"
+@@ -23636,6 +23644,10 @@ msgstr "Use Pig Bot credits"
+ msgid "Use space default"
+ msgstr "Use space default"
+ 
++#: apps/mobile/app/(settings)/appearance.tsx
++msgid "Use UIKit for the chat list. Turn this off to return to the original list immediately."
++msgstr "Use UIKit for the chat list. Turn this off to return to the original list immediately."
++
+ #: apps/web/src/lib/routines/routine-draft.ts
+ msgid "Use up to {ROUTINE_EVENT_CONTAINS_MAX} words or phrases of at most {ROUTINE_EVENT_PHRASE_MAX_LENGTH} characters each."
+ msgstr "Use up to {ROUTINE_EVENT_CONTAINS_MAX} words or phrases of at most {ROUTINE_EVENT_PHRASE_MAX_LENGTH} characters each."
+diff --git a/packages/i18n/locales/zh-CN/messages.po b/packages/i18n/locales/zh-CN/messages.po
+index 91e6ea3..5166c25 100644
+--- a/packages/i18n/locales/zh-CN/messages.po
++++ b/packages/i18n/locales/zh-CN/messages.po
+@@ -10069,6 +10069,10 @@ msgstr "展开表格"
+ msgid "Expense filer"
+ msgstr "费用报销工具"
+ 
++#: apps/mobile/app/(settings)/appearance.tsx
++msgid "Experiments"
++msgstr "实验"
++
+ #: apps/mobile/components/thread/special-message-card.tsx
+ #: apps/web/src/components/messages/CloudAgentCard.tsx
+ msgid "expired"
+@@ -13849,6 +13853,10 @@ msgstr "给 Bot 命名"
+ msgid "Names and terms (optional)"
+ msgstr "名称和术语（可选）"
+ 
++#: apps/mobile/app/(settings)/appearance.tsx
++msgid "Native chat rendering"
++msgstr "原生聊天渲染"
++
+ #: apps/mobile/components/models/chat-runtime-picker.tsx
+ #: apps/mobile/lib/composer/composer-model.ts
+ msgid "Native Codex"
+@@ -23636,6 +23644,10 @@ msgstr "使用 Pig Bot 额度"
+ msgid "Use space default"
+ msgstr "使用空间默认"
+ 
++#: apps/mobile/app/(settings)/appearance.tsx
++msgid "Use UIKit for the chat list. Turn this off to return to the original list immediately."
++msgstr "打开后聊天列表改由原生 UIKit 绘制，关掉立刻回到原版列表。"
++
+ #: apps/web/src/lib/routines/routine-draft.ts
+ msgid "Use up to {ROUTINE_EVENT_CONTAINS_MAX} words or phrases of at most {ROUTINE_EVENT_PHRASE_MAX_LENGTH} characters each."
+ msgstr "最多可填写 {ROUTINE_EVENT_CONTAINS_MAX} 个词语或短语，每个不超过 {ROUTINE_EVENT_PHRASE_MAX_LENGTH} 个字符。"
+diff --git a/packages/i18n/locales/zh-TW/messages.po b/packages/i18n/locales/zh-TW/messages.po
+index c8a4c0f..ea8457c 100644
+--- a/packages/i18n/locales/zh-TW/messages.po
++++ b/packages/i18n/locales/zh-TW/messages.po
+@@ -10070,6 +10070,10 @@ msgstr "展開表格"
+ msgid "Expense filer"
+ msgstr "費用報銷工具"
+ 
++#: apps/mobile/app/(settings)/appearance.tsx
++msgid "Experiments"
++msgstr "實驗"
++
+ #: apps/mobile/components/thread/special-message-card.tsx
+ #: apps/web/src/components/messages/CloudAgentCard.tsx
+ msgid "expired"
+@@ -13850,6 +13854,10 @@ msgstr "為你的機器人命名"
+ msgid "Names and terms (optional)"
+ msgstr "名稱和術語（選填）"
+ 
++#: apps/mobile/app/(settings)/appearance.tsx
++msgid "Native chat rendering"
++msgstr "原生聊天算繪"
++
+ #: apps/mobile/components/models/chat-runtime-picker.tsx
+ #: apps/mobile/lib/composer/composer-model.ts
+ msgid "Native Codex"
+@@ -23637,6 +23645,10 @@ msgstr "使用 Pig Bot 額度"
+ msgid "Use space default"
+ msgstr "使用空間預設模型"
+ 
++#: apps/mobile/app/(settings)/appearance.tsx
++msgid "Use UIKit for the chat list. Turn this off to return to the original list immediately."
++msgstr "開啟後，聊天列表將由原生 UIKit 繪製。關閉後會立即切回原本的列表。"
++
+ #: apps/web/src/lib/routines/routine-draft.ts
+ msgid "Use up to {ROUTINE_EVENT_CONTAINS_MAX} words or phrases of at most {ROUTINE_EVENT_PHRASE_MAX_LENGTH} characters each."
+ msgstr "最多可填寫 {ROUTINE_EVENT_CONTAINS_MAX} 個詞語或短語，每個不超過 {ROUTINE_EVENT_PHRASE_MAX_LENGTH} 個字元。"

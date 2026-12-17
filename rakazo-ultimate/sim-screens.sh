@@ -34,6 +34,15 @@ mkdir -p "$REVIEW_DIR"
 cp -R "$ORIG_APP" "$APP"
 trap 'rm -rf "$REVIEW_DIR"' EXIT
 
+# The review app gets an iOS-only entry that can exercise the same footer as direct chat.
+# Remove both scratch modules even when bundling fails, before the production UI tests.
+GALLERY_BASE="$PWD/components/avatar-review-gallery-base.tsx"
+GALLERY_IOS="$PWD/components/avatar-review-gallery.ios.tsx"
+test ! -e "$GALLERY_BASE" && test ! -e "$GALLERY_IOS" || exit 1
+trap 'rm -f "$GALLERY_IOS" "$GALLERY_BASE"; rm -rf "$REVIEW_DIR"' EXIT
+cp components/avatar-review-gallery.tsx "$GALLERY_BASE"
+cp "$HERE/e2e-harness/helper-progress-review.tsx" "$GALLERY_IOS"
+
 BUNDLED=0
 if pnpm exec expo export:embed \
   --platform ios \
@@ -96,6 +105,14 @@ for mode in light dark; do
   # still screenshot can still prove the states are playing.
   sleep 1
   xcrun simctl io "$UDID" screenshot "$OUT/avatar-gallery-$mode-later.png"
+
+  # Use process arguments so the regular simulator launch keeps its own settings.
+  xcrun simctl terminate "$UDID" "$BID" || true
+  xcrun simctl launch "$UDID" "$BID" -RakazoHelperReview enabled -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+  sleep 5
+  xcrun simctl io "$UDID" screenshot "$OUT/helper-progress-$mode.png"
+  sleep 0.5
+  xcrun simctl io "$UDID" screenshot "$OUT/helper-progress-$mode-later.png"
 done
 xcrun simctl spawn "$UDID" log show --last 3m --predicate "process == \"Rakazo\"" --style compact \
   > "$OUT/app-log.txt" 2>/dev/null || true

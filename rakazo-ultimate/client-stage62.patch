@@ -1,0 +1,668 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 96bb2ab..8a9e0be 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -153,7 +153,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.rakazo.app",
+-      "buildNumber": "50",
++      "buildNumber": "51",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/thread/send-flight.tsx b/apps/mobile/components/thread/send-flight.tsx
+index 36ee706..a5f0f47 100644
+--- a/apps/mobile/components/thread/send-flight.tsx
++++ b/apps/mobile/components/thread/send-flight.tsx
+@@ -88,7 +88,9 @@ function MovingSurface({
+   const progress = useSharedValue(
+     Math.min(1, Math.max(0, (Date.now() - startedAt) / SEND_FLIGHT_MS)),
+   );
+-  const width = useSharedValue(0);
++  // Seeded with the column so the first frame already has the bubble's own ink instead of a
++  // bare row; the measurement only refines the extension while the flight is under way.
++  const width = useSharedValue(column);
+   const height = useSharedValue(0);
+   useLayoutEffect(() => {
+     const age = Math.max(0, Date.now() - startedAt);
+@@ -97,12 +99,11 @@ function MovingSurface({
+       easing: Easing.linear,
+     });
+   }, [progress, startedAt]);
++  // The row is never hidden and never jumps sideways: the ink carries the width (a full column at
++  // the start, its own width as it lands) and the text only travels down.
+   const motion = useAnimatedStyle(() => {
+-    const { x, y } = flightGeometry(column, width.value, height.value, progress.value);
+-    return {
+-      opacity: width.value || progress.value >= 1 ? 1 : 0,
+-      transform: [{ translateX: x }, { translateY: y }],
+-    };
++    const { y } = flightGeometry(column, width.value, height.value, progress.value);
++    return { transform: [{ translateY: y }] };
+   });
+   const background = useAnimatedStyle(() => {
+     const { left, right, outset } = flightGeometry(
+diff --git a/apps/mobile/components/thread/thread-list-controls.test.tsx b/apps/mobile/components/thread/thread-list-controls.test.tsx
+index 6842b82..c661a2d 100644
+--- a/apps/mobile/components/thread/thread-list-controls.test.tsx
++++ b/apps/mobile/components/thread/thread-list-controls.test.tsx
+@@ -7,6 +7,8 @@ import { createRoot } from "react-dom/client";
+ import { expect, it, vi } from "vitest";
+ import type { MobileSnapshot } from "../../lib/api/mobile-types";
+ import { mobileLogoAvatarActivity as activity } from "../../lib/bots/logo-avatar-activity";
++import { frontDeskLedgerTasks, withLiveHelperSteps } from "../../lib/ledger-tasks";
++import { publicHelperCaption } from "../../lib/thread/duet-status";
+ import { threadScreenPreview } from "../../lib/thread/thread-screen-preview";
+ import { replyWaitTarget } from "./reply-wait";
+ import { ScrollToBottomButtonFallback } from "./scroll-to-bottom-button-fallback";
+@@ -414,3 +416,100 @@ it("tracks screen tools even when the native thread reducer emits no caption and
+     vi.unstubAllGlobals();
+   }
+ });
++
++it("keeps only the current chat's published helper in the slot, behind an active foreground reply", () => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  const host = document.createElement("div");
++  const root = createRoot(host);
++  const open = vi.fn();
++  const tasks = [
++    {
++      id: "job",
++      status: "running" as const,
++      title: "private title",
++      steps: [],
++      slot: "s",
++      cardMessageId: "card",
++      helperThreadId: "helper",
++      createdAt: new Date().toISOString(),
++    },
++  ];
++  const render = (
++    line: string,
++    kind: "active" | "awaiting" | "foreground" | "done" | "group" | "settledCard" = "active",
++    currentAction?: string,
++  ) => {
++    const messages = [
++      {
++        id: "card",
++        threadId: "t",
++        role: "bot",
++        botId: "b",
++        blocks: [
++          {
++            kind: "subagent",
++            status: kind === "settledCard" ? "completed" : "running",
++            progress: line,
++            ...(currentAction
++              ? { progressState: { currentAction, updatedAt: new Date().toISOString() } }
++              : {}),
++          },
++        ],
++      },
++    ] as MobileSnapshot["messages"];
++    const ledger = frontDeskLedgerTasks(
++      withLiveHelperSteps(kind === "done" ? [] : tasks, messages),
++      "b",
++    );
++    const mark = publicHelperCaption(ledger, "b", messages);
++    root.render(
++      <ThreadWorkingFooter
++        direct={kind !== "group"}
++        helper={mark ? { key: mark.key, open } : undefined}
++        bots={kind === "foreground" ? [{ id: "b", color: "blue" }] : []}
++        status={kind === "foreground" ? "Reading" : undefined}
++        runStatus="completed"
++        awaitingReply={kind === "awaiting"}
++        label="Working…"
++        atBottom
++      />,
++    );
++  };
++  try {
++    act(() => render("搜索 private query"));
++    const slot = host.querySelector('[data-testid="direct-reply-slot"]');
++    expect(slot?.textContent).toBe("Searching");
++    act(() => slot?.querySelector("button")?.click());
++    expect(open).toHaveBeenCalledOnce();
++    expect(host.querySelector('[data-testid="working-mark-sheet"]')).toBeNull();
++    act(() => render("2/5 · 整理周报 · 读文件 private"));
++    expect(slot?.textContent).toBe("Reading a file");
++    expect(slot?.querySelector('[data-testid="work-mark-book"]')).not.toBeNull();
++    act(() => render("2/5 · 搜索 private…", "active", "写文件 private"));
++    expect(slot?.textContent).toBe("Writing a file");
++    act(() => render("写文件 /tmp/private"));
++    expect(slot?.querySelector('[data-testid="work-mark-pencil"]')).not.toBeNull();
++    expect(slot?.textContent).not.toContain("private");
++    act(() => render("用连接的应用 private account"));
++    expect(slot?.querySelector('[data-testid="work-mark-grid"]')).not.toBeNull();
++    act(() => render("执行命令：private command"));
++    expect(slot?.querySelector('[data-testid="work-mark-terminal"]')).not.toBeNull();
++    expect(slot?.textContent).not.toContain("private");
++    act(() => render("搜索 private query", "awaiting"));
++    expect(slot?.querySelector('[data-testid="reply-typing"]')).not.toBeNull();
++    act(() => render("搜索 private query", "foreground"));
++    expect(slot?.querySelector('[data-testid="work-mark-book"]')).not.toBeNull();
++    expect(host.querySelector('[data-testid="direct-reply-slot"]')).toBe(slot);
++    act(() => render("正在处理"));
++    expect(slot?.textContent).toBe("Helping in the background");
++    act(() => render("搜索", "settledCard"));
++    expect(host.innerHTML).toBe("");
++    act(() => render("搜索", "done"));
++    expect(host.innerHTML).toBe("");
++    act(() => render("搜索", "group"));
++    expect(host.innerHTML).toBe("");
++  } finally {
++    act(() => root.unmount());
++    vi.unstubAllGlobals();
++  }
++});
+diff --git a/apps/mobile/components/thread/thread-list-controls.tsx b/apps/mobile/components/thread/thread-list-controls.tsx
+index 2c2032e..6bb7703 100644
+--- a/apps/mobile/components/thread/thread-list-controls.tsx
++++ b/apps/mobile/components/thread/thread-list-controls.tsx
+@@ -41,6 +41,8 @@ type SmartScrollButtonComponent = ComponentType<
+ >;
+ const SmartScrollButton = ScrollToBottomButton as SmartScrollButtonComponent;
+ 
++type HelperCaption = { key: Parameters<typeof statusForKey>[0]; open: () => void };
++
+ /** The bots still working on a reply, under the newest message. */
+ export function ThreadWorkingFooter({
+   bots,
+@@ -53,7 +55,7 @@ export function ThreadWorkingFooter({
+   awaitingReply = false,
+   activityLine,
+   runStatus,
+-  backgroundRunning = false,
++  helper,
+ }: {
+   direct?: boolean;
+   /** A message was just sent here: the reply's place shows before the bot's work does. */
+@@ -64,7 +66,7 @@ export function ThreadWorkingFooter({
+   /** The raw live tool/status line, mapped to the original client's captions. */
+   activityLine?: string;
+   runStatus?: string;
+-  backgroundRunning?: boolean;
++  helper?: HelperCaption;
+   bots: ReadonlyArray<ActivityMarkBot & { name?: string }>;
+   label: string;
+   atBottom: boolean;
+@@ -78,7 +80,9 @@ export function ThreadWorkingFooter({
+     ) : undefined;
+   // Keep a single capsule mounted through live summaries. The full summary is available
+   // in Work details without changing the height of the inverted header on each token.
+-  if (direct && (bots.length === 1 || awaitingReply || summary || wait))
++  const showingHelper =
++    direct && !bots.length && !awaitingReply && !summary && !wait ? helper : undefined;
++  if (direct && (bots.length === 1 || awaitingReply || summary || wait || showingHelper))
+     return (
+       <DirectReplyIndicator
+         showWithoutMark={Boolean(bots.length || awaitingReply || summary)}
+@@ -90,7 +94,7 @@ export function ThreadWorkingFooter({
+         composing={bots[0]?.composing}
+         awaitingReply={awaitingReply}
+         runStatus={runStatus}
+-        backgroundRunning={backgroundRunning}
++        helper={showingHelper}
+       />
+     );
+   if (summary) return <ReasoningSummary summary={summary} status={status} live mark={mark} />;
+@@ -157,7 +161,7 @@ function DirectReplyIndicator({
+   composing,
+   awaitingReply,
+   runStatus,
+-  backgroundRunning,
++  helper,
+ }: {
+   showWithoutMark: boolean;
+   label: string;
+@@ -168,7 +172,7 @@ function DirectReplyIndicator({
+   composing?: boolean;
+   awaitingReply?: boolean;
+   runStatus?: string;
+-  backgroundRunning?: boolean;
++  helper?: HelperCaption;
+ }) {
+   const { t } = useLingui();
+   const tokens = useMobileTokens();
+@@ -186,7 +190,7 @@ function DirectReplyIndicator({
+   const mark =
+     pulse?.tool === null ? "thinking" : pulse ? (replyToolKey(pulse.tool) ?? "working") : undefined;
+   const view = duetStatusView({
+-    mark,
++    mark: mark ?? helper?.key,
+     status,
+     activityLine,
+     label,
+@@ -194,14 +198,13 @@ function DirectReplyIndicator({
+     composing,
+     awaitingReply,
+     runStatus,
+-    backgroundRunning,
+   });
+-  const visible = showWithoutMark || Boolean(mark);
++  const visible = showWithoutMark || Boolean(mark || helper);
+   const active =
+     view.kind === "typing" || pulse?.active === false ? t`Waiting for reply` : view.text;
+   const scope = JSON.stringify([wait?.threadId, wait?.runId ?? summary?.runId]);
+   const [openScope, setOpenScope] = useState<string>();
+-  const sheetOpen = visible && scope === openScope;
++  const sheetOpen = visible && !helper && scope === openScope;
+   useEffect(() => {
+     if (!sheetOpen && openScope !== undefined) setOpenScope(undefined);
+   }, [sheetOpen, openScope]);
+@@ -231,7 +234,7 @@ function DirectReplyIndicator({
+         <Pressable
+           accessibilityRole="button"
+           accessibilityLabel={t`Work details`}
+-          onPress={() => setOpenScope(scope)}
++          onPress={helper ? helper.open : () => setOpenScope(scope)}
+           hitSlop={4}
+         >
+           <View
+diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
+index 796d506..a45cd86 100644
+--- a/apps/mobile/components/thread/thread-screen.tsx
++++ b/apps/mobile/components/thread/thread-screen.tsx
+@@ -130,6 +130,7 @@ import { saveBotRoutine } from "../../lib/routines/routine-store";
+ import { useInboxBot } from "../../lib/search/search-inbox";
+ import { useOpenTask } from "../../lib/tasks/open-task-context";
+ import { displayedFrontierSeq } from "../../lib/thread/displayed-frontier";
++import { publicHelperCaption } from "../../lib/thread/duet-status";
+ import { useHistoryBar } from "../../lib/thread/scroll/history-bar";
+ import { threadColumnPadding, threadHeaderFloats } from "../../lib/thread/scroll/thread-edges";
+ import { useThreadListScroll } from "../../lib/thread/scroll/thread-list-scroll";
+@@ -797,17 +798,9 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     : backgroundRunning
+       ? "running"
+       : currentBotStatus;
+-  // The bot starting to answer is a light tap under the thumb; finishing answers buzzes on its own
+-  // when the run completes.
++  // A send never buzzes when the reply starts: a slow server used to shake the hand under the
++  // thumb mid-send. Finishing still buzzes on its own when the run completes.
+   const botWorking = isRunWorking(effectiveBotStatus);
+-  const lastUserSendAtRef = useRef(0);
+-  const wasWorking = useRef(botWorking);
+-  useEffect(() => {
+-    if (botWorking && !wasWorking.current && Date.now() - lastUserSendAtRef.current >= 1800) {
+-      hapticImpact();
+-    }
+-    wasWorking.current = botWorking;
+-  }, [botWorking]);
+   // Only reply text being written replaces the footer; earlier sentences above a tool call don't.
+   const hasLiveProgress = visibleMessages.some(
+     (message) => message.id.startsWith("progress:") && liveMessageComposing(message.blocks),
+@@ -1259,7 +1252,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     composer;
+   const sendMessage = useCallback(
+     (quickReplyText?: string, options?: { swarmMode?: boolean; isolatedDirect?: boolean }) => {
+-      lastUserSendAtRef.current = Date.now();
+       if (!inGroup && botId && titleName) {
+         donateBotForShareSheet({
+           botId,
+@@ -2152,6 +2144,25 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     !botComposing
+       ? threadScreenPreview(snap, botId, shownThreadId, userId, browserDestination)
+       : undefined;
++  // Only the ledger published for this direct chat may keep the capsule alive after
++  // the foreground reply. A private run, old snapshot or another thread cannot do so.
++  const helper =
++    !inGroup &&
++    !readOnly &&
++    !showingSaved &&
++    !hasLiveProgress &&
++    !botComposing &&
++    !isRunWorking(currentBotStatus) &&
++    !isRunWaitingOnUser(currentBotStatus) &&
++    !scroll.showPinnedPage &&
++    scroll.pinnedNewerCursor === null &&
++    snap &&
++    snap.botId === botId &&
++    snap.threadId === shownThreadId &&
++    !snap.groupId
++      ? publicHelperCaption(runningTasks, botId, snap.messages)
++      : undefined;
++
+   const workingFooter = (
+     <>
+       {preview ? (
+@@ -2192,7 +2203,16 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+         awaitingReply={awaitingReply}
+         activityLine={foregroundLiveLine}
+         runStatus={currentBotStatus}
+-        backgroundRunning={backgroundRunning}
++        helper={
++          helper
++            ? {
++                key: helper.key,
++                open: () => {
++                  if (botId) setStepsTask({ taskId: helper.taskId, botId });
++                },
++              }
++            : undefined
++        }
+         summary={liveSummary}
+         status={workStatus}
+         // Keep listening during narration. The next operation can replace the written
+diff --git a/apps/mobile/lib/thread/duet-status.ts b/apps/mobile/lib/thread/duet-status.ts
+index e75eda9..6dc91c9 100644
+--- a/apps/mobile/lib/thread/duet-status.ts
++++ b/apps/mobile/lib/thread/duet-status.ts
+@@ -1,5 +1,7 @@
+ import { ph, t } from "@lingui/core/macro";
+ import { resolveAvatarToolHint, specificStep } from "../activity-label";
++import type { MobileMessage } from "../api/mobile-types";
++import type { LedgerTask } from "../ledger-tasks";
+ 
+ /**
+  * The Claude Duet work statuses, mirroring the original app's fifteen enumerated stages and its
+@@ -405,7 +407,7 @@ function registerTools(key: Phrase["key"], names: string) {
+ }
+ registerTools(
+   "searching",
+-  "web_search search_web search_history search_diaries glob_files grep_files search_tools search_files service_search",
++  "web_search search_web search_web_searxng search_history search_diaries glob_files grep_files search_tools search_files service_search",
+ );
+ registerTools("readingPage", "web_fetch web_fetch_batch browser_read");
+ registerTools("readingFile", "read_file list_files skill_read");
+@@ -414,7 +416,7 @@ registerTools(
+   "read_email read_history read_team_chats read_memory_archive read_diary read_phone_call read_meeting_transcript read_usage notes_get notes_list recall_memory ticket_get list_calendar_events list_calendars list_reminders schedule_list schedule_events scratchpad_list task_catalog",
+ );
+ registerTools("writingFile", "write_file save_page save_collection skill_create");
+-registerTools("editingFile", "edit_file skill_update");
++registerTools("editingFile", "edit_file apply_patch skill_update");
+ registerTools(
+   "writing",
+   "notes_save save_memory render_plot send_email create_calendar_event create_reminder update_plan ticket_update ticket_comment schedule_update scratchpad_add scratchpad_update",
+@@ -511,6 +513,159 @@ export function replyToolKey(tool: string): Phrase["key"] | undefined {
+   return "checkingApps";
+ }
+ 
++// A public helper step may include a private target after the action. Use only a
++// localized caption key for the parent chat, never the step text or task title.
++// Helpers publish the server's localized action instead of the tool ID. Each
++// action may be followed by a target. Match entire verbs, including spaces.
++// Credentials, approvals and transfers use the neutral collaboration mark.
++const helperActions = new Map<string, Phrase["key"]>();
++const multiwordActions: string[] = [];
++function registerActions(key: Phrase["key"], verbs: string) {
++  for (const verb of verbs.split("|")) {
++    helperActions.set(verb, key);
++    if (verb.includes(" ")) multiwordActions.push(verb);
++  }
++}
++registerActions(
++  "searching",
++  "搜索|搜索应用|搜文件|找文件|搜文件内容|搜索邮件|查找工具|查找公开资料",
++);
++registerActions("searching", "搜索已装应用工具|翻查以前的日记|搜邮件|找合适的工具");
++registerActions("readingFile", "读文件|打开文件|看文件|翻看目录|读技能");
++registerActions("readingPage", "读网页|批量读网页|打开网页");
++registerActions(
++  "reading",
++  "读邮件|读日记|读历史记录|查看日历|查看提醒事项|查看日程|加载应用工具|看你的 Bot",
++);
++registerActions(
++  "reading",
++  "看团队群聊|梳理记忆|翻记忆|翻查以前的记录|看日记列表|读会议记录|看笔记|看笔记列表",
++);
++registerActions(
++  "reading",
++  "看草稿|列邮件|看日历列表|看日程|看提醒事项|看待办|看单条待办|看定时任务|展示商品",
++);
++registerActions("reading", "查看付款状态|看手机应用使用情况|翻工具清单|查用量|看任务进度");
++registerActions("writingFile", "写文件|存网页|写技能");
++registerActions("editingFile", "改文件|挪文件|复制文件|删文件|改技能");
++registerActions(
++  "writing",
++  "画图|画图表|做视频|发邮件|写日记|保存笔记|新建日程|更新工作计划|发到群聊|记下来",
++);
++registerActions(
++  "writing",
++  "记进记忆|记进共享记忆|删掉共享记忆|删掉一条记忆|记笔记|删笔记|记一条草稿|改草稿",
++);
++registerActions(
++  "writing",
++  "勾掉一条草稿|删一条草稿|删技能|删邮件|归档邮件|新建提醒|完成提醒|改待办|在待办上留言",
++);
++registerActions("writing", "改定时任务|取消定时任务|记下这条错回复|改设置");
++registerActions("draft", "写邮件草稿|起草邮件|写邮件");
++registerActions("uploadingFile", "传文件");
++registerActions("runningCommand", "执行命令|运行命令|在你的电脑上执行命令|等命令跑完");
++registerActions(
++  "checkingApps",
++  "连接应用|用连接的应用|接入应用|打开应用|执行应用工具|移除接入应用",
++);
++registerActions("checkingApps", "操作你的 iPhone|调用工具");
++registerActions(
++  "usingComputer",
++  "操作网页|连续操作网页|点网页|填网页|看屏幕|在屏幕上操作|截屏|查看你的电脑",
++);
++registerActions("usingComputer", "看你的电脑屏幕|在你的电脑上操作");
++registerActions(
++  "helperWorking",
++  "填登录密码|找另一个 Bot 帮忙|派出协作蜂群|取消后台任务|给后台任务补充要求",
++);
++registerActions(
++  "helperWorking",
++  "看后台进度|跟另一个 Bot 说话|把活交给另一个 Bot|改 Bot 的设置|归档 Bot",
++);
++registerActions(
++  "helperWorking",
++  "写 Bot 的性格|给 Bot 换模型|安排 Bot 的上下级|整理分组|新建空间|整理侧栏",
++);
++registerActions(
++  "helperWorking",
++  "连接外部 Bot|回应连接请求|给外部 Bot 发消息|申请邮箱地址|查看云端代理",
++);
++registerActions(
++  "helperWorking",
++  "回复云端代理|取消云端代理|处理付款|发起付费请求|问你要密码|生成密钥|删掉一条密码",
++);
++registerActions(
++  "helperWorking",
++  "看保管库|打电话|挂电话|等你回答|出题|请你接手|把活接过来|接着上一件活做",
++);
++registerActions("helperWorking", "把活交给更合适的自己|停下这件活");
++registerActions(
++  "startingTask",
++  "建一个 Bot|给下属 Bot 安排定时任务|记一条待办|安排定时任务|启动云端代理",
++);
++registerActions("reportingBack", "提交反馈|回话|发消息|加了个表情|说一句进展");
++
++export function publicHelperCaption(
++  tasks: readonly LedgerTask[],
++  botId: string | undefined,
++  messages?: readonly MobileMessage[],
++): { taskId: string; key: Phrase["key"] } | undefined {
++  if (!botId) return;
++  // Prefer the newest public task. A pushed terminal card can beat the next ledger poll.
++  for (let i = tasks.length - 1; i >= 0; i--) {
++    const row = tasks[i];
++    if (
++      !row ||
++      row.botId !== botId ||
++      row.groupId ||
++      row.resolvedAt ||
++      row.finishedAt ||
++      row.movedToBotId ||
++      !row.taskId ||
++      !(row.cardMessageId || row.helperThreadId) ||
++      !(row.status === "running" || row.status === "leased" || row.status === "queued")
++    )
++      continue;
++    const message = row.cardMessageId
++      ? messages?.findLast((item) => item.id === row.cardMessageId)
++      : undefined;
++    if (message?.botId && message.botId !== botId) continue;
++    const card = message?.blocks.find((block) => block.kind === "subagent");
++    if (card && (card.status !== "running" || card.resolvedAt || card.movedToBotId)) continue;
++    if (row.status !== "running") return { taskId: row.taskId, key: "taskStarting" };
++    // A headline can contain a count and a plan label, or be cut short on the server.
++    // Use the structured action if available. Older cards append it after the last dot.
++    const step =
++      card?.progressState?.currentAction?.trim() ||
++      (card?.progress?.trim() || row.step)?.split(" · ").at(-1)?.trim();
++    return { taskId: row.taskId, key: helperActionKey(step) };
++  }
++}
++
++function helperActionKey(step: string | undefined): Phrase["key"] {
++  const verb = step?.split(/[\s:：]/, 1)[0];
++  const action =
++    step &&
++    verb &&
++    (helperActions.get(verb) ??
++      helperActions.get(
++        multiwordActions.find((name) => step === name || step.startsWith(`${name} `)) ?? "",
++      ));
++  const mapped = action ? undefined : duetTextStatus(step);
++  const key = action || (mapped?.kind === "status" ? mapped.key : undefined);
++  // A task result can only come from task state, never from a line of narration.
++  if (
++    !key ||
++    key === "working" ||
++    key === "taskDone" ||
++    key === "taskFailed" ||
++    key === "taskStopped" ||
++    key === "taskNeedsYou"
++  )
++    return "helperWorking";
++  return key;
++}
++
+ export function statusForKey(key: Phrase["key"]): Extract<DuetStatusView, { kind: "status" }> {
+   return {
+     kind: "status",
+diff --git a/apps/mobile/lib/thread/send/own-send-motion.test.ts b/apps/mobile/lib/thread/send/own-send-motion.test.ts
+index 68be094..2ebd2c3 100644
+--- a/apps/mobile/lib/thread/send/own-send-motion.test.ts
++++ b/apps/mobile/lib/thread/send/own-send-motion.test.ts
+@@ -4,6 +4,7 @@ import {
+   flightGeometry,
+   matchSendFlight,
+   SEND_FLIGHT_MS,
++  SEND_SHIFT_MIN_PX,
+   sendEase,
+   sendShiftDuration,
+   startSendFlight,
+@@ -66,10 +67,20 @@ describe("one local flight per admission", () => {
+ 
+   it("eases the old rows together only inside the send window", () => {
+     expect(sendShiftDuration(100, 100, 123, 870)).toBe(450);
+-    expect(sendShiftDuration(100, 200, -17, 870)).toBe(350);
+-    expect(sendShiftDuration(100, 170, 0, 870)).toBe(0);
++    expect(sendShiftDuration(100, 200, -120, 870)).toBe(350);
++    expect(sendShiftDuration(100, 200, 0, 870)).toBe(0);
+     expect(sendShiftDuration(0, 100, 123, 870)).toBe(0);
+     expect(sendShiftDuration(100, 1200, 123, 870)).toBe(0);
+     expect(sendShiftDuration(100, 120, 1000, 870)).toBe(0);
+   });
++
++  it("leaves a caption or receipt change instant and never re-pushes after the flight", () => {
++    // The ••• capsule mounting or the previous "· 已读" leaving moves the list by a few points.
++    expect(sendShiftDuration(100, 200, -17, 870)).toBe(0);
++    expect(sendShiftDuration(100, 200, 23, 870)).toBe(0);
++    expect(sendShiftDuration(100, 200, SEND_SHIFT_MIN_PX, 870)).toBe(350);
++    // Past the flight the row is parked; a later capsule mount cannot animate the list again.
++    expect(sendShiftDuration(100, 560, 120, 870)).toBe(0);
++    expect(sendShiftDuration(100, 450, 120, 870)).toBe(120);
++  });
+ });
+diff --git a/apps/mobile/lib/thread/send/own-send-motion.ts b/apps/mobile/lib/thread/send/own-send-motion.ts
+index abe2a70..270d688 100644
+--- a/apps/mobile/lib/thread/send/own-send-motion.ts
++++ b/apps/mobile/lib/thread/send/own-send-motion.ts
+@@ -68,11 +68,22 @@ export function flightGeometry(column: number, width: number, height: number, fr
+   };
+ }
+ 
++// Only the shift the new row itself makes belongs to the send. A caption mounting or the previous
++// receipt line leaving moves the list by a few points; animating that later re-push is the second
++// micro-jump after a send, so a shift under half a text line stays instant.
++export const SEND_SHIFT_MIN_PX = 24;
++
+ /** Animate shifts of existing inverted cells during a local send only. */
+ export function sendShiftDuration(start: number, now: number, delta: number, screen: number) {
+   "worklet";
+   const age = now - start;
+-  if (!start || age < 0 || age > 750 || Math.abs(delta) < 0.5 || Math.abs(delta) > screen * 0.8)
++  if (
++    !start ||
++    age < 0 ||
++    age > SEND_FLIGHT_MS ||
++    Math.abs(delta) < SEND_SHIFT_MIN_PX ||
++    Math.abs(delta) > screen * 0.8
++  )
+     return 0;
+-  return Math.max(165, SEND_FLIGHT_MS - age);
++  return Math.max(120, SEND_FLIGHT_MS - age);
+ }
+diff --git a/apps/mobile/lib/thread/work-mark-motion.test.ts b/apps/mobile/lib/thread/work-mark-motion.test.ts
+index c74a5fc..a131533 100644
+--- a/apps/mobile/lib/thread/work-mark-motion.test.ts
++++ b/apps/mobile/lib/thread/work-mark-motion.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from "vitest";
+-import { duetStatusView } from "./duet-status";
++import { duetStatusView, publicHelperCaption, replyToolKey } from "./duet-status";
+ import { typingLift, workArrival, workGlyph, workLobe } from "./work-mark-motion";
+ 
+ describe("live reply marks", () => {
+@@ -118,3 +118,55 @@ it("distinguishes the full caption set including the four task outcomes and queu
+   }
+   expect(duetStatusView({ runStatus: "queued" })).toMatchObject({ key: "gettingReady" });
+ });
++
++it("ignores old, foreign, transferred, private and resolved tasks when projecting a work mark", () => {
++  const row = {
++    id: "a",
++    botId: "b",
++    taskId: "t",
++    cardMessageId: "c",
++    title: "Search for a secret",
++    status: "running" as const,
++  };
++  for (const invalid of [
++    { botId: "another" },
++    { groupId: "g" },
++    { movedToBotId: "c" },
++    { taskId: undefined },
++    { cardMessageId: undefined },
++    { resolvedAt: "now" },
++    { finishedAt: "now" },
++    { status: "cancelled" },
++    { status: "completed" },
++    { status: "failed" },
++    { status: "waiting_input" },
++    { status: "waiting_takeover" },
++  ] as const) {
++    expect(publicHelperCaption([{ ...row, ...invalid }], "b")).toBeUndefined();
++  }
++  expect(publicHelperCaption([row], undefined)).toBeUndefined();
++  expect(publicHelperCaption([row], "b")).toEqual({ taskId: "t", key: "helperWorking" });
++  expect(publicHelperCaption([{ ...row, step: "task done" }], "b")?.key).toBe("helperWorking");
++  expect(publicHelperCaption([{ ...row, step: "Web search: private" }], "b")?.key).toBe(
++    "searching",
++  );
++  expect(publicHelperCaption([{ ...row, status: "queued" }], "b")?.key).toBe("taskStarting");
++  expect(
++    publicHelperCaption([row, { ...row, id: "b", taskId: "t2", step: "读网页 private" }], "b")?.key,
++  ).toBe("readingPage");
++  for (const [line, key] of [
++    ["2/5 · 整理周报 · 搜邮件 private", "searching"],
++    ["列邮件 private", "reading"],
++    ["写邮件 private", "draft"],
++    ["执行应用工具 private", "checkingApps"],
++    ["操作你的 iPhone private", "checkingApps"],
++    ["看你的 Bot private", "reading"],
++    ["安排定时任务 private", "startingTask"],
++    ["填登录密码 search diary", "helperWorking"],
++    ["生成密钥 private", "helperWorking"],
++  ]) {
++    expect(publicHelperCaption([{ ...row, step: line }], "b")).toEqual({ taskId: "t", key });
++  }
++  expect(replyToolKey("apply_patch")).toBe("editingFile");
++  expect(replyToolKey("search_web_searxng")).toBe("searching");
++});

@@ -207,6 +207,14 @@ git apply -v "$HERE/client-stage56.patch"
 git apply -v "$HERE/client-stage57.patch"
 git apply -v "$HERE/client-stage58.patch"
 git apply -v "$HERE/client-stage59.patch"
+git apply -v "$HERE/client-stage60.patch"
+# Stage 60 (Build 49) couples the inverted transcript to one local send and
+# keeps the incoming ink fade in TextKit.
+grep -q 'SendFlightContext.Provider' apps/mobile/components/thread/thread-message-list.tsx
+grep -q 'spreadInk:' patches/react-native-enriched-markdown@1.2.0.patch
+grep -q 'rangeOfComposedCharacterSequenceAtIndex:' patches/react-native-enriched-markdown@1.2.0.patch
+grep -q 'PARAGRAPH_REVEAL_MAX_HOLD_MS = 90' apps/mobile/lib/messages/paragraph-reveal.ts
+grep -q 'workLobe' apps/mobile/components/thread/work-mark.tsx
 # Stage 59 (Build 48) keeps one switch per app, including when several accounts are connected.
 grep -q 'botPluginProviderRef(item.slug)' apps/mobile/lib/bots/use-bot-apps.ts
 # Stage 58 (Build 47) registers the connector sheet before the first render. Switching
@@ -662,15 +670,15 @@ need(/paragraphs\.slice\(MAX_BUBBLES - 1\)\.join\("\\n"\)/, "a fourth beat is no
 const test = fs.readFileSync("apps/mobile/lib/messages/conversational-bubbles.test.ts", "utf8");
 if ((test.match(/\bit\(/g) || []).length < 4) throw new Error("the splitter tests are gone");
 '
-# The bubble card splits a bot message into beats. While it streams, only finished paragraphs are let
-# out (paragraph-reveal), so the bubbles already shown never change; the person\u2019s own message is
+# The bubble card splits a bot message into beats. Prose coalesces briefly and unfinished
+# tables and code wait for the closing boundary. An outgoing message is
 # never split.
 node -e '
 const fs = require("fs");
 const src = fs.readFileSync("apps/mobile/components/thread/message-bubble.tsx", "utf8");
 if (!/import \{ splitConversationalBubbles \} from "\.\.\/\.\.\/lib\/messages\/conversational-bubbles"/.test(src)) throw new Error("the bubble card no longer imports the splitter");
 if (!/!outgoing && message\.role === "bot" && \(!streaming \|\| liveText\)/.test(src)) throw new Error("the bubble card splits messages that are outgoing or not a bot\u2019s");
-if (!/const visibleText = liveText \? typed\.shown : contentText;/.test(src)) throw new Error("a streaming reply is no longer let out a paragraph at a time");
+if (!/const visibleText = liveText \? paced\.shown : contentText;/.test(src)) throw new Error("streaming reply bypasses the prose and structured Markdown gate");
 if (!/\? splitConversationalBubbles\(visibleText\)\s*:\s*\[visibleText\];/.test(src)) throw new Error("the bubble card has no single-bubble fallback");
 // The stacked bubbles are the same message: the first keeps its whole top-left corner and the last
 // its bottom-left one, the ones between are joined, and every bubble keeps the long-press menu and
@@ -862,7 +870,7 @@ grep -q 'msgstr "等待网络，恢复后自动发送"' packages/i18n/locales/zh
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "48") throw new Error("ios.buildNumber is not 48");
+if (String(appJson.ios?.buildNumber) !== "49") throw new Error("ios.buildNumber is not 49");
 '
 grep -q 'character: pack.character ?? null' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'stageState={props.state}' apps/mobile/components/animated-bot-avatar.tsx
@@ -959,7 +967,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "100%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "48"' apps/mobile/app.json
+grep -q '"buildNumber": "49"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -1035,7 +1043,7 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
 grep -q 'group.com.rakazo.app' apps/mobile/app.json
-grep -q '"buildNumber": "48"' apps/mobile/app.json
+grep -q '"buildNumber": "49"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -1053,7 +1061,7 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "48"' apps/mobile/app.json
+grep -q '"buildNumber": "49"' apps/mobile/app.json
 
 # Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
 test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
@@ -1080,7 +1088,7 @@ test -f apps/mobile/components/thread/duet-welcome-card.tsx
 grep -q 'DuetWelcomeCard' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'var packet = Data(capacity: 19)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 grep -q 'packet.append(act)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-grep -q '"buildNumber": "48"' apps/mobile/app.json
+grep -q '"buildNumber": "49"' apps/mobile/app.json
 
 # Stage 36 checks: Pig Bot rebrand, borderless /task above bot reply, downward quote stem, natural bubbles, boosted living avatars & swipe-right drawer (Build 23).
 grep -q 'statusLinesBeforeOpening' apps/mobile/lib/thread/thread-transcript.ts
@@ -1089,7 +1097,7 @@ grep -q 'quote-below' apps/mobile/components/thread/reply-line.tsx
 grep -q 'Pig Bot' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '"Pig Bot"' apps/mobile/app.json
 ! grep -q 'github\.com/elie222/rakazo' 'apps/mobile/app/(settings)/account.tsx'
-grep -q '"buildNumber": "48"' apps/mobile/app.json
+grep -q '"buildNumber": "49"' apps/mobile/app.json
 
 # Stage 37 checks: live foreground & background `/task` avatar action switching, non-main drawer autonomousLife, and Cloud Computer / Remote Mac zoom + fit/fill controls (Build 24).
 grep -q 'resolveAvatarToolHint' apps/mobile/lib/activity-label.ts
@@ -1100,7 +1108,7 @@ grep -q 'setFitMode' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSc
 grep -q 'cockpitFitMode' apps/mobile/app/computer.tsx
 grep -q 'Zoom \${ph({ pct })}%' apps/mobile/components/computers/computer-remote-window.tsx
 grep -q 'msgstr "缩放 {pct}%"' packages/i18n/locales/zh-CN/messages.po
-grep -q '"buildNumber": "48"' apps/mobile/app.json
+grep -q '"buildNumber": "49"' apps/mobile/app.json
 
 # Stage 38 checks (Build 25): unified three-tier thread gesture mutex, 16-locale NSAlarmKitUsageDescription, and client test/typecheck hard gates.
 test -f apps/mobile/lib/thread/thread-gesture-mutex.ts
@@ -1119,7 +1127,7 @@ grep -q 'AvatarScreenFocus' apps/mobile/components/thread/channel-quick-drawer.t
 grep -q 'SHARED_SSE_DECODER' apps/mobile/lib/api/api-live.ts
 grep -q 'export async function subscribeHelperThread' apps/mobile/lib/api/api-live.ts
 grep -q 'from "../../lib/api/api-live"' apps/mobile/components/tasks/task-subthread-screen.tsx
-grep -q '"buildNumber": "48"' apps/mobile/app.json
+grep -q '"buildNumber": "49"' apps/mobile/app.json
 
 # Stage 40 static checks (Build 27): full i18n cleanup, zero linguiZh calls, CallCard descriptors, third-party label, fallbackLocales=en, bot-look testIDs.
 grep -q 'fallbackLocales:' lingui.config.ts
@@ -1142,7 +1150,7 @@ test -f apps/mobile/lib/drawings/duet-original-creatures.ts
 grep -q 'DUET_MONOLINE_STYLE_GUIDE' apps/mobile/lib/drawings/duet-original-creatures.ts
 
 # Stage 42 static checks (Build 29): 20-bee full-client optimization + IMG_3551/IMG_3552 Live Activity rakazobot:// routing, bottom takeover banner, 120Hz thread polish, duetPrismTheme & NativeMarkdownTable.
-grep -q '"buildNumber": "48"' apps/mobile/app.json
+grep -q '"buildNumber": "49"' apps/mobile/app.json
 grep -q 'openNotificationLink' apps/mobile/lib/notifications/open-notification.ts
 grep -q 'rakazobot:' apps/mobile/lib/notifications/notification-open.ts
 grep -q 'thread-takeover-banner' apps/mobile/components/thread/thread-screen.tsx
@@ -1384,10 +1392,11 @@ done
 
 rm -rf Payload && mkdir -p Payload
 cp -R build/Build/Products/Release-iphoneos/Rakazo.app Payload/
+python3 "$HERE/ipa-icons.py" "$PWD/.." Payload/Rakazo.app
 zip -qry "$HERE/Rakazo-unsigned.ipa" Payload
 
 cd "$HERE"
-unzip -l Rakazo-unsigned.ipa | head -20
+unzip -l Rakazo-unsigned.ipa | sed -n '1,20p'
 ls -lh Rakazo-unsigned.ipa
 
 # What the delivered package must carry, checked on the artifact itself.
@@ -1398,15 +1407,17 @@ unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/Info.plist' -d "$IPA_PLIST"
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Light.ttf'
 /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fx "Pig Bot"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 1.0.24
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 48
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 49
 unzip -l Rakazo-unsigned.ipa | grep -E 'XVF-(Light|Regular|Medium)\.ttf'
 
-# The app icon is compiled from the Bot PNG by actool (resized and masked), so it cannot be
-# compared byte for byte with the source; the package must at least carry a compiled icon set.
-unzip -l Rakazo-unsigned.ipa | grep -q 'Payload/Rakazo.app/AppIcon60x60@2x.png' ||
-  { echo "::error::the package carries no compiled app icon"; exit 1; }
+# Check both catalog and loose icon sizes in the final archive.
+unzip -Z1 Rakazo-unsigned.ipa > "$IPA_PLIST/files"
+for asset in Assets.car AppIcon.png AppIcon60x60@2x.png AppIcon60x60@3x.png AppIcon76x76@2x~ipad.png AppIcon83.5x83.5@2x~ipad.png; do
+  grep -Fxq "Payload/Rakazo.app/$asset" "$IPA_PLIST/files"
+done
+/usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fx AppIcon
 # Stage 14: verify the built IPA embeds the Share Extension and registers rakazobot + public.item.
-unzip -l Rakazo-unsigned.ipa | grep -q 'Payload/Rakazo.app/PlugIns/.*\.appex/Info\.plist' ||
+grep -q 'Payload/Rakazo.app/PlugIns/.*\.appex/Info\.plist' "$IPA_PLIST/files" ||
   { echo "::error::the package carries no embedded Share Extension (.appex)"; exit 1; }
 /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'rakazobot'
 /usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'public.item'

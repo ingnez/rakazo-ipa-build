@@ -1,0 +1,2749 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 6285f5c..9672b86 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -153,7 +153,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.rakazo.app",
+-      "buildNumber": "48",
++      "buildNumber": "49",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/thread/duet-status-line.tsx b/apps/mobile/components/thread/duet-status-line.tsx
+index c8ff5f8..78f952d 100644
+--- a/apps/mobile/components/thread/duet-status-line.tsx
++++ b/apps/mobile/components/thread/duet-status-line.tsx
+@@ -1,335 +1,25 @@
+ import { useLingui } from "@lingui/react/macro";
+ import { duetWorkspaceTokens, MAX_FONT_SCALE, typeScale } from "@rakazo/ui-tokens";
+-import type { ReactNode } from "react";
+ import { useEffect, useRef } from "react";
+-import { StyleSheet, Text, View } from "react-native";
+-import type { SharedValue } from "react-native-reanimated";
++import { StyleSheet, Text } from "react-native";
+ import Animated, {
+-  cancelAnimation,
+   Easing,
+   LinearTransition,
+   useAnimatedStyle,
+   useReducedMotion,
+   useSharedValue,
+-  withRepeat,
+   withTiming,
+ } from "react-native-reanimated";
+ import { statusCapsuleFeedback } from "../../lib/feedback/semantic-feedback";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+ import type { DuetStatusView } from "../../lib/thread/duet-status";
+-import { NativeSymbol } from "../native/native-symbol";
++import { workGlyph } from "../../lib/thread/work-mark-motion";
++import { TypingDots, useLoopClock } from "./typing-beat";
++import { WorkMark } from "./work-mark";
+
+-const CAPSULE_HEIGHT = 34;
+-const LOOP_MS = 1300;
+-const TYPING_DOT = 5.5;
+-const PULSE_DOT_A = 6;
+-const PULSE_DOT_B = 5;
++const CAPSULE_HEIGHT = 36;
+
+-type Glyph =
+-  | "search"
+-  | "book"
+-  | "pencil"
+-  | "grid"
+-  | "task"
+-  | "check"
+-  | "warning"
+-  | "question"
+-  | "stop"
+-  | null;
+-
+-/** Which small glyph the original work capsule shows on its leading side. */
+-export function duetStatusGlyph(key: string): Glyph {
+-  if (
+-    key === "searching" ||
+-    key === "searchingFor" ||
+-    key === "findingOnPage" ||
+-    key === "findingElements"
+-  )
+-    return "search";
+-  if (key === "reading" || key === "readingFile" || key === "readingPage" || key === "lookingInto")
+-    return "book";
+-  if (key === "writing" || key === "draft" || key === "editingFile" || key === "writingFile")
+-    return "pencil";
+-  if (key === "checkingApps" || key === "listingApps" || key === "listingWindows") return "grid";
+-  if (key === "startingTask" || key === "taskStarting") return "task";
+-  if (key === "taskDone") return "check";
+-  if (key === "taskFailed") return "warning";
+-  if (key === "taskNeedsYou") return "question";
+-  if (key === "taskStopped") return "stop";
+-  return null;
+-}
+-
+-function linearEasing(): (value: number) => number {
+-  const easing = Easing?.linear;
+-  return typeof easing === "function" ? easing : (value: number) => value;
+-}
+-
+-/** A looping 0–1 clock for the dot waves and breathing pulses; it never rests. */
+-function useLoopClock(periodMs: number, active: boolean): SharedValue<number> {
+-  const progress = useSharedValue(0);
+-  useEffect(() => {
+-    if (!active) {
+-      if (typeof cancelAnimation === "function") cancelAnimation(progress);
+-      progress.value = 0;
+-      return;
+-    }
+-    if (typeof withRepeat === "function" && typeof withTiming === "function") {
+-      progress.value = withRepeat(
+-        withTiming(1, { duration: periodMs, easing: linearEasing() }),
+-        -1,
+-        false,
+-      );
+-    } else {
+-      progress.value = 1;
+-    }
+-    return () => {
+-      if (typeof cancelAnimation === "function") cancelAnimation(progress);
+-    };
+-  }, [active, periodMs, progress]);
+-  return progress;
+-}
+-
+-function TypingDot({
+-  slot,
+-  progress,
+-  color,
+-  reduced,
+-}: {
+-  slot: 0 | 1 | 2;
+-  progress: SharedValue<number>;
+-  color: string;
+-  reduced: boolean;
+-}) {
+-  const style = useAnimatedStyle(() => {
+-    if (reduced) return { opacity: 0.72, transform: [{ translateY: 0 }, { scale: 1 }] };
+-    const raw = (progress.value - slot / 3) % 1;
+-    const phase = raw < 0 ? raw + 1 : raw;
+-    const wave = Math.sin(phase * Math.PI * 2);
+-    const breathe = 0.5 + 0.5 * wave;
+-    return {
+-      opacity: 0.35 + 0.65 * breathe,
+-      transform: [{ translateY: -2.6 * wave }, { scale: 0.86 + 0.26 * breathe }],
+-    };
+-  });
+-  return (
+-    <Animated.View
+-      style={[
+-        {
+-          width: TYPING_DOT,
+-          height: TYPING_DOT,
+-          borderRadius: TYPING_DOT / 2,
+-          backgroundColor: color,
+-        },
+-        style,
+-      ]}
+-    />
+-  );
+-}
+-
+-function TypingDots({
+-  progress,
+-  color,
+-  reduced,
+-}: {
+-  progress: SharedValue<number>;
+-  color: string;
+-  reduced: boolean;
+-}) {
+-  return (
+-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+-      {([0, 1, 2] as const).map((slot) => (
+-        <TypingDot key={slot} slot={slot} progress={progress} color={color} reduced={reduced} />
+-      ))}
+-    </View>
+-  );
+-}
+-
+-function PulseDot({
+-  slot,
+-  progress,
+-  color,
+-  reduced,
+-  diameter,
+-  overlap,
+-}: {
+-  slot: 0 | 1;
+-  progress: SharedValue<number>;
+-  color: string;
+-  reduced: boolean;
+-  diameter: number;
+-  overlap?: boolean;
+-}) {
+-  const style = useAnimatedStyle(() => {
+-    if (reduced) return { opacity: 0.85, transform: [{ scale: 1 }] };
+-    const raw = (progress.value + slot * 0.42) % 1;
+-    const wave = 0.5 + 0.5 * Math.sin(raw * Math.PI * 2);
+-    return { opacity: 0.4 + 0.6 * wave, transform: [{ scale: 0.84 + 0.24 * wave }] };
+-  });
+-  return (
+-    <Animated.View
+-      style={[
+-        {
+-          width: diameter,
+-          height: diameter,
+-          borderRadius: diameter / 2,
+-          backgroundColor: color,
+-          marginStart: overlap ? -2.2 : 0,
+-        },
+-        style,
+-      ]}
+-    />
+-  );
+-}
+-
+-/** The original ClaudeStatusPill's pair of linked terracotta dots. */
+-function PulseDots({
+-  progress,
+-  color,
+-  reduced,
+-}: {
+-  progress: SharedValue<number>;
+-  color: string;
+-  reduced: boolean;
+-}) {
+-  return (
+-    <View style={{ flexDirection: "row", alignItems: "center", width: 10 }}>
+-      <PulseDot
+-        slot={0}
+-        progress={progress}
+-        color={color}
+-        reduced={reduced}
+-        diameter={PULSE_DOT_A}
+-      />
+-      <PulseDot
+-        slot={1}
+-        progress={progress}
+-        color={color}
+-        reduced={reduced}
+-        diameter={PULSE_DOT_B}
+-        overlap
+-      />
+-    </View>
+-  );
+-}
+-
+-function WorkingArc({
+-  progress,
+-  color,
+-  reduced,
+-  children,
+-}: {
+-  progress: SharedValue<number>;
+-  color: string;
+-  reduced: boolean;
+-  children: ReactNode;
+-}) {
+-  const arcStyle = useAnimatedStyle(() => ({
+-    transform: [{ rotate: `${reduced ? 0 : progress.value * 360}deg` }],
+-  }));
+-  return (
+-    <View style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center" }}>
+-      <Animated.View
+-        style={[
+-          {
+-            position: "absolute",
+-            width: 16,
+-            height: 16,
+-            borderRadius: 8,
+-            borderWidth: 1.2,
+-            borderColor: color,
+-            borderRightColor: "transparent",
+-            opacity: 0.55,
+-          },
+-          arcStyle,
+-        ]}
+-      />
+-      {children}
+-    </View>
+-  );
+-}
+-
+-function StatusGlyph({
+-  statusKey,
+-  glyph,
+-  progress,
+-  glyphColor,
+-  accentColor,
+-  reduced,
+-}: {
+-  statusKey: string;
+-  glyph: Glyph;
+-  progress: SharedValue<number>;
+-  glyphColor: string;
+-  accentColor: string;
+-  reduced: boolean;
+-}) {
+-  if (!glyph) {
+-    const dots = <PulseDots progress={progress} color={accentColor} reduced={reduced} />;
+-    return statusKey === "gettingReady" || statusKey === "thinking" ? (
+-      <WorkingArc progress={progress} color={accentColor} reduced={reduced}>
+-        {dots}
+-      </WorkingArc>
+-    ) : (
+-      dots
+-    );
+-  }
+-  if (glyph === "search") {
+-    return <NativeSymbol ios="magnifyingglass" android="search" size={13} color={glyphColor} />;
+-  }
+-  if (glyph === "book") {
+-    return <NativeSymbol ios="book" android="book-outline" size={14} color={glyphColor} />;
+-  }
+-  if (glyph === "pencil") {
+-    return <NativeSymbol ios="pencil" android="pencil" size={13} color={glyphColor} />;
+-  }
+-  if (glyph === "grid") {
+-    return (
+-      <NativeSymbol ios="square.grid.2x2" android="grid-outline" size={12} color={glyphColor} />
+-    );
+-  }
+-  if (glyph === "task") {
+-    return <NativeSymbol ios="list.bullet" android="list-outline" size={13} color={glyphColor} />;
+-  }
+-  if (glyph === "check") {
+-    return (
+-      <NativeSymbol
+-        ios="checkmark.circle"
+-        android="checkmark-circle-outline"
+-        size={13}
+-        color={glyphColor}
+-      />
+-    );
+-  }
+-  if (glyph === "warning") {
+-    return (
+-      <NativeSymbol
+-        ios="exclamationmark.triangle"
+-        android="warning-outline"
+-        size={13}
+-        color={glyphColor}
+-      />
+-    );
+-  }
+-  if (glyph === "question") {
+-    return (
+-      <NativeSymbol
+-        ios="questionmark.circle"
+-        android="help-circle-outline"
+-        size={13}
+-        color={glyphColor}
+-      />
+-    );
+-  }
+-  return (
+-    <NativeSymbol ios="stop.circle" android="stop-circle-outline" size={13} color={glyphColor} />
+-  );
+-}
+-
+-/**
+- * The one bottom-left status capsule. It never unmounts when the state changes: the same
+- * bordered capsule morphs its width (via LinearTransition) between the `•••` typing cell and the
+- * icon + caption work cell while the content cross-fades inside it.
+- */
++/** The same left edge and baseline anchor both the work caption and the typing beat. */
+ export function DuetReplyCell({
+   view,
+   accessibilityLabel,
+@@ -341,7 +31,14 @@ export function DuetReplyCell({
+   const tokens = useMobileTokens();
+   const duet = duetWorkspaceTokens(useResolvedAppearance());
+   const reducedMotion = Boolean(useReducedMotion?.());
+-  const progress = useLoopClock(LOOP_MS, !reducedMotion);
++  const glyph = view.kind === "typing" ? undefined : workGlyph(view.key);
++  const settled =
++    glyph === "check" || glyph === "stop" || glyph === "warning" || glyph === "question";
++  const progress = useLoopClock(
++    glyph === "orbit" ? 2200 : glyph ? 1500 : 1000,
++    !reducedMotion && !settled,
++  );
++  const typing = view.kind === "typing";
+   const contentOpacity = useSharedValue(1);
+   const contentTurn = useSharedValue(1);
+   const label = view.kind === "typing" ? (accessibilityLabel ?? t`Typing`) : view.text;
+@@ -366,17 +63,14 @@ export function DuetReplyCell({
+     }
+     contentOpacity.value = 0.2;
+     contentTurn.value = 0;
+-    const timing = { duration: 230 };
++    const timing = { duration: 205, easing: Easing.out(Easing.cubic) };
+     contentOpacity.value = typeof withTiming === "function" ? withTiming(1, timing) : 1;
+     contentTurn.value = typeof withTiming === "function" ? withTiming(1, timing) : 1;
+   }, [viewKey, reducedMotion, contentOpacity, contentTurn]);
+
+   const contentStyle = useAnimatedStyle(() => ({
+     opacity: contentOpacity.value,
+-    transform: [
+-      { scale: 0.96 + 0.04 * contentTurn.value },
+-      { rotate: `${(1 - contentTurn.value) * -4}deg` },
+-    ],
++    transform: [{ translateY: (1 - contentTurn.value) * 3 }],
+   }));
+   const layoutTransition =
+     !reducedMotion && typeof LinearTransition?.duration === "function"
+@@ -394,12 +88,12 @@ export function DuetReplyCell({
+         alignSelf: "flex-start",
+         flexDirection: "row",
+         alignItems: "center",
+-        paddingHorizontal: 13,
++        paddingHorizontal: typing ? 12.5 : 10,
+         borderRadius: 999,
+         borderCurve: "continuous",
+-        borderWidth: StyleSheet.hairlineWidth,
++        borderWidth: typing ? 0 : Math.max(StyleSheet.hairlineWidth, 0.7),
+         borderColor: tokens.border,
+-        backgroundColor: tokens.muted,
++        backgroundColor: typing ? tokens.muted : tokens.background,
+         overflow: "hidden",
+         maxWidth: "100%",
+       }}
+@@ -409,27 +103,29 @@ export function DuetReplyCell({
+           {
+             flexDirection: "row",
+             alignItems: "center",
+-            gap: view.kind === "typing" ? 0 : 7,
++            gap: typing ? 0 : 6,
++            flexShrink: 1,
+           },
+           contentStyle,
+         ]}
+       >
+         {view.kind === "typing" ? (
+-          <TypingDots progress={progress} color={tokens.mutedForeground} reduced={reducedMotion} />
++          <TypingDots progress={progress} color={tokens.foreground} reduced={reducedMotion} />
+         ) : (
+           <>
+-            <StatusGlyph
+-              statusKey={view.key}
+-              glyph={duetStatusGlyph(view.key)}
++            <WorkMark
++              glyph={glyph ?? "orbit"}
+               progress={progress}
+-              glyphColor={tokens.mutedForeground}
+-              accentColor={duet.statusWorkingInk}
++              color={glyph === "orbit" ? duet.statusWorkingInk : tokens.foreground}
+               reduced={reducedMotion}
+             />
+             <Text
+               numberOfLines={1}
+               maxFontSizeMultiplier={MAX_FONT_SCALE}
+-              style={[typeScale.secondary, { color: tokens.mutedForeground, flexShrink: 1 }]}
++              style={[
++                typeScale.secondary,
++                { color: tokens.foreground, fontSize: 15, fontWeight: "500", flexShrink: 1 },
++              ]}
+             >
+               {view.text}
+             </Text>
+diff --git a/apps/mobile/components/thread/failed-send-bubble.tsx b/apps/mobile/components/thread/failed-send-bubble.tsx
+index d393d53..459cb2d 100644
+--- a/apps/mobile/components/thread/failed-send-bubble.tsx
++++ b/apps/mobile/components/thread/failed-send-bubble.tsx
+@@ -6,20 +6,13 @@ import {
+   maskSecretsInText,
+ } from "@rakazo/core";
+ import { appearanceOfPalette, duetWorkspaceTokens } from "@rakazo/ui-tokens";
+-import { useEffect, useRef, useState } from "react";
++import { useState } from "react";
+ import { Alert, Image, Platform, Pressable, Text, View } from "react-native";
+-import Animated, {
+-  useAnimatedStyle,
+-  useReducedMotion,
+-  useSharedValue,
+-  withSpring,
+-} from "react-native-reanimated";
+ import { chatBubbleShare, useChatAppearance } from "../../lib/appearance/chat-appearance";
+ import type { UserBubble } from "../../lib/messages/user-bubble";
+ import { useUserBubbleTokens } from "../../lib/messages/user-bubble";
+ import { openModelSettings } from "../../lib/models/model-settings";
+ import { showIOSActionSheet } from "../../lib/native/ios-action-sheet";
+-import { markOptimisticSendMotion } from "../../lib/thread/send/own-send-motion";
+ import type { SendAttempt } from "../../lib/thread/send/thread-feedback";
+ import { MessageCaption } from "../messages/message-caption";
+ import { NativeSymbol } from "../native/native-symbol";
+@@ -27,6 +20,7 @@ import { SendProgressBar } from "../send-progress-bar";
+ import { FileAttachmentCard } from "./file-attachment-card";
+ import { OutgoingSendingStatus } from "./peer-receipt-line";
+ import { QuotedMessageCard } from "./reply-line";
++import { SendSurface } from "./send-flight";
+
+ export function FailedSendBubble({
+   attempt,
+@@ -57,41 +51,6 @@ export function FailedSendBubble({
+   const accepted = state === "accepted";
+   const sending = state === "pending";
+   const queued = state === "queued";
+-  const reducedMotion = useReducedMotion();
+-  // A fresh send flies up from the composer with a damped spring; a restored outbox row or a
+-  // retry just sits where it is.
+-  const freshOnMount = useRef<boolean | null>(null);
+-  if (freshOnMount.current === null) {
+-    freshOnMount.current =
+-      sending || (typeof attempt.createdAt === "number" && Date.now() - attempt.createdAt < 1_600);
+-  }
+-  const shouldAnimate = Boolean(freshOnMount.current) && !reducedMotion;
+-  const appear = useSharedValue(shouldAnimate ? 0 : 1);
+-  const markedRef = useRef(false);
+-  useEffect(() => {
+-    if (!freshOnMount.current) return;
+-    if (!markedRef.current) {
+-      markedRef.current = true;
+-      markOptimisticSendMotion();
+-    }
+-    if (!shouldAnimate) {
+-      appear.value = 1;
+-      return;
+-    }
+-    appear.value = 0;
+-    // The same critical damping as the durable row's flight, so the swap does not look different.
+-    appear.value =
+-      typeof withSpring === "function"
+-        ? withSpring(1, { damping: 26, stiffness: 260, mass: 0.9 })
+-        : 1;
+-  }, [appear, shouldAnimate]);
+-  const enterStyle = useAnimatedStyle(() => {
+-    const p = typeof appear.value === "number" ? appear.value : 1;
+-    return {
+-      opacity: Math.min(1, Math.max(0, p)),
+-      transform: [{ translateY: (1 - p) * 56 }],
+-    };
+-  });
+   const retryable = state === "failed" || queued;
+   // Once a model is connected, the saved missing-model error is stale and retrying can work.
+   const modelRequired = isModelRequiredSendError(attempt.error) && needsModel !== false;
+@@ -185,7 +144,9 @@ export function FailedSendBubble({
+   const longPressAction = accepted ? undefined : () => showActions();
+
+   const bubbleCard = (
+-    <View
++    <SendSurface
++      nonce={(sending || accepted || queued) && !hasSecret ? attempt.clientNonce : undefined}
++      ink={tokens.chatUser}
+       style={{
+         borderRadius: 20,
+         backgroundColor: tokens.chatUser,
+@@ -271,7 +232,7 @@ export function FailedSendBubble({
+           </Text>
+         </Pressable>
+       ) : null}
+-    </View>
++    </SendSurface>
+   );
+
+   const statusLine =
+@@ -299,7 +260,7 @@ export function FailedSendBubble({
+     );
+
+   return (
+-    <Animated.View
++    <View
+       style={[
+         {
+           alignSelf: "flex-end",
+@@ -307,7 +268,6 @@ export function FailedSendBubble({
+           maxWidth: columnShare,
+           marginTop: fileCards ? 8 : 12,
+         },
+-        enterStyle,
+       ]}
+     >
+       {quoteText ? <QuotedMessageCard text={quoteText} align="end" /> : null}
+@@ -366,6 +326,6 @@ export function FailedSendBubble({
+           </Text>
+         </Pressable>
+       ) : null}
+-    </Animated.View>
++    </View>
+   );
+ }
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.test.tsx b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+index de06617..e1e4d39 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+@@ -161,7 +161,9 @@ vi.mock("../../native/native-symbol", () => ({
+   NativeSymbol: ({ ios }: { ios: string }) => createElement("span", { "data-symbol": ios }),
+ }));
+
+-vi.mock("./chat-header-frost", () => ({ ChatHeaderFrost: () => null }));
++vi.mock("./chat-header-frost", () => ({
++  ChatHeaderFrost: ({ height }: { height: number }) => <div data-fade-end={height} />,
++}));
+ vi.mock("./chat-header-hero", () => ({ ChatHeaderHero: () => null }));
+ vi.mock("./chat-header-title", () => ({
+   useChatTitle: () => ({
+@@ -202,6 +204,20 @@ describe("ChatHeaderBar Duet shell", () => {
+     return container!;
+   }
+
++  it.each([0, 20, 48, 62])(
++    "keeps scrolled messages clear between the controls at safe top %i",
++    (safeTop) => {
++      for (const status of [false, true]) {
++        const layout = chatHeaderLayout({ safeTop, windowWidth: 440, floating: true, status });
++        const view = renderBar({ safeTop, layout });
++        const end = Number(view.querySelector("[data-fade-end]")?.getAttribute("data-fade-end"));
++        expect(end).toBeGreaterThan(safeTop);
++        expect(end).toBeLessThanOrEqual((layout.avatarTop + layout.avatarBottom) / 2);
++        expect(end).toBeLessThan(layout.pillTop);
++      }
++    },
++  );
++
+   it("shows only the 48pt circular drawer button on iPhone (!split && !readOnly) and opens /integrations & /account from 96x48 capsule", () => {
+     queryClient.setQueryData(rpcQuery("me").queryKey, {
+       userId: "u1",
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.tsx b/apps/mobile/components/thread/header/chat-header-bar.tsx
+index bb570f6..4df70b6 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -326,6 +326,9 @@ export function ChatHeaderBar({
+   const showSidebarToggle = split && !readOnly;
+   const compactWorkspace = Boolean(workspaceTitle?.trim());
+   const headerHeight = compactWorkspace ? safeTop + 52 : layout.frostBottom;
++  // Keep the hit area and resting clearance. The fade ends at the controls' centre,
++  // independently of the name, working line, or height of a docked call.
++  const fadeHeight = compactWorkspace ? headerHeight : (layout.avatarTop + layout.avatarBottom) / 2;
+   // The buttons centre vertically on the 64 pt avatar in chat mode, or inside the 52 pt title bar in workspace mode.
+   const buttonsTop = compactWorkspace ? safeTop + 2 : layout.avatarTop + 6;
+
+@@ -399,7 +402,7 @@ export function ChatHeaderBar({
+       pointerEvents="box-none"
+       style={[barStyles.area, { height: headerHeight }]}
+     >
+-      <ChatHeaderFrost height={headerHeight} />
++      <ChatHeaderFrost height={fadeHeight} compactTitle={compactWorkspace} />
+       {compactWorkspace ? (
+         <View
+           pointerEvents="none"
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.test.tsx b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+index dbd8de2..0a8b9cf 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+@@ -45,13 +45,7 @@ vi.mock("react-native-svg", () => ({
+     x2: string;
+     y2: string;
+   }) => (
+-    <linearGradient
+-      data-id={id}
+-      data-x1={x1}
+-      data-y1={y1}
+-      data-x2={x2}
+-      data-y2={y2}
+-    >
++    <linearGradient data-id={id} data-x1={x1} data-y1={y1} data-x2={x2} data-y2={y2}>
+       {children}
+     </linearGradient>
+   ),
+@@ -70,11 +64,13 @@ vi.mock("../../../lib/native/native", () => ({
+   useMobileTokens: () => ({ background: "#0A0A0A" }),
+ }));
+
+-import { ChatHeaderFrost, CHAT_HEADER_FROST_STOPS } from "./chat-header-frost";
++import { CHAT_HEADER_FROST_STOPS, ChatHeaderFrost } from "./chat-header-frost";
+
+ /** The stops the wash drew, top first. */
+ function stops(html: string): { offset: number; color: string; opacity: number }[] {
+-  return [...html.matchAll(/<stop data-offset="([^"]+)" data-color="([^"]+)" data-opacity="([^"]+)"/g)]
++  return [
++    ...html.matchAll(/<stop data-offset="([^"]+)" data-color="([^"]+)" data-opacity="([^"]+)"/g),
++  ]
+     .map((match) => ({
+       offset: Number(match[1]),
+       color: match[2] ?? "",
+@@ -88,7 +84,7 @@ describe("the chat header's frost", () => {
+     const html = renderToStaticMarkup(<ChatHeaderFrost height={140} />);
+     const wash = stops(html);
+     expect(wash.length).toBe(CHAT_HEADER_FROST_STOPS.length);
+-    // Page colour at the top, where the avatar and the status bar sit…
++    // Soften text under the clock, then let it back through before the controls.
+     expect(wash[0]?.offset).toBe(0);
+     expect(wash[0]?.color).toBe("#0A0A0A");
+     expect(wash[0]?.opacity).toBeGreaterThan(0.5);
+@@ -98,6 +94,7 @@ describe("the chat header's frost", () => {
+     for (let i = 1; i < wash.length; i += 1) {
+       expect(wash[i]?.opacity).toBeLessThan(wash[i - 1]?.opacity ?? 0);
+     }
++    expect(wash.some((stop) => stop.offset < 0.9 && stop.opacity < 0.2)).toBe(true);
+     expect(wash.at(-1)?.offset).toBe(1);
+     expect(wash.at(-1)?.opacity).toBe(0);
+     // The wash is the gradient: no opaque panel behind it.
+@@ -105,7 +102,7 @@ describe("the chat header's frost", () => {
+     expect(html).toContain('data-fill="url(#');
+   });
+
+-  it("covers exactly the header's height and takes no touches", () => {
++  it("ends at the requested edge and takes no touches", () => {
+     const html = renderToStaticMarkup(<ChatHeaderFrost height={132} />);
+     expect(html).toContain('data-height="132"');
+     expect(html).toContain('data-svg-height="132"');
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.tsx b/apps/mobile/components/thread/header/chat-header-frost.tsx
+index ba400c7..21693f6 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.tsx
+@@ -4,16 +4,17 @@ import { View } from "react-native";
+ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+ import { useMobileTokens } from "../../../lib/native/native";
+
+-/**
+- * The chat header's frosted paper: a wash of the page's own colour over the top of the list so
+- * scrolled messages melt directly into the canvas without a hard seam or grey material band in dark
+- * mode.
+- *
+- * `offset` is a fraction of the header's height, `alpha` the share of the page colour laid over
+- * the messages there. The last stop is fully clear, so a message crossing the header's foot is
+- * never cut by a hard edge.
+- */
++/** Only the clock needs contrast. Between the buttons the transcript stays clear. */
+ export const CHAT_HEADER_FROST_STOPS: readonly { offset: number; alpha: number }[] = [
++  { offset: 0, alpha: 0.85 },
++  { offset: 0.38, alpha: 0.73 },
++  { offset: 0.62, alpha: 0.48 },
++  { offset: 0.82, alpha: 0.14 },
++  { offset: 1, alpha: 0 },
++];
++
++// The workspace's unbacked text title still needs a quiet surface.
++const TITLE_STOPS = [
+   { offset: 0, alpha: 0.98 },
+   { offset: 0.6, alpha: 0.97 },
+   { offset: 0.79, alpha: 0.91 },
+@@ -28,7 +29,13 @@ const FROST_GRADIENT = "chat-header-frost-wash";
+  * The wash behind the chat header: messages scroll under it and soften into the page colour as they
+  * climb, with zero grey backdrop tint in dark mode. It never takes touches.
+  */
+-export function ChatHeaderFrost({ height }: { height: number }) {
++export function ChatHeaderFrost({
++  height,
++  compactTitle = false,
++}: {
++  height: number;
++  compactTitle?: boolean;
++}) {
+   const tokens = chatPalette(useMobileTokens());
+   const instance = useId().replace(/[^a-zA-Z0-9_-]/g, "") || "a";
+   const gradientId = `${FROST_GRADIENT}-${instance}`;
+@@ -41,7 +48,7 @@ export function ChatHeaderFrost({ height }: { height: number }) {
+       <Svg width="100%" height={height}>
+         <Defs>
+           <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+-            {CHAT_HEADER_FROST_STOPS.map((stop) => (
++            {(compactTitle ? TITLE_STOPS : CHAT_HEADER_FROST_STOPS).map((stop) => (
+               <Stop
+                 key={stop.offset}
+                 offset={stop.offset}
+diff --git a/apps/mobile/components/thread/message-bubble.tsx b/apps/mobile/components/thread/message-bubble.tsx
+index 6899000..57e1eef 100644
+--- a/apps/mobile/components/thread/message-bubble.tsx
++++ b/apps/mobile/components/thread/message-bubble.tsx
+@@ -91,15 +91,14 @@ import type { MessageRowActions } from "./message-row";
+ import { PeerReceiptLine } from "./peer-receipt-line";
+ import { ProductsBlockView } from "./products-block";
+ import {
+-  LiveTextFade,
+   ParagraphBeat,
+   ReplyDots,
+   ReplyFill,
+   useParagraphReveal,
+   useReplyMotion,
+-  useTypewriterReveal,
+ } from "./reply-motion";
+ import { RoutineEventRows } from "./routine-event-row";
++import { SendSurface } from "./send-flight";
+ import type { SubagentBlock } from "./special-message-card";
+ import {
+   isSpecialMessageBlock,
+@@ -1362,14 +1361,13 @@ const MessageTextCard = memo(function MessageTextCard({
+     return true;
+   }, [directReply, alreadyStreamed, message.createdAt, message.id]);
+   const reveal = useReplyMotion(liveText, arrival);
+-  // A reply streaming in shows a paragraph at a time, laid out as its finished message will be,
+-  // written out at a steady frame cadence so a burst of stream chunks does not jump.
++  // TextKit keeps the full layout stable while fresh character clusters fade in.
+   const paced = useParagraphReveal(contentText, liveText);
+-  const typed = useTypewriterReveal(paced.shown, Boolean(liveText), contentText);
+   const shownChunks = useRef(0);
+   if (!contentText) return null;
+   if (liveText && !paced.shown) return <ReplyDots color={tokens.muted} />;
+-  const visibleText = liveText ? typed.shown : contentText;
++  const visibleText = liveText ? paced.shown : contentText;
++  const betweenBeats = liveText && (paced.holding || visibleText.endsWith("\n\n"));
+   const bots =
+     message.role === "user" && userMentions
+       ? mentionedBots(textWithMentions(contentText, userMentions.targets))
+@@ -1451,10 +1449,10 @@ const MessageTextCard = memo(function MessageTextCard({
+                   role={message.role}
+                   received
+                   text={chunk}
+-                  reveal={isFirst && reveal && !alreadyStreamed}
++                  reveal={liveText ? isLast && reveal : isFirst && reveal && !alreadyStreamed}
+                   tokens={tokens}
+                   colorScheme={colorScheme}
+-                  streaming={false}
++                  streaming={liveText && isLast}
+                 />
+               </View>
+             </StaggeredBeat>
+@@ -1472,12 +1470,18 @@ const MessageTextCard = memo(function MessageTextCard({
+             paced
+           );
+         })}
+-        {liveText ? <ReplyDots /> : null}
++        {betweenBeats ? <ReplyDots /> : null}
+       </View>
+     );
+   }
+   return (
+-    <View
++    <SendSurface
++      seq={
++        direct && outgoing && lastSegment && !containsLikelySecret(contentText)
++          ? message.seq
++          : undefined
++      }
++      ink={tokens.chatUser}
+       accessible={false}
+       accessibilityActions={accessibilityActions}
+       onAccessibilityAction={handleAccessibilityAction}
+@@ -1504,19 +1508,17 @@ const MessageTextCard = memo(function MessageTextCard({
+           {speaker}
+         </Text>
+       ) : null}
+-      <LiveTextFade text={visibleText} live={Boolean(liveText)}>
+-        <SecretAwareMessageCaption
+-          role={message.role}
+-          received={!outgoing}
+-          text={visibleText}
+-          tokens={tokens}
+-          colorScheme={colorScheme}
+-          streaming={streaming}
+-          reveal={directReply ? reveal : undefined}
+-        />
+-      </LiveTextFade>
+-      {liveText ? <ReplyDots /> : null}
+-    </View>
++      <SecretAwareMessageCaption
++        role={message.role}
++        received={!outgoing}
++        text={visibleText}
++        tokens={tokens}
++        colorScheme={colorScheme}
++        streaming={streaming}
++        reveal={directReply ? reveal : undefined}
++      />
++      {betweenBeats ? <ReplyDots /> : null}
++    </SendSurface>
+   );
+ });
+
+diff --git a/apps/mobile/components/thread/message-row.tsx b/apps/mobile/components/thread/message-row.tsx
+index 953c7b3..9292c1b 100644
+--- a/apps/mobile/components/thread/message-row.tsx
++++ b/apps/mobile/components/thread/message-row.tsx
+@@ -59,7 +59,6 @@ import { selectableTextFromMarkdown } from "../../lib/messages/selectable-text";
+ import type { UserBubble } from "../../lib/messages/user-bubble";
+ import { hapticImpact, hapticSelection, hapticSuccess } from "../../lib/native/haptics";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+-import { consumeOwnSendSwapMark } from "../../lib/thread/send/own-send-motion";
+ import {
+   attachRowGestureMutex,
+   computeRowSwipeOffsets,
+@@ -89,18 +88,6 @@ import { ReplyLine } from "./reply-line";
+ import { TimeSeparator } from "./time-separator";
+ import { UnreadDivider } from "./unread-divider";
+
+-const MAX_SEEN_OWN_MESSAGE_IDS = 400;
+-const seenOwnMessageIds = new Set<string>();
+-const OWN_SEND_FLIGHT_WINDOW_MS = 6_000;
+-
+-function rememberSeenOwnMessage(id: string) {
+-  seenOwnMessageIds.add(id);
+-  if (seenOwnMessageIds.size > MAX_SEEN_OWN_MESSAGE_IDS) {
+-    const oldest = seenOwnMessageIds.values().next().value;
+-    if (oldest !== undefined) seenOwnMessageIds.delete(oldest);
+-  }
+-}
+-
+ export type MessageRowActions = {
+   helperToggle: (
+     measure: (done: (y: number, cardBottom: number) => void) => void,
+@@ -812,35 +799,6 @@ export const MessageRow = memo(function MessageRow({
+   const ownUserRow = message.role === "user" && !authorName;
+   const isOwnOutgoing =
+     ownUserRow && !isPeerReceiptBlocks(message.blocks) && !message.id.startsWith("progress:");
+-  // Send flight: a fresh own message slides up from the composer with a damped spring. Once an
+-  // optimistic bubble already flew in at that spot, the durable row swaps in without repeating it.
+-  const shouldFlyOwnSend = useMemo(() => {
+-    if (!isOwnOutgoing || reducedMotion || !message.createdAt) return false;
+-    if (seenOwnMessageIds.has(message.id)) return false;
+-    const createdMs = Date.parse(message.createdAt);
+-    if (!Number.isFinite(createdMs)) return false;
+-    const age = Date.now() - createdMs;
+-    if (age < -2_000 || age > OWN_SEND_FLIGHT_WINDOW_MS) return false;
+-    rememberSeenOwnMessage(message.id);
+-    return !consumeOwnSendSwapMark(message.seq);
+-  }, [isOwnOutgoing, message.createdAt, message.id, reducedMotion]);
+-  const ownFlight = useSharedValue(shouldFlyOwnSend ? 0 : 1);
+-  useEffect(() => {
+-    if (!shouldFlyOwnSend) return;
+-    ownFlight.value = 0;
+-    // Critically damped: one arrival at the resting place, no rebound at the end.
+-    ownFlight.value =
+-      typeof withSpring === "function"
+-        ? withSpring(1, { damping: 26, stiffness: 260, mass: 0.9 })
+-        : 1;
+-  }, [ownFlight, shouldFlyOwnSend]);
+-  const ownFlightStyle = useAnimatedStyle(() => {
+-    const p = typeof ownFlight.value === "number" ? ownFlight.value : 1;
+-    return {
+-      opacity: Math.min(1, Math.max(0, p)),
+-      transform: [{ translateY: (1 - p) * 56 }],
+-    };
+-  });
+   // The newest own message carries the receipt, and it keeps the line's place while the server's
+   // echo of the send has no seq yet: the `· 已读` that lands a moment later must not lift the chat.
+   const inlineReceiptWithReactions = displayedReactions.size > 0 && !previewLink;
+@@ -1328,7 +1286,6 @@ export const MessageRow = memo(function MessageRow({
+                   : 12,
+           width: "100%",
+         },
+-        shouldFlyOwnSend ? ownFlightStyle : undefined,
+       ]}
+     >
+       {separator ? <TimeSeparator createdAt={message.createdAt} /> : null}
+diff --git a/apps/mobile/components/thread/peer-receipt-line.tsx b/apps/mobile/components/thread/peer-receipt-line.tsx
+index 7c9429a..61fbf1b 100644
+--- a/apps/mobile/components/thread/peer-receipt-line.tsx
++++ b/apps/mobile/components/thread/peer-receipt-line.tsx
+@@ -93,20 +93,17 @@ export function OutgoingReadReceipt({
+   const duet = duetWorkspaceTokens(useResolvedAppearance());
+   const { t } = useLingui();
+   const label = status === "read" ? t`Read` : t`Delivered`;
+-  // The freshly delivered receipt carries a warm terracotta dot that briefly settles, carrying
+-  // the eye from the sent bubble to the working capsule at the lower left below it.
+-  const glow = useSharedValue(status === "delivered" ? 1 : 0.6);
++  // Keep one warm point at the right edge. Its size does not affect the receipt slot.
++  const glow = useSharedValue(0);
+   useEffect(() => {
+-    if (status === "delivered") {
+-      glow.value = 1;
+-      glow.value = typeof withTiming === "function" ? withTiming(0.35, { duration: 900 }) : 0.35;
+-    } else {
+-      glow.value = 0.6;
+-    }
++    glow.value =
++      typeof withTiming === "function"
++        ? withTiming(status === "read" ? 1 : 0.45, { duration: 180 })
++        : 1;
+   }, [status, glow]);
+   const dotStyle = useAnimatedStyle(() => ({
+-    opacity: glow.value,
+-    transform: [{ scale: 0.85 + 0.15 * glow.value }],
++    opacity: 0.52 + 0.48 * glow.value,
++    transform: [{ scale: 0.76 + 0.24 * glow.value }],
+   }));
+   // Each label fades in where the last one was, at the same size, so nothing below moves.
+   return (
+@@ -122,8 +119,7 @@ export function OutgoingReadReceipt({
+         style={[
+           styles.receiptDot,
+           {
+-            backgroundColor:
+-              status === "delivered" ? duet.statusWorkingInk : tokens.faintForeground,
++            backgroundColor: duet.statusWorkingInk,
+           },
+           dotStyle,
+         ]}
+@@ -209,9 +205,9 @@ const styles = StyleSheet.create({
+     gap: 3,
+   },
+   receiptDot: {
+-    width: 2.5,
+-    height: 2.5,
+-    borderRadius: 1.25,
++    width: 5,
++    height: 5,
++    borderRadius: 2.5,
+     opacity: 0.7,
+   },
+   receiptText: {
+diff --git a/apps/mobile/components/thread/reply-motion.tsx b/apps/mobile/components/thread/reply-motion.tsx
+index 121f3c5..5ec62b2 100644
+--- a/apps/mobile/components/thread/reply-motion.tsx
++++ b/apps/mobile/components/thread/reply-motion.tsx
+@@ -13,7 +13,8 @@ import {
+   PARAGRAPH_REVEAL_MAX_HOLD_MS,
+   revealedParagraphs,
+ } from "../../lib/messages/paragraph-reveal";
+-import { ActivityDots } from "../bots/activity-dots";
++import { useMobileTokens } from "../../lib/native/native";
++import { TypingBeat } from "./typing-beat";
+
+ /** Never put a timer between a reply and the reader. Only the fill grows.
+  * TextKit receives the target width immediately, even during the first line. */
+@@ -42,6 +43,7 @@ export function ReplyFill({ color }: { color: string }) {
+ }
+
+ export function ReplyDots({ color }: { color?: string }) {
++  const tokens = useMobileTokens();
+   return (
+     <View
+       testID={color ? "reply-typing" : "reply-continuation"}
+@@ -59,7 +61,7 @@ export function ReplyDots({ color }: { color?: string }) {
+           : { height: 24, marginTop: 4, alignSelf: "flex-start", justifyContent: "center" }
+       }
+     >
+-      <ActivityDots typing size={30} />
++      <TypingBeat color={tokens.foreground} />
+     </View>
+   );
+ }
+@@ -82,13 +84,13 @@ export function useReplyMotion(live: boolean, arriving: boolean) {
+ }
+
+ /**
+- * What of a reply still streaming in shows: whole paragraphs, so the reader gets finished thoughts
+- * instead of a line that jumps with every token. Once the stream ends, all of it.
++ * Briefly coalesce the first bytes. Native text storage fades only the appended ink.
++ * A settled message bypasses this gate, including any incomplete Markdown.
+  */
+ export function useParagraphReveal(text: string, live: boolean) {
+   const [, rerender] = useState(0);
+   const held = useRef<{ shown: string; since: number } | null>(null);
+-  const settled = revealedParagraphs(text, 0).shown;
++  const settled = live ? revealedParagraphs(text, 0).shown : text;
+   if (held.current?.shown !== settled) held.current = { shown: settled, since: Date.now() };
+   const since = held.current.since;
+   const result = live
+@@ -105,91 +107,6 @@ export function useParagraphReveal(text: string, live: boolean) {
+   return result;
+ }
+
+-/** How many characters the streaming typewriter lets out per 16 ms frame. */
+-export const TYPEWRITER_CHARS_PER_FRAME = 1.6;
+-export const TYPEWRITER_FRAME_MS = 16;
+-
+-/**
+- * A steady, frame-paced reveal over the paragraph target. When new stream bytes complete a
+- * paragraph, its newly available characters are written out at a constant cadence instead of
+- * landing as one jump. A paragraph the hold timer finally releases, or a settled message, shows
+- * whole at once.
+- */
+-export function useTypewriterReveal(
+-  target: string,
+-  live: boolean,
+-  sourceText: string,
+-): { shown: string; typing: boolean } {
+-  const reduced = useReducedMotion();
+-  const [shown, setShown] = useState(target);
+-  const sourceChanged = useRef(false);
+-  const previousSource = useRef(sourceText);
+-  if (previousSource.current !== sourceText) {
+-    previousSource.current = sourceText;
+-    sourceChanged.current = true;
+-  }
+-  useEffect(() => {
+-    const sourceMoved = sourceChanged.current;
+-    sourceChanged.current = false;
+-    if (!live || reduced || !target.startsWith(shown)) {
+-      setShown(target);
+-      return;
+-    }
+-    if (shown.length >= target.length) return;
+-    // The first paragraph and a timer-released paragraph appear whole; streamed additions pace.
+-    if (shown.length === 0 || !sourceMoved) {
+-      setShown(target);
+-      return;
+-    }
+-    const timer = setInterval(() => {
+-      setShown((current) => {
+-        if (!target.startsWith(current)) return target;
+-        const step = Math.max(1, Math.ceil(TYPEWRITER_CHARS_PER_FRAME));
+-        return current.length + step >= target.length
+-          ? target
+-          : target.slice(0, current.length + step);
+-      });
+-    }, TYPEWRITER_FRAME_MS);
+-    return () => clearInterval(timer);
+-  }, [target, live, reduced, shown, sourceText]);
+-  return { shown: live ? shown : target, typing: live && shown.length < target.length };
+-}
+-
+-/**
+- * New streaming text settles from a dim warm grey to full ink as it arrives (the reference app's
+- * LiveTextFade). Rapid chunks stay bright; a fresh burst after a pause eases in.
+- */
+-export function LiveTextFade({
+-  text,
+-  live,
+-  children,
+-}: {
+-  text: string;
+-  live: boolean;
+-  children: ReactNode;
+-}) {
+-  const reduced = useReducedMotion();
+-  const opacity = useSharedValue(1);
+-  const lastAt = useRef(0);
+-  const lastLength = useRef(text.length);
+-  useEffect(() => {
+-    if (!live || reduced || text.length === lastLength.current) {
+-      lastLength.current = text.length;
+-      opacity.value = 1;
+-      return;
+-    }
+-    const now = Date.now();
+-    const freshBurst = now - lastAt.current > 140;
+-    lastAt.current = now;
+-    lastLength.current = text.length;
+-    if (!freshBurst) return;
+-    opacity.value = 0.45;
+-    opacity.value = withTiming(1, { duration: 320 });
+-  }, [text, live, reduced, opacity]);
+-  const style = useAnimatedStyle(() => ({ opacity: live ? opacity.value : 1 }));
+-  return <Animated.View style={style}>{children}</Animated.View>;
+-}
+-
+ /** A paragraph bubble that fades in as it is let out while the reply streams. */
+ export function ParagraphBeat({ fade, children }: { fade: boolean; children: ReactNode }) {
+   return (
+diff --git a/apps/mobile/components/thread/send-flight.tsx b/apps/mobile/components/thread/send-flight.tsx
+new file mode 100644
+index 0000000..36ee706
+--- /dev/null
++++ b/apps/mobile/components/thread/send-flight.tsx
+@@ -0,0 +1,135 @@
++import type { RefObject } from "react";
++import { createContext, useContext, useLayoutEffect, useMemo, useState } from "react";
++import type { ViewProps } from "react-native";
++import { View } from "react-native";
++import type { LayoutAnimationFunction, SharedValue } from "react-native-reanimated";
++import Animated, {
++  Easing,
++  useAnimatedStyle,
++  useSharedValue,
++  withTiming,
++} from "react-native-reanimated";
++import type { SendFlight } from "../../lib/thread/send/own-send-motion";
++import {
++  flightGeometry,
++  matchSendFlight,
++  SEND_FLIGHT_MS,
++  sendEase,
++  sendShiftDuration,
++} from "../../lib/thread/send/own-send-motion";
++
++export const SendFlightContext = createContext<{
++  latest: RefObject<SendFlight | null>;
++  column: RefObject<number>;
++  started: SharedValue<number>;
++} | null>(null);
++
++/** This is the actual FlatList cell. Its inverted transform, focus and native measurement
++ * stay intact. Only the origin changes, never the scroll position or the composer's frame. */
++export function TranscriptCell({ children, style, onLayout, onFocusCapture }: ViewProps) {
++  const started = useContext(SendFlightContext)?.started;
++  const layout = useMemo<LayoutAnimationFunction>(
++    () => (values) => {
++      "worklet";
++      const { currentOriginY, targetOriginY, windowHeight } = values;
++      const duration = sendShiftDuration(
++        started?.value ?? 0,
++        Date.now(),
++        targetOriginY - currentOriginY,
++        windowHeight,
++      );
++      if (!duration) return { initialValues: {}, animations: {} };
++      return {
++        initialValues: { originY: currentOriginY },
++        animations: { originY: withTiming(targetOriginY, { duration, easing: sendEase }) },
++      };
++    },
++    [started],
++  );
++  return (
++    <Animated.View
++      layout={layout}
++      style={style}
++      onLayout={onLayout}
++      onFocusCapture={onFocusCapture}
++    >
++      {children}
++    </Animated.View>
++  );
++}
++
++type SurfaceProps = ViewProps & { ink: string; nonce?: string; seq?: number };
++
++/** The pending and confirmed cards share a clock even when React replaces their native views. */
++export function SendSurface({ nonce, seq, ink, ...props }: SurfaceProps) {
++  const scope = useContext(SendFlightContext);
++  const [flight] = useState(
++    () => scope && matchSendFlight(scope.latest.current, nonce, seq, Date.now()),
++  );
++  if (!flight || !scope || (nonce === undefined && seq === undefined)) return <View {...props} />;
++  return (
++    <MovingSurface
++      {...props}
++      ink={ink}
++      startedAt={flight.startedAt}
++      column={scope.column.current}
++    />
++  );
++}
++
++function MovingSurface({
++  ink,
++  column,
++  startedAt,
++  style,
++  children,
++  ...props
++}: SurfaceProps & { column: number; startedAt: number }) {
++  const progress = useSharedValue(
++    Math.min(1, Math.max(0, (Date.now() - startedAt) / SEND_FLIGHT_MS)),
++  );
++  const width = useSharedValue(0);
++  const height = useSharedValue(0);
++  useLayoutEffect(() => {
++    const age = Math.max(0, Date.now() - startedAt);
++    progress.value = withTiming(1, {
++      duration: Math.max(0, SEND_FLIGHT_MS - age),
++      easing: Easing.linear,
++    });
++  }, [progress, startedAt]);
++  const motion = useAnimatedStyle(() => {
++    const { x, y } = flightGeometry(column, width.value, height.value, progress.value);
++    return {
++      opacity: width.value || progress.value >= 1 ? 1 : 0,
++      transform: [{ translateX: x }, { translateY: y }],
++    };
++  });
++  const background = useAnimatedStyle(() => {
++    const { left, right, outset } = flightGeometry(
++      column,
++      width.value,
++      height.value,
++      progress.value,
++    );
++    return { left, right, top: -outset, bottom: -outset, borderRadius: 20 + outset };
++  });
++  return (
++    <Animated.View
++      {...props}
++      style={[style, { backgroundColor: "transparent" }, motion]}
++      onLayout={(event) => {
++        width.value = event.nativeEvent.layout.width;
++        height.value = event.nativeEvent.layout.height;
++      }}
++    >
++      <Animated.View
++        pointerEvents="none"
++        style={[
++          { position: "absolute", backgroundColor: ink, borderCurve: "continuous" },
++          background,
++        ]}
++      />
++      {children}
++    </Animated.View>
++  );
++}
+diff --git a/apps/mobile/components/thread/thread-card-width.test.tsx b/apps/mobile/components/thread/thread-card-width.test.tsx
+index 3267bbe..3756965 100644
+--- a/apps/mobile/components/thread/thread-card-width.test.tsx
++++ b/apps/mobile/components/thread/thread-card-width.test.tsx
+@@ -256,6 +256,9 @@ vi.mock("react-native-reanimated", async () => {
+     useAnimatedStyle: (style: () => unknown) => style(),
+     useReducedMotion: () => rnTestState.reducedMotion,
+     useSharedValue: (value: number) => ({ value }),
++    cancelAnimation: () => undefined,
++    Easing: { linear: (t: number) => t },
++    withRepeat: (value: number) => value,
+     withSpring: (value: number) => value,
+     withTiming: (value: number) => value,
+   };
+@@ -740,10 +743,11 @@ describe("thread cards", () => {
+       live("可以。\n\n先看这两处");
+       expect(container.textContent).toBe("可以。");
+       expect(container.querySelector('[data-testid="reply-continuation"]')).not.toBeNull();
+-      // A slow paragraph is let out up to its last full sentence.
++      // A short burst is coalesced once, even if the last sentence is incomplete.
+       live("可以。\n\n先看这两处。再");
+-      act(() => vi.advanceTimersByTime(4_100));
+-      expect(container.textContent).toBe("可以。先看这两处。");
++      act(() => vi.advanceTimersByTime(110));
++      expect(container.textContent).toBe("可以。先看这两处。再");
++      expect(container.querySelector('[data-testid="reply-continuation"]')).toBeNull();
+       const final = {
+         id: "settled-ink-52",
+         runId,
+diff --git a/apps/mobile/components/thread/thread-list-controls.test.tsx b/apps/mobile/components/thread/thread-list-controls.test.tsx
+index 05f1119..c684f28 100644
+--- a/apps/mobile/components/thread/thread-list-controls.test.tsx
++++ b/apps/mobile/components/thread/thread-list-controls.test.tsx
+@@ -32,6 +32,10 @@ vi.mock("../../lib/native/native", () => ({
+   useMobileTokens: () => ({ foreground: "#fff", glassFill: "#222", glassStroke: "#444" }),
+   useResolvedAppearance: () => "dark",
+ }));
++vi.mock("react-native-svg", () => ({
++  default: ({ children }: { children?: ReactNode }) => <svg>{children}</svg>,
++  Path: () => <path />,
++}));
+ vi.mock("../native/native-symbol", () => ({
+   NativeSymbol: ({ ios }: { ios: string }) => <span data-symbol={ios} />,
+ }));
+@@ -63,6 +67,8 @@ vi.mock("react-native-reanimated", () => ({
+   withTiming: (value: number) => value,
+ }));
+ vi.mock("react-native", () => ({
++  Modal: ({ children }: { children: ReactNode }) => <div>{children}</div>,
++  ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+   AppState: { currentState: "active", addEventListener: () => ({ remove: () => undefined }) },
+   ActivityIndicator: ({ accessibilityLabel }: { accessibilityLabel: string }) => (
+     <span role="progressbar" aria-label={accessibilityLabel} />
+@@ -196,7 +202,27 @@ it("shows the reply's place in a one-to-one chat from the send, before the bot's
+   );
+   expect(container.querySelector("[data-testid='direct-reply-slot']")).toBe(slot);
+   expect(slot?.textContent).toBe("Reading");
++  expect(slot?.querySelector("[data-testid='work-mark-book']")).not.toBeNull();
+   expect(container.querySelector("[data-testid='reply-typing']")).toBeNull();
++  act(() =>
++    root.render(
++      <ThreadWorkingFooter
++        direct
++        summary={{ runId: "r1", text: "Comparing the two drafts" }}
++        bots={[{ id: "b", color: "blue" }]}
++        label="Working…"
++        atBottom
++      />,
++    ),
++  );
++  expect(container.querySelector("[data-testid='direct-reply-slot']")).toBe(slot);
++  expect(slot?.querySelector("[data-testid='work-mark-orbit']")).not.toBeNull();
++  expect(slot?.textContent).toBe("Thinking it through");
++  act(() => slot?.querySelector("button")?.click());
++  expect(
++    slot?.querySelector("[data-testid='working-mark-sheet'] [data-testid='reasoning-summary']")
++      ?.textContent,
++  ).toContain("Comparing the two drafts");
+   act(() => root.render(footer(false)));
+   expect(container.innerHTML).toBe("");
+   // A group shows each bot's own work, never a placeholder for a reply nobody owns.
+diff --git a/apps/mobile/components/thread/thread-list-controls.tsx b/apps/mobile/components/thread/thread-list-controls.tsx
+index 53454e4..f30dbe4 100644
+--- a/apps/mobile/components/thread/thread-list-controls.tsx
++++ b/apps/mobile/components/thread/thread-list-controls.tsx
+@@ -4,7 +4,15 @@ import type { ThreadReasoningSummary } from "@rakazo/contracts";
+ import { duetWorkspaceTokens } from "@rakazo/ui-tokens";
+ import type { ComponentType } from "react";
+ import { useEffect, useState, useSyncExternalStore } from "react";
+-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from "react-native";
++import {
++  ActivityIndicator,
++  Modal,
++  Pressable,
++  ScrollView,
++  StyleSheet,
++  Text,
++  View,
++} from "react-native";
+ import Animated, {
+   Easing,
+   FadeIn,
+@@ -67,11 +75,13 @@ export function ThreadWorkingFooter({
+         <ActivityMark bots={bots} atBottom={atBottom} />
+       </Animated.View>
+     ) : undefined;
+-  if (summary) return <ReasoningSummary summary={summary} status={status} live mark={mark} />;
+-  if (direct && (bots.length === 1 || awaitingReply))
++  // Keep a single capsule mounted through live summaries. The full summary is available
++  // in Work details without changing the height of the inverted header on each token.
++  if (direct && (bots.length === 1 || awaitingReply || summary))
+     return (
+       <DirectReplyIndicator
+         label={label}
++        summary={summary}
+         wait={wait}
+         status={status}
+         activityLine={activityLine}
+@@ -81,6 +91,7 @@ export function ThreadWorkingFooter({
+         backgroundRunning={backgroundRunning}
+       />
+     );
++  if (summary) return <ReasoningSummary summary={summary} status={status} live mark={mark} />;
+   if (bots.length === 0) return null;
+   return (
+     <View
+@@ -117,6 +128,7 @@ export function ThreadWorkingFooter({
+
+ function DirectReplyIndicator({
+   label,
++  summary,
+   wait,
+   status,
+   activityLine,
+@@ -126,6 +138,7 @@ function DirectReplyIndicator({
+   backgroundRunning,
+ }: {
+   label: string;
++  summary?: ThreadReasoningSummary;
+   wait?: ReplyWaitTarget;
+   status?: string;
+   activityLine?: string;
+@@ -150,7 +163,7 @@ function DirectReplyIndicator({
+     status,
+     activityLine,
+     label,
+-    phase,
++    phase: summary ? "thinking" : phase,
+     composing,
+     awaitingReply,
+     runStatus,
+@@ -180,7 +193,11 @@ function DirectReplyIndicator({
+       testID="direct-reply-slot"
+       style={{ height: 44, marginTop: 12, justifyContent: "center", alignItems: "flex-start" }}
+     >
+-      <Animated.View exiting={FadeOut.duration(180)} style={{ alignSelf: "flex-start" }}>
++      <Animated.View
++        entering={awaitingReply ? FadeIn.delay(170).duration(165) : undefined}
++        exiting={FadeOut.duration(130)}
++        style={{ alignSelf: "flex-start" }}
++      >
+         <Pressable
+           accessibilityRole="button"
+           accessibilityLabel={t`Work details`}
+@@ -202,20 +219,20 @@ function DirectReplyIndicator({
+       </Animated.View>
+       {sheetOpen ? (
+         <Modal transparent animationType="fade" visible onRequestClose={() => setSheetOpen(false)}>
+-          <Pressable
+-            accessibilityRole="button"
+-            accessibilityLabel={t`Close`}
+-            onPress={() => setSheetOpen(false)}
+-            style={{
+-              flex: 1,
+-              backgroundColor: duet.privacyCurtainSurface,
+-              opacity: 0.96,
+-              justifyContent: "flex-end",
+-            }}
+-          >
++          <View style={{ flex: 1, justifyContent: "flex-end" }}>
++            <Pressable
++              accessibilityRole="button"
++              accessibilityLabel={t`Close`}
++              onPress={() => setSheetOpen(false)}
++              style={[
++                StyleSheet.absoluteFill,
++                { backgroundColor: duet.privacyCurtainSurface, opacity: 0.96 },
++              ]}
++            />
+             <View
+               testID="working-mark-sheet"
+               style={{
++                maxHeight: "78%",
+                 borderTopLeftRadius: 20,
+                 borderTopRightRadius: 20,
+                 paddingHorizontal: 20,
+@@ -228,22 +245,41 @@ function DirectReplyIndicator({
+               <Text style={{ color: tokens.foreground, fontSize: 17, fontWeight: "600" }}>
+                 {t`Work details`}
+               </Text>
+-              <Text style={{ color: tokens.mutedForeground, fontSize: 13 }}>{t`In progress`}</Text>
+-              <Text style={{ color: tokens.foreground, fontSize: 14 }}>{`• ${active}`}</Text>
+-              <Text style={{ color: tokens.mutedForeground, fontSize: 13 }}>{t`Done`}</Text>
+-              {done.length > 0 ? (
+-                done.map((step) => (
+-                  <Text key={step.key} style={{ color: tokens.mutedForeground, fontSize: 14 }}>
+-                    {`✓ ${step.label}`}
+-                  </Text>
+-                ))
+-              ) : (
++              <ScrollView contentContainerStyle={{ gap: 10 }} style={{ flexShrink: 1 }}>
+                 <Text
+-                  style={{ color: tokens.faintForeground, fontSize: 14 }}
+-                >{t`Nothing yet`}</Text>
+-              )}
+-              <Text style={{ color: tokens.mutedForeground, fontSize: 13 }}>{t`Not started`}</Text>
+-              <Text style={{ color: tokens.faintForeground, fontSize: 14 }}>{t`Reply`}</Text>
++                  style={{ color: tokens.mutedForeground, fontSize: 13 }}
++                >{t`In progress`}</Text>
++                <Text style={{ color: tokens.foreground, fontSize: 14 }}>{`• ${active}`}</Text>
++                {summary?.text ? (
++                  <View testID="reasoning-summary" style={{ gap: 4 }}>
++                    <Text
++                      style={{ color: tokens.mutedForeground, fontSize: 13 }}
++                    >{t`Reasoning summary`}</Text>
++                    <Text
++                      selectable
++                      style={{ color: tokens.foreground, fontSize: 15, lineHeight: 22 }}
++                    >
++                      {summary.text}
++                    </Text>
++                  </View>
++                ) : null}
++                <Text style={{ color: tokens.mutedForeground, fontSize: 13 }}>{t`Done`}</Text>
++                {done.length > 0 ? (
++                  done.map((step) => (
++                    <Text key={step.key} style={{ color: tokens.mutedForeground, fontSize: 14 }}>
++                      {`✓ ${step.label}`}
++                    </Text>
++                  ))
++                ) : (
++                  <Text
++                    style={{ color: tokens.faintForeground, fontSize: 14 }}
++                  >{t`Nothing yet`}</Text>
++                )}
++                <Text
++                  style={{ color: tokens.mutedForeground, fontSize: 13 }}
++                >{t`Not started`}</Text>
++                <Text style={{ color: tokens.faintForeground, fontSize: 14 }}>{t`Reply`}</Text>
++              </ScrollView>
+               <Pressable
+                 accessibilityRole="button"
+                 accessibilityLabel={t`Close`}
+@@ -253,7 +289,7 @@ function DirectReplyIndicator({
+                 <Text style={{ color: tokens.foreground, fontSize: 15 }}>{t`Close`}</Text>
+               </Pressable>
+             </View>
+-          </Pressable>
++          </View>
+         </Modal>
+       ) : null}
+     </View>
+diff --git a/apps/mobile/components/thread/thread-message-list.tsx b/apps/mobile/components/thread/thread-message-list.tsx
+index 199f3ad..d4ac9e9 100644
+--- a/apps/mobile/components/thread/thread-message-list.tsx
++++ b/apps/mobile/components/thread/thread-message-list.tsx
+@@ -2,7 +2,7 @@ import type { ThreadItem } from "@rakazo/core";
+ import { threadWindowMessages } from "@rakazo/core";
+ import type { ReactElement, ReactNode } from "react";
+ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+-import type { ListRenderItem } from "react-native";
++import type { LayoutChangeEvent, ListRenderItem } from "react-native";
+ import { ActivityIndicator, FlatList, Platform, ScrollView, StyleSheet, View } from "react-native";
+ import { useSharedValue } from "react-native-reanimated";
+ import type { MobileMessage } from "../../lib/api/mobile-types";
+@@ -20,6 +20,7 @@ import type { useThreadPaging } from "../../lib/thread/thread-paging";
+ import { MessageSwipeContext } from "./message-swipe-context";
+ import type { ExpandedQuotesStore } from "./reply-line";
+ import { ExpandedQuotesContext } from "./reply-line";
++import { SendFlightContext, TranscriptCell } from "./send-flight";
+ import { JumpToLatestButton } from "./thread-list-controls";
+ import { ThreadScrollSurface } from "./thread-scroll-surface";
+
+@@ -335,7 +336,10 @@ export function ThreadMessageList({
+     [headerClearance.padding, settledKeyboardHeight, bottomInset, columnPadding],
+   );
+   const handleListHeaderLayout = useCallback(
+-    () => scroll.performScroll(behavior.current.onLayout()),
++    (event?: LayoutChangeEvent) => {
++      if (scroll.flight && event) scroll.flight.column.current = event.nativeEvent.layout.width;
++      scroll.performScroll(behavior.current.onLayout());
++    },
+     [behavior, scroll],
+   );
+   const listHeaderComponent = useMemo(
+@@ -405,46 +409,49 @@ export function ThreadMessageList({
+                 </ScrollView>
+               </ThreadScrollSurface>
+             ) : (
+-              <AvatarViewportScope viewport={avatarViewport}>
+-                <ThreadScrollSurface key={`live:${threadKey}`}>
+-                  <FlatList
+-                    key={threadKey}
+-                    ref={scroll.list}
+-                    data={liveItems}
+-                    inverted
+-                    keyExtractor={keyExtractor}
+-                    // Track only cross-row inputs that affect already-settled cells, avoiding full-list redraws on every stream chunk.
+-                    extraData={extraData ?? renderMessageRow}
+-                    style={styles.list}
+-                    // Swiping down hides the keyboard; on iOS it follows the finger.
+-                    keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+-                    // Inverted, so the bottom padding is the visual top, clear of the transparent header.
+-                    contentContainerStyle={listContentStyle}
+-                    // Follow changes to the recovery card while already at the newest content.
+-                    maintainVisibleContentPosition={liveMessageListPosition}
+-                    scrollEventThrottle={16}
+-                    viewabilityConfig={LIVE_VIEWABILITY_CONFIG}
+-                    onViewableItemsChanged={onViewableItemsChanged}
+-                    onScrollToIndexFailed={scroll.handleScrollToIndexFailed}
+-                    {...scroll.liveListHandlers}
+-                    onScrollBeginDrag={(event) => {
+-                      historyBar?.begin(event.nativeEvent.contentOffset.y);
+-                      scroll.liveListHandlers.onScrollBeginDrag(event);
+-                    }}
+-                    {...mediaHandlers}
+-                    // Inverted list: the data end is the top of the transcript.
+-                    onEndReached={onApproachHistoryStart}
+-                    onEndReachedThreshold={0.8}
+-                    ListFooterComponent={loadEarlierControl ?? undefined}
+-                    ListHeaderComponent={listHeaderComponent}
+-                    renderItem={renderItem}
+-                    // A screenful of the newest messages draws first and the rest follow in small
+-                    // batches, so opening a chat neither waits on rows off screen nor stalls behind them.
+-                    initialNumToRender={6}
+-                    maxToRenderPerBatch={4}
+-                  />
+-                </ThreadScrollSurface>
+-              </AvatarViewportScope>
++              <SendFlightContext.Provider value={scroll.flight ?? null}>
++                <AvatarViewportScope viewport={avatarViewport}>
++                  <ThreadScrollSurface key={`live:${threadKey}`}>
++                    <FlatList
++                      key={threadKey}
++                      ref={scroll.list}
++                      data={liveItems}
++                      inverted
++                      CellRendererComponent={scroll.flight ? TranscriptCell : undefined}
++                      keyExtractor={keyExtractor}
++                      // Track only cross-row inputs that affect already-settled cells, avoiding full-list redraws on every stream chunk.
++                      extraData={extraData ?? renderMessageRow}
++                      style={styles.list}
++                      // Swiping down hides the keyboard; on iOS it follows the finger.
++                      keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
++                      // Inverted, so the bottom padding is the visual top, clear of the transparent header.
++                      contentContainerStyle={listContentStyle}
++                      // Follow changes to the recovery card while already at the newest content.
++                      maintainVisibleContentPosition={liveMessageListPosition}
++                      scrollEventThrottle={16}
++                      viewabilityConfig={LIVE_VIEWABILITY_CONFIG}
++                      onViewableItemsChanged={onViewableItemsChanged}
++                      onScrollToIndexFailed={scroll.handleScrollToIndexFailed}
++                      {...scroll.liveListHandlers}
++                      onScrollBeginDrag={(event) => {
++                        historyBar?.begin(event.nativeEvent.contentOffset.y);
++                        scroll.liveListHandlers.onScrollBeginDrag(event);
++                      }}
++                      {...mediaHandlers}
++                      // Inverted list: the data end is the top of the transcript.
++                      onEndReached={onApproachHistoryStart}
++                      onEndReachedThreshold={0.8}
++                      ListFooterComponent={loadEarlierControl ?? undefined}
++                      ListHeaderComponent={listHeaderComponent}
++                      renderItem={renderItem}
++                      // A screenful of the newest messages draws first and the rest follow in small
++                      // batches, so opening a chat neither waits on rows off screen nor stalls behind them.
++                      initialNumToRender={6}
++                      maxToRenderPerBatch={4}
++                    />
++                  </ThreadScrollSurface>
++                </AvatarViewportScope>
++              </SendFlightContext.Provider>
+             )}
+             {showPinnedPage || state.detached ? (
+               <JumpToLatestButton
+diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
+index 52edcb1..39a31e4 100644
+--- a/apps/mobile/components/thread/thread-screen.tsx
++++ b/apps/mobile/components/thread/thread-screen.tsx
+@@ -2197,16 +2197,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+           wait={replyWaitTarget(
+             snap,
+             botId,
+-            Boolean(
+-              inGroup ||
+-                botComposing ||
+-                hasLiveProgress ||
+-                foregroundLiveLine ||
+-                workStatus ||
+-                pacedActivity.label ||
+-                liveSummary ||
+-                workingRoutine,
+-            ),
++            Boolean(inGroup || botComposing || hasLiveProgress || liveSummary || workingRoutine),
+           )}
+           bots={workingBots.map((bot) => {
+             const composing = composingSet.has(bot.id);
+diff --git a/apps/mobile/components/thread/typing-beat.tsx b/apps/mobile/components/thread/typing-beat.tsx
+new file mode 100644
+index 0000000..1d29c40
+--- /dev/null
++++ b/apps/mobile/components/thread/typing-beat.tsx
+@@ -0,0 +1,101 @@
++import { useEffect } from "react";
++import { View } from "react-native";
++import type { SharedValue } from "react-native-reanimated";
++import Animated, {
++  cancelAnimation,
++  Easing,
++  useAnimatedStyle,
++  useReducedMotion,
++  useSharedValue,
++  withRepeat,
++  withTiming,
++} from "react-native-reanimated";
++import { typingLift } from "../../lib/thread/work-mark-motion";
++
++const TYPING_DOT = 7;
++function linearEasing(): (value: number) => number {
++  const easing = Easing?.linear;
++  return typeof easing === "function" ? easing : (value: number) => value;
++}
++
++/** A looping 0–1 clock for the dot waves and breathing pulses; it never rests. */
++export function useLoopClock(periodMs: number, active: boolean): SharedValue<number> {
++  const progress = useSharedValue(0);
++  useEffect(() => {
++    if (!active) {
++      if (typeof cancelAnimation === "function") cancelAnimation(progress);
++      progress.value = 0;
++      return;
++    }
++    if (typeof withRepeat === "function" && typeof withTiming === "function") {
++      progress.value = withRepeat(
++        withTiming(1, { duration: periodMs, easing: linearEasing() }),
++        -1,
++        false,
++      );
++    } else {
++      progress.value = 1;
++    }
++    return () => {
++      if (typeof cancelAnimation === "function") cancelAnimation(progress);
++    };
++  }, [active, periodMs, progress]);
++  return progress;
++}
++
++function TypingDot({
++  slot,
++  progress,
++  color,
++  reduced,
++}: {
++  slot: 0 | 1 | 2;
++  progress: SharedValue<number>;
++  color: string;
++  reduced: boolean;
++}) {
++  const style = useAnimatedStyle(() => {
++    const lift = reduced ? 0 : typingLift(progress.value, slot);
++    return {
++      opacity: reduced ? 0.6 : 0.37 + lift * 0.33,
++      transform: [{ translateY: -4.8 * lift }],
++    };
++  });
++  return (
++    <Animated.View
++      style={[
++        {
++          width: TYPING_DOT,
++          height: TYPING_DOT,
++          borderRadius: TYPING_DOT / 2,
++          backgroundColor: color,
++        },
++        style,
++      ]}
++    />
++  );
++}
++
++export function TypingDots({
++  progress,
++  color,
++  reduced,
++}: {
++  progress: SharedValue<number>;
++  color: string;
++  reduced: boolean;
++}) {
++  return (
++    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
++      {([0, 1, 2] as const).map((slot) => (
++        <TypingDot key={slot} slot={slot} progress={progress} color={color} reduced={reduced} />
++      ))}
++    </View>
++  );
++}
++
++export function TypingBeat({ color }: { color: string }) {
++  const reduced = useReducedMotion();
++  const progress = useLoopClock(1000, !reduced);
++  return <TypingDots progress={progress} color={color} reduced={reduced} />;
++}
+diff --git a/apps/mobile/components/thread/work-mark.tsx b/apps/mobile/components/thread/work-mark.tsx
+new file mode 100644
+index 0000000..517d6ae
+--- /dev/null
++++ b/apps/mobile/components/thread/work-mark.tsx
+@@ -0,0 +1,113 @@
++import { StyleSheet, View } from "react-native";
++import type { SharedValue } from "react-native-reanimated";
++import Animated, { useAnimatedStyle } from "react-native-reanimated";
++import Svg, { Path } from "react-native-svg";
++import type { WorkGlyph } from "../../lib/thread/work-mark-motion";
++import { workLobe } from "../../lib/thread/work-mark-motion";
++
++type Clock = { progress: SharedValue<number>; reduced: boolean; color: string };
++
++function Lobe({ progress, side, reduced, color }: Clock & { side: -1 | 1 }) {
++  const orbit = useAnimatedStyle(() => {
++    const { x, y, scale } = workLobe(reduced ? 0.4 : progress.value, side);
++    return { transform: [{ translateX: x }, { translateY: y }, { scale }] };
++  });
++  return <Animated.View style={[styles.dot, { backgroundColor: color }, orbit]} />;
++}
++
++// Original paths share an 18 pt artboard. Moving parts pivot around its centre.
++const marks: Record<Exclude<WorkGlyph, "orbit">, string> = {
++  search: "M12 7.25A4.75 4.75 0 1 1 2.5 7.25A4.75 4.75 0 1 1 12 7.25M10.8 10.8L15.6 15.6",
++  book: "M9 5Q6 2.4 1.8 3.4V13.7Q6 12.8 9 15Q12 12.8 16.2 13.7V3.4Q12 2.4 9 5V15",
++  pencil:
++    "M3 14L4.1 10.4L12.6 1.9Q13.5 1 14.4 1.9L16 3.5Q16.6 4.2 15.8 5L7 13.6L3 14.6Z M11 3.6L14.3 6.7",
++  grid: "M2.5 2.5h5v5h-5zM2.5 10.5h5v5h-5zM10.5 10.5h5v5h-5z",
++  task: "M2 4l1.4 1.6L6.1 2.8M8.6 4.2H16M2 9l1.4 1.6L6.1 7.8M8.6 9.2H16M2.7 14.1h2.4M8.6 14.1h5.6",
++  check: "M2.1 9l4.5 4.6L15.9 4",
++  warning: "M7.6 3Q9 .5 10.4 3L16.2 13.5Q17 15.4 15 15.4H3Q1 15.4 1.8 13.5Z M9 6.6V10M9 12.5v.2",
++  question:
++    "M16.2 9A7.2 7.2 0 1 1 1.8 9A7.2 7.2 0 1 1 16.2 9M6.8 6.6C7 3.7 12 4 11.3 7C11 8.5 9 8.2 9 10.2M9 12.8v.15",
++  stop: "M16.3 9A7.3 7.3 0 1 1 1.7 9A7.3 7.3 0 1 1 16.3 9M6.8 6.8h4.4v4.4H6.8Z",
++  terminal: "M2.5 4.5L7 9L2.5 13.5M9.8 13.5H16",
++  cursor: "M3 2.4L15.8 8L10.7 9.6L14 14.1L11.8 15.8L8.4 11.1L5.5 15Z",
++  upload: "M9 12V2.5M4.8 6.5L9 2.3L13.2 6.5M2.5 12V15.5H15.5V12",
++  clock: "M16 9A7 7 0 1 1 2 9A7 7 0 1 1 16 9M9 4.6V9",
++};
++const detail: Partial<Record<WorkGlyph, string>> = {
++  grid: "M10.5 2.5h5v5h-5z",
++  book: "M9 14.5L13 11.9V2L9 5",
++  clock: "M9 9h4",
++  pencil: "M3 16h10",
++};
++
++function Stroke({ path, color }: { path: string; color: string }) {
++  return (
++    <Svg width={18} height={18} viewBox="0 0 18 18">
++      <Path
++        d={path}
++        stroke={color}
++        fill="none"
++        strokeWidth={1.55}
++        strokeLinecap="round"
++        strokeLinejoin="round"
++      />
++    </Svg>
++  );
++}
++
++export function WorkMark({ glyph, progress, reduced, color }: Clock & { glyph: WorkGlyph }) {
++  const main = useAnimatedStyle(() => {
++    if (reduced) return { transform: [{ translateX: 0 }, { translateY: 0 }, { rotate: "0deg" }] };
++    const t = progress.value * 2 * Math.PI;
++    const x = glyph === "search" ? 1.25 * Math.sin(t) : glyph === "pencil" ? Math.sin(2 * t) : 0;
++    const y =
++      glyph === "search"
++        ? -0.9 * Math.sin(2 * t)
++        : glyph === "pencil"
++          ? 0.85 * Math.sin(4 * t)
++          : glyph === "upload" || glyph === "cursor"
++            ? -1.1 * (1 - Math.cos(t))
++            : 0;
++    const angle = glyph === "pencil" ? 6 * Math.sin(2 * t) : glyph === "task" ? 4 * Math.sin(t) : 0;
++    return { transform: [{ translateX: x }, { translateY: y }, { rotate: `${angle}deg` }] };
++  });
++  const accent = useAnimatedStyle(() => {
++    const t = reduced ? 0 : progress.value * Math.PI * 2;
++    return {
++      transform: [
++        {
++          scaleX:
++            glyph === "book" ? Math.cos(t) : glyph === "pencil" ? 0.75 + 0.25 * Math.cos(t) : 1,
++        },
++        { rotate: `${glyph === "clock" ? progress.value * 360 : 0}deg` },
++        { translateY: glyph === "grid" ? 0.85 * (Math.cos(t) - 1) : 0 },
++      ],
++    };
++  });
++  const part = detail[glyph];
++  return (
++    <View testID={`work-mark-${glyph}`} style={styles.art}>
++      {glyph === "orbit" ? (
++        <>
++          <Lobe progress={progress} reduced={reduced} color={color} side={-1} />
++          <Lobe progress={progress} reduced={reduced} color={color} side={1} />
++        </>
++      ) : (
++        <>
++          <Animated.View style={main}>
++            <Stroke path={marks[glyph]} color={color} />
++          </Animated.View>
++          {part ? (
++            <Animated.View style={[StyleSheet.absoluteFill, accent]}>
++              <Stroke path={part} color={color} />
++            </Animated.View>
++          ) : null}
++        </>
++      )}
++    </View>
++  );
++}
++const styles = StyleSheet.create({
++  art: { height: 18, width: 18, alignItems: "center", justifyContent: "center" },
++  dot: { position: "absolute", top: 4.5, left: 4.5, height: 9, width: 9, borderRadius: 4.5 },
++});
+diff --git a/apps/mobile/lib/messages/paragraph-reveal.test.ts b/apps/mobile/lib/messages/paragraph-reveal.test.ts
+index b59c100..d6ceb2a 100644
+--- a/apps/mobile/lib/messages/paragraph-reveal.test.ts
++++ b/apps/mobile/lib/messages/paragraph-reveal.test.ts
+@@ -21,16 +21,16 @@ describe("revealedParagraphs", () => {
+     });
+   });
+
+-  it("lets a long or slow paragraph out up to its last full sentence", () => {
+-    const long = `${"很长的一句话。".repeat(Math.ceil(PARAGRAPH_REVEAL_MAX_HOLD_CHARS / 7))}还没写完`;
+-    const { shown, holding } = revealedParagraphs(`开头。\n\n${long}`, 0);
+-    expect(shown.endsWith("很长的一句话。")).toBe(true);
+-    expect(holding).toBe(true);
+-    expect(revealedParagraphs("Pay 3.50 now. Then", PARAGRAPH_REVEAL_MAX_HOLD_MS)).toEqual({
+-      shown: "Pay 3.50 now.",
+-      holding: true,
+-    });
+-    expect(revealedParagraphs("没有句号的半句", PARAGRAPH_REVEAL_MAX_HOLD_MS).holding).toBe(true);
++  it("releases short prose on time even without punctuation and preserves complete graphemes", () => {
++    for (const text of ["没有句号的半句", "Pay 3.50 now. Then", "好👨‍👩‍👧‍👦é"]) {
++      expect(revealedParagraphs(text, PARAGRAPH_REVEAL_MAX_HOLD_MS - 1).holding).toBe(true);
++      expect(revealedParagraphs(text, PARAGRAPH_REVEAL_MAX_HOLD_MS)).toEqual({
++        shown: text,
++        holding: false,
++      });
++    }
++    const long = "字".repeat(PARAGRAPH_REVEAL_MAX_HOLD_CHARS);
++    expect(revealedParagraphs(long, 0)).toEqual({ shown: long, holding: false });
+   });
+
+   it("shows a code block or table only once it is whole", () => {
+diff --git a/apps/mobile/lib/messages/paragraph-reveal.ts b/apps/mobile/lib/messages/paragraph-reveal.ts
+index 40988dd..37f459f 100644
+--- a/apps/mobile/lib/messages/paragraph-reveal.ts
++++ b/apps/mobile/lib/messages/paragraph-reveal.ts
+@@ -1,19 +1,10 @@
+-/** A paragraph still being written shows once it grows this long, up to its last full sentence. */
+-export const PARAGRAPH_REVEAL_MAX_HOLD_CHARS = 280;
+-/** Or once it has been held this long. */
+-export const PARAGRAPH_REVEAL_MAX_HOLD_MS = 4_000;
++/** Coalesce a short first burst. Large updates already contain enough text to paint. */
++export const PARAGRAPH_REVEAL_MAX_HOLD_CHARS = 32;
++export const PARAGRAPH_REVEAL_MAX_HOLD_MS = 90;
+
+ const FENCE_RE = /^\s*(?:```|~~~)/;
+ const TABLE_LINE_RE = /^\s*\|/;
+-// A sentence ends at CJK or Latin closing punctuation, a Latin one only before a space or a break
+-// so decimals and URLs do not count.
+-const SENTENCE_END_RE = /[。！？!?…]+[”’」』）)]*|[.;:]+(?=\s)|\n/g;
+-
+-/**
+- * The part of a reply still streaming in that reads as finished: every complete paragraph, and a
+- * long or slow paragraph up to its last full sentence. A code block or table shows once it is
+- * closed. `holding` says some written text is not shown yet.
+- */
++/** Hold incomplete structured blocks so a partial table never flashes as ordinary text. */
+ export function revealedParagraphs(
+   text: string,
+   heldForMs: number,
+@@ -25,12 +16,7 @@ export function revealedParagraphs(
+   if (opensBlock(pending)) return { shown: trimEnd(shown), holding: true };
+   if (pending.length < PARAGRAPH_REVEAL_MAX_HOLD_CHARS && heldForMs < PARAGRAPH_REVEAL_MAX_HOLD_MS)
+     return { shown: trimEnd(shown), holding: true };
+-  const sentenceEnd = lastSentenceEnd(pending);
+-  if (sentenceEnd <= 0) return { shown: trimEnd(shown), holding: true };
+-  return {
+-    shown: trimEnd(text.slice(0, boundary + sentenceEnd)),
+-    holding: Boolean(pending.slice(sentenceEnd).trim()),
+-  };
++  return { shown: text, holding: false };
+ }
+
+ /** End of the last paragraph followed by a blank line, outside any open code block. */
+@@ -55,14 +41,7 @@ function completeParagraphsEnd(text: string): number {
+
+ /** The pending text starts a code block or table, which shows only whole. */
+ function opensBlock(pending: string): boolean {
+-  const first = pending.replace(/^\s*\n/, "").split("\n")[0] ?? "";
+-  return FENCE_RE.test(first) || TABLE_LINE_RE.test(first);
+-}
+-
+-function lastSentenceEnd(pending: string): number {
+-  let end = 0;
+-  for (const match of pending.matchAll(SENTENCE_END_RE)) end = match.index + match[0].length;
+-  return end;
++  return pending.split("\n").some((line) => FENCE_RE.test(line) || TABLE_LINE_RE.test(line));
+ }
+
+ function trimEnd(text: string): string {
+diff --git a/apps/mobile/lib/thread/duet-status.ts b/apps/mobile/lib/thread/duet-status.ts
+index fbdac04..0f22526 100644
+--- a/apps/mobile/lib/thread/duet-status.ts
++++ b/apps/mobile/lib/thread/duet-status.ts
+@@ -616,25 +616,30 @@ export function duetStatusView({
+   runStatus?: string;
+   backgroundRunning?: boolean;
+ }): DuetStatusView {
++  // An old tool label must not cover the live reply, and a generic "working" update
++  // must not hide a more precise action or the current reasoning signal.
++  if (composing) return { kind: "typing" };
+   const directStatus = duetTextStatus(status);
+-  if (directStatus) return directStatus;
++  if (directStatus && directStatus.key !== "working" && !isGenericLabel(status))
++    return directStatus;
+   const activity = duetTextStatus(activityLine);
+-  if (activity) return activity;
++  if (activity && activity.key !== "working" && !isGenericLabel(activityLine)) return activity;
++  if (phase === "thinking") return { kind: "status", ...corePhrase("thinking") };
+   if (!isGenericLabel(label)) {
+     const mapped = duetTextStatus(label);
+     if (mapped) return mapped;
+   }
+-  if (phase === "thinking") return { kind: "status", ...corePhrase("thinking") };
++  if (directStatus) return directStatus;
++  if (activity) return activity;
+   if (backgroundRunning) return { kind: "status", ...corePhrase("helperWorking") };
+-  if (composing) return { kind: "typing" };
+   if (phase === "busy") return { kind: "status", ...corePhrase("working") };
++  if (awaitingReply) return { kind: "typing" };
+   if (runStatus === "waiting_input" || runStatus === "waiting_takeover")
+     return { kind: "status", ...corePhrase("taskNeedsYou") };
+   if (runStatus === "failed") return { kind: "status", ...corePhrase("taskFailed") };
+   if (runStatus === "cancelled" || runStatus === "stopped")
+     return { kind: "status", ...corePhrase("taskStopped") };
+   if (runStatus === "completed") return { kind: "status", ...corePhrase("taskDone") };
+-  if (awaitingReply) return { kind: "typing" };
+-  if (phase === "waiting" || phase === "inactive") return { kind: "typing" };
++
+   return { kind: "typing" };
+ }
+diff --git a/apps/mobile/lib/thread/scroll/thread-list-scroll.test.tsx b/apps/mobile/lib/thread/scroll/thread-list-scroll.test.tsx
+index 947332b..ae8924a 100644
+--- a/apps/mobile/lib/thread/scroll/thread-list-scroll.test.tsx
++++ b/apps/mobile/lib/thread/scroll/thread-list-scroll.test.tsx
+@@ -25,6 +25,7 @@ vi.mock("react-native-keyboard-controller", () => ({
+   },
+ }));
+ vi.mock("react-native-reanimated", () => ({
++  useSharedValue: (value: number) => ({ value }),
+   useReducedMotion: () => nativeState.reducedMotion,
+ }));
+ vi.mock("../../layout/helper-header-offset", () => ({
+@@ -68,6 +69,43 @@ describe("useThreadListScroll jumpToLiveItem and iOS scroll-back", () => {
+     } as unknown as ThreadHistory;
+   }
+
++  it("does not restart native scrolling on send, header layout or immediate echo at the live edge", () => {
++    const root = createRoot(container);
++    const history = makeHistory();
++    const scrollToOffset = vi.fn();
++    let scroll: ReturnType<typeof useThreadListScroll>;
++    function Probe() {
++      scroll = useThreadListScroll({
++        history,
++        threadKey: "thread",
++        anchor: 100,
++        visibleBottomInset: 60,
++        latestRowKey: { messageId: "m", arrivalKey: "m", unsentKeys: [], own: false },
++      });
++      return null;
++    }
++    try {
++      act(() => root.render(createElement(Probe)));
++      (scroll!.list as { current: unknown }).current = { scrollToOffset };
++      act(() => {
++        scroll.followOwnSend({ clientNonce: "local", payload: { attachments: [] } } as never);
++        scroll.performScroll("jump");
++        scroll.performScroll("smooth");
++      });
++      expect(scrollToOffset).not.toHaveBeenCalled();
++      expect(scroll!.flight?.latest.current?.nonce).toBe("local");
++      act(() => {
++        scroll.currentOffsetRef.current = 240;
++        scroll.followOwnSend({ clientNonce: "back", payload: { attachments: [] } } as never);
++        scroll.performScroll("jump");
++      });
++      expect(scrollToOffset).toHaveBeenCalledExactlyOnceWith({ offset: 0, animated: true });
++      expect(scroll!.flight?.latest.current).toBeNull();
++    } finally {
++      act(() => root.unmount());
++    }
++  });
++
+   it("keeps one idle timer for a fling and recovers even without momentum end", () => {
+     vi.useFakeTimers();
+     const root = createRoot(container);
+diff --git a/apps/mobile/lib/thread/scroll/thread-list-scroll.ts b/apps/mobile/lib/thread/scroll/thread-list-scroll.ts
+index 9433bb4..ebde658 100644
+--- a/apps/mobile/lib/thread/scroll/thread-list-scroll.ts
++++ b/apps/mobile/lib/thread/scroll/thread-list-scroll.ts
+@@ -1,7 +1,7 @@
+ import { useTimeout } from "@rakazo/chat-ui/hooks";
+ import type { ThreadItem } from "@rakazo/core";
+ import { reconcileThreadScrollState } from "@rakazo/core";
+-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
++import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+ import type {
+   FlatList,
+   LayoutChangeEvent,
+@@ -11,9 +11,12 @@ import type {
+   ViewInstance,
+ } from "react-native";
+ import { Platform } from "react-native";
+-import { useReducedMotion } from "react-native-reanimated";
++import { useReducedMotion, useSharedValue } from "react-native-reanimated";
+ import type { MobileMessage } from "../../api/mobile-types";
+ import { helperHeaderOffset, helperOpenTarget } from "../../layout/helper-header-offset";
++import type { SendFlight } from "../send/own-send-motion";
++import { startSendFlight } from "../send/own-send-motion";
++import type { SendAttempt } from "../send/thread-feedback";
+ import type { ThreadHistory } from "../thread-history";
+ import { KeyboardScrollBack } from "./keyboard-scroll-back";
+ import type { ThreadRowKey, ThreadScrollAction, ThreadScrollState } from "./thread-scroll";
+@@ -75,6 +78,15 @@ export function useThreadListScroll({
+     null,
+   );
+   const reducedMotion = useReducedMotion();
++  const latest = useRef<SendFlight | null>(null);
++  const started = useSharedValue(0);
++  const column = useRef(0);
++  const flight = useMemo(() => ({ latest, started, column }), [started]);
++  useLayoutEffect(() => {
++    latest.current = null;
++    lastFollow.current = null;
++    started.value = 0;
++  }, [threadKey, snap?.threadId, started]);
+   const [state, setState] = useState<ThreadScrollState>(() => behavior.current.state());
+   const publish = useCallback((next: ThreadScrollState) => {
+     setState((previous) => reconcileThreadScrollState(previous, next));
+@@ -121,16 +133,13 @@ export function useThreadListScroll({
+     // A send glides the inverted list to the newest row once. The row the send inserts lands in
+     // that same resting place: asking again mid-glide restarts the animation and reads as the
+     // bubble moving twice, while the send flight itself is the bubble's own spring.
+-    if (
+-      action === "smooth" &&
+-      !ownSend &&
+-      previous?.ownSend &&
+-      now - previous.at < FOLLOW_COALESCE_MS
+-    )
+-      return;
++    if (!ownSend && previous?.ownSend && now - previous.at < FOLLOW_COALESCE_MS) return;
+     lastFollow.current = action === "smooth" ? { at: now, ownSend } : null;
+     pendingLiveJump.current = null;
+     behavior.current.onProgrammaticScroll();
++    // Already pinned at the inverted list origin. A redundant native scroll command can
++    // cancel the in-flight layout, particularly when the header reports its new height.
++    if (ownSend && latest.current && Math.abs(helperScrollOffset.current) <= 0.5) return;
+     list.current?.scrollToOffset({
+       offset: 0,
+       animated: action === "smooth" && !reducedMotion,
+@@ -144,7 +153,16 @@ export function useThreadListScroll({
+   }
+
+   /** Writing in the chat follows the message just sent; its row lands without a second glide. */
+-  function followOwnSend() {
++  function followOwnSend(attempt?: SendAttempt) {
++    const animate =
++      attempt &&
++      Platform.OS === "ios" &&
++      !reducedMotion &&
++      !showPinnedPage &&
++      !behavior.current.isTrackingUserScroll() &&
++      Math.abs(helperScrollOffset.current) <= 3;
++    latest.current = animate ? startSendFlight(attempt, Date.now()) : null;
++    started.value = latest.current?.startedAt ?? 0;
+     const action = behavior.current.onOwnSend();
+     performScroll(action, true);
+     publish(behavior.current.state());
+@@ -268,6 +286,9 @@ export function useThreadListScroll({
+    */
+   function jumpToLiveItem(index: number, messageId: string) {
+     if (index < 0) return;
++    lastFollow.current = null;
++    started.value = 0;
++    latest.current = null;
+     behavior.current.onProgrammaticScroll();
+     pendingLiveJump.current = { index, messageId, retries: 0 };
+     setHighlight({ messageId });
+@@ -309,6 +330,9 @@ export function useThreadListScroll({
+
+   const liveListHandlers = {
+     onScrollBeginDrag: (event: ScrollEvent) => {
++      started.value = 0;
++      latest.current = null;
++      lastFollow.current = null;
+       pendingLiveJump.current = null;
+       clearTimeout(scrollIdleTimer.current);
+       scrollIdleTimer.current = undefined;
+@@ -372,6 +396,7 @@ export function useThreadListScroll({
+     pinnedList,
+     helperViewport,
+     currentOffsetRef: helperScrollOffset,
++    flight: !reducedMotion && Platform.OS === "ios" ? flight : null,
+     behavior,
+     pinnedScrollBack,
+     state,
+diff --git a/apps/mobile/lib/thread/send/own-send-motion.test.ts b/apps/mobile/lib/thread/send/own-send-motion.test.ts
+index bb7678d..68be094 100644
+--- a/apps/mobile/lib/thread/send/own-send-motion.test.ts
++++ b/apps/mobile/lib/thread/send/own-send-motion.test.ts
+@@ -1,46 +1,75 @@
+-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { describe, expect, it } from "vitest";
+ import {
+-  consumeOwnSendSwapMark,
+-  markOptimisticSendMotion,
+-  markOwnSendSeqFlown,
+-  resetOwnSendMotionMarks,
++  acknowledgeSendFlight,
++  flightGeometry,
++  matchSendFlight,
++  SEND_FLIGHT_MS,
++  sendEase,
++  sendShiftDuration,
++  startSendFlight,
+ } from "./own-send-motion";
++import type { SendAttempt } from "./thread-feedback";
+
+-describe("own send swap marks", () => {
+-  beforeEach(() => {
+-    resetOwnSendMotionMarks();
+-    vi.useFakeTimers();
+-    vi.setSystemTime(new Date("2026-12-17T02:00:00Z"));
+-  });
++const attempt = (clientNonce: string) =>
++  ({ clientNonce, payload: { attachments: [] } }) as unknown as SendAttempt;
+
+-  afterEach(() => {
+-    vi.useRealTimers();
++describe("one local flight per admission", () => {
++  it("keeps the original clock through a fast acknowledgement and never starts on a late echo", () => {
++    const send = attempt("local");
++    const flight = startSendFlight(send, 100);
++    expect(matchSendFlight(flight, "local", undefined, 110)).toBe(flight);
++    expect(matchSendFlight(flight, undefined, 41, 115)).toBeNull();
++    acknowledgeSendFlight(send, 41);
++    expect(matchSendFlight(flight, undefined, 41, 120)?.startedAt).toBe(100);
++    expect(matchSendFlight(flight, undefined, 41, 100 + SEND_FLIGHT_MS)).toBeNull();
++    expect(matchSendFlight(flight, undefined, 41, 30100)).toBeNull();
+   });
+
+-  it("keeps a slow send's echo from flying a second time", () => {
+-    markOptimisticSendMotion();
+-    markOwnSendSeqFlown(41);
+-    // The server and the transcript are two round trips apart on a slow link.
+-    vi.advanceTimersByTime(30_000);
+-    expect(consumeOwnSendSwapMark(41)).toBe(true);
+-    expect(consumeOwnSendSwapMark(41)).toBe(false);
++  it("isolates parallel chats, rapid sends, history and restored outbox rows", () => {
++    const a = attempt("a");
++    const b = attempt("b");
++    const first = startSendFlight(a, 100);
++    const second = startSendFlight(b, 135);
++    acknowledgeSendFlight(a, 7);
++    expect(matchSendFlight(second, undefined, 7, 166)).toBeNull();
++    expect(matchSendFlight(second, "a", 7, 166)).toBeNull();
++    acknowledgeSendFlight(b, 8);
++    expect(matchSendFlight(first, undefined, 8, 175)).toBeNull();
++    expect(matchSendFlight(second, undefined, 8, 175)).toBe(second);
++    expect(matchSendFlight(null, undefined, 7, 175)).toBeNull();
++    expect(matchSendFlight(second, undefined, undefined, 200)).toBeNull();
++    expect(matchSendFlight(second, "restored", undefined, 200)).toBeNull();
+   });
+
+-  it("falls back to the recent-flight window when the acceptance carried no seq", () => {
+-    markOptimisticSendMotion();
+-    markOptimisticSendMotion();
+-    expect(consumeOwnSendSwapMark()).toBe(true);
+-    vi.advanceTimersByTime(4_500);
+-    expect(consumeOwnSendSwapMark()).toBe(false);
++  it("holds the right edge at 424pt and moves the ink without reflow or overshoot", () => {
++    let prior = 0;
++    for (let frame = 0; frame <= 54; frame++) {
++      const t = frame / 54;
++      const frameGeometry = flightGeometry(392, 112, 38, t);
++      expect(424 + frameGeometry.x - frameGeometry.right).toBeCloseTo(424);
++      expect(sendEase(t)).toBeGreaterThanOrEqual(prior);
++      prior = sendEase(t);
++    }
++    for (const [ms, x] of [
++      [0, 32],
++      [100, 174],
++      [200, 266],
++      [300, 298],
++      [450, 312],
++    ] as const) {
++      const g = flightGeometry(392, 112, 38, ms / SEND_FLIGHT_MS);
++      expect(Math.abs(312 + g.x + g.left - x)).toBeLessThan(9);
++    }
++    expect(flightGeometry(392, 300, 90, 0).x).toBe(0);
++    expect(flightGeometry(392, 112, 38, 1).y).toBe(0);
+   });
+
+-  it("excuses the echo that beats the server's answer, before any seq is known", () => {
+-    markOptimisticSendMotion();
+-    // The transcript's copy arrives first, so the acceptance has not named the seq yet.
+-    expect(consumeOwnSendSwapMark(8)).toBe(true);
+-    // The acceptance now names the seq; nothing else may consume it silently.
+-    markOwnSendSeqFlown(8);
+-    vi.advanceTimersByTime(30_000);
+-    expect(consumeOwnSendSwapMark(8)).toBe(true);
++  it("eases the old rows together only inside the send window", () => {
++    expect(sendShiftDuration(100, 100, 123, 870)).toBe(450);
++    expect(sendShiftDuration(100, 200, -17, 870)).toBe(350);
++    expect(sendShiftDuration(100, 170, 0, 870)).toBe(0);
++    expect(sendShiftDuration(0, 100, 123, 870)).toBe(0);
++    expect(sendShiftDuration(100, 1200, 123, 870)).toBe(0);
++    expect(sendShiftDuration(100, 120, 1000, 870)).toBe(0);
+   });
+ });
+diff --git a/apps/mobile/lib/thread/send/own-send-motion.ts b/apps/mobile/lib/thread/send/own-send-motion.ts
+index 63e288b..abe2a70 100644
+--- a/apps/mobile/lib/thread/send/own-send-motion.ts
++++ b/apps/mobile/lib/thread/send/own-send-motion.ts
+@@ -1,48 +1,78 @@
+-/**
+- * Tracks the optimistic bubbles that already played the send-flight entrance, so the durable
+- * message that replaces one does not play a second slide-in at the same spot.
+- *
+- * The replacing message is known by its transcript seq once the server accepts the send, so the
+- * bubble that already flew registers that seq and the durable row is recognised whenever it
+- * arrives — a slow send is not excused by a timer. The timestamp marks stay for the case where
+- * the bubble flew but the acceptance carried no seq yet.
+- */
+-const SWAP_WINDOW_MS = 4000;
+-const MAX_MARKS = 12;
+-const MAX_SEQS = 24;
+-const marks: number[] = [];
+-const flownSeqs = new Set<number>();
+-
+-export function markOptimisticSendMotion(seq?: number): void {
+-  if (typeof seq === "number") {
+-    markOwnSendSeqFlown(seq);
+-    return;
+-  }
+-  const now = Date.now();
+-  marks.push(now);
+-  if (marks.length > MAX_MARKS) marks.shift();
++import type { SendAttempt } from "./thread-feedback";
++
++export const SEND_FLIGHT_MS = 450;
++export type SendFlight = {
++  nonce: string;
++  startedAt: number;
++  seq?: number;
++  plain: boolean;
++};
++
++// The slot belongs to one mounted conversation. An acknowledgement can arrive on either
++// side of a render. It may label its own flight, but can never start one or steal another.
++const flights = new WeakMap<SendAttempt, SendFlight>();
++
++export function startSendFlight(attempt: SendAttempt, startedAt: number): SendFlight {
++  const { payload } = attempt;
++  const flight = {
++    nonce: attempt.clientNonce,
++    startedAt,
++    plain:
++      !payload.groupTarget &&
++      !payload.attachments.length &&
++      !payload.replyPreview &&
++      !payload.replyQuote &&
++      !payload.replyQuotes?.length &&
++      !payload.replyTargetId,
++  };
++  flights.set(attempt, flight);
++  return flight;
++}
++
++export function acknowledgeSendFlight(attempt: SendAttempt, seq: number) {
++  const flight = flights.get(attempt);
++  if (flight) flight.seq = seq;
++}
++
++export function matchSendFlight(
++  flight: SendFlight | null,
++  nonce: string | undefined,
++  seq: number | undefined,
++  now: number,
++) {
++  if (!flight?.plain || now < flight.startedAt || now - flight.startedAt >= SEND_FLIGHT_MS)
++    return null;
++  if (nonce !== undefined ? nonce !== flight.nonce : seq === undefined || seq !== flight.seq)
++    return null;
++  return flight;
+ }
+
+-/** The bubble for this transcript seq already played its flight; the echo must not play it again. */
+-export function markOwnSendSeqFlown(seq: number): void {
+-  flownSeqs.add(seq);
+-  if (flownSeqs.size > MAX_SEQS) {
+-    const oldest = flownSeqs.values().next().value;
+-    if (oldest !== undefined) flownSeqs.delete(oldest);
+-  }
++/** Monotone, critically damped travel. The edge is about halfway home at 100 ms. */
++export function sendEase(t: number) {
++  "worklet";
++  const u = Math.min(1, Math.max(0, t)) * 7.8;
++  return (1 - (1 + u) * Math.exp(-u)) / (1 - 8.8 * Math.exp(-7.8));
+ }
+
+-export function consumeOwnSendSwapMark(seq?: number): boolean {
+-  if (typeof seq === "number" && flownSeqs.delete(seq)) return true;
+-  const now = Date.now();
+-  while (marks.length > 0 && now - (marks[0] ?? now) > SWAP_WINDOW_MS) marks.shift();
+-  if (marks.length === 0) return false;
+-  marks.shift();
+-  return true;
++export function flightGeometry(column: number, width: number, height: number, fraction: number) {
++  "worklet";
++  const remaining = 1 - sendEase(fraction);
++  const extension = height <= 54 ? Math.max(0, column - width) * remaining : 0;
++  const inset = Math.min(26 * remaining, extension);
++  return {
++    x: inset - extension,
++    y: 78 * remaining,
++    left: -inset,
++    right: inset - extension,
++    outset: height <= 54 ? 6 * remaining : 0,
++  };
+ }
+
+-/** Test hook: forget every mark so one test's send cannot excuse another's. */
+-export function resetOwnSendMotionMarks(): void {
+-  marks.length = 0;
+-  flownSeqs.clear();
++/** Animate shifts of existing inverted cells during a local send only. */
++export function sendShiftDuration(start: number, now: number, delta: number, screen: number) {
++  "worklet";
++  const age = now - start;
++  if (!start || age < 0 || age > 750 || Math.abs(delta) < 0.5 || Math.abs(delta) > screen * 0.8)
++    return 0;
++  return Math.max(165, SEND_FLIGHT_MS - age);
+ }
+diff --git a/apps/mobile/lib/thread/send/thread-feedback.ts b/apps/mobile/lib/thread/send/thread-feedback.ts
+index bb9d91a..e5fd74c 100644
+--- a/apps/mobile/lib/thread/send/thread-feedback.ts
++++ b/apps/mobile/lib/thread/send/thread-feedback.ts
+@@ -16,7 +16,7 @@ import type { RpcOptions, rpc } from "../../api/api";
+ import type { MobileSnapshot } from "../../api/mobile-types";
+ import { LEGACY_RPC_UPLOAD_MAX_BYTES } from "../../artifacts/artifact-stream";
+ import type { PickedAttachment } from "../../composer/pick-attachments";
+-import { markOwnSendSeqFlown } from "./own-send-motion";
++import { acknowledgeSendFlight } from "./own-send-motion";
+
+ export type ComposerSnapshot = {
+   promptText: string;
+@@ -586,7 +586,7 @@ export function sendWaitingMessages(force = false): Promise<void> {
+           attempt.acceptedSeq = seq;
+           // The bubble is already on screen and already flew its entrance; the transcript's copy of
+           // this seq replaces it in place instead of flying up a second time.
+-          if (seq !== undefined) markOwnSendSeqFlown(seq);
++          if (seq !== undefined) acknowledgeSendFlight(attempt, seq);
+           for (const listener of deliveredListeners) listener(attempt);
+           const key = receiptKey(attempt.payload);
+           const currentScreenSeq = screenLatestSeq.get(key);
+diff --git a/apps/mobile/lib/thread/send/thread-send.ts b/apps/mobile/lib/thread/send/thread-send.ts
+index ccbadec..f1bb5d3 100644
+--- a/apps/mobile/lib/thread/send/thread-send.ts
++++ b/apps/mobile/lib/thread/send/thread-send.ts
+@@ -240,11 +240,11 @@ export function useThreadSend({
+     });
+   }
+
+-  function followOwnSend() {
++  function followOwnSend(attempt?: SendAttempt) {
+     // Writing in the chat means the user has caught up, so the "New" divider goes.
+     markCaughtUp();
+     if (history.pinnedAroundRef.current || history.jumpScrollTarget.current) showLatest();
+-    scroll.followOwnSend();
++    scroll.followOwnSend(attempt);
+   }
+
+   async function send(
+@@ -423,7 +423,7 @@ export function useThreadSend({
+       setAttachmentNotice(null);
+       if (activeSwarmMode && !swarmPinned) onSetSwarmMode?.(false);
+     }
+-    followOwnSend();
++    followOwnSend(attempt);
+     await deliver(attempt);
+   }
+
+@@ -505,7 +505,7 @@ export function useThreadSend({
+       "discard queued voice clip",
+       import("../../voice/voice-clip").then(({ discardVoiceClip }) => discardVoiceClip(clip)),
+     );
+-    followOwnSend();
++    followOwnSend(attempt);
+     void deliver(attempt);
+     return true;
+   }
+diff --git a/apps/mobile/lib/thread/work-mark-motion.test.ts b/apps/mobile/lib/thread/work-mark-motion.test.ts
+new file mode 100644
+index 0000000..25fd14e
+--- /dev/null
++++ b/apps/mobile/lib/thread/work-mark-motion.test.ts
+@@ -0,0 +1,55 @@
++import { describe, expect, it } from "vitest";
++import { duetStatusView } from "./duet-status";
++import { typingLift, workGlyph, workLobe } from "./work-mark-motion";
++
++describe("live reply marks", () => {
++  it("keeps equal and opposite paths and joins without a seam at loop wrap", () => {
++    expect(workLobe(0, 1).x).toBeCloseTo(workLobe(1, 1).x);
++    expect(workLobe(0, -1).scale).toBeCloseTo(1);
++    const headings = new Set<number>();
++    for (let step = 0; step <= 132; step++) {
++      const a = workLobe(step / 132, -1);
++      const b = workLobe(step / 132, 1);
++      expect(a.x + b.x).toBeCloseTo(0);
++      expect(a.y + b.y).toBeCloseTo(0);
++      const radius = Math.hypot(a.x, a.y);
++      expect(radius + 4.5 * a.scale).toBeLessThanOrEqual(9);
++      if (radius > 3) headings.add(Math.round(Math.atan2(a.y, a.x) * 4));
++    }
++    expect(headings.size).toBeGreaterThan(4);
++    expect(workLobe(0.5, 1).scale).toBeLessThan(0.75);
++  });
++
++  it("lifts each typing dot just once in order, then rests on the same baseline", () => {
++    const peaks = [0, 1, 2].map((slot) => {
++      const samples = Array.from({ length: 101 }, (_, index) => typingLift(index / 100, slot));
++      expect(samples.at(-1)).toBeCloseTo(0);
++      expect(Math.max(...samples)).toBeGreaterThan(0.99);
++      return samples.indexOf(Math.max(...samples));
++    });
++    expect(peaks[0]!).toBeLessThan(peaks[1]!);
++    expect(peaks[1]!).toBeLessThan(peaks[2]!);
++    expect(peaks[2]!).toBeLessThan(78);
++  });
++
++  it("switches from generic work to live thought, tool, typing, then a fresh turn", () => {
++    const current = { status: "Working…", phase: "thinking" as const };
++    expect(duetStatusView(current)).toMatchObject({ key: "thinking" });
++    for (const [activityLine, glyph] of [
++      ["Reading", "book"],
++      ["Searching", "search"],
++      ["Writing", "pencil"],
++      ["Checking your apps", "grid"],
++      ["Starting a task", "task"],
++    ] as const) {
++      const view = duetStatusView({ ...current, activityLine });
++      expect(view.kind === "status" && workGlyph(view.key)).toBe(glyph);
++    }
++    expect(duetStatusView({ ...current, composing: true, status: "Reading" })).toEqual({
++      kind: "typing",
++    });
++    expect(duetStatusView({ awaitingReply: true, runStatus: "completed" })).toEqual({
++      kind: "typing",
++    });
++  });
++});
+diff --git a/apps/mobile/lib/thread/work-mark-motion.ts b/apps/mobile/lib/thread/work-mark-motion.ts
+new file mode 100644
+index 0000000..fbcad8a
+--- /dev/null
++++ b/apps/mobile/lib/thread/work-mark-motion.ts
+@@ -0,0 +1,99 @@
++import type { DuetStatusView } from "./duet-status";
++
++type WorkKey = Exclude<DuetStatusView, { kind: "typing" }>["key"];
++export type WorkGlyph =
++  | "orbit"
++  | "search"
++  | "book"
++  | "pencil"
++  | "grid"
++  | "task"
++  | "check"
++  | "warning"
++  | "question"
++  | "stop"
++  | "terminal"
++  | "cursor"
++  | "upload"
++  | "clock";
++
++export function workGlyph(key: WorkKey): WorkGlyph {
++  switch (key) {
++    case "searching":
++    case "findingOnPage":
++    case "findingElements":
++      return "search";
++    case "reading":
++    case "readingFile":
++    case "readingPage":
++    case "readingClipboard":
++    case "lookingInto":
++      return "book";
++    case "writing":
++    case "draft":
++    case "editingFile":
++    case "writingFile":
++    case "writingClipboard":
++    case "typing":
++    case "fillingField":
++      return "pencil";
++    case "checkingApps":
++    case "listingApps":
++    case "listingWindows":
++    case "checkingTabs":
++    case "openingApp":
++    case "switchingDisplay":
++      return "grid";
++    case "startingTask":
++    case "taskStarting":
++      return "task";
++    case "taskDone":
++      return "check";
++    case "taskFailed":
++      return "warning";
++    case "taskNeedsYou":
++    case "requestingAppAccess":
++    case "askingScreenControl":
++      return "question";
++    case "taskStopped":
++      return "stop";
++    case "runningCommand":
++    case "runningTests":
++      return "terminal";
++    case "pushing":
++    case "uploadingFile":
++      return "upload";
++    case "waitingSlot":
++    case "waiting":
++    case "syncing":
++    case "compacting":
++      return "clock";
++    case "clicking":
++    case "dragging":
++    case "checkingCursor":
++    case "usingComputer":
++    case "hovering":
++    case "scrolling":
++    case "interactingPage":
++      return "cursor";
++    default:
++      return "orbit";
++  }
++}
++
++/** Coalesce for a beat at the ends of the orbit. Both lobes carry a single dot's ink. */
++export function workLobe(progress: number, side: -1 | 1) {
++  "worklet";
++  const t = Math.min(1, Math.max(0, (progress - 0.13) / 0.74));
++  const radius = 4.8 * Math.sin(t * Math.PI) ** 2;
++  const angle = (progress * 300 - 110) * (Math.PI / 180);
++  const scale = 1 / Math.sqrt(1 + radius / 4.8);
++  return { x: side * radius * Math.cos(angle), y: side * radius * Math.sin(angle), scale };
++}
++
++/** A short left-to-right wave and a quiet beat with all three dots on their baseline. */
++export function typingLift(progress: number, slot: number) {
++  "worklet";
++  const t = Math.min(1, Math.max(0, (progress - 0.06 - slot * 0.145) / 0.37));
++  return Math.sin(t * Math.PI) ** 2;
++}
+diff --git a/patches/react-native-enriched-markdown@1.2.0.patch b/patches/react-native-enriched-markdown@1.2.0.patch
+index bfb2714..0091316 100644
+--- a/patches/react-native-enriched-markdown@1.2.0.patch
++++ b/patches/react-native-enriched-markdown@1.2.0.patch
+@@ -195,7 +195,7 @@ diff --git a/ios/internals/ENRMViewFreeMeasurement.h b/ios/internals/ENRMViewFre
+ diff --git a/ios/utils/ENRMTailFadeInAnimator.m b/ios/utils/ENRMTailFadeInAnimator.m
+ --- a/ios/utils/ENRMTailFadeInAnimator.m
+ +++ b/ios/utils/ENRMTailFadeInAnimator.m
+-@@ -1,161 +1,215 @@
++@@ -1,161 +1,244 @@
+ -#import "ENRMTailFadeInAnimator.h"
+ -#import "LinkTapUtils.h"
+ -#import <QuartzCore/QuartzCore.h>
+@@ -430,6 +430,33 @@ diff --git a/ios/utils/ENRMTailFadeInAnimator.m b/ios/utils/ENRMTailFadeInAnimat
+ +                   }];
+ +}
+ +
+++// Feed TextKit the final line just once. Fade a few leading groups of three
+++// graphemes in sequence. Bounded work protects long pastes and rich text.
+++- (void)spreadInk:(ENRMReplyInk *)ink
+++{
+++  if (ink.range.length > 192 || !ink.text.length)
+++    return;
+++  for (NSUInteger group = 0; group < 3 && _ink.count < 80; group++) {
+++    NSUInteger offset = 0;
+++    for (NSUInteger n = 0; n < 3 && offset < ink.text.length; n++) {
+++      NSRange cluster = [ink.text rangeOfComposedCharacterSequenceAtIndex:offset];
+++      offset = NSMaxRange(cluster);
+++    }
+++    if (!offset || offset >= ink.range.length)
+++      break;
+++    ENRMReplyInk *head = [ENRMReplyInk new];
+++    head.color = ink.color;
+++    head.implicitColor = ink.implicitColor;
+++    head.start = ink.start;
+++    head.range = NSMakeRange(ink.range.location, offset);
+++    head.text = [ink.text substringToIndex:offset];
+++    [_ink addObject:head];
+++    ink.range = NSMakeRange(ink.range.location + offset, ink.range.length - offset);
+++    ink.text = [ink.text substringFromIndex:offset];
+++    ink.start += 0.012;
+++  }
+++}
+++
+ +// Fabric may not have given the text view a width at insertion time.
+ +// Resolve actual wrapped lines on the next display tick, outside beginEditing.
+ +// After five line offsets the remaining text appears together.
+@@ -489,7 +516,9 @@ diff --git a/ios/utils/ENRMTailFadeInAnimator.m b/ios/utils/ENRMTailFadeInAnimat
+ +      start = ends[row];
+ +      ink.text = [ink.text substringFromIndex:part.range.length];
+ +      ink.range = NSMakeRange(start, end - start);
+++      [self spreadInk:part];
+ +    }
+++    [self spreadInk:ink];
+ +  }
+ +}
+ +
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 69e37b5..33ffc08 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -225,7 +225,7 @@ patchedDependencies:
+   expo-speech@58.0.4: 946559d8cae1d53c35a01e9f348e8bbb5664ae68002aa251b43d34f55f997117
+   fflate@0.8.3: 714376135bb621edb5604ee53e6831513d435a7f1e01bc481fac77a61ac4e14d
+   node-gyp@12.4.0: 17ee5d42e7757ef480317d0fac8c5a412a7f2894cb29d586a896bcc43c1fc009
+-  react-native-enriched-markdown@1.2.0: 42640d9d7604eadab2dadc4563312284552720d9d9788cd414c0648ab00acdf5
++  react-native-enriched-markdown@1.2.0: 60cf304ce26601771d3078d0badb114154f68ae888672c0538b47de315228fb9
+   rimraf@2.6.3: 1b30e5d0ce36523c367005554cbe5931e3b321535c90276673d238f929a06a98
+
+ importers:
+@@ -592,7 +592,7 @@ importers:
+         version: 0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1)
+       react-native-enriched-markdown:
+         specifier: 1.2.0
+-        version: 1.2.0(patch_hash=42640d9d7604eadab2dadc4563312284552720d9d9788cd414c0648ab00acdf5)(katex@0.19.1)(react-native@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
++        version: 1.2.0(patch_hash=60cf304ce26601771d3078d0badb114154f68ae888672c0538b47de315228fb9)(katex@0.19.1)(react-native@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
+       react-native-gesture-handler:
+         specifier: 3.3.0
+         version: 3.3.0(react-native@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
+@@ -1379,7 +1379,7 @@ importers:
+         version: 0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1)
+       react-native-enriched-markdown:
+         specifier: 1.2.0
+-        version: 1.2.0(patch_hash=42640d9d7604eadab2dadc4563312284552720d9d9788cd414c0648ab00acdf5)(katex@0.19.1)(react-native@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
++        version: 1.2.0(patch_hash=60cf304ce26601771d3078d0badb114154f68ae888672c0538b47de315228fb9)(katex@0.19.1)(react-native@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
+       typescript:
+         specifier: 7.0.2
+         version: 7.0.2
+@@ -26153,7 +26153,7 @@ snapshots:
+       react-native-reanimated: 4.7.1(react-native-worklets@0.13.0(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1))(react-native@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
+       use-latest-callback: 0.2.6(react@19.3.1)
+
+-  react-native-enriched-markdown@1.2.0(patch_hash=42640d9d7604eadab2dadc4563312284552720d9d9788cd414c0648ab00acdf5)(katex@0.19.1)(react-native@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1):
++  react-native-enriched-markdown@1.2.0(patch_hash=60cf304ce26601771d3078d0badb114154f68ae888672c0538b47de315228fb9)(katex@0.19.1)(react-native@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1):
+     dependencies:
+       react: 19.3.1
+       react-native: 0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1)

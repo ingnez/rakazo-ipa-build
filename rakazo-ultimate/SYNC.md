@@ -1,3 +1,11 @@
+# 客户端同步记录 · 阶段 56（Build 45，2026-12-17）
+
+在 Build 44 之上应用 `client-stage56.patch`，构建号升到 45。
+
+- 修复 Bot 详情页「可以访问的内容」卡片：6 个分类标题与 6 条未连接默认文案改为在 `BotAccessCard` 内直接用 Lingui `t` 宏写出；Build 44 把 `t` 当回调传给 `botAccessCopy`，编译期宏失效，真机上这些文字全部为空串。
+- 同步 12 条新词条到 21 种语言目录（zh-CN / zh-TW 已填全）。
+- `ios.buildNumber` 升至 45。
+
 # 客户端同步记录 · 阶段 55（Build 44，2026-12-17）
 
 构建从上游 `98484648` 开始，先应用 Build 43 的 `client-stage53-20261216.patch` 与 `client-stage54.patch`，再应用 `client-stage55.patch`。

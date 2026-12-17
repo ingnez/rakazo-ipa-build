@@ -212,7 +212,7 @@ git apply -v "$HERE/client-stage61.patch"
 git apply -v "$HERE/client-stage62.patch"
 # Stage 63 (Build 52) draws the chat transcript in a native UIKit module behind an Appearance switch.
 git apply -v "$HERE/client-stage63.patch"
-test -f apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscriptView.swift
+test -f apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptView.swift
 test -f apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscript.podspec
 grep -q '"modules": \["RakazoNativeTranscriptModule"\]' apps/mobile/modules/rakazo-native-transcript/expo-module.config.json
 grep -q 'rakazo.native-transcript' apps/mobile/lib/appearance/native-transcript-setting.ts

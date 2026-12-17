@@ -1377,7 +1377,7 @@ if grep -Rqs -E 'Rakazo\.icon|Bot\.icon' ios/Rakazo.xcodeproj/project.pbxproj; t
 fi
 
 # expo.name must remain Rakazo so prebuild still writes this folder and scheme.
-# The home-screen label is CFBundleDisplayName (Bot), not the project name.
+# The home-screen label is CFBundleDisplayName (Pig Duet), not the project name.
 if [ -d ios/Bot ] && [ ! -d ios/Rakazo ]; then
   echo "::error::prebuild created ios/Bot; expo.name must stay Rakazo so the Xcode project stays Rakazo"
   exit 1
@@ -1438,9 +1438,9 @@ unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/Info.plist' -d "$IPA_PLIST"
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Regular.ttf'
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Medium.ttf'
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Light.ttf'
-/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fx "Pig Bot"
+/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fx "Pig Duet"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 1.0.24
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 52
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 53
 unzip -l Rakazo-unsigned.ipa | grep -E 'XVF-(Light|Regular|Medium)\.ttf'
 
 # Check both catalog and loose icon sizes in the final archive.

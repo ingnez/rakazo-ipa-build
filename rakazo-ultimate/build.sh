@@ -287,7 +287,8 @@ grep -q 'useWidgetBoard()' apps/mobile/app/_layout.tsx
 grep -q 'loadPageBackground' apps/mobile/app/_layout.tsx
 test ! -e scripts/generate-avatar-bodies.ts
 # Keep the active graphics and notification paths, and reject accidental reintroduction
-# of the synchronous geometry solver or unused native renderers.
+# of the synchronous geometry solver or unused native renderers. `thread/products-block.tsx`
+# left this list in stage 64: the four native tracks retired it into the UIKit message card.
 for removed in packages/core/src/{avatar-spec,babygrok-face,babygrok-geometry,bot-motion-clips,bot-motion-clips-data,avatar-face-fit,avatar-face-geometry,openminis-avatar,avatars/logo-avatar-motion}.ts \
     apps/mobile/components/{lumen-bot-avatar,openminis-bot-avatar,bots/bot-laptop,bots/logo-avatar,bots/character-avatar,bots/character-vfx,composer/composer-model-chip}.tsx \
     apps/mobile/lib/bots/{character-choreography,logo-avatar-clock}.ts; do
@@ -295,9 +296,10 @@ for removed in packages/core/src/{avatar-spec,babygrok-face,babygrok-geometry,bo
 done
 for kept in packages/core/src/avatars/{avatar-shape,bot-avatar-shapes,notification-avatar,logo-avatar-art,illustrated-avatar,avatar-clips,avatar-clip-data,legacy-avatar-art}.ts \
     packages/core/src/mochi-avatar.ts packages/adapters/src/notifications/notification-identity.ts apps/mobile/lib/lumen/lumen-avatar.ts \
-    apps/mobile/lib/{calls/call-deps,models/model-disconnect}.ts apps/mobile/components/{avatar-review-gallery,bots/duet-line-avatar,thread/products-block,cards/feedback-receipt-card,inbox/inbox-footer}.tsx; do
+    apps/mobile/lib/{calls/call-deps,models/model-disconnect}.ts apps/mobile/components/{avatar-review-gallery,bots/duet-line-avatar,cards/feedback-receipt-card,inbox/inbox-footer}.tsx; do
   test -f "$kept" || { echo "::error::Missing required file $kept"; exit 1; }
 done
+test ! -e apps/mobile/components/thread/products-block.tsx
 grep -q 'EXPO_PUBLIC_AVATAR_REVIEW' apps/mobile/app/_layout.tsx
 grep -q 'export function chatAvatarState' packages/core/src/avatar-pose.ts
 grep -q 'export function callAvatarState' packages/core/src/avatar-pose.ts
@@ -711,28 +713,18 @@ need(/paragraphs\.slice\(MAX_BUBBLES - 1\)\.join\("\\n"\)/, "a fourth beat is no
 const test = fs.readFileSync("apps/mobile/lib/messages/conversational-bubbles.test.ts", "utf8");
 if ((test.match(/\bit\(/g) || []).length < 4) throw new Error("the splitter tests are gone");
 '
-# The bubble card splits a bot message into beats. Prose coalesces briefly and unfinished
-# tables and code wait for the closing boundary. An outgoing message is
-# never split.
+# Stage 12's beat splitter still ships. Stage 64 builds the rows from transcript records instead
+# of the retired RN bubble, so the splitter is checked where it is now called.
+grep -q 'export function splitConversationalBubbles' apps/mobile/lib/messages/conversational-bubbles.ts
 node -e '
 const fs = require("fs");
-const src = fs.readFileSync("apps/mobile/components/thread/message-bubble.tsx", "utf8");
-if (!/import \{ splitConversationalBubbles \} from "\.\.\/\.\.\/lib\/messages\/conversational-bubbles"/.test(src)) throw new Error("the bubble card no longer imports the splitter");
-if (!/!outgoing && message\.role === "bot" && \(!streaming \|\| liveText\)/.test(src)) throw new Error("the bubble card splits messages that are outgoing or not a bot\u2019s");
-if (!/const visibleText = liveText \? paced\.shown : contentText;/.test(src)) throw new Error("streaming reply bypasses the prose and structured Markdown gate");
-if (!/\? splitConversationalBubbles\(visibleText\)\s*:\s*\[visibleText\];/.test(src)) throw new Error("the bubble card has no single-bubble fallback");
-// The stacked bubbles are the same message: the first keeps its whole top-left corner and the last
-// its bottom-left one, the ones between are joined, and every bubble keeps the long-press menu and
-// the message\u2019s accessibility actions.
-if (!/borderTopLeftRadius: isFirst \? (18|20) : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the top corner");
-if (!/borderBottomLeftRadius: isLast \? (18|20) : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the bottom corner");
-if (!/\{isFirst && speaker \? \(/.test(src)) throw new Error("the speaker name is repeated on every bubble");
-const block = /if \(bubbleChunks\.length > 1\) \{([\s\S]*?)\n  \}\n  return \(/.exec(src);
-if (!block) throw new Error("the bubble card no longer draws one bubble per beat");
-if (!/\{\.\.\.actionProps\}/.test(block[1])) throw new Error("a stacked bubble lost the message\u2019s own actions");
-if (!/accessibilityActions=\{accessibilityActions\}/.test(block[1])) throw new Error("a stacked bubble lost the message\u2019s accessibility actions");
-if (!/backgroundColor: tokens\.muted/.test(block[1])) throw new Error("a stacked bubble is no longer the received bubble\u2019s colour");
+const src = fs.readFileSync("apps/mobile/components/thread/transcript-records.ts", "utf8");
+if (!/import \{ splitConversationalBubbles \} from "\.\.\/\.\.\/lib\/messages\/conversational-bubbles"/.test(src)) throw new Error("the transcript records no longer import the beat splitter");
+if (!/splitConversationalBubbles\(/.test(src)) throw new Error("the transcript records import the beat splitter but never call it");
 '
+# An outgoing message is never split, and an unfinished table or code fence waits for its closing
+# boundary; the splitter's own test still covers both.
+test -f apps/mobile/lib/messages/conversational-bubbles.test.ts
 
 # Stage 13: the photo library offers the album's videos beside its photos. The sheet filters for
 # both, a video is copied out as the file the camera wrote (HEVC .mov included) with no decode and

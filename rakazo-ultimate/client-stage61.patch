@@ -1,0 +1,1448 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 9672b86..96bb2ab 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -153,7 +153,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.rakazo.app",
+-      "buildNumber": "49",
++      "buildNumber": "50",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/app/(settings)/account.tsx b/apps/mobile/app/(settings)/account.tsx
+index 9792c4c..d206cc1 100644
+--- a/apps/mobile/app/(settings)/account.tsx
++++ b/apps/mobile/app/(settings)/account.tsx
+@@ -196,6 +196,19 @@ export default function Account() {
+         .then((next) => {
+           if (!active) return;
+           setMe(next);
++          // Self-hosted deployments expose the capability on me and reject billing/status.
++          setPlanUsage(undefined);
++          setPlanEnding(false);
++          setCreditsUsd(null);
++          setMedia(undefined);
++          if (!next.billingEnabled) return;
++          return rpc("billing/status").then((status) => {
++            if (!active) return;
++            setPlanUsage(status.planUsage);
++            setPlanEnding(Boolean(status.cancelAtPeriodEnd));
++            setCreditsUsd(status.planUsage ? null : modelCreditsUsd(status));
++            setMedia(status.media);
++          });
+         })
+         .catch(() => undefined);
+       void rpc("usage/summary")
+@@ -208,15 +221,6 @@ export default function Account() {
+           if (active) setPlans(next);
+         })
+         .catch(() => undefined);
+-      void rpc("billing/status")
+-        .then((status) => {
+-          if (!active) return;
+-          setPlanUsage(status.planUsage);
+-          setPlanEnding(Boolean(status.cancelAtPeriodEnd));
+-          setCreditsUsd(status.planUsage ? null : modelCreditsUsd(status));
+-          setMedia(status.media);
+-        })
+-        .catch(() => undefined);
+       void rpc("messaging/status")
+         .then((status) => {
+           if (active) setMessagingEnabled(status.enabled);
+diff --git a/apps/mobile/components/thread/duet-status-line.tsx b/apps/mobile/components/thread/duet-status-line.tsx
+index 78f952d..a871911 100644
+--- a/apps/mobile/components/thread/duet-status-line.tsx
++++ b/apps/mobile/components/thread/duet-status-line.tsx
+@@ -1,7 +1,7 @@
+ import { useLingui } from "@lingui/react/macro";
+ import { duetWorkspaceTokens, MAX_FONT_SCALE, typeScale } from "@rakazo/ui-tokens";
+-import { useEffect, useRef } from "react";
+-import { StyleSheet, Text } from "react-native";
++import { useEffect, useLayoutEffect, useRef } from "react";
++import { StyleSheet, Text, View } from "react-native";
+ import Animated, {
+   Easing,
+   LinearTransition,
+@@ -13,7 +13,7 @@ import Animated, {
+ import { statusCapsuleFeedback } from "../../lib/feedback/semantic-feedback";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+ import type { DuetStatusView } from "../../lib/thread/duet-status";
+-import { workGlyph } from "../../lib/thread/work-mark-motion";
++import { workArrival, workGlyph } from "../../lib/thread/work-mark-motion";
+ import { TypingDots, useLoopClock } from "./typing-beat";
+ import { WorkMark } from "./work-mark";
+
+@@ -68,6 +68,30 @@ export function DuetReplyCell({
+     contentTurn.value = typeof withTiming === "function" ? withTiming(1, timing) : 1;
+   }, [viewKey, reducedMotion, contentOpacity, contentTurn]);
+
++  // Let the original dot travel above the outline. Repeated reasoning updates should
++  // never launch another one, and a transition between tools stays anchored in place.
++  const orbit = glyph === "orbit";
++  const previousBeat = useRef<"typing" | "work" | "orbit">("typing");
++  const arrival = useSharedValue(orbit && !reducedMotion ? 0 : 1);
++  useLayoutEffect(() => {
++    const launch = orbit && previousBeat.current === "typing" && !reducedMotion;
++    previousBeat.current = typing ? "typing" : orbit ? "orbit" : "work";
++    if (!launch || typeof withTiming !== "function") {
++      arrival.value = 1;
++      return;
++    }
++    arrival.value = 0;
++    arrival.value = withTiming(1, { duration: 320, easing: Easing.linear });
++  }, [arrival, orbit, typing, reducedMotion]);
++  const markerStyle = useAnimatedStyle(() => {
++    const point = workArrival(arrival.value);
++    return {
++      transform: [{ translateX: point.x }, { translateY: point.y }, { scale: point.scale }],
++    };
++  });
++  const surfaceStyle = useAnimatedStyle(() => ({
++    opacity: orbit ? workArrival(arrival.value).opacity : 1,
++  }));
+   const contentStyle = useAnimatedStyle(() => ({
+     opacity: contentOpacity.value,
+     transform: [{ translateY: (1 - contentTurn.value) * 3 }],
+@@ -83,55 +107,83 @@ export function DuetReplyCell({
+       accessible
+       accessibilityRole="text"
+       accessibilityLabel={label}
+-      style={{
+-        height: CAPSULE_HEIGHT,
+-        alignSelf: "flex-start",
+-        flexDirection: "row",
+-        alignItems: "center",
+-        paddingHorizontal: typing ? 12.5 : 10,
+-        borderRadius: 999,
+-        borderCurve: "continuous",
+-        borderWidth: typing ? 0 : Math.max(StyleSheet.hairlineWidth, 0.7),
+-        borderColor: tokens.border,
+-        backgroundColor: typing ? tokens.muted : tokens.background,
+-        overflow: "hidden",
+-        maxWidth: "100%",
+-      }}
++      style={{ height: CAPSULE_HEIGHT, alignSelf: "flex-start", maxWidth: "100%" }}
+     >
+       <Animated.View
++        layout={layoutTransition}
+         style={[
+           {
++            height: CAPSULE_HEIGHT,
++            alignSelf: "flex-start",
+             flexDirection: "row",
+             alignItems: "center",
+-            gap: typing ? 0 : 6,
+-            flexShrink: 1,
++            paddingHorizontal: typing ? 12.5 : 10,
++            borderRadius: 999,
++            borderCurve: "continuous",
++            borderWidth: typing ? 0 : Math.max(StyleSheet.hairlineWidth, 0.7),
++            borderColor: tokens.border,
++            backgroundColor: typing ? tokens.muted : tokens.background,
++            overflow: "hidden",
++            maxWidth: "100%",
+           },
+-          contentStyle,
++          surfaceStyle,
+         ]}
+       >
+-        {view.kind === "typing" ? (
+-          <TypingDots progress={progress} color={tokens.foreground} reduced={reducedMotion} />
+-        ) : (
+-          <>
+-            <WorkMark
+-              glyph={glyph ?? "orbit"}
+-              progress={progress}
+-              color={glyph === "orbit" ? duet.statusWorkingInk : tokens.foreground}
+-              reduced={reducedMotion}
+-            />
+-            <Text
+-              numberOfLines={1}
+-              maxFontSizeMultiplier={MAX_FONT_SCALE}
+-              style={[
+-                typeScale.secondary,
+-                { color: tokens.foreground, fontSize: 15, fontWeight: "500", flexShrink: 1 },
+-              ]}
+-            >
+-              {view.text}
+-            </Text>
+-          </>
+-        )}
++        <Animated.View
++          style={[
++            {
++              flexDirection: "row",
++              alignItems: "center",
++              gap: typing ? 0 : 6,
++              flexShrink: 1,
++            },
++            contentStyle,
++          ]}
++        >
++          {view.kind === "typing" ? (
++            <TypingDots progress={progress} color={tokens.foreground} reduced={reducedMotion} />
++          ) : (
++            <>
++              {!glyph || glyph === "orbit" ? (
++                <View style={{ width: 18, height: 18 }} />
++              ) : (
++                <WorkMark
++                  glyph={glyph}
++                  progress={progress}
++                  color={tokens.foreground}
++                  reduced={reducedMotion}
++                />
++              )}
++              <Text
++                numberOfLines={1}
++                maxFontSizeMultiplier={MAX_FONT_SCALE}
++                style={[
++                  typeScale.secondary,
++                  { color: tokens.foreground, fontSize: 15, fontWeight: "500", flexShrink: 1 },
++                ]}
++              >
++                {view.text}
++              </Text>
++            </>
++          )}
++        </Animated.View>
+       </Animated.View>
++      {orbit ? (
++        <Animated.View
++          pointerEvents="none"
++          style={[
++            { position: "absolute", start: 10.7, top: (CAPSULE_HEIGHT - 18) / 2 },
++            markerStyle,
++          ]}
++        >
++          <WorkMark
++            glyph="orbit"
++            progress={progress}
++            color={duet.statusWorkingInk}
++            reduced={reducedMotion}
++          />
++        </Animated.View>
++      ) : null}
+     </Animated.View>
+   );
+ }
+diff --git a/apps/mobile/components/thread/thread-list-controls.test.tsx b/apps/mobile/components/thread/thread-list-controls.test.tsx
+index c684f28..6842b82 100644
+--- a/apps/mobile/components/thread/thread-list-controls.test.tsx
++++ b/apps/mobile/components/thread/thread-list-controls.test.tsx
+@@ -1,9 +1,14 @@
+ // @vitest-environment jsdom
+
++import { liveActivityLine, reduceThreadSnapshot } from "@rakazo/core";
+ import type { ReactNode } from "react";
+ import { act } from "react";
+ import { createRoot } from "react-dom/client";
+ import { expect, it, vi } from "vitest";
++import type { MobileSnapshot } from "../../lib/api/mobile-types";
++import { mobileLogoAvatarActivity as activity } from "../../lib/bots/logo-avatar-activity";
++import { threadScreenPreview } from "../../lib/thread/thread-screen-preview";
++import { replyWaitTarget } from "./reply-wait";
+ import { ScrollToBottomButtonFallback } from "./scroll-to-bottom-button-fallback";
+ import { JumpToLatestButton, LoadEarlierButton, ThreadWorkingFooter } from "./thread-list-controls";
+
+@@ -230,3 +235,182 @@ it("shows the reply's place in a one-to-one chat from the send, before the bot's
+   expect(container.innerHTML).toBe("");
+   act(() => root.unmount());
+ });
++
++it("draws real run activity without captions and releases brief calls as soon as prose arrives", () => {
++  vi.useFakeTimers();
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  const host = document.createElement("div");
++  const root = createRoot(host);
++  const wait = { threadId: "thread", runId: "run" };
++  let seq = 0;
++  const send = (type: string, payload: Record<string, unknown> = {}) =>
++    activity.apply("feed", { ...wait, botId: "bot", seq: ++seq, type, payload });
++  const icon = (name: string) => host.querySelector(`[data-testid="work-mark-${name}"]`);
++  const render = (withBot: boolean) =>
++    root.render(
++      <ThreadWorkingFooter
++        direct
++        wait={wait}
++        bots={withBot ? [{ id: "bot", color: "blue" }] : []}
++        label="Working…"
++        atBottom
++      />,
++    );
++  try {
++    send("run.started", { trigger: "user" });
++    act(() => render(true));
++    const slot = host.querySelector('[data-testid="direct-reply-slot"]');
++    act(() => send("thread.meta", { activity: { thinking: true } }));
++    expect(icon("orbit")).not.toBeNull();
++    expect(host.textContent).toBe("Thinking it through");
++    act(() => {
++      send("agent.tool.called", { name: "web_search", executionId: "s", detail: "private query" });
++      send("agent.tool.completed", { executionId: "s" });
++    });
++    expect(icon("search")).not.toBeNull();
++    expect(host.textContent).toBe("Searching");
++    expect(host.textContent).not.toContain("private");
++    act(() => vi.advanceTimersByTime(640));
++    expect(icon("search")).not.toBeNull();
++    act(() => vi.advanceTimersByTime(15));
++    expect(icon("search")).toBeNull();
++    act(() => send("agent.tool.called", { name: "read_file", executionId: "r" }));
++    expect(icon("book")).not.toBeNull();
++    act(() => send("agent.tool.called", { name: "write_file", executionId: "w" }));
++    expect(icon("pencil")).not.toBeNull();
++    expect(host.querySelector('[data-testid="direct-reply-slot"]')).toBe(slot);
++    act(() => send("agent.tool.completed", { executionId: "w" }));
++    expect(icon("book")).not.toBeNull();
++    act(() => {
++      send("agent.tool.completed", { executionId: "r" });
++      send("thread.progress", { streaming: true, delta: "reply" });
++      render(false);
++    });
++    expect(host.innerHTML).toBe("");
++    act(() =>
++      send("agent.tool.called", { name: "mcp__calendar__findEvents", executionId: "find" }),
++    );
++    expect(icon("search")).not.toBeNull();
++    act(() => send("run.cancelled"));
++    expect(host.innerHTML).toBe("");
++  } finally {
++    act(() => root.unmount());
++    activity.clear();
++    vi.unstubAllGlobals();
++    vi.useRealTimers();
++  }
++});
++
++it("keeps short calls in the details with their real outcomes and closes across turns", () => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  const host = document.createElement("div");
++  const root = createRoot(host);
++  let seq = 0;
++  let runId = "first";
++  const send = (type: string, payload: Record<string, unknown> = {}) =>
++    activity.apply("feed", { threadId: "t", runId, botId: "b", seq: ++seq, type, payload });
++  const render = () =>
++    root.render(
++      <ThreadWorkingFooter
++        direct
++        wait={{ threadId: "t", runId }}
++        bots={[{ id: "b", color: "red" }]}
++        label="Working…"
++        atBottom
++      />,
++    );
++  const sheet = () => host.querySelector('[data-testid="working-mark-sheet"]');
++  try {
++    send("run.started", { trigger: "user" });
++    act(render);
++    act(() => host.querySelector("button")?.click());
++    act(() => {
++      for (const [name, outcome] of [
++        ["search_email", "succeeded"],
++        ["read_files", "error"],
++        ["draft_email", "paused"],
++        ["ticket_create", "partial"],
++        ["shell", "unknown"],
++      ]) {
++        send("agent.tool.called", { name, executionId: name, detail: "private" });
++        send("agent.tool.completed", { executionId: name, outcome, error: "private" });
++      }
++    });
++    expect(sheet()?.querySelectorAll('[data-testid="result-mark-check"]')).toHaveLength(1);
++    expect(sheet()?.querySelectorAll('[data-testid="result-mark-warning"]')).toHaveLength(2);
++    expect(sheet()?.textContent).toContain("SearchingCompleted");
++    expect(sheet()?.textContent).toContain("Failed");
++    expect(sheet()?.textContent).toContain("Paused");
++    expect(sheet()?.textContent).toContain("Partially completed");
++    expect(sheet()?.textContent).toContain("Outcome unknown");
++    expect(sheet()?.textContent).not.toContain("private");
++    act(() => {
++      send("run.completed");
++      runId = "next";
++      send("run.started", { trigger: "user" });
++      render();
++    });
++    expect(sheet()).toBeNull();
++    act(() => host.querySelector("button")?.click());
++    expect(sheet()?.textContent).not.toContain("Failed");
++  } finally {
++    act(() => root.unmount());
++    activity.clear();
++    vi.unstubAllGlobals();
++  }
++});
++
++it("tracks screen tools even when the native thread reducer emits no caption and opens a preview", () => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  const host = document.createElement("div");
++  const root = createRoot(host);
++  const ids = { threadId: "t", botId: "b", runId: "r" };
++  let snapshot = {
++    threadId: "t",
++    botId: "b",
++    messages: [],
++    run: null,
++    cursor: 0,
++    olderCursor: null,
++  } as MobileSnapshot;
++  let seq = 0;
++  function receive(type: string, payload: Record<string, unknown>) {
++    const event = { ...ids, seq: ++seq, type, payload };
++    activity.apply("live", event);
++    snapshot = reduceThreadSnapshot(snapshot, event)!;
++  }
++  const render = () =>
++    root.render(
++      <ThreadWorkingFooter
++        direct
++        wait={replyWaitTarget(snapshot, "b", false)}
++        bots={[{ id: "b", color: "blue" }]}
++        atBottom
++        label="Working…"
++        activityLine={liveActivityLine(snapshot.messages)}
++      />,
++    );
++  try {
++    receive("run.started", { trigger: "user", userId: "user" });
++    act(render);
++    const slot = host.querySelector('[data-testid="direct-reply-slot"]');
++    act(() => {
++      receive("agent.tool.called", { name: "browser_navigate", executionId: "web" });
++      render();
++    });
++    expect(threadScreenPreview(snapshot, "b", "t", "user")?.action).toBe("navigate");
++    expect(liveActivityLine(snapshot.messages)).toBeUndefined();
++    expect(host.querySelector('[data-testid="work-mark-book"]')).not.toBeNull();
++    act(() => {
++      receive("agent.tool.completed", { executionId: "web", outcome: "succeeded" });
++      receive("agent.tool.called", { name: "browser_act", executionId: "act" });
++      render();
++    });
++    expect(host.querySelector('[data-testid="work-mark-cursor"]')).not.toBeNull();
++    expect(host.querySelector('[data-testid="direct-reply-slot"]')).toBe(slot);
++  } finally {
++    act(() => root.unmount());
++    activity.clear();
++    vi.unstubAllGlobals();
++  }
++});
+diff --git a/apps/mobile/components/thread/thread-list-controls.tsx b/apps/mobile/components/thread/thread-list-controls.tsx
+index f30dbe4..2c2032e 100644
+--- a/apps/mobile/components/thread/thread-list-controls.tsx
++++ b/apps/mobile/components/thread/thread-list-controls.tsx
+@@ -23,7 +23,7 @@ import Animated, {
+ } from "react-native-reanimated";
+ import { mobileLogoAvatarActivity } from "../../lib/bots/logo-avatar-activity";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+-import { duetStatusView } from "../../lib/thread/duet-status";
++import { duetStatusView, replyToolKey, statusForKey } from "../../lib/thread/duet-status";
+ import type { HistoryProgress } from "../../lib/thread/scroll/history-bar";
+ import { WORKSPACE_TRAVEL } from "../../lib/thread/scroll/history-bar";
+ import type { ActivityMarkBot } from "../bots/activity-mark";
+@@ -34,6 +34,7 @@ import type { ReplyWaitTarget } from "./reply-wait";
+ import { ReplyWait } from "./reply-wait";
+ import { ScrollToBottomButton } from "./scroll-to-bottom-button";
+ import type { ScrollToBottomButtonProps } from "./scroll-to-bottom-button-fallback";
++import { ResultMark } from "./work-mark";
+
+ type SmartScrollButtonComponent = ComponentType<
+   ScrollToBottomButtonProps & { unread?: boolean; unreadCount?: number }
+@@ -77,9 +78,10 @@ export function ThreadWorkingFooter({
+     ) : undefined;
+   // Keep a single capsule mounted through live summaries. The full summary is available
+   // in Work details without changing the height of the inverted header on each token.
+-  if (direct && (bots.length === 1 || awaitingReply || summary))
++  if (direct && (bots.length === 1 || awaitingReply || summary || wait))
+     return (
+       <DirectReplyIndicator
++        showWithoutMark={Boolean(bots.length || awaitingReply || summary)}
+         label={label}
+         summary={summary}
+         wait={wait}
+@@ -126,7 +128,27 @@ export function ThreadWorkingFooter({
+   );
+ }
+
++// Many calls start and finish between two React commits. Give a confirmed event one
++// readable beat, unless a newer signal, actual prose or the end of the run supersedes it.
++const SHORT_MARK_MS = 650;
++function useReplyMark(wait?: ReplyWaitTarget) {
++  const pulse = useSyncExternalStore(mobileLogoAvatarActivity.subscribeRun, () =>
++    wait ? mobileLogoAvatarActivity.getReplyMark(wait.threadId, wait.runId) : undefined,
++  );
++  const [, tick] = useState(0);
++  useEffect(() => {
++    if (!pulse || pulse.active) return;
++    const remaining = pulse.startedAt + SHORT_MARK_MS - Date.now();
++    if (remaining <= 0) return;
++    const timer = setTimeout(() => tick((n) => n + 1), remaining + 1);
++    return () => clearTimeout(timer);
++  }, [pulse]);
++  if (!pulse || (!pulse.active && Date.now() - pulse.startedAt >= SHORT_MARK_MS)) return;
++  return pulse;
++}
++
+ function DirectReplyIndicator({
++  showWithoutMark,
+   label,
+   summary,
+   wait,
+@@ -137,6 +159,7 @@ function DirectReplyIndicator({
+   runStatus,
+   backgroundRunning,
+ }: {
++  showWithoutMark: boolean;
+   label: string;
+   summary?: ThreadReasoningSummary;
+   wait?: ReplyWaitTarget;
+@@ -159,7 +182,11 @@ function DirectReplyIndicator({
+           | "inactive")
+       : "inactive",
+   );
++  const pulse = useReplyMark(wait);
++  const mark =
++    pulse?.tool === null ? "thinking" : pulse ? (replyToolKey(pulse.tool) ?? "working") : undefined;
+   const view = duetStatusView({
++    mark,
+     status,
+     activityLine,
+     label,
+@@ -169,25 +196,28 @@ function DirectReplyIndicator({
+     runStatus,
+     backgroundRunning,
+   });
+-  const activeText = view.kind === "typing" ? t`Waiting for reply` : view.text;
+-  const viewKey = view.kind === "typing" ? "typing" : `${view.kind}:${view.key}:${view.text}`;
+-  const [sheetOpen, setSheetOpen] = useState(false);
+-  const [steps, setSteps] = useState<
+-    Array<{ key: string; label: string; state: "done" | "active" }>
+-  >([]);
++  const visible = showWithoutMark || Boolean(mark);
++  const active =
++    view.kind === "typing" || pulse?.active === false ? t`Waiting for reply` : view.text;
++  const scope = JSON.stringify([wait?.threadId, wait?.runId ?? summary?.runId]);
++  const [openScope, setOpenScope] = useState<string>();
++  const sheetOpen = visible && scope === openScope;
+   useEffect(() => {
+-    setSteps((previous) => {
+-      const last = previous.at(-1);
+-      if (last?.state === "active" && last.label === activeText) return previous;
+-      const next = previous.map((step) =>
+-        step.state === "active" ? { ...step, state: "done" as const } : step,
+-      );
+-      next.push({ key: `${viewKey}:${previous.length}`, label: activeText, state: "active" });
+-      return next.slice(-12);
+-    });
+-  }, [activeText, viewKey]);
+-  const done = steps.filter((step) => step.state === "done");
+-  const active = steps.find((step) => step.state === "active")?.label ?? activeText;
++    if (!sheetOpen && openScope !== undefined) setOpenScope(undefined);
++  }, [sheetOpen, openScope]);
++  const steps = useSyncExternalStore(mobileLogoAvatarActivity.subscribeRun, () =>
++    sheetOpen && wait
++      ? mobileLogoAvatarActivity.getReplySteps(wait.threadId, wait.runId)
++      : undefined,
++  );
++  if (!visible) return null;
++  const outcomes = {
++    succeeded: ["check", t`Completed`],
++    error: ["warning", t`Failed`],
++    paused: ["stop", t`Paused`],
++    partial: ["warning", t`Partially completed`],
++    unknown: ["question", t`Outcome unknown`],
++  } as const;
+   return (
+     <View
+       testID="direct-reply-slot"
+@@ -201,7 +231,7 @@ function DirectReplyIndicator({
+         <Pressable
+           accessibilityRole="button"
+           accessibilityLabel={t`Work details`}
+-          onPress={() => setSheetOpen(true)}
++          onPress={() => setOpenScope(scope)}
+           hitSlop={4}
+         >
+           <View
+@@ -218,12 +248,17 @@ function DirectReplyIndicator({
+         </Pressable>
+       </Animated.View>
+       {sheetOpen ? (
+-        <Modal transparent animationType="fade" visible onRequestClose={() => setSheetOpen(false)}>
++        <Modal
++          transparent
++          animationType="fade"
++          visible
++          onRequestClose={() => setOpenScope(undefined)}
++        >
+           <View style={{ flex: 1, justifyContent: "flex-end" }}>
+             <Pressable
+               accessibilityRole="button"
+               accessibilityLabel={t`Close`}
+-              onPress={() => setSheetOpen(false)}
++              onPress={() => setOpenScope(undefined)}
+               style={[
+                 StyleSheet.absoluteFill,
+                 { backgroundColor: duet.privacyCurtainSurface, opacity: 0.96 },
+@@ -263,27 +298,36 @@ function DirectReplyIndicator({
+                     </Text>
+                   </View>
+                 ) : null}
+-                <Text style={{ color: tokens.mutedForeground, fontSize: 13 }}>{t`Done`}</Text>
+-                {done.length > 0 ? (
+-                  done.map((step) => (
+-                    <Text key={step.key} style={{ color: tokens.mutedForeground, fontSize: 14 }}>
+-                      {`✓ ${step.label}`}
+-                    </Text>
+-                  ))
+-                ) : (
+-                  <Text
+-                    style={{ color: tokens.faintForeground, fontSize: 14 }}
+-                  >{t`Nothing yet`}</Text>
+-                )}
+-                <Text
+-                  style={{ color: tokens.mutedForeground, fontSize: 13 }}
+-                >{t`Not started`}</Text>
+-                <Text style={{ color: tokens.faintForeground, fontSize: 14 }}>{t`Reply`}</Text>
++                {steps?.length ? (
++                  <>
++                    <Text style={{ color: tokens.mutedForeground, fontSize: 13 }}>{t`Steps`}</Text>
++                    {steps.map((step) => {
++                      const [glyph, outcome] = outcomes[step.outcome];
++                      const caption = statusForKey(replyToolKey(step.tool) ?? "working").text;
++                      return (
++                        <View
++                          key={step.seq}
++                          style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
++                        >
++                          <ResultMark glyph={glyph} color={tokens.mutedForeground} />
++                          <Text style={{ color: tokens.foreground, fontSize: 14, flex: 1 }}>
++                            {caption}
++                          </Text>
++                          <Text
++                            style={{ color: tokens.mutedForeground, fontSize: 13, flexShrink: 1 }}
++                          >
++                            {outcome}
++                          </Text>
++                        </View>
++                      );
++                    })}
++                  </>
++                ) : null}
+               </ScrollView>
+               <Pressable
+                 accessibilityRole="button"
+                 accessibilityLabel={t`Close`}
+-                onPress={() => setSheetOpen(false)}
++                onPress={() => setOpenScope(undefined)}
+                 style={{ alignSelf: "flex-start", marginTop: 6, paddingVertical: 6 }}
+               >
+                 <Text style={{ color: tokens.foreground, fontSize: 15 }}>{t`Close`}</Text>
+diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
+index 39a31e4..796d506 100644
+--- a/apps/mobile/components/thread/thread-screen.tsx
++++ b/apps/mobile/components/thread/thread-screen.tsx
+@@ -2185,40 +2185,38 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+           }
+         />
+       ) : null}
+-      {!preview || liveSummary ? (
+-        <ThreadWorkingFooter
+-          direct={!inGroup}
+-          awaitingReply={awaitingReply}
+-          activityLine={foregroundLiveLine}
+-          runStatus={currentBotStatus}
+-          backgroundRunning={backgroundRunning}
+-          summary={liveSummary}
+-          status={workStatus}
+-          wait={replyWaitTarget(
+-            snap,
+-            botId,
+-            Boolean(inGroup || botComposing || hasLiveProgress || liveSummary || workingRoutine),
+-          )}
+-          bots={workingBots.map((bot) => {
+-            const composing = composingSet.has(bot.id);
+-            const perBotStatus = composing ? replyingLabel : (pacedActivity.label ?? t`Working…`);
+-            const perBotLabel =
+-              inGroup && workingBots.length >= 2
+-                ? t`${ph({ name: bot.name ?? t`Bot` })}: ${ph({ status: perBotStatus })}`
+-                : undefined;
+-            return {
+-              ...bot,
+-              composing,
+-              ...(perBotLabel ? { activityLabel: perBotLabel } : {}),
+-            };
+-          })}
+-          atBottom={!scroll.state.detached}
+-          label={
+-            pacedActivity.label ??
+-            (workingRoutine ? t`Running ${ph({ name: workingRoutine })}…` : t`Working…`)
+-          }
+-        />
+-      ) : null}
++      {/* A live screen card owns the preview, while the same caption below it keeps
++          listening for browser actions and their results. */}
++      <ThreadWorkingFooter
++        direct={!inGroup}
++        awaitingReply={awaitingReply}
++        activityLine={foregroundLiveLine}
++        runStatus={currentBotStatus}
++        backgroundRunning={backgroundRunning}
++        summary={liveSummary}
++        status={workStatus}
++        // Keep listening during narration. The next operation can replace the written
++        // line without sending a translated activity caption.
++        wait={replyWaitTarget(snap, botId, inGroup || backgroundOnly || showingSaved)}
++        bots={workingBots.map((bot) => {
++          const composing = composingSet.has(bot.id);
++          const perBotStatus = composing ? replyingLabel : (pacedActivity.label ?? t`Working…`);
++          const perBotLabel =
++            inGroup && workingBots.length >= 2
++              ? t`${ph({ name: bot.name ?? t`Bot` })}: ${ph({ status: perBotStatus })}`
++              : undefined;
++          return {
++            ...bot,
++            composing,
++            ...(perBotLabel ? { activityLabel: perBotLabel } : {}),
++          };
++        })}
++        atBottom={!scroll.state.detached}
++        label={
++          pacedActivity.label ??
++          (workingRoutine ? t`Running ${ph({ name: workingRoutine })}…` : t`Working…`)
++        }
++      />
+       {quickReplies.length > 0 ? (
+         <QuickReplyPills
+           replies={quickReplies}
+diff --git a/apps/mobile/components/thread/typing-beat.tsx b/apps/mobile/components/thread/typing-beat.tsx
+index 1d29c40..3466128 100644
+--- a/apps/mobile/components/thread/typing-beat.tsx
++++ b/apps/mobile/components/thread/typing-beat.tsx
+@@ -44,12 +44,14 @@ export function useLoopClock(periodMs: number, active: boolean): SharedValue<num
+ }
+
+ function TypingDot({
++  spread,
+   slot,
+   progress,
+   color,
+   reduced,
+ }: {
+   slot: 0 | 1 | 2;
++  spread: SharedValue<number>;
+   progress: SharedValue<number>;
+   color: string;
+   reduced: boolean;
+@@ -58,7 +60,10 @@ function TypingDot({
+     const lift = reduced ? 0 : typingLift(progress.value, slot);
+     return {
+       opacity: reduced ? 0.6 : 0.37 + lift * 0.33,
+-      transform: [{ translateY: -4.8 * lift }],
++      transform: [
++        { translateX: reduced ? 0 : (1 - slot) * 7 * (1 - spread.value) },
++        { translateY: -4.8 * lift },
++      ],
+     };
+   });
+   return (
+@@ -85,10 +90,22 @@ export function TypingDots({
+   color: string;
+   reduced: boolean;
+ }) {
++  const spread = useSharedValue(reduced ? 1 : 0);
++  useEffect(() => {
++    spread.value =
++      reduced || typeof withTiming !== "function" ? 1 : withTiming(1, { duration: 210 });
++  }, [reduced, spread]);
+   return (
+     <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+       {([0, 1, 2] as const).map((slot) => (
+-        <TypingDot key={slot} slot={slot} progress={progress} color={color} reduced={reduced} />
++        <TypingDot
++          key={slot}
++          slot={slot}
++          spread={spread}
++          progress={progress}
++          color={color}
++          reduced={reduced}
++        />
+       ))}
+     </View>
+   );
+diff --git a/apps/mobile/components/thread/work-mark.tsx b/apps/mobile/components/thread/work-mark.tsx
+index 517d6ae..185b811 100644
+--- a/apps/mobile/components/thread/work-mark.tsx
++++ b/apps/mobile/components/thread/work-mark.tsx
+@@ -55,6 +55,20 @@ function Stroke({ path, color }: { path: string; color: string }) {
+   );
+ }
+
++export function ResultMark({
++  glyph,
++  color,
++}: {
++  glyph: "check" | "warning" | "question" | "stop";
++  color: string;
++}) {
++  return (
++    <View testID={`result-mark-${glyph}`} style={styles.art}>
++      <Stroke path={marks[glyph]} color={color} />
++    </View>
++  );
++}
++
+ export function WorkMark({ glyph, progress, reduced, color }: Clock & { glyph: WorkGlyph }) {
+   const main = useAnimatedStyle(() => {
+     if (reduced) return { transform: [{ translateX: 0 }, { translateY: 0 }, { rotate: "0deg" }] };
+diff --git a/apps/mobile/lib/account/account-screen.test.tsx b/apps/mobile/lib/account/account-screen.test.tsx
+index e14a99c..723fb40 100644
+--- a/apps/mobile/lib/account/account-screen.test.tsx
++++ b/apps/mobile/lib/account/account-screen.test.tsx
+@@ -1170,6 +1170,15 @@ it("hangs up the active call before signing out", async () => {
+   expect(order).toEqual(["hang-up", "sign-out"]);
+ });
+
++it("skips billing status when the account reports billing disabled", async () => {
++  account.me = { ...account.me, billingEnabled: false };
++  const view = await renderAccount();
++  await act(flush);
++  expect(rpc).toHaveBeenCalledWith("me");
++  expect(rpc).not.toHaveBeenCalledWith("billing/status");
++  expect(view.button("Models & credits")).toBeDefined();
++});
++
+ it("shows subscription allowances and credits only for members who have them", async () => {
+   let view = await renderAccount();
+   let titles = Array.from(view.screen.querySelectorAll("[data-row]"), (row) => row.textContent);
+@@ -1196,6 +1205,7 @@ it("shows subscription allowances and credits only for members who have them", a
+       windows: [],
+     },
+   ];
++  account.me = { ...account.me, billingEnabled: true };
+   account.billing = { funding: "credits", balanceUsd: 12.5 };
+   view = await renderAccount();
+   titles = Array.from(view.screen.querySelectorAll("[data-row]"), (row) => row.textContent);
+diff --git a/apps/mobile/lib/api/api-live.test.ts b/apps/mobile/lib/api/api-live.test.ts
+index 894a067..9caf6b3 100644
+--- a/apps/mobile/lib/api/api-live.test.ts
++++ b/apps/mobile/lib/api/api-live.test.ts
+@@ -3,6 +3,7 @@ vi.mock("../settings/ai-consent", () => ({ promptAiConsent: vi.fn() }));
+ import { IDLE_TIMEOUT_MS, isServerUnreachable, MAX_RPC_RESPONSE_BYTES } from "@rakazo/core";
+ import * as SecureStore from "expo-secure-store";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { mobileLogoAvatarActivity as activity } from "../bots/logo-avatar-activity";
+ import { isServerReachable, noteServerReachable } from "./api";
+ import type { HelperThreadEvent } from "./api-live";
+ import {
+@@ -32,6 +33,48 @@ describe("mobile thread subscription", () => {
+     vi.mocked(SecureStore.getItemAsync).mockResolvedValue("");
+   });
+
++  it("exposes public work marks before snapshot rendering, including tools completed in one SSE chunk", async () => {
++    const threadId = "direct-t";
++    const runId = "direct-r";
++    const botId = "bot-1";
++    const events = [
++      ["run.started", { trigger: "user" }],
++      ["thread.meta", { activity: { thinking: true } }],
++      ["agent.tool.called", { name: "web_search", executionId: "s", detail: "not a caption" }],
++      ["agent.tool.completed", { executionId: "s", outcome: "succeeded" }],
++      ["thread.progress", { delta: "Hi", streaming: true }],
++      ["run.completed", {}],
++    ];
++    const body = events
++      .map(
++        ([type, payload], index) =>
++          `data: ${JSON.stringify({ json: { threadId, runId, botId, type, payload, seq: index + 1 } })}\n\n`,
++      )
++      .join("");
++    vi.stubGlobal(
++      "fetch",
++      vi.fn(async () => new Response(body)),
++    );
++    const marks: unknown[] = [];
++    await subscribeThread(
++      { botId },
++      0,
++      () => {
++        marks.push(activity.getReplyMark(threadId, runId));
++      },
++      new AbortController().signal,
++    );
++    expect(marks).toEqual([
++      undefined,
++      { tool: null, active: true, startedAt: expect.any(Number) },
++      { tool: "web_search", active: true, startedAt: expect.any(Number) },
++      { tool: "web_search", active: false, startedAt: expect.any(Number) },
++      undefined,
++      undefined,
++    ]);
++    expect(activity.getReplyMark(threadId, runId)).toBeUndefined();
++  });
++
+   it("wakes a private coding reader only on a session signal", async () => {
+     const input = { codingSessionId: "ca54cc54-b842-4555-83de-27c81865ca31" };
+     const body = ["heartbeat", "roster", "coding"]
+diff --git a/apps/mobile/lib/thread/duet-status.ts b/apps/mobile/lib/thread/duet-status.ts
+index 0f22526..e75eda9 100644
+--- a/apps/mobile/lib/thread/duet-status.ts
++++ b/apps/mobile/lib/thread/duet-status.ts
+@@ -398,6 +398,128 @@ function waitFromText(text: string): WaitPhrase | undefined {
+   return undefined;
+ }
+
++/** Stable tool identities from agent.tool.called. Only localised captions reach the UI. */
++const toolKeys = new Map<string, Phrase["key"]>();
++function registerTools(key: Phrase["key"], names: string) {
++  for (const name of names.split(" ")) toolKeys.set(name, key);
++}
++registerTools(
++  "searching",
++  "web_search search_web search_history search_diaries glob_files grep_files search_tools search_files service_search",
++);
++registerTools("readingPage", "web_fetch web_fetch_batch browser_read");
++registerTools("readingFile", "read_file list_files skill_read");
++registerTools(
++  "reading",
++  "read_email read_history read_team_chats read_memory_archive read_diary read_phone_call read_meeting_transcript read_usage notes_get notes_list recall_memory ticket_get list_calendar_events list_calendars list_reminders schedule_list schedule_events scratchpad_list task_catalog",
++);
++registerTools("writingFile", "write_file save_page save_collection skill_create");
++registerTools("editingFile", "edit_file skill_update");
++registerTools(
++  "writing",
++  "notes_save save_memory render_plot send_email create_calendar_event create_reminder update_plan ticket_update ticket_comment schedule_update scratchpad_add scratchpad_update",
++);
++registerTools("writing", "generate_image generate_video");
++registerTools("uploadingFile", "attach_file");
++registerTools(
++  "checkingApps",
++  "connect_app service_call iphone_connector add_mcp_server connect_credential_proxy",
++);
++registerTools("listingApps", "user_computer_list list_apps");
++registerTools("openingApp", "launch_app open_path");
++registerTools("runningCommand", "shell shell_wait sandbox user_computer_shell");
++registerTools(
++  "usingComputer",
++  "computer_act computer_observe user_computer_act user_computer_observe",
++);
++registerTools("openingPage", "browser_navigate");
++registerTools("capturingPage", "browser_snapshot");
++registerTools("interactingPage", "browser_act browser_batch");
++registerTools(
++  "startingTask",
++  "ticket_create schedule_create create_child_routine cloud_agent_launch",
++);
++registerTools(
++  "helperWorking",
++  "run_subagent run_swarm helper_progress steer_helper cloud_agent_status handoff_to_bot message_bot message_agent",
++);
++registerTools("askingScreenControl", "request_takeover");
++registerTools("taskNeedsYou", "secret_request request_purchase");
++registerTools("helperWorking", "cancel_helper cloud_agent_cancel");
++
++registerTools(
++  "searching",
++  "find_files installed_search_tools find_tool memory_search search_email",
++);
++registerTools("readingFile", "read_files open_file view_file list_dir");
++registerTools(
++  "reading",
++  "list_diaries list_emails board_tickets purchase_status phone_app_usage tool_catalog check_usage usage task_progress installed_load_tool show_products",
++);
++registerTools("openingPage", "open_url");
++registerTools("clicking", "browser_click");
++registerTools("typing", "browser_type");
++registerTools("fillingField", "playwright_fill_secret");
++registerTools("takingScreenshot", "screenshot");
++registerTools("writingFile", "write_files write_text");
++registerTools("editingFile", "move_file copy_file delete_file");
++registerTools("runningCommand", "computer_shell");
++registerTools("draft", "draft_email");
++registerTools(
++  "writing",
++  "post_to_group remember save_shared_memory delete_shared_memory forget_memory notes_delete scratchpad_complete scratchpad_remove skill_delete delete_email archive_email complete_reminder schedule_cancel save_reply_case update_preferences",
++);
++registerTools("checkingApps", "call_app installed_execute_tool remove_mcp_server use_tool");
++registerTools(
++  "helperWorking",
++  "dispatch_backoffice follow_up_backoffice escalate_backoffice stop_backoffice cloud_agent_reply",
++);
++registerTools("taskNeedsYou", "ask_user request_secret present_quiz");
++registerTools("startingTask", "spawn_bot");
++registerTools("reportingBack", "brief_progress");
++
++registerTools("reading", "list_bots list_fleet fleet reflect_memory");
++registerTools("reportingBack", "reply_now message_user react_to_message feedback");
++registerTools("taskNeedsYou", "paid_request");
++// Voice, account, credential and administration operations are deliberately neutral.
++// Do not infer the contents of a call, a secret, or an account from its tool name.
++registerTools(
++  "working",
++  "archive_bot call_user claim_email_address connect_agent create_group create_space end_call forget_secret generate_secret list_secrets organize_bot respond_agent_connection set_bot_hierarchy set_bot_model set_child_bot_model set_child_instructions start_call update_bot update_group",
++);
++
++export function replyToolKey(tool: string): Phrase["key"] | undefined {
++  const exact = toolKeys.get(tool);
++  if (exact) return exact;
++  // Connector names can include user-chosen server names. Match only the operation part.
++  const operation = /^mcp__.+?__(.+)$/.exec(tool)?.[1];
++  if (!operation) return;
++  const tokens = operation
++    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
++    .toLowerCase()
++    .split(/[^a-z0-9]+/);
++  if (tokens.some((t) => ["search", "find", "query", "lookup"].includes(t))) return "searching";
++  if (tokens.includes("draft")) return "draft";
++  if (
++    tokens.some((t) =>
++      ["create", "add", "send", "save", "update", "write", "edit", "delete", "archive"].includes(t),
++    )
++  )
++    return "writing";
++  if (tokens.some((t) => ["list", "get", "read", "fetch", "download", "view"].includes(t)))
++    return "reading";
++  return "checkingApps";
++}
++
++export function statusForKey(key: Phrase["key"]): Extract<DuetStatusView, { kind: "status" }> {
++  return {
++    kind: "status",
++    ...(Object.hasOwn(CORE_PHRASES, key)
++      ? corePhrase(key as DuetCoreStatusKey)
++      : actionPhrase(key as DuetActionStatusKey)),
++  };
++}
++
+ /** Maps any raw status/activity text to one of the original client captions. */
+ export function duetTextStatus(
+   raw: string | undefined,
+@@ -410,14 +532,14 @@ export function duetTextStatus(
+   const lower = text.toLowerCase();
+   const wait = waitFromText(text);
+   if (wait) return { kind: "wait", ...wait };
+-  const exact = EXACT_STATUS[lower] ?? EXACT_STATUS[text];
+-  if (exact) {
+-    const phrase =
+-      exact in CORE_PHRASES
+-        ? corePhrase(exact as DuetCoreStatusKey)
+-        : actionPhrase(exact as DuetActionStatusKey);
+-    return { kind: "status", ...phrase };
+-  }
++  const exact = Object.hasOwn(EXACT_STATUS, lower)
++    ? EXACT_STATUS[lower]
++    : Object.hasOwn(EXACT_STATUS, text)
++      ? EXACT_STATUS[text]
++      : undefined;
++  if (exact) return statusForKey(exact);
++  const operation = replyToolKey(text);
++  if (operation) return statusForKey(operation);
+   // A tool line's leading tool name and its argument; the detail only survives when it is a
+   // short reader-language phrase or a file name, never an English tool name or shell command.
+   const colon = text.indexOf(": ");
+@@ -598,6 +720,7 @@ export type DuetReplyPhase = "waiting" | "thinking" | "busy" | "inactive";
+  * `status` and `wait` both live in the same morphing capsule.
+  */
+ export function duetStatusView({
++  mark,
+   status,
+   activityLine,
+   label,
+@@ -607,6 +730,7 @@ export function duetStatusView({
+   runStatus,
+   backgroundRunning,
+ }: {
++  mark?: Phrase["key"];
+   status?: string;
+   activityLine?: string;
+   label?: string;
+@@ -618,6 +742,7 @@ export function duetStatusView({
+ }): DuetStatusView {
+   // An old tool label must not cover the live reply, and a generic "working" update
+   // must not hide a more precise action or the current reasoning signal.
++  if (mark) return statusForKey(mark);
+   if (composing) return { kind: "typing" };
+   const directStatus = duetTextStatus(status);
+   if (directStatus && directStatus.key !== "working" && !isGenericLabel(status))
+@@ -631,6 +756,7 @@ export function duetStatusView({
+   }
+   if (directStatus) return directStatus;
+   if (activity) return activity;
++  if (runStatus === "queued" || runStatus === "leased") return statusForKey("gettingReady");
+   if (backgroundRunning) return { kind: "status", ...corePhrase("helperWorking") };
+   if (phase === "busy") return { kind: "status", ...corePhrase("working") };
+   if (awaitingReply) return { kind: "typing" };
+diff --git a/apps/mobile/lib/thread/work-mark-motion.test.ts b/apps/mobile/lib/thread/work-mark-motion.test.ts
+index 25fd14e..c74a5fc 100644
+--- a/apps/mobile/lib/thread/work-mark-motion.test.ts
++++ b/apps/mobile/lib/thread/work-mark-motion.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, it } from "vitest";
+ import { duetStatusView } from "./duet-status";
+-import { typingLift, workGlyph, workLobe } from "./work-mark-motion";
++import { typingLift, workArrival, workGlyph, workLobe } from "./work-mark-motion";
+
+ describe("live reply marks", () => {
+   it("keeps equal and opposite paths and joins without a seam at loop wrap", () => {
+@@ -53,3 +53,68 @@ describe("live reply marks", () => {
+     });
+   });
+ });
++
++it("maps actual built-in and connector operations without echoing an identifier", () => {
++  for (const [name, glyph] of [
++    ["read_file", "book"],
++    ["list_bots", "book"],
++    ["message_user", "pencil"],
++    ["list_secrets", "orbit"],
++    ["draft_email", "pencil"],
++    ["browser_click", "cursor"],
++    ["search_email", "search"],
++    ["read_files", "book"],
++    ["web_search", "search"],
++    ["web_fetch", "book"],
++    ["write_file", "pencil"],
++    ["service_call", "grid"],
++    ["shell", "terminal"],
++    ["ticket_create", "task"],
++    ["attach_file", "upload"],
++    ["mcp__myCalendar__listEvents", "book"],
++    ["mcp__myStore__searchDocuments", "search"],
++    ["mcp__myAccount__createDraft", "pencil"],
++    ["mcp__client__updateRow", "pencil"],
++  ] as const) {
++    const view = duetStatusView({ activityLine: name });
++    expect(view.kind === "status" && workGlyph(view.key)).toBe(glyph);
++    expect(view.kind === "status" && !view.text.includes(name)).toBe(true);
++  }
++  expect(() => duetStatusView({ activityLine: "constructor" })).not.toThrow();
++  expect(() => duetStatusView({ activityLine: "__proto__" })).not.toThrow();
++});
++
++it("lands the dot before bringing in the caption, without overshooting", () => {
++  expect(workArrival(0)).toEqual({ x: 98, y: 11, scale: 0.83, opacity: 0 });
++  expect(workArrival(0.25).x).toBeCloseTo(22, 0);
++  expect(workArrival(0.25).opacity).toBe(0);
++  expect(workArrival(0.5).x).toBeLessThan(6);
++  expect(workArrival(1)).toEqual({ x: 0, y: 0, scale: 1, opacity: 1 });
++  for (let i = 1; i <= 120; i++) {
++    expect(workArrival(i / 120).x).toBeLessThanOrEqual(workArrival((i - 1) / 120).x);
++  }
++});
++
++it("distinguishes the full caption set including the four task outcomes and queued work", () => {
++  for (const [mark, glyph] of [
++    ["thinking", "orbit"],
++    ["gettingReady", "orbit"],
++    ["working", "orbit"],
++    ["helperWorking", "orbit"],
++    ["writing", "pencil"],
++    ["draft", "pencil"],
++    ["reading", "book"],
++    ["searching", "search"],
++    ["checkingApps", "grid"],
++    ["startingTask", "task"],
++    ["taskStarting", "task"],
++    ["taskDone", "check"],
++    ["taskFailed", "warning"],
++    ["taskNeedsYou", "question"],
++    ["taskStopped", "stop"],
++  ] as const) {
++    const view = duetStatusView({ mark, label: "Working…", composing: true });
++    expect(view.kind === "status" && workGlyph(view.key)).toBe(glyph);
++  }
++  expect(duetStatusView({ runStatus: "queued" })).toMatchObject({ key: "gettingReady" });
++});
+diff --git a/apps/mobile/lib/thread/work-mark-motion.ts b/apps/mobile/lib/thread/work-mark-motion.ts
+index fbcad8a..35e7a65 100644
+--- a/apps/mobile/lib/thread/work-mark-motion.ts
++++ b/apps/mobile/lib/thread/work-mark-motion.ts
+@@ -25,6 +25,7 @@ export function workGlyph(key: WorkKey): WorkGlyph {
+       return "search";
+     case "reading":
+     case "readingFile":
++    case "openingPage":
+     case "readingPage":
+     case "readingClipboard":
+     case "lookingInto":
+@@ -34,6 +35,7 @@ export function workGlyph(key: WorkKey): WorkGlyph {
+     case "editingFile":
+     case "writingFile":
+     case "writingClipboard":
++    case "reportingBack":
+     case "typing":
+     case "fillingField":
+       return "pencil";
+@@ -42,8 +44,11 @@ export function workGlyph(key: WorkKey): WorkGlyph {
+     case "listingWindows":
+     case "checkingTabs":
+     case "openingApp":
++    case "capturingPage":
++    case "takingScreenshot":
+     case "switchingDisplay":
+       return "grid";
++    case "runningAgent":
+     case "startingTask":
+     case "taskStarting":
+       return "task";
+@@ -60,6 +65,7 @@ export function workGlyph(key: WorkKey): WorkGlyph {
+     case "runningCommand":
+     case "runningTests":
+       return "terminal";
++    case "openingPr":
+     case "pushing":
+     case "uploadingFile":
+       return "upload";
+@@ -72,11 +78,19 @@ export function workGlyph(key: WorkKey): WorkGlyph {
+     case "dragging":
+     case "checkingCursor":
+     case "usingComputer":
++    case "goingBack":
++    case "zooming":
++    case "pressingKey":
++    case "holdingKey":
++    case "releasingScreen":
+     case "hovering":
+     case "scrolling":
+     case "interactingPage":
+       return "cursor";
+-    default:
++    case "gettingReady":
++    case "thinking":
++    case "helperWorking":
++    case "working":
+       return "orbit";
+   }
+ }
+@@ -97,3 +111,18 @@ export function typingLift(progress: number, slot: number) {
+   const t = Math.min(1, Math.max(0, (progress - 0.06 - slot * 0.145) / 0.37));
+   return Math.sin(t * Math.PI) ** 2;
+ }
++
++/** First the dot lands, then the outline and caption catch up. All units are points.
++ * The overlay is independent of label width and never participates in row layout. */
++export function workArrival(progress: number) {
++  "worklet";
++  const t = Math.min(1, Math.max(0, progress));
++  const x = (Math.exp(-5.85 * t) - Math.exp(-5.85)) / (1 - Math.exp(-5.85));
++  const caption = Math.min(1, Math.max(0, (t - 0.42) / 0.58));
++  return {
++    x: 98 * x,
++    y: 11 * x ** 0.59,
++    scale: 1 - 0.17 * x,
++    opacity: caption * caption * (3 - 2 * caption),
++  };
++}
+diff --git a/packages/core/src/avatars/logo-avatar-activity-store.test.ts b/packages/core/src/avatars/logo-avatar-activity-store.test.ts
+index f58516a..9c09e5e 100644
+--- a/packages/core/src/avatars/logo-avatar-activity-store.test.ts
++++ b/packages/core/src/avatars/logo-avatar-activity-store.test.ts
+@@ -199,3 +199,90 @@ it("publishes a background-only fallback change without exposing its activity",
+   expect(s.getActivity("bot-a", "running")).toBe("working");
+   expect(notifications).toBe(1);
+ });
++
++describe("per-run reply marks", () => {
++  it("scopes marks, tracks overlapping tools and never returns tool arguments", () => {
++    const store = createLogoAvatarActivityStore();
++    const mark = () => store.getReplyMark("thread-a", "run-a");
++    store.hydrate("chat", snapshot(10));
++    store.apply(
++      "chat",
++      event(11, "agent.tool.called", {
++        name: "web_search",
++        executionId: "a",
++        detail: "private query",
++      }),
++    );
++    expect(mark()).toMatchObject({ tool: "web_search", active: true });
++    expect(JSON.stringify(mark())).not.toContain("private");
++    const first = mark();
++    store.apply("chat", event(12, "thread.meta", { activity: { thinking: true } }));
++    expect(mark()).toBe(first);
++    store.apply("chat", event(13, "agent.tool.called", { name: "read_file", executionId: "b" }));
++    expect(mark()).toMatchObject({ tool: "read_file" });
++    store.apply("chat", event(14, "agent.tool.completed", { executionId: "b" }));
++    expect(mark()).toMatchObject({ tool: "web_search", active: true });
++    store.apply("chat", event(15, "agent.tool.completed", { executionId: "a" }));
++    expect(mark()).toMatchObject({ tool: "web_search", active: false });
++    expect(store.getReplyMark("thread-b", "run-a")).toBeUndefined();
++    expect(store.getReplyMark("thread-a", "run-b")).toBeUndefined();
++    store.apply("chat", event(16, "thread.progress", { delta: "now", streaming: true }));
++    expect(mark()).toBeUndefined();
++    store.apply("chat", event(17, "thread.meta", { activity: { thinking: true } }));
++    expect(mark()).toMatchObject({ tool: null, active: true });
++    store.apply("chat", event(18, "thread.meta", { activity: { thinking: false } }));
++    expect(mark()).toMatchObject({ tool: null, active: false });
++    store.apply("chat", event(19, "run.completed", {}));
++    expect(mark()).toBeUndefined();
++  });
++  it("never revives marks from suppressed work, a newer snapshot or a closed feed", () => {
++    const s = createLogoAvatarActivityStore();
++    const mark = () => s.getReplyMark("thread-a", "run-a");
++    s.apply("chat", event(1, "run.started", { trigger: "tickets" }));
++    s.apply("chat", event(2, "agent.tool.called", { name: "read_file", executionId: "other" }));
++    expect(mark()).toBeUndefined();
++    s.hydrate("chat", snapshot(3));
++    s.apply("chat", event(4, "agent.tool.called", { name: "read_file", executionId: "read" }));
++    expect(mark()?.tool).toBe("read_file");
++    s.reconcile(snapshot(5));
++    expect(mark()).toBeUndefined();
++    s.apply("chat", event(6, "thread.progress", { thinkingDelta: "not a public caption" }));
++    expect(mark()).toBeUndefined();
++    s.apply("chat", event(7, "thread.meta", { activity: { thinking: true } }));
++    expect(mark()?.active).toBe(true);
++    s.resetSource("chat");
++    expect(mark()).toBeUndefined();
++  });
++});
++
++it("uses matched receipts for work details, not caption changes, and bounds them to one live turn", () => {
++  const store = createLogoAvatarActivityStore();
++  let seq = 0;
++  const emit = (type: string, payload: Record<string, unknown> = {}) =>
++    store.apply("owner", event(++seq, type, payload));
++  const steps = () => store.getReplySteps("thread-a", "run-a");
++  emit("run.started", { trigger: "user" });
++  emit("agent.tool.called", { name: "web_search", executionId: "s", detail: "private" });
++  emit("agent.tool.called", { name: "read_file", executionId: "r" });
++  expect(steps()).toBeUndefined();
++  emit("agent.tool.completed", { executionId: "s", outcome: "error", error: "private" });
++  emit("agent.tool.completed", { executionId: "s", outcome: "succeeded" });
++  emit("agent.tool.completed", { executionId: "r", outcome: "unexpected" });
++  expect(steps()).toEqual([
++    { seq: 4, tool: "web_search", outcome: "error" },
++    { seq: 6, tool: "read_file", outcome: "unknown" },
++  ]);
++  for (let i = 0; i < 20; i++) {
++    emit("agent.tool.called", { name: "read_file", executionId: String(i) });
++    emit("agent.tool.completed", { executionId: String(i), outcome: "succeeded" });
++  }
++  expect(steps()).toHaveLength(12);
++  expect(new Set(steps()?.map((s) => s.seq)).size).toBe(12);
++  emit("run.completed");
++  expect(steps()).toBeUndefined();
++  emit("run.started", { trigger: "tickets" });
++  emit("agent.tool.called", { name: "web_search", executionId: "s" });
++  emit("agent.tool.completed", { executionId: "s", outcome: "succeeded" });
++  expect(steps()).toBeUndefined();
++  store.clear();
++});
+diff --git a/packages/core/src/avatars/logo-avatar-activity-store.ts b/packages/core/src/avatars/logo-avatar-activity-store.ts
+index 0c1b251..2f23f9e 100644
+--- a/packages/core/src/avatars/logo-avatar-activity-store.ts
++++ b/packages/core/src/avatars/logo-avatar-activity-store.ts
+@@ -1,4 +1,5 @@
+-import type { Run } from "@rakazo/contracts";
++import type { Run, ToolOperationOutcome } from "@rakazo/contracts";
++import { ToolOperationOutcomeSchema } from "@rakazo/contracts";
+ import { isBackgroundRunTrigger, isRunWaitingOnUser, isRunWorking } from "../runs/run-state.js";
+ import type {
+   LogoAvatarActivity,
+@@ -20,6 +21,59 @@ export interface LogoAvatarActivitySnapshot {
+   activeRuns?: readonly ActivityRun[];
+ }
+
++/** Only the public operation name crosses from the feed into the work caption.
++ * Keep the last short pulse through an immediate completion in the same React batch.
++ * Snapshot replacement, a new turn and a real response all discard the pulse. */
++export type ReplyMark = Readonly<{
++  tool: string | null;
++  startedAt: number;
++  active: boolean;
++}>;
++
++/** An earlier caption going away says nothing about the result. Keep only matched
++ * completion receipts, even for calls too fast for React to render separately. */
++type ReplyStep = Readonly<{ seq: number; tool: string; outcome: ToolOperationOutcome }>;
++
++function advanceSteps(
++  previous: readonly ReplyStep[] | undefined,
++  before: LogoAvatarSignals | undefined,
++  signals: LogoAvatarSignals,
++  event: LogoAvatarEvent,
++): readonly ReplyStep[] | undefined {
++  if (signals.background || !isRunWorking(signals.status) || event.type === "run.started") return;
++  if (event.type !== "agent.tool.completed") return previous;
++  const tool = before?.tools.find((entry) => entry.executionId === event.payload.executionId)?.name;
++  if (!tool) return previous;
++  const outcome = ToolOperationOutcomeSchema.safeParse(event.payload.outcome);
++  const step: ReplyStep = {
++    seq: event.seq,
++    tool,
++    outcome: outcome.success ? outcome.data : "unknown",
++  };
++  return [...(previous ?? []).slice(-11), step];
++}
++
++function advanceMark(
++  previous: ReplyMark | undefined,
++  signals: LogoAvatarSignals,
++  event: LogoAvatarEvent,
++): ReplyMark | undefined {
++  if (
++    signals.background ||
++    !isRunWorking(signals.status) ||
++    event.type === "run.started" ||
++    (event.type === "thread.message.created" && event.payload.role === "bot") ||
++    (event.type === "thread.progress" && signals.composing)
++  )
++    return;
++  const tool = signals.tools.at(-1)?.name ?? null;
++  if (tool || signals.thinking) {
++    if (previous?.active && previous.tool === tool) return previous;
++    return { tool, startedAt: Date.now(), active: true };
++  }
++  return previous?.active ? { ...previous, active: false } : previous;
++}
++
+ /** The status fallback deliberately never invents reading, typing or thinking. */
+ export function logoAvatarStatusActivity(status?: string): LogoAvatarActivity {
+   if (status === "failed") return "error";
+@@ -49,7 +103,15 @@ export function createLogoAvatarActivityStore() {
+     {
+       cursor: number;
+       owners: Set<string>;
+-      runs: Map<string, { signals: LogoAvatarSignals; stamp: number }>;
++      runs: Map<
++        string,
++        {
++          signals: LogoAvatarSignals;
++          stamp: number;
++          mark?: ReplyMark;
++          steps?: readonly ReplyStep[];
++        }
++      >;
+       idleBots: Set<string>;
+     }
+   >();
+@@ -154,6 +216,12 @@ export function createLogoAvatarActivityStore() {
+         runListeners.delete(listener);
+       };
+     },
++    getReplySteps(threadId: string, runId: string): readonly ReplyStep[] | undefined {
++      return threads.get(threadId)?.runs.get(runId)?.steps;
++    },
++    getReplyMark(threadId: string, runId: string): ReplyMark | undefined {
++      return threads.get(threadId)?.runs.get(runId)?.mark;
++    },
+     getReplyPhase(threadId: string, runId: string) {
+       const signals = threads.get(threadId)?.runs.get(runId)?.signals;
+       if (!signals) return "waiting";
+@@ -200,7 +268,12 @@ export function createLogoAvatarActivityStore() {
+       );
+       if (previous?.signals === signals) return;
+       thread.idleBots.delete(event.botId);
+-      thread.runs.set(event.runId, { signals, stamp: ++stamp });
++      thread.runs.set(event.runId, {
++        signals,
++        stamp: ++stamp,
++        mark: advanceMark(previous?.mark, signals, event),
++        steps: advanceSteps(previous?.steps, previous?.signals, signals, event),
++      });
+       if (!isRunWorking(signals.status) && !isRunWaitingOnUser(signals.status)) {
+         for (const [runId, old] of thread.runs) {
+           if (

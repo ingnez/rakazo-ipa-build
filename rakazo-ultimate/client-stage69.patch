@@ -1,0 +1,1010 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 1161aa67..70bf9488 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.0.0",
++    "version": "1.0.1",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -153,7 +153,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.rakazo.app",
+-      "buildNumber": "63",
++      "buildNumber": "64",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/app/(settings)/voice.tsx b/apps/mobile/app/(settings)/voice.tsx
+index 82641cd0..f51e22b3 100644
+--- a/apps/mobile/app/(settings)/voice.tsx
++++ b/apps/mobile/app/(settings)/voice.tsx
+@@ -53,6 +53,10 @@ import { queryClient, rpcQuery } from "../../lib/query/query";
+ import type { SettingsTarget } from "../../lib/query/settings-target";
+ import { settingsRpc, settingsTarget } from "../../lib/query/settings-target";
+ import { loadDeviceVoiceEnabled, saveDeviceVoiceEnabled } from "../../lib/voice/device-voice";
++import {
++  realtimeVoicesForModel,
++  resolveRealtimeVoice,
++} from "../../lib/voice/realtime-voice-models";
+ import type { RealtimeVoicePreference } from "../../lib/voice/realtime-voice-preference";
+ import {
+   loadRealtimeVoicePreference,
+@@ -141,14 +145,18 @@ export default function VoiceSettings() {
+     realtimeProviders.find((candidate) => candidate.connected) ??
+     realtimeProviders[0];
+   const realtimeProviderId = realtimeSelected?.id ?? "";
+-  const realtimeVoice =
+-    realtimePref.voice && realtimeSelected?.voices.some((v) => v.id === realtimePref.voice)
+-      ? realtimePref.voice
+-      : (realtimeSelected?.defaultVoice ?? "");
+   const realtimeModel =
+     realtimePref.model && realtimeSelected?.models.includes(realtimePref.model)
+       ? realtimePref.model
+       : (realtimeSelected?.defaultModel ?? "");
++  // Build 64: qwen3.8 / qwen3.5 Omni only accept their own voice set; Cherry / Ethan from an
++  // earlier pick fall back to Tina, and the picker only lists voices the chosen model supports.
++  const realtimeVoices = realtimeSelected
++    ? realtimeVoicesForModel(realtimeModel, realtimeSelected.voices)
++    : [];
++  const realtimeVoice = realtimeSelected
++    ? resolveRealtimeVoice(realtimeModel, realtimePref.voice, realtimeSelected)
++    : "";
+   const saveRealtimeChoice = useCallback((next: RealtimeVoicePreference) => {
+     setRealtimePref(next);
+     void saveRealtimeVoicePreference(next);
+@@ -955,15 +963,15 @@ export default function VoiceSettings() {
+                 saveRealtimeChoice({
+                   provider: next.id,
+                   model: next.defaultModel,
+-                  voice: next.defaultVoice,
++                  voice: resolveRealtimeVoice(next.defaultModel, next.defaultVoice, next),
+                 });
+               }}
+             />
+           ) : null}
+-          {realtimeSelected?.voices.length ? (
++          {realtimeSelected && realtimeVoices.length ? (
+             <MenuPicker
+               label={t`Voice`}
+-              choices={realtimeSelected.voices.map((voice) => ({
++              choices={realtimeVoices.map((voice) => ({
+                 key: voice.id,
+                 label: voice.label,
+               }))}
+@@ -989,7 +997,7 @@ export default function VoiceSettings() {
+                 saveRealtimeChoice({
+                   provider: realtimeSelected.id,
+                   model: key,
+-                  voice: realtimeVoice,
++                  voice: resolveRealtimeVoice(key, realtimeVoice, realtimeSelected),
+                 })
+               }
+             />
+diff --git a/apps/mobile/app/_layout.tsx b/apps/mobile/app/_layout.tsx
+index 9880acd1..4d108a53 100644
+--- a/apps/mobile/app/_layout.tsx
++++ b/apps/mobile/app/_layout.tsx
+@@ -142,6 +142,7 @@ import {
+   setInboxHidden,
+   useSplitView,
+ } from "../lib/layout/split-view";
++import { useServerMainBotSync } from "../lib/main-bot-sync";
+ import { loadLinkFavicon } from "../lib/messages/link-favicons";
+ import { OpenPageContext } from "../lib/messages/message-mentions";
+ import { native, useMobileTokens, useResolvedAppearance } from "../lib/native/native";
+@@ -448,6 +449,8 @@ function ChatContentProviders({
+   const trustedSites = useTrustedLinkSites();
+   // The Home Screen's task cards read what the app last wrote for them.
+   useWidgetBoard();
++  // Build 64: mirror the server's `isMain` roster answer into the shared main-bot store.
++  useServerMainBotSync();
+   const router = useRouter();
+   const openPage = useCallback(
+     (pageId: string) => router.push({ pathname: "/page", params: { pageId } }),
+diff --git a/apps/mobile/app/bot-profile.tsx b/apps/mobile/app/bot-profile.tsx
+index 7ff035e7..c8a982db 100644
+--- a/apps/mobile/app/bot-profile.tsx
++++ b/apps/mobile/app/bot-profile.tsx
+@@ -88,6 +88,7 @@ function BotProfileScreen() {
+               color={bot.color}
+               avatarSet={bot.avatarSet}
+               identity={bot.id}
++              isMain={Boolean(bot.isMain)}
+               lead={Boolean(bot.leadSectionId)}
+               size={88}
+               status={bot.status}
+diff --git a/apps/mobile/components/channels/channel-avatar-store.test.tsx b/apps/mobile/components/channels/channel-avatar-store.test.tsx
+new file mode 100644
+index 00000000..b4762239
+--- /dev/null
++++ b/apps/mobile/components/channels/channel-avatar-store.test.tsx
+@@ -0,0 +1,114 @@
++// @vitest-environment jsdom
++import type { ReactNode } from "react";
++import { act, createElement } from "react";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { publishChannelLooks, resetChannelPrefsForTests } from "../../lib/channels/channel-store";
++import { resetMainBotForTests } from "../../lib/main-bot";
++import { GroupAvatar } from "../bots/group-avatar";
++import { ChannelAvatar } from "./channel-avatar";
++
++vi.mock("react-native", () => ({
++  NativeModules: {},
++  Platform: {
++    OS: "ios",
++    select: <T,>(options: Record<string, T>) => options.ios ?? options.default,
++  },
++  StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
++  View: ({ children, testID }: { children?: ReactNode; testID?: string }) =>
++    createElement("div", { "data-testid": testID }, children),
++  Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
++}));
++vi.mock("../bots/bot-avatar", () => ({
++  BotAvatar: ({ identity, main }: { identity?: string; main?: boolean }) =>
++    createElement("span", {
++      "data-bot-avatar": identity ?? "",
++      "data-chief": String(Boolean(main)),
++    }),
++}));
++vi.mock("./channel-glyph-badge", () => ({
++  ChannelGlyphBadge: ({ glyph, theme, size }: { glyph?: string; theme?: string; size?: number }) =>
++    createElement("span", {
++      "data-glyph": glyph,
++      "data-theme": theme,
++      "data-size": String(size),
++    }),
++}));
++vi.mock("../../lib/native/native", () => ({
++  native: { fillPressed: "fill-pressed", secondaryLabel: "secondary-label", label: "label" },
++  useThemedStyles: <T,>(factory: () => T) => factory(),
++}));
++
++let container: HTMLDivElement;
++let root: ReturnType<typeof createRoot>;
++
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  resetChannelPrefsForTests();
++  resetMainBotForTests();
++  container = document.createElement("div");
++  root = createRoot(container);
++});
++afterEach(() => {
++  act(() => root.unmount());
++  vi.unstubAllGlobals();
++});
++
++describe("Build 64 ChannelAvatar / GroupAvatar with the live channel store", () => {
++  it("re-renders ChannelAvatar after publishChannelLooks without looping", () => {
++    act(() =>
++      root.render(
++        createElement(ChannelAvatar, { identity: "bot-dev", name: "开发助理", size: 40 }),
++      ),
++    );
++    expect(container.querySelector("[data-glyph]")).not.toBeNull();
++    act(() => {
++      publishChannelLooks([{ id: "bot-dev", glyph: "codeWindow", theme: "violet" }]);
++    });
++    expect(container.querySelector("[data-glyph]")?.getAttribute("data-glyph")).toBe("codeWindow");
++    expect(container.querySelector("[data-glyph]")?.getAttribute("data-theme")).toBe("violet");
++    // Another store change keeps the same avatar updating in place.
++    act(() => {
++      publishChannelLooks([{ id: "bot-dev", glyph: "folder", theme: "rose" }]);
++    });
++    expect(container.querySelector("[data-glyph]")?.getAttribute("data-glyph")).toBe("folder");
++  });
++
++  it("renders GroupAvatar with published channel looks and never trips Maximum update depth", () => {
++    act(() => {
++      publishChannelLooks([
++        { id: "bot-1", glyph: "edit", theme: "rose" },
++        { id: "bot-2", glyph: "music", theme: "sky" },
++      ]);
++    });
++    act(() =>
++      root.render(
++        createElement(GroupAvatar, {
++          members: [
++            { botId: "bot-1", name: "小说写手", color: "#D9508A" },
++            { botId: "bot-2", name: "音乐频道", color: "#3B82F6" },
++          ],
++          size: 54,
++        }),
++      ),
++    );
++    const glyphs = [...container.querySelectorAll("[data-glyph]")].map((node) =>
++      node.getAttribute("data-glyph"),
++    );
++    expect(glyphs).toEqual(["edit", "music"]);
++    act(() => {
++      publishChannelLooks([{ id: "bot-1", glyph: "book", theme: "rose" }]);
++    });
++    expect(container.querySelector("[data-glyph]")?.getAttribute("data-glyph")).toBe("book");
++  });
++
++  it("draws the main channel with its pig avatar when the server named it as main", () => {
++    act(() => {
++      root.render(
++        createElement(ChannelAvatar, { identity: "pig", name: "小猪包", size: 88, isMain: true }),
++      );
++    });
++    expect(container.querySelector("[data-bot-avatar='pig']")).not.toBeNull();
++    expect(container.querySelector("[data-glyph]")).toBeNull();
++  });
++});
+diff --git a/apps/mobile/components/thread/native-transcript.test.tsx b/apps/mobile/components/thread/native-transcript.test.tsx
+index 6785ac18..5e8b053e 100644
+--- a/apps/mobile/components/thread/native-transcript.test.tsx
++++ b/apps/mobile/components/thread/native-transcript.test.tsx
+@@ -178,7 +178,7 @@ it("translates inclusive UIKit slots to messages and mounts a distant target wit
+   const props = fixture(500);
+   render(props);
+   expect(host.props?.itemCount).toBe(502);
+-  expect(host.props?.contentInsets).toEqual({ top: 270, bottom: 84, left: 16, right: 32 });
++  expect(host.props?.contentInsets).toEqual({ top: 270, bottom: 66, left: 16, right: 32 });
+   const metrics = { width: 390, height: 744, contentHeight: 36000, offset: 1200 };
+   function move(first: number, last: number) {
+     const nativeEvent = { ...metrics, first, last, rowOffsets: {} };
+diff --git a/apps/mobile/components/thread/special-message-card.tsx b/apps/mobile/components/thread/special-message-card.tsx
+index 2a2e73c1..5fb30143 100644
+--- a/apps/mobile/components/thread/special-message-card.tsx
++++ b/apps/mobile/components/thread/special-message-card.tsx
+@@ -367,7 +367,7 @@ export function SwarmClusterCapsule({
+         appearance={appearance}
+         width={19}
+         height={19}
+-        style={{ marginTop: 3 }}
++        style={{ marginTop: 3, transform: [{ translateY: 5.15 }] }}
+       />
+       <Pressable
+         {...actionProps}
+@@ -641,7 +641,7 @@ function TaskCapsule({
+           width={22}
+           height={22}
+           strokeWidth={1.6}
+-          style={{ marginTop: 0 }}
++          style={{ transform: [{ translateY: 7.7 }] }}
+         />
+         <Pressable
+           {...actionProps}
+@@ -694,7 +694,7 @@ function TaskCapsule({
+             width={22}
+             height={22}
+             strokeWidth={1.6}
+-            style={{ marginTop: 0 }}
++            style={{ transform: [{ translateY: 7.7 }] }}
+           />
+           <Pressable
+             {...actionProps}
+diff --git a/apps/mobile/components/thread/thread-card-width.test.tsx b/apps/mobile/components/thread/thread-card-width.test.tsx
+index 0a7ab117..75ca1f55 100644
+--- a/apps/mobile/components/thread/thread-card-width.test.tsx
++++ b/apps/mobile/components/thread/thread-card-width.test.tsx
+@@ -2047,7 +2047,7 @@ describe("thread cards", () => {
+     const ltrPaths = [...container.querySelectorAll("path")];
+     expect(ltrPaths.map((p) => p.getAttribute("d"))).toEqual([
+       "M 2 1 L 2 6 C 2 12.63 7.37 18 14 18 L 19 18",
+-      "M 2.2 19 L 2.2 15.2 C 2.2 12.5 4.5 10.2 7.2 10.2 L 19 10.2",
++      "M 18 3 L 13 3 C 6.92 3 2 7.92 2 14 L 2 18",
+       "M 18 3 L 13 3 C 6.92 3 2 7.92 2 14 L 2 18",
+       "M 1 3 L 6 3 C 12.63 3 18 8.37 18 15 L 18 19",
+     ]);
+@@ -2073,7 +2073,7 @@ describe("thread cards", () => {
+     const rtlPaths = [...container.querySelectorAll("path")].map((p) => p.getAttribute("d"));
+     expect(rtlPaths).toEqual([
+       "M 18 1 L 18 6 C 18 12.63 12.63 18 6 18 L 1 18",
+-      "M 17.8 19 L 17.8 15.2 C 17.8 12.5 15.5 10.2 12.8 10.2 L 1 10.2",
++      "M 2 3 L 7 3 C 13.08 3 18 7.92 18 14 L 18 18",
+       "M 2 3 L 7 3 C 13.08 3 18 7.92 18 14 L 18 18",
+       "M 19 3 L 14 3 C 7.37 3 2 8.37 2 15 L 2 19",
+     ]);
+diff --git a/apps/mobile/components/thread/thread-connector-stem.tsx b/apps/mobile/components/thread/thread-connector-stem.tsx
+index 2a75fba9..ec36bcd4 100644
+--- a/apps/mobile/components/thread/thread-connector-stem.tsx
++++ b/apps/mobile/components/thread/thread-connector-stem.tsx
+@@ -21,7 +21,8 @@ export type ThreadConnectorStemTone = "neutral" | "channel" | "completed";
+ /**
+  * SVG path in a 20x20 coordinate space matching Claude Duet's `AiboThreadConnector` (20x20 pt)
+  * sweeping circular-arc transcript stems (`r = 12`, `strokeWidth = 1.25`):
+- * - `task-left` (`╭`): bottom-left vertical leg curving smoothly top-right toward a task row.
++ * - `task-left` (`╭`): bottom-left vertical leg sweeping through the same r = 11 quarter
++ *   circle as `quote-below` up into the task row's arm (no tight corner, no long flat tail).
+  * - `quote-left` (`╰`): top-left vertical leg curving smoothly bottom-right.
+  * - `quote-below` (`╭` / `╮`): horizontal arm under an inset quote bubble curving downward into
+  *   the reply bubble below (use `mirror={align === "end"}` for outgoing right-aligned quotes).
+@@ -30,11 +31,11 @@ export type ThreadConnectorStemTone = "neutral" | "channel" | "completed";
+ export function stemPathForVariant(variant: ThreadConnectorStemVariant, mirror = false): string {
+   switch (variant) {
+     case "task-left":
+-      // Build 62: the arm meets the pill at its vertical centre and the leg reaches the pill's
+-      // bottom edge (Claude's tight ╭ beside the pill), instead of floating above the row.
++      // Build 64: mirror image of quote-below's r = 11 quarter circle (smooth ╭), replacing
++      // Build 62's tight r = 5 corner with its 11.8 pt flat horizontal tail.
+       return mirror
+-        ? "M 17.8 19 L 17.8 15.2 C 17.8 12.5 15.5 10.2 12.8 10.2 L 1 10.2"
+-        : "M 2.2 19 L 2.2 15.2 C 2.2 12.5 4.5 10.2 7.2 10.2 L 19 10.2";
++        ? "M 2 3 L 7 3 C 13.08 3 18 7.92 18 14 L 18 18"
++        : "M 18 3 L 13 3 C 6.92 3 2 7.92 2 14 L 2 18";
+     case "quote-left":
+       return mirror
+         ? "M 18 1 L 18 6 C 18 12.63 12.63 18 6 18 L 1 18"
+diff --git a/apps/mobile/components/thread/thread-message-list.test.tsx b/apps/mobile/components/thread/thread-message-list.test.tsx
+index 90385ef2..87da3cf2 100644
+--- a/apps/mobile/components/thread/thread-message-list.test.tsx
++++ b/apps/mobile/components/thread/thread-message-list.test.tsx
+@@ -46,7 +46,20 @@ vi.mock("react-native", async () => {
+     },
+     StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
+     Text: "span",
+-    View: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
++    View: ({
++      children,
++      style,
++      testID,
++    }: {
++      children?: ReactNode;
++      style?: unknown;
++      testID?: string;
++    }) =>
++      createElement(
++        "div",
++        { "data-testid": testID, "data-style": JSON.stringify(style ?? {}) },
++        children,
++      ),
+   };
+ });
+ 
+@@ -545,7 +558,7 @@ it("attaches layoutJumpRow directly on pinned <ScrollView> rows using displayMes
+   );
+   expect(flatten(native.flat?.contentContainerStyle)).toMatchObject({
+     paddingBottom: 380,
+-    paddingTop: 84,
++    paddingTop: 66,
+   });
+ 
+   await act(async () =>
+@@ -572,6 +585,46 @@ it("attaches layoutJumpRow directly on pinned <ScrollView> rows using displayMes
+   await act(async () => root.unmount());
+ });
+ 
++it("keeps the working footer in a fixed-height bottom slot through null and dots states", async () => {
++  const root = createRoot(container);
++  const slotOf = () => {
++    const slot = container.querySelector("[data-testid='working-footer-slot']");
++    expect(slot).not.toBeNull();
++    return JSON.parse(slot!.getAttribute("data-style") ?? "{}") as Record<string, unknown>;
++  };
++  await act(async () =>
++    root.render(createElement(ThreadMessageList, listProps({ workingFooter: null }))),
++  );
++  expect(slotOf()).toMatchObject({ height: 32, justifyContent: "center" });
++  const emptyHeight = slotOf().height;
++  await act(async () =>
++    root.render(
++      createElement(
++        ThreadMessageList,
++        listProps({ workingFooter: createElement("span", { "data-dots": "1" }) }),
++      ),
++    ),
++  );
++  expect(slotOf().height).toBe(emptyHeight);
++  expect(container.querySelector("[data-dots='1']")).not.toBeNull();
++  await act(async () =>
++    root.render(createElement(ThreadMessageList, listProps({ workingFooter: null }))),
++  );
++  expect(slotOf().height).toBe(emptyHeight);
++  // An error notice or failed send still grows the ListHeaderComponent normally.
++  await act(async () =>
++    root.render(
++      createElement(
++        ThreadMessageList,
++        listProps({ workingFooter: null, errorNotice: createElement("em", { "data-error": "1" }) }),
++      ),
++    ),
++  );
++  expect(container.querySelector("[data-error='1']")).not.toBeNull();
++  expect(slotOf().height).toBe(emptyHeight);
++  await act(async () => root.unmount());
++});
++
+ it("remounts the pinned list when re-jumping to the same message after dragging away", async () => {
+   const root = createRoot(container);
+   const pinned1 = {
+diff --git a/apps/mobile/components/thread/thread-message-list.tsx b/apps/mobile/components/thread/thread-message-list.tsx
+index 14ab7c16..8572c7a5 100644
+--- a/apps/mobile/components/thread/thread-message-list.tsx
++++ b/apps/mobile/components/thread/thread-message-list.tsx
+@@ -1,14 +1,9 @@
+ import { threadWindowMessages } from "@rakazo/core";
+ import type { ReactElement, ReactNode } from "react";
+-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
++import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+ import type { LayoutChangeEvent, ListRenderItem } from "react-native";
+ import { ActivityIndicator, FlatList, Platform, ScrollView, StyleSheet, View } from "react-native";
+-import Animated, {
+-  Easing,
+-  FadeIn,
+-  LinearTransition,
+-  useSharedValue,
+-} from "react-native-reanimated";
++import { useSharedValue } from "react-native-reanimated";
+ import type { MobileMessage } from "../../lib/api/mobile-types";
+ import { useNativeTranscriptSetting } from "../../lib/appearance/native-transcript-setting";
+ import { AvatarViewportScope, createAvatarViewport } from "../../lib/bots/avatar-focus";
+@@ -34,11 +29,37 @@ import { JumpToLatestButton } from "./thread-list-controls";
+ import type { LiveThreadItem, OutboxThreadItem } from "./thread-rows";
+ import { ThreadScrollSurface } from "./thread-scroll-surface";
+ 
++/**
++ * Build 64: a fixed bottom slot for the working footer. The thinking capsule / dots row is a
++ * single line, so reserving its height keeps the inverted ListHeaderComponent's total height
++ * constant through null ↔ dots (no 1-frame shove of the whole transcript when a reply finishes
++ * or starts). Taller footer content (a live screen preview) falls back to natural height.
++ */
++const WORKING_FOOTER_SLOT_HEIGHT = 32;
++const WORKING_FOOTER_TALL_HEIGHT = 60;
++
+ const styles = StyleSheet.create({
+   // Full screen width. Column padding stays on the content so the indicator
+   // is drawn on the screen edge rather than inside the column.
+   list: { flex: 1 },
++  workingFooterSlot: {
++    height: WORKING_FOOTER_SLOT_HEIGHT,
++    justifyContent: "center",
++  },
+ });
++
++function WorkingFooterSlot({ children }: { children: ReactNode }) {
++  const [tall, setTall] = useState(false);
++  const handleLayout = useCallback((event: LayoutChangeEvent) => {
++    const next = event.nativeEvent.layout.height > WORKING_FOOTER_TALL_HEIGHT;
++    setTall((previous) => (previous === next ? previous : next));
++  }, []);
++  return (
++    <View style={tall ? undefined : styles.workingFooterSlot} testID="working-footer-slot">
++      <View onLayout={handleLayout}>{children}</View>
++    </View>
++  );
++}
+ const messageListPosition = { minIndexForVisible: 0 };
+ const liveMessageListPosition = { ...messageListPosition, autoscrollToTopThreshold: 80 };
+ const LIVE_VIEWABILITY_CONFIG = {
+@@ -370,7 +391,7 @@ export function ThreadMessageList({
+   const listContentStyle = useMemo(
+     () => ({
+       paddingBottom: headerClearance.padding + settledKeyboardHeight,
+-      paddingTop: bottomInset + 24,
++      paddingTop: bottomInset + 6,
+       // An inverted Android list mirrors with scale: -1, so asymmetric padding swaps sides.
+       paddingStart:
+         Platform.OS === "android" ? columnPadding.paddingEnd : columnPadding.paddingStart,
+@@ -390,14 +411,10 @@ export function ThreadMessageList({
+       <View onLayout={handleListHeaderLayout}>
+         {errorNotice}
+         {failedSendBubbles}
+-        {/* Build 62: a footer growing in (dots / tool status) glides and fades in instead of
+-            snapping the just-sent bubble up by its height. */}
+-        <Animated.View
+-          layout={LinearTransition.duration(200).easing(Easing.out(Easing.cubic))}
+-          entering={FadeIn.duration(180)}
+-        >
+-          {workingFooter}
+-        </Animated.View>
++        {/* Build 64: the footer sits in a fixed-height slot, so null ↔ thinking dots leaves
++            ListHeaderComponent's height unchanged (error notices and failed sends above it
++            still grow the header normally). */}
++        <WorkingFooterSlot>{workingFooter}</WorkingFooterSlot>
+       </View>
+     ),
+     [errorNotice, failedSendBubbles, handleListHeaderLayout, workingFooter],
+diff --git a/apps/mobile/lib/channels/channel-store.test.ts b/apps/mobile/lib/channels/channel-store.test.ts
+new file mode 100644
+index 00000000..c5fd2701
+--- /dev/null
++++ b/apps/mobile/lib/channels/channel-store.test.ts
+@@ -0,0 +1,59 @@
++import { beforeEach, describe, expect, it, vi } from "vitest";
++
++vi.mock("expo-secure-store", () => ({
++  getItemAsync: vi.fn(async () => null),
++  setItemAsync: vi.fn(async () => undefined),
++}));
++
++import {
++  getChannelPref,
++  getChannelPrefs,
++  publishChannelLooks,
++  resetChannelPrefsForTests,
++  saveChannelPref,
++} from "./channel-store";
++
++describe("Build 64 channel-store stable snapshots", () => {
++  beforeEach(() => {
++    resetChannelPrefsForTests();
++  });
++
++  it("returns the very same object for repeated getChannelPref calls after publishChannelLooks", () => {
++    publishChannelLooks([{ id: "bot-dev", glyph: "codeWindow", theme: "violet" }]);
++    const first = getChannelPref("bot-dev");
++    const second = getChannelPref("bot-dev");
++    const third = getChannelPref("bot-dev");
++    expect(first).toEqual({ icon: "codeWindow", theme: "violet" });
++    expect(second).toBe(first);
++    expect(third).toBe(first);
++  });
++
++  it("returns the same reference for a local-only preference", async () => {
++    await saveChannelPref("space-1", "bot-local", { icon: "edit", theme: "rose" });
++    const first = getChannelPref("bot-local");
++    const second = getChannelPref("bot-local");
++    expect(first).toEqual({ icon: "edit", theme: "rose" });
++    expect(second).toBe(first);
++  });
++
++  it("keeps the published snapshot stable until the store actually changes", () => {
++    publishChannelLooks([{ id: "bot-1", glyph: "folder", theme: "sky" }]);
++    const before = getChannelPref("bot-1");
++    // Publishing the identical look is a no-op: no invalidation, same reference.
++    publishChannelLooks([{ id: "bot-1", glyph: "folder", theme: "sky" }]);
++    expect(getChannelPref("bot-1")).toBe(before);
++    // Repeating reads of the prefs map used by useChannelPrefs stays stable too.
++    expect(getChannelPrefs()).toBe(getChannelPrefs());
++    // A real change produces a new snapshot, then stays stable again.
++    publishChannelLooks([{ id: "bot-1", glyph: "home", theme: "clay" }]);
++    const after = getChannelPref("bot-1");
++    expect(after).not.toBe(before);
++    expect(after).toEqual({ icon: "home", theme: "clay" });
++    expect(getChannelPref("bot-1")).toBe(after);
++  });
++
++  it("returns undefined stably for a channel with no look", () => {
++    expect(getChannelPref("missing")).toBeUndefined();
++    expect(getChannelPref("missing")).toBeUndefined();
++  });
++});
+diff --git a/apps/mobile/lib/channels/channel-store.ts b/apps/mobile/lib/channels/channel-store.ts
+index 7dfd6855..40e533ba 100644
+--- a/apps/mobile/lib/channels/channel-store.ts
++++ b/apps/mobile/lib/channels/channel-store.ts
+@@ -56,14 +56,14 @@ export function getChannelPrefs(): PrefMap {
+   return currentPrefs();
+ }
+ 
++/**
++ * Build 64: the stored snapshot for one channel. Must return the stable object held by the
++ * merged cache (never a fresh literal): ChannelAvatar passes this straight to
++ * useSyncExternalStore, where a new reference on every read loops React until
++ * "Maximum update depth exceeded".
++ */
+ export function getChannelPref(botId: string): ChannelPref | undefined {
+-  const local = prefs[botId];
+-  const server = serverLooks[botId];
+-  if (!local && !server) return undefined;
+-  return {
+-    ...((local?.icon ?? server?.glyph) ? { icon: local?.icon ?? server?.glyph } : {}),
+-    ...((local?.theme ?? server?.theme) ? { theme: local?.theme ?? server?.theme } : {}),
+-  };
++  return currentPrefs()[botId];
+ }
+ 
+ /** Publishes server channel looks and notifies every avatar/header watching the store. */
+diff --git a/apps/mobile/lib/main-bot-sync.ts b/apps/mobile/lib/main-bot-sync.ts
+new file mode 100644
+index 00000000..a18360ab
+--- /dev/null
++++ b/apps/mobile/lib/main-bot-sync.ts
+@@ -0,0 +1,59 @@
++import { useEffect } from "react";
++import { syncServerMainBot } from "./main-bot";
++import { queryClient } from "./query/query";
++
++/**
++ * Build 64: keeps the in-memory main-bot id in step with what the server's roster says. Any
++ * bots/list, channels/list or bots/get answer carrying `isMain: true` updates the shared store
++ * right away, so every ChannelAvatar (inbox, drawer, headers, mentions, artifacts, settings)
++ * draws the main channel with its own pig avatar even on a cold start that never reached Home.
++ */
++function mainBotFromRpcAnswer(value: unknown): string | null {
++  if (Array.isArray(value)) {
++    for (const entry of value) {
++      const id = mainBotFromRpcAnswer(entry);
++      if (id) return id;
++    }
++    return null;
++  }
++  if (!value || typeof value !== "object") return null;
++  const record = value as Record<string, unknown>;
++  if (record.isMain === true) {
++    const id =
++      typeof record.botId === "string"
++        ? record.botId
++        : typeof record.id === "string"
++          ? record.id
++          : null;
++    if (id) return id;
++  }
++  if (Array.isArray(record.channels)) return mainBotFromRpcAnswer(record.channels);
++  if (record.bot && typeof record.bot === "object") return mainBotFromRpcAnswer(record.bot);
++  return null;
++}
++
++const MAIN_BOT_ROSTER_PROCS = new Set(["bots/list", "channels/list", "bots/get"]);
++
++function syncFromQueryCache(): void {
++  try {
++    for (const query of queryClient.getQueryCache().getAll()) {
++      const meta = query.meta as { rpc?: { proc?: string } } | undefined;
++      const proc = meta?.rpc?.proc;
++      if (!proc || !MAIN_BOT_ROSTER_PROCS.has(proc)) continue;
++      const id = mainBotFromRpcAnswer(query.state.data);
++      if (id) {
++        syncServerMainBot(id);
++        return;
++      }
++    }
++  } catch {
++    // A cache without query metadata before sign-in: nothing to sync yet.
++  }
++}
++
++export function useServerMainBotSync(): void {
++  useEffect(() => {
++    syncFromQueryCache();
++    return queryClient.getQueryCache().subscribe(() => syncFromQueryCache());
++  }, []);
++}
+diff --git a/apps/mobile/lib/main-bot.ts b/apps/mobile/lib/main-bot.ts
+index 2b88ebc2..b28406f1 100644
+--- a/apps/mobile/lib/main-bot.ts
++++ b/apps/mobile/lib/main-bot.ts
+@@ -24,6 +24,12 @@ export function getMainBotId(): string | null {
+   return mainBotId;
+ }
+ 
++export function resetMainBotForTests(): void {
++  mainBotId = null;
++  loadedKey = null;
++  notify();
++}
++
+ export function subscribeMainBot(listener: () => void): () => void {
+   listeners.add(listener);
+   return () => {
+@@ -62,6 +68,18 @@ export async function setMainBot(userId: string, spaceId: string, botId: string)
+   }
+ }
+ 
++/**
++ * Build 64: notes the main bot the server named (bots/list, channels/list or bots/get carrying
++ * `isMain: true`) in memory, so every ChannelAvatar draws that channel with its own avatar even
++ * before the device has stored a main-bot pick. The roster's answer wins; storage is left to
++ * the Home screen's `setMainBot`.
++ */
++export function syncServerMainBot(botId: string | null | undefined): void {
++  if (!botId || botId === mainBotId) return;
++  mainBotId = botId;
++  notify();
++}
++
+ /** The main bot the server named, when the roster carries it. */
+ export function serverMainBotId<T extends { id: string; isMain?: boolean }>(
+   bots: readonly T[],
+@@ -80,8 +98,6 @@ export function resolveMainBot<T extends { id: string; isMain?: boolean }>(
+ ): T | undefined {
+   const serverId = serverMainBotId(bots);
+   return (
+-    bots.find((bot) => bot.id === serverId) ??
+-    bots.find((bot) => bot.id === chosenId) ??
+-    bots[0]
++    bots.find((bot) => bot.id === serverId) ?? bots.find((bot) => bot.id === chosenId) ?? bots[0]
+   );
+ }
+diff --git a/apps/mobile/lib/platform/app-version.ts b/apps/mobile/lib/platform/app-version.ts
+index fdd375a8..bd479f0b 100644
+--- a/apps/mobile/lib/platform/app-version.ts
++++ b/apps/mobile/lib/platform/app-version.ts
+@@ -17,7 +17,7 @@ export type AppUpdateIdentity =
+     };
+ 
+ export type AppVersionInfo = {
+-  /** Store / native binary version, e.g. `1.0.0` (Build 63: the build number stays internal). */
++  /** Store / native binary version, e.g. `1.0.1` (Build 64: the build number stays internal). */
+   nativeLabel: string | null;
+   update: AppUpdateIdentity;
+ };
+@@ -39,7 +39,7 @@ function fallbackNativeVersion(): { version: string | null; build: string | null
+ }
+ 
+ /**
+- * Build 63: user-visible version shows only the short version (`1.0.0`), never the parenthesized
++ * Build 64: user-visible version shows only the short version (`1.0.1`), never the parenthesized
+  * build number. The build (CFBundleVersion) stays in app.json for IPA/Xcode and diagnostics.
+  */
+ export function formatNativeVersionLabel(
+diff --git a/apps/mobile/lib/realtime-voice.ts b/apps/mobile/lib/realtime-voice.ts
+index 8cc60b71..68a892ab 100644
+--- a/apps/mobile/lib/realtime-voice.ts
++++ b/apps/mobile/lib/realtime-voice.ts
+@@ -6,6 +6,7 @@ import type {
+ import type { ApiRequestContext } from "./api/api";
+ import { captureApiRequestContext, rpc } from "./api/api";
+ import { realtimeAudioAvailable } from "./realtime-audio";
++import { resolveRealtimeVoice } from "./voice/realtime-voice-models";
+ import { loadRealtimeVoicePreference } from "./voice/realtime-voice-preference";
+ 
+ /**
+@@ -71,11 +72,9 @@ export async function realtimePlanFor(
+     preference.model && chosen.models.includes(preference.model)
+       ? preference.model
+       : chosen.defaultModel;
+-  const voice =
+-    preference.voice &&
+-    (chosen.voices.length === 0 || chosen.voices.some((entry) => entry.id === preference.voice))
+-      ? preference.voice
+-      : chosen.defaultVoice;
++  // Build 64: qwen3.8 / qwen3.5 Omni reject the legacy Cherry / Ethan voices; a stale pick
++  // falls back to Tina instead of failing the whole live call with 400 InvalidParameter.
++  const voice = resolveRealtimeVoice(model, preference.voice, chosen);
+   try {
+     return await rpc(
+       "voice/realtimeCall",
+diff --git a/apps/mobile/lib/voice/realtime-voice-models.test.ts b/apps/mobile/lib/voice/realtime-voice-models.test.ts
+new file mode 100644
+index 00000000..1d6b5b4c
+--- /dev/null
++++ b/apps/mobile/lib/voice/realtime-voice-models.test.ts
+@@ -0,0 +1,87 @@
++import { describe, expect, it } from "vitest";
++import {
++  isQwenOmni35Or38Model,
++  QWEN_OMNI_35_38_VOICES,
++  realtimeVoicesForModel,
++  resolveRealtimeVoice,
++} from "./realtime-voice-models";
++
++const catalogVoices = [
++  { id: "Tina", label: "Tina · 温柔女声" },
++  { id: "Cherry", label: "Cherry · 亲和女声" },
++  { id: "Ethan", label: "Ethan · 沉稳男声" },
++  { id: "Serena", label: "Serena · 自然女声" },
++];
++
++const provider = {
++  defaultVoice: "Tina",
++  voices: catalogVoices,
++};
++
++describe("Build 64 Bailian realtime voice models", () => {
++  it("recognises qwen3.8 and qwen3.5 Omni Realtime models only", () => {
++    expect(isQwenOmni35Or38Model("qwen3.8-omni-flash-realtime")).toBe(true);
++    expect(isQwenOmni35Or38Model("qwen3.5-omni-plus-realtime")).toBe(true);
++    expect(isQwenOmni35Or38Model("qwen3.5-omni-flash-realtime")).toBe(true);
++    expect(isQwenOmni35Or38Model("qwen3-omni-flash-realtime-2025-09-15")).toBe(false);
++    expect(isQwenOmni35Or38Model("qwen3-omni-flash-realtime")).toBe(false);
++    expect(isQwenOmni35Or38Model("gpt-realtime-2.1")).toBe(false);
++  });
++
++  it("replaces the qwen3.8 / qwen3.5 voice list with the supported voices and drops Cherry / Ethan", () => {
++    const voices = realtimeVoicesForModel("qwen3.8-omni-flash-realtime", catalogVoices);
++    const ids = voices.map((voice) => voice.id);
++    expect(ids).toEqual([...QWEN_OMNI_35_38_VOICES]);
++    expect(ids).not.toContain("Cherry");
++    expect(ids).not.toContain("Ethan");
++    for (const required of [
++      "Tina",
++      "Serena",
++      "Cindy",
++      "Mia",
++      "Cici",
++      "Zane",
++      "Raymond",
++      "Katerina",
++      "Ryan",
++      "Sunny",
++      "Dylan",
++      "Rocky",
++    ]) {
++      expect(ids).toContain(required);
++    }
++    // Labels from the server catalog survive when the voice is one it already listed.
++    expect(voices.find((voice) => voice.id === "Tina")?.label).toBe("Tina · 温柔女声");
++    expect(voices.find((voice) => voice.id === "Cindy")?.label).toBe("Cindy");
++  });
++
++  it("also normalises qwen3.5 models and works even when the catalog sent no voices", () => {
++    const ids = realtimeVoicesForModel("qwen3.5-omni-flash-realtime", []).map((voice) => voice.id);
++    expect(ids).toEqual([...QWEN_OMNI_35_38_VOICES]);
++  });
++
++  it("keeps the original catalog voices for the older qwen3 model", () => {
++    const ids = realtimeVoicesForModel("qwen3-omni-flash-realtime-2025-09-15", catalogVoices).map(
++      (voice) => voice.id,
++    );
++    expect(ids).toEqual(["Tina", "Cherry", "Ethan", "Serena"]);
++  });
++
++  it("falls back to Tina whenever an old Cherry / Ethan pick is used with qwen3.8 or qwen3.5", () => {
++    for (const model of [
++      "qwen3.8-omni-flash-realtime",
++      "qwen3.5-omni-plus-realtime",
++      "qwen3.5-omni-flash-realtime",
++    ]) {
++      expect(resolveRealtimeVoice(model, "Cherry", provider)).toBe("Tina");
++      expect(resolveRealtimeVoice(model, "Ethan", provider)).toBe("Tina");
++      expect(resolveRealtimeVoice(model, "Serena", provider)).toBe("Serena");
++      expect(resolveRealtimeVoice(model, "Cindy", provider)).toBe("Cindy");
++      expect(resolveRealtimeVoice(model, undefined, provider)).toBe("Tina");
++    }
++    // Older models keep their picked voice.
++    expect(resolveRealtimeVoice("qwen3-omni-flash-realtime-2025-09-15", "Cherry", provider)).toBe(
++      "Cherry",
++    );
++  });
++});
+diff --git a/apps/mobile/lib/voice/realtime-voice-models.ts b/apps/mobile/lib/voice/realtime-voice-models.ts
+new file mode 100644
+index 00000000..18a314f2
+--- /dev/null
++++ b/apps/mobile/lib/voice/realtime-voice-models.ts
+@@ -0,0 +1,63 @@
++import type { RealtimeVoiceProvider, VoiceInfo } from "@rakazo/contracts";
++
++/**
++ * Build 64: Alibaba Bailian's Qwen3.8 / Qwen3.5 Omni Realtime models reject the legacy
++ * Cherry / Ethan voices with `Voice 'Cherry' is not supported.`. Only the newer voice set
++ * below is accepted (Tina is the default). The older qwen3-omni-flash-realtime model keeps
++ * the catalog's original voices, including Cherry and Ethan.
++ */
++export const QWEN_OMNI_35_38_VOICES = [
++  "Tina",
++  "Serena",
++  "Cindy",
++  "Mia",
++  "Cici",
++  "Zane",
++  "Raymond",
++  "Katerina",
++  "Ryan",
++  "Sunny",
++  "Dylan",
++  "Rocky",
++] as const;
++
++export const QWEN_OMNI_FALLBACK_VOICE = "Tina";
++
++const QWEN_OMNI_35_38_MODEL = /^qwen3\.[58]-omni-.*realtime/i;
++
++/** Whether the model is from the newer Qwen-Omni 3.5 / 3.8 realtime family. */
++export function isQwenOmni35Or38Model(model: string | undefined | null): boolean {
++  return Boolean(model && QWEN_OMNI_35_38_MODEL.test(model.trim()));
++}
++
++/**
++ * The voices a realtime model accepts. For qwen3.8 / qwen3.5 Omni models this is the official
++ * new voice list (with catalog labels where the server supplied them), never Cherry or Ethan.
++ */
++export function realtimeVoicesForModel(
++  model: string | undefined | null,
++  voices: readonly VoiceInfo[],
++): VoiceInfo[] {
++  if (!isQwenOmni35Or38Model(model)) return [...voices];
++  const labels = new Map(voices.map((voice) => [voice.id, voice.label]));
++  return QWEN_OMNI_35_38_VOICES.map((id) => ({ id, label: labels.get(id) ?? id }));
++}
++
++/**
++ * The voice a realtime plan or picker should use: a still-valid pick wins; otherwise qwen3.8 /
++ * qwen3.5 Omni falls back to Tina (including when an old Cherry / Ethan pick is saved), and
++ * other providers fall back to their catalog default, then the first listed voice.
++ */
++export function resolveRealtimeVoice(
++  model: string | undefined | null,
++  preferredVoice: string | undefined | null,
++  provider: Pick<RealtimeVoiceProvider, "defaultVoice" | "voices">,
++): string {
++  const options = realtimeVoicesForModel(model, provider.voices);
++  if (options.length === 0) return preferredVoice ?? provider.defaultVoice ?? "";
++  const ids = new Set(options.map((voice) => voice.id));
++  if (preferredVoice && ids.has(preferredVoice)) return preferredVoice;
++  if (isQwenOmni35Or38Model(model)) return QWEN_OMNI_FALLBACK_VOICE;
++  if (provider.defaultVoice && ids.has(provider.defaultVoice)) return provider.defaultVoice;
++  return options[0]?.id ?? provider.defaultVoice ?? "";
++}
+diff --git a/apps/mobile/lib/voice/realtime-voice-preference.test.ts b/apps/mobile/lib/voice/realtime-voice-preference.test.ts
+index e125e636..1c5de515 100644
+--- a/apps/mobile/lib/voice/realtime-voice-preference.test.ts
++++ b/apps/mobile/lib/voice/realtime-voice-preference.test.ts
+@@ -109,4 +109,66 @@ describe("Build 63 realtime voice preference", () => {
+       expect.anything(),
+     );
+   });
++
++  it("falls back from Cherry / Ethan to Tina on qwen3.8 and qwen3.5 realtime models", async () => {
++    const newCatalog = {
++      ...catalog,
++      providers: [
++        {
++          ...catalog.providers[0],
++          defaultModel: "qwen3.8-omni-flash-realtime",
++          models: [
++            "qwen3.8-omni-flash-realtime",
++            "qwen3.5-omni-plus-realtime",
++            "qwen3.5-omni-flash-realtime",
++          ],
++        },
++      ],
++    };
++    mocks.rpc.mockImplementation(async (proc: string) => {
++      if (proc === "voice/realtimeCatalog") return newCatalog;
++      return { callId: "c1", botId: "b1", threadId: "t1", provider: "bailian-cn" };
++    });
++    for (const [model, voice] of [
++      ["qwen3.8-omni-flash-realtime", "Cherry"],
++      ["qwen3.8-omni-flash-realtime", "Ethan"],
++      ["qwen3.5-omni-flash-realtime", "Cherry"],
++      ["qwen3.5-omni-plus-realtime", "Ethan"],
++    ] as const) {
++      mocks.rpc.mockClear();
++      await saveRealtimeVoicePreference({ provider: "bailian-cn", model, voice });
++      await realtimePlanFor("bot-1");
++      expect(mocks.rpc).toHaveBeenCalledWith(
++        "voice/realtimeCall",
++        expect.objectContaining({ provider: "bailian-cn", model, voice: "Tina" }),
++        expect.anything(),
++      );
++    }
++  });
++
++  it("keeps a new-family voice such as Serena on qwen3.8", async () => {
++    const newCatalog = {
++      ...catalog,
++      providers: [{ ...catalog.providers[0], defaultModel: "qwen3.8-omni-flash-realtime" }],
++    };
++    mocks.rpc.mockImplementation(async (proc: string) => {
++      if (proc === "voice/realtimeCatalog") return newCatalog;
++      return { callId: "c1", botId: "b1", threadId: "t1", provider: "bailian-cn" };
++    });
++    await saveRealtimeVoicePreference({
++      provider: "bailian-cn",
++      model: "qwen3.8-omni-flash-realtime",
++      voice: "Serena",
++    });
++    await realtimePlanFor("bot-1");
++    expect(mocks.rpc).toHaveBeenCalledWith(
++      "voice/realtimeCall",
++      expect.objectContaining({
++        provider: "bailian-cn",
++        model: "qwen3.8-omni-flash-realtime",
++        voice: "Serena",
++      }),
++      expect.anything(),
++    );
++  });
+ });
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingArc.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingArc.swift
+index d9d76682..cd9b67a9 100644
+--- a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingArc.swift
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingArc.swift
+@@ -34,10 +34,11 @@ final class RakazoWorkingArcView: ExpoView {
+     let path = CGMutablePath()
+     switch arc.variant {
+     case "task-left":
+-      path.move(to: point(2.2, 19))
+-      path.addLine(to: point(2.2, 15.6))
+-      path.addCurve(to: point(15.6, 2.6), control1: point(2.2, 8.2), control2: point(8.2, 2.6))
+-      path.addLine(to: point(19, 2.6))
++      // Build 64: the same r = 11 quarter circle as quote-below (mirrored by point() for RTL).
++      path.move(to: point(18, 3))
++      path.addLine(to: point(13, 3))
++      path.addCurve(to: point(2, 14), control1: point(6.92, 3), control2: point(2, 7.92))
++      path.addLine(to: point(2, 18))
+     case "quote-left":
+       path.move(to: point(2, 1))
+       path.addLine(to: point(2, 6))

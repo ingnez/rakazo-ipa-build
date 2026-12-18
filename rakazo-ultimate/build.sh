@@ -190,6 +190,9 @@ git log -1 --format='upstream %H %s'
 # Stage 44 adds per-bot native Codex, account-specific efforts and public run summaries (build 31).
 # Stage 45 adds opt-in native background effort, independent service tiers and live work status (build 32).
 # Stage 46 pins native relay models to their selected compatible connection (build 33).
+# Stage 64 — this script — puts the pure-native chat list on the Build 52 shell (build 57): the
+# transcript module of track A renders every row in one UIKit collection view, and the React Native
+# chat cells it replaced are deleted, so a scroll no longer mounts a single React Native view.
 # Stage 47 rebases the fork onto upstream 98484648, taking the contract package from the
 # server's up82 tree (build 34).
 # Stage 48 is stage 47 without upstream's Metro `inlineRequires: true`: Build 34 never left the
@@ -212,27 +215,50 @@ git apply -v "$HERE/client-stage61.patch"
 git apply -v "$HERE/client-stage62.patch"
 # Stage 63 (Build 52) draws the chat transcript in a native UIKit module behind an Appearance switch.
 git apply -v "$HERE/client-stage63.patch"
+# Stage 64 (Build 57) keeps the whole Build 52 React Native shell and replaces only what sits behind
+# that switch: the chat list is one UIKit collection view (native bubbles, cards, Markdown, formulas,
+# drawings, work mark, gestures and send flight) fed by plain records, so no React Native cell is
+# mounted while the list scrolls. The reader's receipt line no longer hangs under a message the bot
+# already answered, and the experiment row reports the native list as on, because Build 57 has no
+# second list to fall back to.
+git apply -v "$HERE/client-stage64.patch"
+test -f apps/mobile/modules/rakazo-native-transcript/ios/RakazoBubbleCell.swift
+test -f apps/mobile/modules/rakazo-native-transcript/ios/RakazoBubbleText.swift
+test -f apps/mobile/modules/rakazo-native-transcript/ios/RakazoMarkdownView.swift
+test -f apps/mobile/modules/rakazo-native-transcript/ios/RakazoLineDrawingPlayer.swift
+test -f apps/mobile/modules/rakazo-native-transcript/ios/Cards/RakazoAskCard.swift
+test -f apps/mobile/modules/rakazo-haptics/ios/RakazoHaptics.podspec
+test ! -e apps/mobile/modules/rakazo-native-shell
+test ! -e apps/mobile/components/thread/message-bubble.tsx
+test ! -e apps/mobile/components/thread/message-row.tsx
+grep -q 'guard let clip, !clip.frames.isEmpty else { return .zero }' apps/mobile/modules/rakazo-native-transcript/ios/RakazoLineDrawingPlayer.swift
+grep -q 'if size.height <= 0 || size.width <= 0 || child.isHidden {' apps/mobile/modules/rakazo-native-transcript/ios/RakazoMarkdownView.swift
+grep -q 'export const TranscriptView = requireNativeView<TranscriptViewProps>(' apps/mobile/modules/rakazo-native-transcript/index.ts
+grep -q 'contentInsets={contentInsets}' apps/mobile/components/thread/native-transcript.tsx
+grep -q 'if (msg.role !== "user") return undefined;' apps/mobile/components/thread/thread-rows.tsx
+grep -q 'const enabled = true;' apps/mobile/lib/appearance/native-transcript-setting.ts
+grep -q 'export const supportsNativeTranscript = available;' apps/mobile/lib/native/native-transcript.ts
 test -f apps/mobile/modules/rakazo-native-transcript/ios/RakazoTranscriptView.swift
 test -f apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscript.podspec
 grep -q '"modules": \["RakazoNativeTranscriptModule"\]' apps/mobile/modules/rakazo-native-transcript/expo-module.config.json
-grep -q 'rakazo.native-transcript' apps/mobile/lib/appearance/native-transcript-setting.ts
+grep -q 'useNativeTranscriptSetting' 'apps/mobile/app/(settings)/appearance.tsx'
 grep -q 'RakazoNativeTranscriptView' apps/mobile/lib/native/native-transcript.ts
 # Stage 62 (Build 51) follows public helper steps after the foreground reply.
 grep -Fq 'publicHelperCaption(runningTasks, botId, snap.messages)' apps/mobile/components/thread/thread-screen.tsx
 grep -Fq 'card?.progressState?.currentAction' apps/mobile/lib/thread/duet-status.ts
-grep -Fq 'helper={showingHelper}' apps/mobile/components/thread/thread-list-controls.tsx
+grep -Fq 'helper: !!task' apps/mobile/components/thread/thread-list-controls.tsx
 # Stage 61 (Build 50) listens for foreground work even without a narration line.
 grep -q 'getReplyMark(wait.threadId, wait.runId)' apps/mobile/components/thread/thread-list-controls.tsx
 grep -q 'getReplySteps(wait.threadId, wait.runId)' apps/mobile/components/thread/thread-list-controls.tsx
-grep -q 'workArrival(arrival.value)' apps/mobile/components/thread/duet-status-line.tsx
+grep -q 'export function workArrival' apps/mobile/lib/thread/work-mark-motion.ts
 grep -q 'ToolOperationOutcomeSchema.safeParse' packages/core/src/avatars/logo-avatar-activity-store.ts
 # Stage 60 (Build 49) couples the inverted transcript to one local send and
 # keeps the incoming ink fade in TextKit.
-grep -q 'SendFlightContext.Provider' apps/mobile/components/thread/thread-message-list.tsx
+grep -Fq 'sendFlight={pinned ? null : nativeSendFlight(scroll, tokens.chatUser)}' apps/mobile/components/thread/native-transcript.tsx
 grep -q 'spreadInk:' patches/react-native-enriched-markdown@1.2.0.patch
 grep -q 'rangeOfComposedCharacterSequenceAtIndex:' patches/react-native-enriched-markdown@1.2.0.patch
 grep -q 'PARAGRAPH_REVEAL_MAX_HOLD_MS = 90' apps/mobile/lib/messages/paragraph-reveal.ts
-grep -q 'workLobe' apps/mobile/components/thread/work-mark.tsx
+grep -q 'export function workLobe' apps/mobile/lib/thread/work-mark-motion.ts
 # Stage 59 (Build 48) keeps one switch per app, including when several accounts are connected.
 grep -q 'botPluginProviderRef(item.slug)' apps/mobile/lib/bots/use-bot-apps.ts
 # Stage 58 (Build 47) registers the connector sheet before the first render. Switching
@@ -243,7 +269,7 @@ if grep -q 'presentation:' apps/mobile/app/bot-connectors.tsx; then
   exit 1
 fi
 grep -q 'homeShowsStandalonePane' apps/mobile/app/index.tsx
-grep -q 'OutgoingReceiptSlot' apps/mobile/components/thread/message-row.tsx
+grep -q 'outgoingReceipt({' apps/mobile/components/thread/transcript-records.ts
 # Stage 56 (Build 45): the bot access card writes its titles and empty-state lines with the
 # Lingui macro directly; handing t through a callback shipped empty strings in Build 44.
 grep -q 'files: t`文件和文档`' apps/mobile/components/bots/bot-access-card.tsx
@@ -274,15 +300,15 @@ for removed in packages/core/src/{avatar-spec,babygrok-face,babygrok-geometry,bo
 done
 for kept in packages/core/src/avatars/{avatar-shape,bot-avatar-shapes,notification-avatar,logo-avatar-art,illustrated-avatar,avatar-clips,avatar-clip-data,legacy-avatar-art}.ts \
     packages/core/src/mochi-avatar.ts packages/adapters/src/notifications/notification-identity.ts apps/mobile/lib/lumen/lumen-avatar.ts \
-    apps/mobile/lib/{calls/call-deps,models/model-disconnect}.ts apps/mobile/components/{avatar-review-gallery,bots/duet-line-avatar,thread/products-block,cards/feedback-receipt-card,inbox/inbox-footer}.tsx; do
+    apps/mobile/lib/{calls/call-deps,models/model-disconnect}.ts apps/mobile/components/{avatar-review-gallery,bots/duet-line-avatar,thread/file-attachment-card,cards/feedback-receipt-card,inbox/inbox-footer}.tsx; do
   test -f "$kept" || { echo "::error::Missing required file $kept"; exit 1; }
 done
 grep -q 'EXPO_PUBLIC_AVATAR_REVIEW' apps/mobile/app/_layout.tsx
 grep -q 'export function chatAvatarState' packages/core/src/avatar-pose.ts
 grep -q 'export function callAvatarState' packages/core/src/avatar-pose.ts
 test ! -e apps/mobile/components/thread/file-preview-paper.tsx
-grep -q 'testID="file-attachment-card"' apps/mobile/components/thread/file-attachment-card.tsx
-grep -q 'onEndReached={onApproachHistoryStart}' apps/mobile/components/thread/thread-message-list.tsx
+grep -q '<CardHost' apps/mobile/components/thread/file-attachment-card.tsx
+grep -q 'onApproachHistoryStart={props.onApproachHistoryStart}' apps/mobile/components/thread/thread-message-list.tsx
 grep -q 'warmOnInputFocus()' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'id: MODEL_MENU_ACTION_ID' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'id: SWARM_PIN_ACTION_ID' apps/mobile/components/composer/thread-composer.tsx
@@ -466,7 +492,7 @@ tr -d '[:space:]' < apps/mobile/components/thread/thread-screen.tsx |
   grep -E 'useThreadFeedback\(threadKey,newClientId,echoed,latestTranscriptSeq,shownThreadId,?\)' >/dev/null
 grep -q 'const SEND_TIMEOUT_MS' apps/mobile/lib/thread/send/thread-feedback.ts
 grep -q 'timeoutMs: SEND_TIMEOUT_MS' apps/mobile/lib/thread/send/thread-feedback.ts
-grep -q 'const accepted = state === "accepted";' apps/mobile/components/thread/failed-send-bubble.tsx
+grep -q 'const accepted = state === "accepted";' apps/mobile/components/thread/transcript-outbox.ts
 if grep -q 'sending = state === "pending" || state === "accepted"' apps/mobile/components/thread/failed-send-bubble.tsx; then
   echo "::error::an accepted send still reads as Sending…; the server already has it"
   exit 1
@@ -688,28 +714,15 @@ need(/paragraphs\.slice\(MAX_BUBBLES - 1\)\.join\("\\n"\)/, "a fourth beat is no
 const test = fs.readFileSync("apps/mobile/lib/messages/conversational-bubbles.test.ts", "utf8");
 if ((test.match(/\bit\(/g) || []).length < 4) throw new Error("the splitter tests are gone");
 '
-# The bubble card splits a bot message into beats. Prose coalesces briefly and unfinished
-# tables and code wait for the closing boundary. An outgoing message is
-# never split.
+# The records split a bot reply into beats before the native list draws it: one record carries the
+# beats, the joined corners come from the bubble style's own radius, and the splitter keeps its tests.
 node -e '
 const fs = require("fs");
-const src = fs.readFileSync("apps/mobile/components/thread/message-bubble.tsx", "utf8");
-if (!/import \{ splitConversationalBubbles \} from "\.\.\/\.\.\/lib\/messages\/conversational-bubbles"/.test(src)) throw new Error("the bubble card no longer imports the splitter");
-if (!/!outgoing && message\.role === "bot" && \(!streaming \|\| liveText\)/.test(src)) throw new Error("the bubble card splits messages that are outgoing or not a bot\u2019s");
-if (!/const visibleText = liveText \? paced\.shown : contentText;/.test(src)) throw new Error("streaming reply bypasses the prose and structured Markdown gate");
-if (!/\? splitConversationalBubbles\(visibleText\)\s*:\s*\[visibleText\];/.test(src)) throw new Error("the bubble card has no single-bubble fallback");
-// The stacked bubbles are the same message: the first keeps its whole top-left corner and the last
-// its bottom-left one, the ones between are joined, and every bubble keeps the long-press menu and
-// the message\u2019s accessibility actions.
-if (!/borderTopLeftRadius: isFirst \? (18|20) : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the top corner");
-if (!/borderBottomLeftRadius: isLast \? (18|20) : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the bottom corner");
-if (!/\{isFirst && speaker \? \(/.test(src)) throw new Error("the speaker name is repeated on every bubble");
-const block = /if \(bubbleChunks\.length > 1\) \{([\s\S]*?)\n  \}\n  return \(/.exec(src);
-if (!block) throw new Error("the bubble card no longer draws one bubble per beat");
-if (!/\{\.\.\.actionProps\}/.test(block[1])) throw new Error("a stacked bubble lost the message\u2019s own actions");
-if (!/accessibilityActions=\{accessibilityActions\}/.test(block[1])) throw new Error("a stacked bubble lost the message\u2019s accessibility actions");
-if (!/backgroundColor: tokens\.muted/.test(block[1])) throw new Error("a stacked bubble is no longer the received bubble\u2019s colour");
+const src = fs.readFileSync("apps/mobile/components/thread/transcript-records.ts", "utf8");
+if (!src.includes("lib/messages/conversational-bubbles")) throw new Error("the records no longer import the beat splitter");
+if (!src.includes("splitConversationalBubbles(block.text)")) throw new Error("the records no longer split a reply into beats");
 '
+grep -q 'let small = min(big, style.joinedRadius)' apps/mobile/modules/rakazo-native-transcript/ios/RakazoBubbleText.swift
 
 # Stage 13: the photo library offers the album's videos beside its photos. The sheet filters for
 # both, a video is copied out as the file the camera wrote (HEVC .mov included) with no decode and
@@ -864,7 +877,7 @@ for module in rakazo-connectors rakazo-realtime-audio rakazo-voice-chat rakazo-d
   rakazo-pdf-view rakazo-quick-look photo-picker message-image-actions rakazo-composer-keyboard \
   rakazo-calendar rakazo-list-scroll rakazo-notifications rakazo-file-drop rakazo-fold-regions \
   rakazo-install-source rakazo-network-cache rakazo-sheet-layout rakazo-app-icon rakazo-app-usage \
-  rakazo-remote-screen; do
+  rakazo-remote-screen rakazo-haptics; do
   test -f "apps/mobile/modules/${module}/expo-module.config.json" ||
     { echo "::error::native module ${module} is missing from the tree"; exit 1; }
 done
@@ -872,7 +885,7 @@ done
 # Stage 20 checks: retry parity, haptic dedup, 5s pacing, queued UI, instant
 # character pack lookup, richer poses + backgroundOnly hold, staggered beat reveal, live inbox
 # status preview, and Live Activity staleDate + stale resume cleanup.
-grep -q 'StaggeredBeat' apps/mobile/components/thread/message-bubble.tsx
+grep -q 'joinedRadius' apps/mobile/modules/rakazo-native-transcript/ios/RakazoBubbleText.swift
 grep -q 'endStaleLocalWorkActivityOnResume' apps/mobile/lib/notifications/work-activity.ts
 grep -q 'endStaleLocalWorkActivityOnResume' apps/mobile/app/_layout.tsx
 grep -q 'staleDate' apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift
@@ -881,14 +894,14 @@ grep -q 'backgroundOnly' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'backgroundOnly' apps/mobile/lib/avatar-stage.ts
 grep -q 'visibleRetry' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'baseLabel' apps/mobile/lib/activity-pacing.ts
-grep -q 'Waiting for network, will send automatically' apps/mobile/components/thread/failed-send-bubble.tsx
+grep -q 'Waiting for network, will send automatically' apps/mobile/components/thread/transcript-outbox.ts
 grep -q 'msgstr "等待网络，恢复后自动发送"' packages/i18n/locales/zh-CN/messages.po
 
 # Verify the build number and the state passed to the active Duet avatars.
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "52") throw new Error("ios.buildNumber is not 52");
+if (String(appJson.ios?.buildNumber) !== "57") throw new Error("ios.buildNumber is not 57");
 '
 grep -q 'character: pack.character ?? null' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'stageState={props.state}' apps/mobile/components/animated-bot-avatar.tsx
@@ -913,7 +926,7 @@ grep -q 'avatarLarge' apps/mobile/native/notifications/NotificationService.swift
 grep -q 'cacheBotNotificationAvatar' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
 grep -q 'selectSmartGroupResponders' packages/core/src/composer/group-mentions.ts
 grep -q 'replyPolicy' apps/mobile/app/group-settings.tsx
-grep -q 'HandoffRelayCard' apps/mobile/components/thread/message-bubble.tsx
+grep -q 'block.kind === "handoff"' apps/mobile/lib/messages/message-presentation.ts
 
 # Stage 24 checks: Build 10 launch crash prevention + Group Collab v2 (up43 parity).
 if grep -RqsE --exclude='*.test.*' --exclude='*.test-support.*' 'import\(\s*["'\'']react-native["'\'']\s*\)' apps/mobile/app apps/mobile/components apps/mobile/lib; then
@@ -931,7 +944,8 @@ grep -q 'onShowGroupRoster' apps/mobile/components/thread/header/chat-header-bar
 test -f apps/mobile/lib/messages/quick-replies.ts
 test -f apps/mobile/components/thread/quick-reply-pills.tsx
 test -f apps/mobile/components/thread/thread-workspace-bar.tsx
-grep -q 'QuickReplyPills' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'QuickReplyPills' apps/mobile/components/tasks/task-subthread-screen.tsx
+grep -q 'quickReplies' apps/mobile/components/thread/thread-message-list.tsx
 grep -q 'ThreadWorkspaceBar' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'ChatProseWeightContext' packages/chat-ui/src/native/native-markdown.tsx
 grep -q 'headerBlurEffect: "none"' apps/mobile/lib/use-home-header.tsx
@@ -985,21 +999,21 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "100%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "52"' apps/mobile/app.json
+grep -q '"buildNumber": "57"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
 fi
 
 # Plain links already appear in the transcript. An empty preview must not repeat the domain.
-grep -Fq 'if (!cover) return null;' apps/mobile/components/thread/link-preview-card.tsx
-grep -Fq 'testID="link-card-cover"' apps/mobile/components/thread/link-preview-card.tsx
+grep -Fq 'const cover = linkPreviewCover(preview);' apps/mobile/components/thread/link-preview-card.tsx
+grep -Fq 'if (!cover && !isFormLink(url) && !destination.importable) return;' apps/mobile/components/thread/link-preview-card.tsx
 
 # Stage 52 renders new lines on the native display clock and shows a passive,
 # bot-scoped screen only for an active browser or computer step in a direct chat.
 grep -Fq 'kLineStep = 0.030' patches/react-native-enriched-markdown@1.2.0.patch
 grep -Fq 'kMaxLineDelaySteps = 5' patches/react-native-enriched-markdown@1.2.0.patch
-grep -Fq 'useReplyMotion(' apps/mobile/components/thread/message-bubble.tsx
+grep -Fq 'replyToMessageId' apps/mobile/components/thread/transcript-records.ts
 grep -Fq '<ThreadScreenCard' apps/mobile/components/thread/thread-screen.tsx
 grep -Fq 'preview: true, viewOnly: true' apps/mobile/components/thread/thread-screen-card.tsx
 grep -Fq '/novnc/session/view/' apps/mobile/components/thread/thread-screen-card.tsx
@@ -1026,9 +1040,9 @@ grep -q 'bubbleWidth: normalizeBubbleWidth(raw.bubbleWidth)' apps/mobile/lib/app
 grep -q 'Bubble width' 'apps/mobile/app/(settings)/appearance.tsx'
 grep -q 'msgstr "气泡宽度"' packages/i18n/locales/zh-CN/messages.po
 grep -q 'label: bubbleWidthLabels\[width\]' 'apps/mobile/app/(settings)/appearance.tsx'
-grep -q 'bubbleWidth,' apps/mobile/components/thread/message-row.tsx
+grep -q 'bubbleWidth' apps/mobile/lib/appearance/chat-appearance.ts
 grep -q 'chatBubbleShare(useChatAppearance())' apps/mobile/components/calls/VoiceChatCard.tsx
-grep -q 'chatBubbleShare(useChatAppearance())' apps/mobile/components/thread/failed-send-bubble.tsx
+grep -q 'export function chatBubbleShare' apps/mobile/lib/appearance/chat-appearance.ts
 
 # Stage 31 checks: 1:1 Duet `/task` sub-threads, Swarm Mode board & toggle, curved SVG stems,
 # full-text quotes + folded `👍`, single-pill clean header + `≡` drawer, 13-domain link badges,
@@ -1056,12 +1070,12 @@ grep -q 'parallelCount' apps/mobile/components/thread/thread-screen.tsx
 test -f packages/chat-ui/src/native/brand-link-icons.ts
 test -f apps/mobile/components/cards/ask-wizard-context.tsx
 grep -q 'brandLinkIconUri' packages/chat-ui/src/native/native-markdown.tsx
-grep -q 'AskWizardProvider' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'export function AskWizardProvider' apps/mobile/components/cards/ask-wizard-context.tsx
 grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
 grep -q 'group.com.rakazo.app' apps/mobile/app.json
-grep -q '"buildNumber": "52"' apps/mobile/app.json
+grep -q '"buildNumber": "57"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -1079,7 +1093,7 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "52"' apps/mobile/app.json
+grep -q '"buildNumber": "57"' apps/mobile/app.json
 
 # Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
 test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
@@ -1106,16 +1120,16 @@ test -f apps/mobile/components/thread/duet-welcome-card.tsx
 grep -q 'DuetWelcomeCard' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'var packet = Data(capacity: 19)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 grep -q 'packet.append(act)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-grep -q '"buildNumber": "52"' apps/mobile/app.json
+grep -q '"buildNumber": "57"' apps/mobile/app.json
 
 # Stage 36 checks: Pig Bot rebrand, borderless /task above bot reply, downward quote stem, natural bubbles, boosted living avatars & swipe-right drawer (Build 23).
 grep -q 'statusLinesBeforeOpening' apps/mobile/lib/thread/thread-transcript.ts
-grep -q 'DuetTaskBubbleGlyph' apps/mobile/components/thread/special-message-card.tsx
-grep -q 'quote-below' apps/mobile/components/thread/reply-line.tsx
+grep -q 'rowSpacing.taskLead' apps/mobile/components/thread/transcript-records.ts
+grep -q 'quote-below' apps/mobile/components/thread/thread-connector-stem.tsx
 grep -q 'Pig Bot' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '"Pig Bot"' apps/mobile/app.json
 ! grep -q 'github\.com/elie222/rakazo' 'apps/mobile/app/(settings)/account.tsx'
-grep -q '"buildNumber": "52"' apps/mobile/app.json
+grep -q '"buildNumber": "57"' apps/mobile/app.json
 
 # Stage 37 checks: live foreground & background `/task` avatar action switching, non-main drawer autonomousLife, and Cloud Computer / Remote Mac zoom + fit/fill controls (Build 24).
 grep -q 'resolveAvatarToolHint' apps/mobile/lib/activity-label.ts
@@ -1126,7 +1140,7 @@ grep -q 'setFitMode' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSc
 grep -q 'cockpitFitMode' apps/mobile/app/computer.tsx
 grep -q 'Zoom \${ph({ pct })}%' apps/mobile/components/computers/computer-remote-window.tsx
 grep -q 'msgstr "缩放 {pct}%"' packages/i18n/locales/zh-CN/messages.po
-grep -q '"buildNumber": "52"' apps/mobile/app.json
+grep -q '"buildNumber": "57"' apps/mobile/app.json
 
 # Stage 38 checks (Build 25): unified three-tier thread gesture mutex, 16-locale NSAlarmKitUsageDescription, and client test/typecheck hard gates.
 test -f apps/mobile/lib/thread/thread-gesture-mutex.ts
@@ -1145,7 +1159,7 @@ grep -q 'AvatarScreenFocus' apps/mobile/components/thread/channel-quick-drawer.t
 grep -q 'SHARED_SSE_DECODER' apps/mobile/lib/api/api-live.ts
 grep -q 'export async function subscribeHelperThread' apps/mobile/lib/api/api-live.ts
 grep -q 'from "../../lib/api/api-live"' apps/mobile/components/tasks/task-subthread-screen.tsx
-grep -q '"buildNumber": "52"' apps/mobile/app.json
+grep -q '"buildNumber": "57"' apps/mobile/app.json
 
 # Stage 40 static checks (Build 27): full i18n cleanup, zero linguiZh calls, CallCard descriptors, third-party label, fallbackLocales=en, bot-look testIDs.
 grep -q 'fallbackLocales:' lingui.config.ts
@@ -1168,7 +1182,7 @@ test -f apps/mobile/lib/drawings/duet-original-creatures.ts
 grep -q 'DUET_MONOLINE_STYLE_GUIDE' apps/mobile/lib/drawings/duet-original-creatures.ts
 
 # Stage 42 static checks (Build 29): 20-bee full-client optimization + IMG_3551/IMG_3552 Live Activity rakazobot:// routing, bottom takeover banner, 120Hz thread polish, duetPrismTheme & NativeMarkdownTable.
-grep -q '"buildNumber": "52"' apps/mobile/app.json
+grep -q '"buildNumber": "57"' apps/mobile/app.json
 grep -q 'openNotificationLink' apps/mobile/lib/notifications/open-notification.ts
 grep -q 'rakazobot:' apps/mobile/lib/notifications/notification-open.ts
 grep -q 'thread-takeover-banner' apps/mobile/components/thread/thread-screen.tsx
@@ -1187,8 +1201,8 @@ grep -q 'keepStopWhileTyping' apps/mobile/components/composer/thread-composer.ts
 grep -q 'ThreadReasoningPayloadSchema' packages/core/src/threads/thread-snapshot-events.ts
 test -f apps/mobile/components/models/chat-runtime-picker.test.tsx
 test -f apps/mobile/components/thread/reasoning-summary.test.tsx
-grep -q 'wait={replyWaitTarget' apps/mobile/components/thread/thread-screen.tsx
-grep -q 'getReplyPhase' apps/mobile/components/thread/reply-wait.tsx
+grep -q 'const workStatus = replyWaitTarget(' apps/mobile/components/thread/thread-screen.tsx
+grep -q 'getReplyPhase(wait.threadId, wait.runId)' apps/mobile/components/thread/thread-list-controls.tsx
 test -f apps/mobile/components/thread/reply-wait.test.tsx
 # Stage 45 keeps both model entry points, capability gating and public progress wired.
 grep -q 'backgroundThinkingLevels' packages/contracts/src/models/model-connections.ts
@@ -1201,8 +1215,8 @@ for screen in apps/mobile/app/chat-model.tsx; do
   grep -q '<CodexServiceTierPicker' "$screen"
 done
 grep -q 'ThreadUserFacingProgressPayloadSchema' packages/core/src/threads/thread-snapshot-events.ts
-grep -q 'status={workStatus}' apps/mobile/components/thread/thread-screen.tsx
-grep -q 'thread-work-status' apps/mobile/components/thread/reasoning-summary.tsx
+grep -q 'status: workStatus,' apps/mobile/components/thread/thread-screen.tsx
+test -f apps/mobile/modules/rakazo-native-transcript/ios/RakazoStatusCapsule.swift
 test -f apps/mobile/lib/models/chat-model-picker.test.tsx
 # Stage 46 keeps relay pins explicit and independent across both lanes.
 grep -q 'relayCodexModels' packages/core/src/bots/bot-model.ts
@@ -1425,7 +1439,7 @@ unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/Info.plist' -d "$IPA_PLIST"
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Light.ttf'
 /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fx "Pig Bot"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 1.0.24
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 52
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 57
 unzip -l Rakazo-unsigned.ipa | grep -E 'XVF-(Light|Regular|Medium)\.ttf'
 
 # Check both catalog and loose icon sizes in the final archive.

@@ -603,7 +603,7 @@ index 0000000..8da6040
 +swift-parse: 45 file(s), 0 with problems
 +```
 diff --git a/apps/mobile/app.json b/apps/mobile/app.json
-index 83923b4..853a24e 100644
+index 83923b4..2694fed 100644
 --- a/apps/mobile/app.json
 +++ b/apps/mobile/app.json
 @@ -55,15 +55,15 @@
@@ -643,7 +643,7 @@ index 83923b4..853a24e 100644
      "ios": {
        "bundleIdentifier": "com.rakazo.app",
 -      "buildNumber": "52",
-+      "buildNumber": "55",
++      "buildNumber": "56",
        "supportsTablet": true,
        "icon": "./assets/bot-icon.png",
        "config": {
@@ -47535,10 +47535,10 @@ index 0000000..3b7eff2
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Launch/LaunchWaitingRoom.swift b/apps/mobile/modules/rakazo-native-shell/ios/Launch/LaunchWaitingRoom.swift
 new file mode 100644
-index 0000000..605e911
+index 0000000..ba3dfef
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Launch/LaunchWaitingRoom.swift
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,225 @@
 +// RakazoNativeShell target · s.frameworks = SwiftUI, UIKit · no resources.
 +import SwiftUI
 +import UIKit
@@ -47700,6 +47700,7 @@ index 0000000..605e911
 +        }
 +      }
 +    }
++    .duetList()
 +    .disabled(pending)
 +    .task {
 +      server = currentServer
@@ -47855,10 +47856,10 @@ index 0000000..31bdbc3
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Navigation/RakazoRootShellViewController.swift b/apps/mobile/modules/rakazo-native-shell/ios/Navigation/RakazoRootShellViewController.swift
 new file mode 100644
-index 0000000..59693db
+index 0000000..7feae42
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Navigation/RakazoRootShellViewController.swift
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,389 @@
 +// RakazoNativeShell target · s.frameworks = UIKit, SwiftUI · no resources.
 +import SwiftUI
 +import UIKit
@@ -47884,7 +47885,8 @@ index 0000000..59693db
 +
 +  override func viewDidLoad() {
 +    super.viewDidLoad()
-+    view.backgroundColor = .systemBackground
++    view.backgroundColor = UIColor(DuetLook.ground)
++    configureNavigationAppearance()
 +    context.shell = self
 +    tabs.delegate = self
 +    addChild(tabs)
@@ -47906,7 +47908,7 @@ index 0000000..59693db
 +  private func installTabs(_ pages: [UIViewController]) {
 +    let stacks = pages.enumerated().map { i, page -> ShellNavigation in
 +      if page.title == nil { page.title = items[i].0 }
-+      page.viewIfLoaded?.backgroundColor = .systemBackground
++      page.viewIfLoaded?.backgroundColor = UIColor(DuetLook.ground)
 +      page.navigationItem.leftBarButtonItem = UIBarButtonItem(
 +        image: UIImage(systemName: "sidebar.left"), style: .plain, target: self, action: #selector(reveal)
 +      )
@@ -48020,6 +48022,23 @@ index 0000000..59693db
 +    }
 +  }
 +
++  /// The floating Duet header: no opaque bar, the warm page colour shows through.
++  private func configureNavigationAppearance() {
++    let appearance = UINavigationBarAppearance()
++    appearance.configureWithTransparentBackground()
++    appearance.backgroundColor = .clear
++    appearance.shadowColor = .clear
++    appearance.titleTextAttributes = [
++      .foregroundColor: UIColor.label,
++      .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
++    ]
++    let bar = UINavigationBar.appearance()
++    bar.standardAppearance = appearance
++    bar.scrollEdgeAppearance = appearance
++    bar.compactAppearance = appearance
++    bar.tintColor = .label
++  }
++
 +  func applyPreferences() {
 +    let defaults = UserDefaults.standard
 +    switch defaults.string(forKey: "appearance") {
@@ -48028,6 +48047,7 @@ index 0000000..59693db
 +    default: overrideUserInterfaceStyle = .unspecified
 +    }
 +    view.tintColor = .label
++    tabs.tabBar.tintColor = .label
 +    UIApplication.shared.isIdleTimerDisabled = signedIn && defaults.bool(forKey: "computer.keepAwake")
 +    updateBadge()
 +    let params = [
@@ -48652,11 +48672,12 @@ index 0000000..3ac8fb6
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Navigation/ShellPageHost.swift b/apps/mobile/modules/rakazo-native-shell/ios/Navigation/ShellPageHost.swift
 new file mode 100644
-index 0000000..0c18537
+index 0000000..e7fa76f
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Navigation/ShellPageHost.swift
-@@ -0,0 +1,451 @@
+@@ -0,0 +1,598 @@
 +// RakazoNativeShell target · s.frameworks = UIKit, SwiftUI · mounts transcript and device views supplied by their pods.
++import Combine
 +import SwiftUI
 +import UIKit
 +
@@ -48683,7 +48704,7 @@ index 0000000..0c18537
 +
 +  override func viewDidLoad() {
 +    super.viewDidLoad()
-+    view.backgroundColor = .systemBackground
++    view.backgroundColor = UIColor(DuetLook.ground)
 +    let params = route.params
 +    let channel = context.channel(params["threadId"] ?? params["botId"] ?? params["groupId"])
 +    body.translatesAutoresizingMaskIntoConstraints = false
@@ -48779,11 +48800,11 @@ index 0000000..0c18537
 +      title = "会话"
 +      return
 +    }
-+    let avatar = ShellAvatarView(frame: CGRect(x: 0, y: 0, width: 26, height: 26))
++    let avatar = ShellAvatarView(frame: CGRect(x: 0, y: 0, width: 28, height: 28))
 +    avatar.translatesAutoresizingMaskIntoConstraints = false
 +    NSLayoutConstraint.activate([
-+      avatar.widthAnchor.constraint(equalToConstant: 26),
-+      avatar.heightAnchor.constraint(equalToConstant: 26),
++      avatar.widthAnchor.constraint(equalToConstant: 28),
++      avatar.heightAnchor.constraint(equalToConstant: 28),
 +    ])
 +    avatar.configure(channel: channel, token: context.avatarToken)
 +    let label = UILabel()
@@ -48882,6 +48903,24 @@ index 0000000..0c18537
 +  let error: String?
 +}
 +
++
++private struct ComposerAttachment: Decodable, Identifiable, Equatable {
++  let id: String
++  let name: String
++  let size: Int?
++}
++
++private struct ComposerPick: Decodable {
++  struct Skipped: Decodable {
++    let name: String
++    let reason: String
++  }
++  let attachments: [ComposerAttachment]
++  let skipped: [Skipped]?
++  let outcome: String?
++  let error: String?
++}
++
 +@MainActor
 +private struct ShellComposer: View {
 +  @ObservedObject var context: ShellContext
@@ -48896,95 +48935,45 @@ index 0000000..0c18537
 +  @State private var initialized = false
 +  @State private var warning: String?
 +  @State private var nonce = UUID().uuidString
++  @State private var plusOpen = false
++  @State private var keyboardVisible = false
 +  @AppStorage("transcriptWidth") private var width = "wide"
 +  @AppStorage("checkSpelling") private var checkSpelling = true
 +  @AppStorage("autocorrect") private var autocorrect = true
 +  @Environment(\.colorScheme) private var scheme
 +
-+  private var fieldFill: Color {
-+    scheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.055)
++  private var currentChannel: ShellChannel? {
++    context.channel(route.params["threadId"] ?? route.params["botId"] ?? route.params["groupId"])
 +  }
 +
-+  private var fieldStroke: Color {
-+    scheme == .dark ? Color.white.opacity(0.15) : Color.black.opacity(0.08)
++  private var activeWork: ShellWork? {
++    guard let key = currentChannel?.key else { return nil }
++    return context.work.first { $0.target == key && $0.group == "needsYou" }
++      ?? context.work.first { $0.target == key && $0.group == "working" }
++  }
++
++  private var capsuleFill: Color {
++    Color(uiColor: DuetLook.uiDuo(0xFFFFFF, 0x262523))
 +  }
 +
 +  var body: some View {
 +    VStack(alignment: .leading, spacing: 8) {
-+      if !shareNames.isEmpty || !attachments.isEmpty {
-+        ScrollView(.horizontal, showsIndicators: false) {
-+          HStack(spacing: 6) {
-+            ForEach(shareNames, id: \.self) { name in
-+              chip(name, symbol: "square.and.arrow.up")
-+            }
-+            ForEach(attachments) { item in
-+              chip(item.name, symbol: symbol(for: item.name)) { remove(item.id) }
-+            }
-+          }.padding(.horizontal, 2)
++      if let channel = currentChannel, let work = activeWork {
++        DuetWorkingCapsule(
++          channel: channel, work: work, reducedMotion: context.reducedMotion
++        ) {
++          context.feedback("toolbarTap")
++          context.open("glance")
 +        }
++        .transition(.move(edge: .bottom).combined(with: .opacity))
++        .padding(.horizontal, 2)
 +      }
-+      HStack(alignment: .bottom, spacing: 8) {
-+        Menu {
-+          Button { pick("library") } label: { Label("照片", systemImage: "photo.on.rectangle") }
-+          Button { pick("camera") } label: { Label("拍照", systemImage: "camera") }
-+          Button { pick("documents") } label: { Label("文件", systemImage: "folder") }
-+        } label: {
-+          Image(systemName: "plus")
-+            .font(.system(size: 17, weight: .semibold))
-+            .foregroundStyle(DuetLook.ink)
-+            .frame(width: 38, height: 38)
-+            .background(Circle().fill(fieldFill))
-+            .overlay(Circle().strokeBorder(fieldStroke, lineWidth: 0.6))
-+        }
-+        .disabled(sending || picking)
-+        .accessibilityLabel("添加附件")
-+
-+        TextField("发消息", text: $draft, axis: .vertical)
-+          .lineLimit(1...6)
-+          .textFieldStyle(.plain)
-+          .font(DuetLook.font(.body))
-+          .foregroundStyle(DuetLook.ink)
-+          .tint(DuetLook.accent)
-+          .autocorrectionDisabled(!autocorrect || !checkSpelling)
-+          .padding(.horizontal, 14)
-+          .padding(.vertical, 9)
-+          .frame(minHeight: 38)
-+          .background(
-+            RoundedRectangle(cornerRadius: 19, style: .continuous).fill(fieldFill)
-+          )
-+          .overlay(
-+            RoundedRectangle(cornerRadius: 19, style: .continuous)
-+              .strokeBorder(fieldStroke, lineWidth: 0.6)
-+          )
-+          .onChange(of: draft) { _ in nonce = UUID().uuidString }
-+
-+        if sending || picking {
-+          ProgressView().frame(width: 38, height: 38)
-+        } else if canSend {
-+          Button { send() } label: {
-+            Image(systemName: "arrow.up.circle.fill")
-+              .font(.system(size: 32, weight: .semibold))
-+              .foregroundStyle(DuetLook.accent)
-+              .frame(width: 38, height: 38)
-+          }.accessibilityLabel("发送")
-+        } else if route.params["groupId"] == nil {
-+          Button {
-+            context.open("voice-call", route.params)
-+          } label: {
-+            Image(systemName: "waveform")
-+              .font(.system(size: 18, weight: .semibold))
-+              .foregroundStyle(DuetLook.ink)
-+              .frame(width: 38, height: 38)
-+              .background(Circle().fill(fieldFill))
-+              .overlay(Circle().strokeBorder(fieldStroke, lineWidth: 0.6))
-+          }.accessibilityLabel("语音对话")
-+        }
-+      }
++      composer
 +    }
 +    .padding(.horizontal, 12)
-+    .padding(.top, 8)
-+    .padding(.bottom, 8)
-+    .background {
++    .padding(.top, 6)
++    .padding(.bottom, keyboardVisible ? 12 : 16)
++    .background(alignment: .top) {
 +      ZStack(alignment: .top) {
 +        DuetLook.ground
 +        Rectangle()
@@ -48994,7 +48983,17 @@ index 0000000..0c18537
 +    }
 +    .frame(maxWidth: width == "narrow" ? 440 : (width == "medium" ? 620 : .infinity))
 +    .frame(maxWidth: .infinity)
++    .animation(
++      context.reducedMotion ? nil : .spring(response: 0.36, dampingFraction: 0.82),
++      value: activeWork?.id
++    )
 +    .disabled(sending)
++    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
++      keyboardVisible = true
++    }
++    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
++      keyboardVisible = false
++    }
 +    .task {
 +      guard !initialized else { return }
 +      initialized = true
@@ -49013,24 +49012,183 @@ index 0000000..0c18537
 +    } message: { Text(warning ?? "") }
 +  }
 +
-+  private func chip(_ name: String, symbol: String, remove: (() -> Void)? = nil) -> some View {
-+    HStack(spacing: 4) {
-+      Image(systemName: symbol).font(.caption2)
-+      Text(name).font(.footnote).lineLimit(1).truncationMode(.middle)
-+      if let remove {
-+        Button(action: remove) {
-+          Image(systemName: "xmark.circle.fill").font(.caption)
-+        }
-+        .buttonStyle(.plain)
-+        .accessibilityLabel("移除 \(name)")
++  // MARK: - Build 52 capsule composer
++
++  private var composer: some View {
++    VStack(spacing: 0) {
++      if !shareNames.isEmpty || !attachments.isEmpty {
++        tray
 +      }
++      HStack(alignment: .bottom, spacing: 6) {
++        plusButton
++        TextField("发消息", text: $draft, axis: .vertical)
++          .lineLimit(1...6)
++          .textFieldStyle(.plain)
++          .font(DuetLook.font(.body))
++          .foregroundStyle(DuetLook.ink)
++          .tint(DuetLook.accent)
++          .autocorrectionDisabled(!autocorrect || !checkSpelling)
++          .padding(.vertical, 9)
++          .padding(.horizontal, 4)
++          .frame(minHeight: 38)
++          .onChange(of: draft) { _ in nonce = UUID().uuidString }
++        trailingControl
++      }
++      .padding(.horizontal, 6)
++      .padding(.vertical, 5)
++    }
++    .background(
++      RoundedRectangle(cornerRadius: 26, style: .continuous).fill(capsuleFill)
++    )
++    .overlay(
++      RoundedRectangle(cornerRadius: 26, style: .continuous)
++        .strokeBorder(DuetLook.hairline, lineWidth: 0.7)
++    )
++    .shadow(color: Color.black.opacity(scheme == .dark ? 0.26 : 0.06), radius: 14, x: 0, y: 4)
++    .animation(.spring(response: 0.34, dampingFraction: 0.74), value: attachments.map(\.id))
++    .animation(.spring(response: 0.34, dampingFraction: 0.68), value: canSend)
++    .animation(.spring(response: 0.32, dampingFraction: 0.78), value: shareNames)
++  }
++
++  private var plusButton: some View {
++    Menu {
++      Button { pick("library") } label: { Label("照片", systemImage: "photo.on.rectangle") }
++      Button { pick("camera") } label: { Label("拍照", systemImage: "camera") }
++      Button { pick("documents") } label: { Label("文件", systemImage: "folder") }
++    } label: {
++      Image(systemName: "plus")
++        .font(.system(size: 17, weight: .semibold))
++        .foregroundStyle(DuetLook.ink)
++        .rotationEffect(.degrees(plusOpen ? 45 : 0))
++        .frame(width: 38, height: 38)
++        .background(Circle().fill(DuetLook.field))
++        .overlay(Circle().strokeBorder(DuetLook.hairline, lineWidth: 0.6))
++        .contentShape(Circle())
++    }
++    .disabled(sending || picking)
++    .simultaneousGesture(
++      TapGesture().onEnded {
++        context.feedback("toolbarTap")
++        withAnimation(.spring(response: 0.3, dampingFraction: 0.62)) { plusOpen.toggle() }
++      }
++    )
++    .accessibilityLabel("添加附件")
++  }
++
++  @ViewBuilder private var trailingControl: some View {
++    if sending || picking {
++      ProgressView().frame(width: 38, height: 38)
++    } else if canSend {
++      Button {
++        context.feedback("toolbarTap")
++        send()
++      } label: {
++        Image(systemName: "arrow.up")
++          .font(.system(size: 17, weight: .bold))
++          .foregroundStyle(DuetLook.sendInk)
++          .frame(width: 38, height: 38)
++          .background(Circle().fill(DuetLook.sendFill))
++          .contentShape(Circle())
++      }
++      .buttonStyle(DuetPressStyle(scale: 0.9))
++      .accessibilityLabel("发送")
++      .transition(.scale(scale: 0.55).combined(with: .opacity))
++    } else if route.params["groupId"] == nil {
++      Button {
++        context.feedback("toolbarTap")
++        context.open("voice-call", route.params)
++      } label: {
++        Image(systemName: "waveform")
++          .font(.system(size: 18, weight: .semibold))
++          .foregroundStyle(DuetLook.ink)
++          .frame(width: 38, height: 38)
++          .background(Circle().fill(DuetLook.field))
++          .overlay(Circle().strokeBorder(DuetLook.hairline, lineWidth: 0.6))
++          .contentShape(Circle())
++      }
++      .buttonStyle(DuetPressStyle(scale: 0.9))
++      .accessibilityLabel("语音对话")
++    }
++  }
++
++  private var tray: some View {
++    ScrollView(.horizontal, showsIndicators: false) {
++      HStack(alignment: .top, spacing: 8) {
++        ForEach(shareNames, id: \.self) { name in
++          shareChip(name)
++        }
++        ForEach(attachments) { item in
++          attachCard(item)
++        }
++      }
++      .padding(.horizontal, 10)
++      .padding(.top, 9)
++      .padding(.bottom, 1)
++    }
++    .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
++  }
++
++  private func shareChip(_ name: String) -> some View {
++    HStack(spacing: 4) {
++      Image(systemName: "square.and.arrow.up").font(.caption2)
++      Text(name).font(.footnote).lineLimit(1).truncationMode(.middle)
 +    }
 +    .foregroundStyle(DuetLook.ink)
-+    .padding(.horizontal, 9)
-+    .padding(.vertical, 5)
-+    .background(Capsule().fill(fieldFill))
-+    .overlay(Capsule().strokeBorder(fieldStroke, lineWidth: 0.6))
-+    .frame(maxWidth: 200)
++    .padding(.horizontal, 10)
++    .padding(.vertical, 7)
++    .background(Capsule().fill(DuetLook.field))
++    .overlay(Capsule().strokeBorder(DuetLook.hairline, lineWidth: 0.6))
++    .frame(maxWidth: 180)
++    .transition(.scale(scale: 0.6).combined(with: .opacity))
++  }
++
++  private func attachCard(_ item: ComposerAttachment) -> some View {
++    ZStack(alignment: .topTrailing) {
++      VStack(spacing: 3) {
++        Image(systemName: symbol(for: item.name))
++          .font(.system(size: 19, weight: .medium))
++          .foregroundStyle(DuetLook.ink)
++        if let ext = fileExtension(item.name) {
++          Text(ext)
++            .font(.system(size: 9.5, weight: .bold))
++            .kerning(0.4)
++            .foregroundStyle(DuetLook.mutedInk)
++        }
++        Text(item.name)
++          .font(.system(size: 10.5))
++          .foregroundStyle(DuetLook.mutedInk)
++          .lineLimit(1)
++          .truncationMode(.middle)
++      }
++      .padding(.horizontal, 4)
++      .frame(width: 64, height: 64)
++      .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(DuetLook.field))
++      .overlay(
++        RoundedRectangle(cornerRadius: 14, style: .continuous)
++          .strokeBorder(DuetLook.hairline, lineWidth: 0.6)
++      )
++      Button {
++        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { remove(item.id) }
++      } label: {
++        Image(systemName: "xmark")
++          .font(.system(size: 9, weight: .bold))
++          .foregroundStyle(Color.white)
++          .frame(width: 22, height: 22)
++          .background(Circle().fill(Color.black.opacity(0.62)))
++      }
++      .buttonStyle(.plain)
++      .offset(x: 7, y: -7)
++      .accessibilityLabel("移除 \(item.name)")
++    }
++    .padding(.top, 7)
++    .padding(.trailing, 8)
++    .transition(.scale(scale: 0.55).combined(with: .opacity))
++  }
++
++  private func fileExtension(_ name: String) -> String? {
++    let ext = (name as NSString).pathExtension
++    guard !ext.isEmpty, ext.count <= 5 else { return nil }
++    return ext.uppercased()
 +  }
 +
 +  private func symbol(for name: String) -> String {
@@ -49038,8 +49196,11 @@ index 0000000..0c18537
 +    if ["png", "jpg", "jpeg", "heic", "webp", "gif"].contains(where: { lower.hasSuffix("." + $0) }) {
 +      return "photo"
 +    }
++    if ["mov", "mp4", "m4v", "webm", "avi"].contains(where: { lower.hasSuffix("." + $0) }) {
++      return "video"
++    }
 +    if lower.hasSuffix(".pdf") { return "doc.richtext" }
-+    return "paperclip"
++    return "doc.text"
 +  }
 +
 +  private var canSend: Bool {
@@ -49053,9 +49214,12 @@ index 0000000..0c18537
 +      defer { picking = false }
 +      do {
 +        let reply: ComposerPick = try await context.read("attach.pick", ["source": source])
-+        if !reply.attachments.isEmpty {
-+          let known = Set(attachments.map(\.id))
-+          attachments.append(contentsOf: reply.attachments.filter { !known.contains($0.id) })
++        withAnimation(.spring(response: 0.38, dampingFraction: 0.76)) {
++          plusOpen = false
++          if !reply.attachments.isEmpty {
++            let known = Set(attachments.map(\.id))
++            attachments.append(contentsOf: reply.attachments.filter { !known.contains($0.id) })
++          }
 +        }
 +        if let skipped = reply.skipped, !skipped.isEmpty {
 +          let text = skipped.map { item -> String in
@@ -49092,11 +49256,14 @@ index 0000000..0c18537
 +      do {
 +        _ = try await context.request("send", params)
 +        context.feedback("sendFlight")
-+        draft = ""
++        withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
++          plusOpen = false
++          draft = ""
++          shareNames = []
++          shareGeneration = nil
++          attachments = []
++        }
 +        nonce = UUID().uuidString
-+        shareNames = []
-+        shareGeneration = nil
-+        attachments = []
 +      } catch { warning = error.localizedDescription }
 +    }
 +  }
@@ -49211,10 +49378,10 @@ index 0000000..10e5e52
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/ChannelEditor.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/ChannelEditor.swift
 new file mode 100644
-index 0000000..53b9326
+index 0000000..650d1e5
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/ChannelEditor.swift
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,164 @@
 +// RakazoNativeShell target · s.frameworks = SwiftUI, UIKit · no resources.
 +import SwiftUI
 +import UIKit
@@ -49299,6 +49466,7 @@ index 0000000..53b9326
 +    }
 +    .disabled(saving)
 +    .task { if !loaded { await load() } }
++    .duetList()
 +  }
 +
 +  @ViewBuilder private var groupControls: some View {
@@ -49380,10 +49548,10 @@ index 0000000..53b9326
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/ChannelSearch.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/ChannelSearch.swift
 new file mode 100644
-index 0000000..8af90fd
+index 0000000..c97da26
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/ChannelSearch.swift
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,116 @@
 +// RakazoNativeShell target · s.frameworks = UIKit, SwiftUI · no resources.
 +import SwiftUI
 +import UIKit
@@ -49484,6 +49652,7 @@ index 0000000..8af90fd
 +      }
 +    }
 +    .task(id: model.query) { await search(model.query) }
++    .duetList()
 +  }
 +
 +  private func search(_ text: String) async {
@@ -49499,12 +49668,357 @@ index 0000000..8af90fd
 +    catch { if text == model.query && !Task.isCancelled { self.error = error.localizedDescription } }
 +  }
 +}
+diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/DuetSurfaces.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/DuetSurfaces.swift
+new file mode 100644
+index 0000000..5d4cf2a
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/DuetSurfaces.swift
+@@ -0,0 +1,339 @@
++// RakazoNativeShell target · s.frameworks = UIKit, SwiftUI · Duet surfaces shared by the shell pages.
++import SwiftUI
++import UIKit
++
++/// A small tinted icon tile, matching the starter badges of duetWorkspaceTokens.
++enum DuetTone {
++  case mail, calendar, docs, chat, code, accent, neutral
++
++  static func forSymbol(_ symbol: String) -> DuetTone {
++    let lower = symbol.lowercased()
++    if lower.contains("envelope") || lower.contains("mail") { return .mail }
++    if lower.contains("calendar") || lower.contains("clock") { return .calendar }
++    if lower.contains("bubble") || lower.contains("person") || lower.contains("waveform")
++      || lower.contains("meeting") || lower.contains("phone")
++    {
++      return .chat
++    }
++    if lower.contains("chevron.left.forwardslash") || lower.contains("cpu") || lower.contains("puzzle")
++      || lower.contains("building")
++    {
++      return .code
++    }
++    if lower.contains("doc") || lower.contains("square") || lower.contains("book") || lower.contains("lightbulb")
++      || lower.contains("archive") || lower.contains("tray") || lower.contains("sun")
++    {
++      return .docs
++    }
++    return .neutral
++  }
++
++  var fill: Color {
++    switch self {
++    case .mail: return DuetLook.duo(0xF6EBDD, 0x382C1D)
++    case .calendar: return DuetLook.duo(0xE5EDF8, 0x212E42)
++    case .docs: return DuetLook.duo(0xF5E7E1, 0x3B2820)
++    case .chat: return DuetLook.duo(0xE6E3F7, 0x2C2642)
++    case .code: return DuetLook.duo(0xDFEFE6, 0x1F392D)
++    case .accent: return DuetLook.workingFill
++    case .neutral: return DuetLook.duo(0xEFECE7, 0x2A2927)
++    }
++  }
++
++  var ink: Color {
++    switch self {
++    case .mail: return DuetLook.duo(0x9F6B2E, 0xE5B475)
++    case .calendar: return DuetLook.duo(0x3B629D, 0x8FB6EC)
++    case .docs: return DuetLook.duo(0x9C553A, 0xE6A185)
++    case .chat: return DuetLook.duo(0x5D4BB2, 0xB6A7F5)
++    case .code: return DuetLook.duo(0x2C7352, 0x86D4AE)
++    case .accent: return DuetLook.workingInk
++    case .neutral: return DuetLook.duo(0x5C5852, 0xC7C3BC)
++    }
++  }
++}
++
++@MainActor
++struct DuetIconBadge: View {
++  let symbol: String
++  var tone: DuetTone? = nil
++  var size: CGFloat = 30
++
++  var body: some View {
++    let tone = self.tone ?? DuetTone.forSymbol(symbol)
++    Image(systemName: symbol)
++      .font(.system(size: size * 0.46, weight: .semibold))
++      .foregroundStyle(tone.ink)
++      .frame(width: size, height: size)
++      .background(
++        RoundedRectangle(cornerRadius: size * 0.32, style: .continuous).fill(tone.fill)
++      )
++      .overlay(
++        RoundedRectangle(cornerRadius: size * 0.32, style: .continuous)
++          .strokeBorder(tone.ink.opacity(0.10), lineWidth: 0.5)
++      )
++      .accessibilityHidden(true)
++  }
++}
++
++/// The gentle press response shared by the warm cards. It eases instead of flashing.
++struct DuetPressStyle: ButtonStyle {
++  var scale: CGFloat = 0.97
++
++  func makeBody(configuration: Configuration) -> some View {
++    configuration.label
++      .scaleEffect(configuration.isPressed ? scale : 1)
++      .opacity(configuration.isPressed ? 0.74 : 1)
++      .animation(.spring(response: 0.26, dampingFraction: 0.72), value: configuration.isPressed)
++  }
++}
++
++@MainActor
++struct DuetCard<Content: View>: View {
++  private let padding: CGFloat
++  private let content: Content
++
++  init(padding: CGFloat = 0, @ViewBuilder content: () -> Content) {
++    self.padding = padding
++    self.content = content()
++  }
++
++  var body: some View {
++    content
++      .padding(padding)
++      .frame(maxWidth: .infinity, alignment: .leading)
++      .background(
++        RoundedRectangle(cornerRadius: 20, style: .continuous).fill(DuetLook.card)
++      )
++      .overlay(
++        RoundedRectangle(cornerRadius: 20, style: .continuous)
++          .strokeBorder(DuetLook.cardStroke, lineWidth: 0.7)
++      )
++  }
++}
++
++@MainActor
++struct DuetSectionTitle: View {
++  let text: String
++
++  var body: some View {
++    Text(text)
++      .font(DuetLook.font(.footnote, 600))
++      .foregroundStyle(DuetLook.mutedInk)
++      .frame(maxWidth: .infinity, alignment: .leading)
++      .padding(.leading, 6)
++  }
++}
++
++@MainActor
++struct DuetLinkRow: View {
++  let title: String
++  let symbol: String
++  var subtitle: String? = nil
++  var value: String? = nil
++  var tone: DuetTone? = nil
++  var showsChevron = true
++
++  var body: some View {
++    HStack(spacing: 12) {
++      DuetIconBadge(symbol: symbol, tone: tone)
++      VStack(alignment: .leading, spacing: 2) {
++        Text(title)
++          .font(DuetLook.font(.body, 400))
++          .foregroundStyle(DuetLook.ink)
++          .lineLimit(1)
++        if let subtitle, !subtitle.isEmpty {
++          Text(subtitle)
++            .font(DuetLook.font(.footnote))
++            .foregroundStyle(DuetLook.mutedInk)
++            .lineLimit(1)
++        }
++      }
++      Spacer(minLength: 8)
++      if let value, !value.isEmpty {
++        Text(value)
++          .font(DuetLook.font(.secondary))
++          .foregroundStyle(DuetLook.mutedInk)
++          .lineLimit(1)
++      }
++      if showsChevron {
++        Image(systemName: "chevron.right")
++          .font(.system(size: 12, weight: .semibold))
++          .foregroundStyle(DuetLook.faintInk)
++          .accessibilityHidden(true)
++      }
++    }
++    .padding(.horizontal, 14)
++    .padding(.vertical, 11)
++    .contentShape(Rectangle())
++  }
++}
++
++@MainActor
++struct DuetAccountHeader: View {
++  let name: String
++
++  var body: some View {
++    HStack(spacing: 12) {
++      Text(ShellAvatarLook.initial(name.isEmpty ? "账" : name))
++        .font(.system(size: 18, weight: .semibold, design: .serif))
++        .foregroundStyle(DuetLook.peachInk)
++        .frame(width: 44, height: 44)
++        .background(Circle().fill(DuetLook.peachFill))
++        .overlay(Circle().strokeBorder(DuetLook.hairline, lineWidth: 0.6))
++        .accessibilityHidden(true)
++      VStack(alignment: .leading, spacing: 2) {
++        Text(name.isEmpty ? "账户" : name)
++          .font(DuetLook.font(.cardTitle, 600, .serif))
++          .foregroundStyle(DuetLook.ink)
++          .lineLimit(1)
++        Text("个人账户")
++          .font(DuetLook.font(.footnote))
++          .foregroundStyle(DuetLook.mutedInk)
++      }
++      Spacer(minLength: 8)
++      Image(systemName: "chevron.right")
++        .font(.system(size: 12, weight: .semibold))
++        .foregroundStyle(DuetLook.faintInk)
++        .accessibilityHidden(true)
++    }
++    .padding(.horizontal, 14)
++    .padding(.vertical, 12)
++    .contentShape(Rectangle())
++  }
++}
++
++/// A thin ink arc that turns around a working mark (the Aibo working arc).
++@MainActor
++struct DuetWorkingArc: View {
++  var color: Color
++  @Environment(\.accessibilityReduceMotion) private var reduce
++
++  var body: some View {
++    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduce)) { timeline in
++      let t = timeline.date.timeIntervalSinceReferenceDate
++      let turn = reduce ? 0.0 : (t.truncatingRemainder(dividingBy: 1.15) / 1.15) * 360.0
++      ZStack {
++        Circle().stroke(color.opacity(0.16), lineWidth: 1.6)
++        Circle()
++          .trim(from: 0.06, to: 0.34)
++          .stroke(color, style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
++          .rotationEffect(.degrees(turn))
++        Circle()
++          .trim(from: 0.52, to: 0.62)
++          .stroke(color.opacity(0.45), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
++          .rotationEffect(.degrees(turn))
++      }
++    }
++  }
++}
++
++/// Three breathing dots for a live caption.
++@MainActor
++struct DuetPulsingDots: View {
++  var color: Color
++  @Environment(\.accessibilityReduceMotion) private var reduce
++
++  var body: some View {
++    TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduce)) { timeline in
++      let t = timeline.date.timeIntervalSinceReferenceDate
++      HStack(spacing: 3) {
++        ForEach(0..<3, id: \.self) { index in
++          let phase = reduce ? 0.0 : (t * 1.9 - Double(index) * 0.22).truncatingRemainder(dividingBy: 1.0)
++          let lift = phase < 0 ? phase + 1 : phase
++          let level = max(0, sin(lift * Double.pi))
++          Circle()
++            .fill(color)
++            .frame(width: 5, height: 5)
++            .opacity(0.35 + 0.65 * level)
++            .offset(y: -3.0 * level)
++        }
++      }
++      .frame(height: 14)
++    }
++    .accessibilityHidden(true)
++  }
++}
++
++/// The live work mark at the bottom left of the conversation (Build 52 ActivityMark +
++/// WorkingMark). It follows the channel's active run and opens the glance page on tap.
++@MainActor
++struct DuetWorkingCapsule: View {
++  let channel: ShellChannel?
++  let work: ShellWork
++  let reducedMotion: Bool
++  let onTap: () -> Void
++
++  private var waiting: Bool { work.group == "needsYou" }
++  private var caption: String { waiting ? "等待你的输入" : "正在处理" }
++  private var detail: String {
++    if let brief = GlanceSummary.brief(work), !brief.isEmpty { return brief }
++    return work.title
++  }
++
++  var body: some View {
++    Button(action: onTap) {
++      HStack(spacing: 10) {
++        ZStack {
++          if reducedMotion {
++            Circle().stroke(DuetLook.workingInk.opacity(0.18), lineWidth: 1.5)
++          } else {
++            DuetWorkingArc(color: DuetLook.workingInk)
++              .padding(-3)
++          }
++          DuetMascotBadge(
++            name: channel?.name ?? work.title, color: channel?.color, size: 28,
++            working: !waiting, identity: channel?.id)
++        }
++        .frame(width: 34, height: 34)
++
++        VStack(alignment: .leading, spacing: 1) {
++          Text(caption)
++            .font(DuetLook.font(.secondary, 600))
++            .foregroundStyle(DuetLook.ink)
++            .lineLimit(1)
++          Text(detail)
++            .font(DuetLook.font(.footnote))
++            .foregroundStyle(DuetLook.mutedInk)
++            .lineLimit(1)
++        }
++        Spacer(minLength: 4)
++        DuetPulsingDots(color: DuetLook.workingInk)
++        Image(systemName: "chevron.right")
++          .font(.system(size: 12, weight: .semibold))
++          .foregroundStyle(DuetLook.faintInk)
++      }
++      .padding(.horizontal, 12)
++      .padding(.vertical, 8)
++      .background(
++        RoundedRectangle(cornerRadius: 21, style: .continuous).fill(DuetLook.workingFill)
++      )
++      .overlay(
++        RoundedRectangle(cornerRadius: 21, style: .continuous)
++          .strokeBorder(DuetLook.workingInk.opacity(0.16), lineWidth: 0.6)
++      )
++      .contentShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
++    }
++    .buttonStyle(DuetPressStyle(scale: 0.98))
++    .accessibilityLabel("\(caption)，\(detail)")
++    .accessibilityHint("查看工作详情")
++  }
++}
++
++extension View {
++  /// The card background for a row of a SwiftUI List.
++  func duetCardRow() -> some View { listRowBackground(DuetLook.card) }
++
++  /// A grouped list on the warm Duet settings page.
++  func duetList() -> some View {
++    scrollContentBackground(.hidden)
++      .background(DuetLook.settingsGround.ignoresSafeArea())
++      .tint(DuetLook.ink)
++  }
++
++  /// A page whose own content draws the warm background.
++  func duetPage() -> some View {
++    background(DuetLook.settingsGround.ignoresSafeArea())
++      .tint(DuetLook.ink)
++  }
++}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/Files.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/Files.swift
 new file mode 100644
-index 0000000..3d0cb5e
+index 0000000..a870021
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/Files.swift
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,250 @@
 +// RakazoNativeShell pod. Frameworks: UIKit, SwiftUI. No additional resources.
 +import SwiftUI
 +import UIKit
@@ -49653,6 +50167,7 @@ index 0000000..3d0cb5e
 +    .task(id: filter + String(madeByBots)) { await load(clear: true) }
 +    .onChange(of: context.revision) { _ in if !saving { Task { await load() } } }
 +    .refreshable { await load() }
++    .duetList()
 +    .alert("重命名页面", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { item in
 +      TextField("页面标题", text: $newTitle)
 +      Button("保存") { change("files.rename", ["pageId": item.id, "title": newTitle.filesTrimmed]) }
@@ -49756,10 +50271,10 @@ index 0000000..3d0cb5e
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/FilesComments.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/FilesComments.swift
 new file mode 100644
-index 0000000..0ed0ea9
+index 0000000..57aa894
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/FilesComments.swift
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,174 @@
 +// RakazoNativeShell pod. Frameworks: SwiftUI. No additional resources.
 +import SwiftUI
 +
@@ -49831,6 +50346,7 @@ index 0000000..0ed0ea9
 +        ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
 +      }
 +      .refreshable { if !saving { await load() } }
++      .duetList()
 +      .task(id: context.revision) { if !saving { await load() } }
 +    }
 +  }
@@ -50392,10 +50908,10 @@ index 0000000..b6c8094
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/FilesSharing.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/FilesSharing.swift
 new file mode 100644
-index 0000000..46d6ce3
+index 0000000..a4f572d
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/FilesSharing.swift
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,163 @@
 +// RakazoNativeShell pod. Frameworks: UIKit, SwiftUI. No additional resources.
 +import SwiftUI
 +import UIKit
@@ -50512,6 +51028,7 @@ index 0000000..46d6ce3
 +    .disabled(saving)
 +    .task(id: context.revision) { if !saving { await load() } }
 +    .refreshable { if !saving { await load() } }
++    .duetList()
 +    .alert("更改访问范围？", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), presenting: pending) { choice in
 +      Button(choice.label) { apply("files.visibility", ["visibility": choice.rawValue]) }
 +      Button("取消", role: .cancel) { }
@@ -50560,10 +51077,10 @@ index 0000000..46d6ce3
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/Home.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/Home.swift
 new file mode 100644
-index 0000000..ddef0cd
+index 0000000..7c8d40e
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/Home.swift
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,612 @@
 +// RakazoNativeShell target · s.frameworks = UIKit, SwiftUI · Duet tokens via host Info.plist.
 +import SwiftUI
 +import UIKit
@@ -50588,203 +51105,149 @@ index 0000000..ddef0cd
 +@MainActor
 +struct NativeHome: View {
 +  @ObservedObject var context: ShellContext
++  @AppStorage("badgeStyle") private var badge = "numbers"
++
++  private var pinned: [ShellChannel] { context.channels.filter { $0.pinned } }
++  private var loose: [ShellChannel] {
++    let ids = Set(context.sections.map(\.id))
++    return context.channels.filter { !$0.pinned && !ids.contains($0.sectionId ?? "") }
++  }
++
 +  var body: some View {
-+    List {
-+      if !context.work.isEmpty {
-+        Section {
++    ScrollView {
++      LazyVStack(alignment: .leading, spacing: 20) {
++        if !context.work.isEmpty {
 +          Button { context.open("glance") } label: {
-+            GlanceSummary(work: context.work)
-+          }.buttonStyle(.plain)
++            DuetCard(padding: 16) {
++              GlanceSummary(work: context.work)
++            }
++          }
++          .buttonStyle(DuetPressStyle(scale: 0.985))
++          .accessibilityHint("打开一眼看")
++        }
++
++        if context.channels.isEmpty {
++          DuetCard(padding: 18) {
++            VStack(alignment: .leading, spacing: 10) {
++              Text("还没有会话")
++                .font(DuetLook.font(.cardTitle, 600, .serif))
++                .foregroundStyle(DuetLook.ink)
++              Text("创建第一个助手，或从模板开始。")
++                .font(DuetLook.font(.secondary))
++                .foregroundStyle(DuetLook.mutedInk)
++              Button { context.open("new-bot") } label: {
++                Text("创建助手")
++                  .font(DuetLook.font(.body, 600))
++                  .foregroundStyle(DuetLook.sendInk)
++                  .padding(.horizontal, 16)
++                  .padding(.vertical, 9)
++                  .background(Capsule().fill(DuetLook.sendFill))
++              }
++              .buttonStyle(DuetPressStyle(scale: 0.96))
++            }
++          }
++        }
++
++        if !pinned.isEmpty {
++          section("置顶", channels: pinned, badge: badge)
++        }
++        if !loose.isEmpty {
++          section("最近", channels: loose, badge: badge)
++        }
++        ForEach(context.sections) { folder in
++          let part = context.channels.filter { !$0.pinned && $0.sectionId == folder.id }
++          if !part.isEmpty { section(folder.name, channels: part, badge: badge) }
++        }
++
++        VStack(alignment: .leading, spacing: 10) {
++          DuetSectionTitle(text: "内容")
++          LazyVGrid(
++            columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
++            spacing: 12
++          ) {
++            HomeTile(title: "页面", subtitle: "创作与文档", symbol: "doc.text", context: context,
++                     target: "pages")
++            HomeTile(title: "产物", subtitle: "做好的成品", symbol: "square.stack", context: context,
++                     target: "artifacts")
++            HomeTile(title: "灵感", subtitle: "想法与草稿", symbol: "lightbulb", context: context,
++                     target: "ideas")
++          }
++        }
++
++        VStack(alignment: .leading, spacing: 10) {
++          DuetSectionTitle(text: "连接")
++          LazyVGrid(
++            columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
++            spacing: 12
++          ) {
++            HomeTile(title: "邮件", subtitle: "收发与整理", symbol: "envelope", context: context,
++                     target: "mail")
++            HomeTile(title: "日历", subtitle: "日程与提醒", symbol: "calendar", context: context,
++                     target: "calendar")
++            HomeTile(title: "收藏", subtitle: "书签与收藏", symbol: "bookmark", context: context,
++                     target: "collections")
++            HomeTile(title: "会议", subtitle: "录音与纪要", symbol: "waveform", context: context,
++                     target: "meetings")
++            if let bot = context.channels.first(where: { $0.isMain })
++              ?? context.channels.first(where: { !$0.isGroup })
++            {
++              HomeTile(title: "编程", subtitle: "代码与终端", symbol: "chevron.left.forwardslash.chevron.right",
++                       context: context, target: "coding", params: bot.destination)
++            }
++          }
 +        }
 +      }
-+      ChannelList(context: context, channels: context.channels, includePreview: true)
-+      Section {
-+        ShellLink("页面", "doc.text", context, "pages")
-+        ShellLink("产物", "square.stack", context, "artifacts")
-+        ShellLink("灵感", "lightbulb", context, "ideas")
-+      }
-+      Section {
-+        ShellLink("邮件", "envelope", context, "mail")
-+        ShellLink("日历", "calendar", context, "calendar")
-+        ShellLink("收藏", "bookmark", context, "collections")
-+        ShellLink("会议", "waveform", context, "meetings")
-+        if let bot = context.channels.first(where: { $0.isMain }) ?? context.channels.first(where: { !$0.isGroup }) {
-+          ShellLink("编程", "chevron.left.forwardslash.chevron.right", context, "coding", bot.destination)
-+        }
-+      }
++      .padding(.horizontal, 16)
++      .padding(.top, 8)
++      .padding(.bottom, 108)
 +    }
-+    .listStyle(.insetGrouped)
-+    .scrollContentBackground(.hidden)
-+    .background(DuetLook.ground)
-+    .foregroundStyle(DuetLook.ink)
++    .background(DuetLook.ground.ignoresSafeArea())
 +    .refreshable { _ = try? await context.request("refresh") }
 +    .onOpenURL { ShellRouter.receive($0) }
 +  }
-+}
 +
-+@MainActor
-+struct ChannelDrawer: View {
-+  @ObservedObject var context: ShellContext
-+  @State private var query = ""
-+
-+  private var matching: [ShellChannel] {
-+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-+    guard !trimmed.isEmpty else { return context.channels }
-+    return context.channels.filter {
-+      $0.name.localizedCaseInsensitiveContains(trimmed)
-+        || $0.preview.localizedCaseInsensitiveContains(trimmed)
-+    }
-+  }
-+
-+  private var spaceName: String {
-+    context.spaces.first { $0.id == context.spaceId }?.name ?? "工作区"
-+  }
-+
-+  var body: some View {
-+    NavigationStack {
-+      VStack(spacing: 0) {
-+        DrawerSearchBar(text: $query)
-+          .padding(.horizontal, 16)
-+          .padding(.top, 10)
-+          .padding(.bottom, 8)
-+        List {
-+          Section {
-+            Menu {
-+              ForEach(context.spaces) { space in
-+                Button {
-+                  context.open("home", ["spaceId": space.id])
-+                } label: {
-+                  if context.spaceId == space.id { Label(space.name, systemImage: "checkmark") }
-+                  else { Text(space.name) }
-+                }
-+              }
-+              Divider()
-+              Button("管理工作区") { context.open("spaces") }
++  @ViewBuilder private func section(_ title: String, channels: [ShellChannel], badge: String) -> some View {
++    VStack(alignment: .leading, spacing: 9) {
++      DuetSectionTitle(text: title)
++      DuetCard {
++        VStack(spacing: 0) {
++          ForEach(Array(channels.enumerated()), id: \.element.key) { index, channel in
++            if index > 0 {
++              Rectangle()
++                .fill(DuetLook.hairline)
++                .frame(height: 0.6)
++                .padding(.leading, 80)
++            }
++            Button {
++              context.open("thread", channel.destination)
 +            } label: {
-+              HStack(spacing: 10) {
-+                Image(systemName: "square.stack.3d.up")
-+                  .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-+                Text(spaceName).font(DuetLook.font(.body, 600, .serif))
-+                Spacer(minLength: 0)
-+                Image(systemName: "chevron.up.chevron.down")
-+                  .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-+              }.contentShape(Rectangle())
-+            }.accessibilityLabel("切换工作区")
-+          }
-+          ChannelList(context: context, channels: matching, includePreview: true)
-+          if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-+            Section {
-+              ShellLink("定时任务", "clock.arrow.circlepath", context, "routines")
-+              ShellLink("会议", "waveform", context, "meetings")
-+              ShellLink("已归档", "archivebox", context, "archived-bots")
++              ChannelRow(context: context, channel: channel, includePreview: true, badge: badge)
 +            }
-+          }
-+        }
-+        .listStyle(.insetGrouped)
-+        .scrollContentBackground(.hidden)
-+        .background(DuetLook.ground)
-+        .foregroundStyle(DuetLook.ink)
-+        .scrollDismissesKeyboard(.immediately)
-+      }
-+      .background(DuetLook.ground.ignoresSafeArea())
-+      .navigationTitle("会话").navigationBarTitleDisplayMode(.inline)
-+      .toolbar {
-+        ToolbarItem(placement: .navigationBarTrailing) {
-+          Button { context.open("close-drawer") } label: { Image(systemName: "xmark") }.accessibilityLabel("关闭")
-+        }
-+      }
-+    }
-+  }
-+}
-+
-+@MainActor
-+private struct DrawerSearchBar: View {
-+  @Binding var text: String
-+
-+  var body: some View {
-+    HStack(spacing: 8) {
-+      Image(systemName: "magnifyingglass")
-+        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-+      TextField("搜索会话", text: $text)
-+        .textFieldStyle(.plain)
-+        .font(DuetLook.font(.secondary))
-+        .foregroundStyle(DuetLook.ink)
-+        .autocorrectionDisabled()
-+        .textInputAutocapitalization(.never)
-+        .submitLabel(.search)
-+      if !text.isEmpty {
-+        Button { text = "" } label: {
-+          Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-+        }.buttonStyle(.plain).accessibilityLabel("清除搜索")
-+      }
-+    }
-+    .padding(.horizontal, 12)
-+    .padding(.vertical, 9)
-+    .background(
-+      RoundedRectangle(cornerRadius: 14, style: .continuous)
-+        .fill(Color(uiColor: .tertiarySystemFill))
-+    )
-+    .overlay(
-+      RoundedRectangle(cornerRadius: 14, style: .continuous)
-+        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-+    )
-+  }
-+}
-+
-+@MainActor
-+private struct ChannelList: View {
-+  @ObservedObject var context: ShellContext
-+  let channels: [ShellChannel]
-+  let includePreview: Bool
-+  @AppStorage("badgeStyle") private var badge = "numbers"
-+
-+  var body: some View {
-+    if channels.isEmpty {
-+      if context.channels.isEmpty {
-+        Section { ShellLink("创建助手", "plus", context, "new-bot") }
-+      } else {
-+        Section { Text("没有匹配的会话").foregroundStyle(.secondary) }
-+      }
-+    } else {
-+      section("置顶", channels.filter { $0.pinned })
-+      let loose = channels.filter { !$0.pinned }
-+      let ids = Set(context.sections.map(\.id))
-+      section("最近", loose.filter { !ids.contains($0.sectionId ?? "") })
-+      ForEach(context.sections) { folder in
-+        section(folder.name, loose.filter { $0.sectionId == folder.id })
-+      }
-+    }
-+  }
-+
-+  @ViewBuilder private func section(_ title: String, _ part: [ShellChannel]) -> some View {
-+    if !part.isEmpty {
-+      Section(title) {
-+        ForEach(part, id: \.key) { channel in
-+          Button {
-+            context.open("thread", channel.destination)
-+          } label: {
-+            ChannelRow(context: context, channel: channel, includePreview: includePreview, badge: badge)
-+          }
-+          .buttonStyle(.plain)
-+          .contextMenu {
-+            Button("设置") { context.open(channel.isGroup ? "group-settings" : "bot-settings", channel.destination) }
-+            if channel.isGroup || !channel.isMain {
-+              Button("资料") { context.open(channel.isGroup ? "group-settings" : "bot-profile", channel.destination) }
-+            }
-+            if !context.sections.isEmpty {
-+              Menu("移至分组") {
-+                ForEach(context.sections) { folder in
-+                  Button(folder.name) { move(channel, folder.id) }.disabled(folder.id == channel.sectionId)
-+                }
-+                if channel.sectionId != nil { Button("移出分组") { move(channel, nil) } }
++            .buttonStyle(DuetPressStyle(scale: 0.985))
++            .contextMenu {
++              Button("设置") {
++                context.open(channel.isGroup ? "group-settings" : "bot-settings", channel.destination)
 +              }
-+            }
-+            Button(channel.pinned ? "取消置顶" : "置顶") {
-+              var params = channel.destination
-+              params["pinned"] = (!channel.pinned).description
-+              Task { @MainActor in
-+                do { _ = try await context.request("pin", params) }
-+                catch { context.shell?.alert(error.localizedDescription) }
++              if channel.isGroup || !channel.isMain {
++                Button("资料") {
++                  context.open(channel.isGroup ? "group-settings" : "bot-profile", channel.destination)
++                }
++              }
++              if !context.sections.isEmpty {
++                Menu("移至分组") {
++                  ForEach(context.sections) { folder in
++                    Button(folder.name) { move(channel, folder.id) }.disabled(folder.id == channel.sectionId)
++                  }
++                  if channel.sectionId != nil { Button("移出分组") { move(channel, nil) } }
++                }
++              }
++              Button(channel.pinned ? "取消置顶" : "置顶") {
++                var params = channel.destination
++                params["pinned"] = (!channel.pinned).description
++                Task { @MainActor in
++                  do { _ = try await context.request("pin", params) }
++                  catch { context.shell?.alert(error.localizedDescription) }
++                }
 +              }
 +            }
 +          }
@@ -50804,33 +51267,266 @@ index 0000000..ddef0cd
 +}
 +
 +@MainActor
++private struct HomeTile: View {
++  let title: String
++  let subtitle: String
++  let symbol: String
++  @ObservedObject var context: ShellContext
++  let target: String
++  var params: [String: String] = [:]
++
++  var body: some View {
++    Button { context.open(target, params) } label: {
++      VStack(alignment: .leading, spacing: 10) {
++        DuetIconBadge(symbol: symbol, size: 32)
++        VStack(alignment: .leading, spacing: 2) {
++          Text(title)
++            .font(DuetLook.font(.secondary, 600))
++            .foregroundStyle(DuetLook.ink)
++            .lineLimit(1)
++          Text(subtitle)
++            .font(DuetLook.font(.footnote))
++            .foregroundStyle(DuetLook.mutedInk)
++            .lineLimit(1)
++        }
++      }
++      .padding(14)
++      .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
++      .background(
++        RoundedRectangle(cornerRadius: 18, style: .continuous).fill(DuetLook.card)
++      )
++      .overlay(
++        RoundedRectangle(cornerRadius: 18, style: .continuous)
++          .strokeBorder(DuetLook.cardStroke, lineWidth: 0.7)
++      )
++      .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
++    }
++    .buttonStyle(DuetPressStyle(scale: 0.97))
++    .accessibilityLabel(title)
++    .accessibilityHint(subtitle)
++  }
++}
++
++@MainActor
++struct ChannelDrawer: View {
++  @ObservedObject var context: ShellContext
++  @State private var query = ""
++  @AppStorage("badgeStyle") private var badge = "numbers"
++
++  private var matching: [ShellChannel] {
++    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
++    guard !trimmed.isEmpty else { return context.channels }
++    return context.channels.filter {
++      $0.name.localizedCaseInsensitiveContains(trimmed)
++        || $0.preview.localizedCaseInsensitiveContains(trimmed)
++    }
++  }
++
++  private var spaceName: String {
++    context.spaces.first { $0.id == context.spaceId }?.name ?? "工作区"
++  }
++
++  private var pinned: [ShellChannel] { matching.filter { $0.pinned } }
++  private var loose: [ShellChannel] {
++    let ids = Set(context.sections.map(\.id))
++    return matching.filter { !$0.pinned && !ids.contains($0.sectionId ?? "") }
++  }
++
++  var body: some View {
++    NavigationStack {
++      ScrollView {
++        LazyVStack(alignment: .leading, spacing: 18) {
++          DrawerSearchBar(text: $query)
++            .padding(.top, 6)
++
++          Menu {
++            ForEach(context.spaces) { space in
++              Button {
++                context.open("home", ["spaceId": space.id])
++              } label: {
++                if context.spaceId == space.id { Label(space.name, systemImage: "checkmark") }
++                else { Text(space.name) }
++              }
++            }
++            Divider()
++            Button("管理工作区") { context.open("spaces") }
++          } label: {
++            DuetCard {
++              HStack(spacing: 10) {
++                DuetIconBadge(symbol: "square.stack.3d.up", size: 30)
++                Text(spaceName)
++                  .font(DuetLook.font(.cardTitle, 600, .serif))
++                  .foregroundStyle(DuetLook.ink)
++                  .lineLimit(1)
++                Spacer(minLength: 0)
++                Image(systemName: "chevron.up.chevron.down")
++                  .font(.caption.weight(.semibold))
++                  .foregroundStyle(DuetLook.mutedInk)
++              }
++              .padding(.horizontal, 14)
++              .padding(.vertical, 11)
++              .contentShape(Rectangle())
++            }
++          }
++          .buttonStyle(.plain)
++          .accessibilityLabel("切换工作区")
++
++          if matching.isEmpty {
++            DuetCard(padding: 16) {
++              VStack(alignment: .leading, spacing: 8) {
++                Text("没有匹配的会话")
++                  .font(DuetLook.font(.secondary, 600))
++                  .foregroundStyle(DuetLook.ink)
++                if context.channels.isEmpty {
++                  Button { context.open("new-bot") } label: {
++                    DuetLinkRow(title: "创建助手", symbol: "plus", tone: .accent)
++                  }
++                  .buttonStyle(DuetPressStyle(scale: 0.98))
++                }
++              }
++            }
++          } else {
++            if !pinned.isEmpty {
++              drawerSection("置顶", channels: pinned)
++            }
++            if !loose.isEmpty {
++              drawerSection("最近", channels: loose)
++            }
++            ForEach(context.sections) { folder in
++              let part = matching.filter { !$0.pinned && $0.sectionId == folder.id }
++              if !part.isEmpty { drawerSection(folder.name, channels: part) }
++            }
++          }
++
++          if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
++            DuetCard {
++              VStack(spacing: 0) {
++                ShellLink("定时任务", "clock.arrow.circlepath", context, "routines")
++                Rectangle().fill(DuetLook.hairline).frame(height: 0.6).padding(.leading, 56)
++                ShellLink("会议", "waveform", context, "meetings")
++                Rectangle().fill(DuetLook.hairline).frame(height: 0.6).padding(.leading, 56)
++                ShellLink("已归档", "archivebox", context, "archived-bots")
++              }
++            }
++          }
++        }
++        .padding(.horizontal, 16)
++        .padding(.top, 4)
++        .padding(.bottom, 44)
++      }
++      .background(DuetLook.ground.ignoresSafeArea())
++      .scrollDismissesKeyboard(.immediately)
++      .navigationTitle("会话")
++      .navigationBarTitleDisplayMode(.inline)
++      .toolbar {
++        ToolbarItem(placement: .navigationBarTrailing) {
++          Button { context.open("close-drawer") } label: { Image(systemName: "xmark") }
++            .accessibilityLabel("关闭")
++        }
++      }
++    }
++  }
++
++  @ViewBuilder private func drawerSection(_ title: String, channels: [ShellChannel]) -> some View {
++    VStack(alignment: .leading, spacing: 9) {
++      DuetSectionTitle(text: title)
++      DuetCard {
++        VStack(spacing: 0) {
++          ForEach(Array(channels.enumerated()), id: \.element.key) { index, channel in
++            if index > 0 {
++              Rectangle()
++                .fill(DuetLook.hairline)
++                .frame(height: 0.6)
++                .padding(.leading, 80)
++            }
++            Button { context.open("thread", channel.destination) } label: {
++              ChannelRow(context: context, channel: channel, includePreview: true, badge: badge)
++            }
++            .buttonStyle(DuetPressStyle(scale: 0.985))
++          }
++        }
++      }
++    }
++  }
++}
++
++@MainActor
++private struct DrawerSearchBar: View {
++  @Binding var text: String
++
++  var body: some View {
++    HStack(spacing: 8) {
++      Image(systemName: "magnifyingglass")
++        .font(.subheadline.weight(.medium))
++        .foregroundStyle(DuetLook.mutedInk)
++      TextField("搜索会话", text: $text)
++        .textFieldStyle(.plain)
++        .font(DuetLook.font(.secondary))
++        .foregroundStyle(DuetLook.ink)
++        .autocorrectionDisabled()
++        .textInputAutocapitalization(.never)
++        .submitLabel(.search)
++      if !text.isEmpty {
++        Button { text = "" } label: {
++          Image(systemName: "xmark.circle.fill").foregroundStyle(DuetLook.faintInk)
++        }
++        .buttonStyle(.plain)
++        .accessibilityLabel("清除搜索")
++      }
++    }
++    .padding(.horizontal, 12)
++    .padding(.vertical, 10)
++    .background(
++      RoundedRectangle(cornerRadius: 14, style: .continuous).fill(DuetLook.field)
++    )
++    .overlay(
++      RoundedRectangle(cornerRadius: 14, style: .continuous)
++        .strokeBorder(DuetLook.hairline, lineWidth: 0.6)
++    )
++  }
++}
++
++@MainActor
 +private struct ChannelRow: View {
 +  @ObservedObject var context: ShellContext
 +  let channel: ShellChannel
 +  let includePreview: Bool
 +  let badge: String
 +
++  private var working: Bool {
++    context.work.contains { $0.target == channel.key && $0.group == "working" }
++  }
++
 +  var body: some View {
 +    HStack(alignment: .center, spacing: 12) {
-+      ShellAvatar(channel: channel, size: 40, token: context.avatarToken)
-+        .frame(width: 40, height: 40)
-+      VStack(alignment: .leading, spacing: 2) {
-+        Text(channel.name)
-+          .font(DuetLook.font(.cardTitle, 600, .serif))
-+          .lineLimit(1)
++      ShellAvatar(channel: channel, size: 52, token: context.avatarToken, working: working)
++        .frame(width: 52, height: 52)
++      VStack(alignment: .leading, spacing: 3) {
++        HStack(spacing: 6) {
++          Text(channel.name)
++            .font(DuetLook.font(.body, 400))
++            .foregroundStyle(DuetLook.ink)
++            .lineLimit(1)
++          if working {
++            DuetPulsingDots(color: DuetLook.workingInk)
++          }
++        }
 +        if includePreview && !channel.preview.isEmpty {
 +          Text(channel.preview)
 +            .font(DuetLook.font(.secondary, channel.unread ? 600 : 400))
-+            .foregroundStyle(channel.unread ? DuetLook.ink : Color.secondary)
++            .foregroundStyle(channel.unread ? DuetLook.ink : DuetLook.mutedInk)
 +            .lineLimit(2)
++            .lineSpacing(2)
++            .multilineTextAlignment(.leading)
 +        }
 +      }
-+      Spacer(minLength: 4)
++      Spacer(minLength: 6)
 +      if channel.unread {
 +        UnreadBadge(count: channel.unreadCount ?? 1, style: badge)
 +      }
 +    }
-+    .padding(.vertical, 2)
++    .padding(.horizontal, 16)
++    .padding(.vertical, 11)
 +    .contentShape(Rectangle())
 +  }
 +}
@@ -50879,35 +51575,77 @@ index 0000000..ddef0cd
 +
 +  var body: some View {
 +    Button { context.open(target, params) } label: {
-+      HStack {
-+        Label(label, systemImage: symbol)
-+        Spacer()
-+        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary).accessibilityHidden(true)
-+      }.contentShape(Rectangle())
-+    }.buttonStyle(.plain)
++      DuetLinkRow(title: label, symbol: symbol)
++    }
++    .buttonStyle(DuetPressStyle(scale: 0.985))
++    .duetCardRow()
 +  }
 +}
 +
 +@MainActor
 +struct CreatePage: View {
 +  let context: ShellContext
++
 +  var body: some View {
-+    List {
-+      Section {
-+        ShellLink("新助手", "person.badge.plus", context, "new-bot")
-+        ShellLink("新群聊", "person.2", context, "new-group")
-+        ShellLink("从模板创建", "square.grid.2x2", context, "bot-templates")
++    ScrollView {
++      LazyVStack(alignment: .leading, spacing: 20) {
++        DuetCard(padding: 18) {
++          HStack(spacing: 12) {
++            DuetIconBadge(symbol: "sparkles", tone: .accent, size: 36)
++            VStack(alignment: .leading, spacing: 2) {
++              Text("创建")
++                .font(DuetLook.font(.title, 600, .serif))
++                .foregroundStyle(DuetLook.ink)
++              Text("助手、任务与新的工作区")
++                .font(DuetLook.font(.secondary))
++                .foregroundStyle(DuetLook.mutedInk)
++            }
++          }
++        }
++
++        createGroup("助手", rows: [
++          ("新助手", "person.badge.plus", "创建一个专属助手", "new-bot"),
++          ("新群聊", "person.2", "让多个助手一起协作", "new-group"),
++          ("从模板创建", "square.grid.2x2", "从现成的助手模板开始", "bot-templates"),
++        ])
++
++        createGroup("任务与内容", rows: [
++          ("新任务", "plus.square", "交给助手去完成", "new-task"),
++          ("定时任务", "clock.arrow.circlepath", "按计划自动执行", "routine-edit"),
++          ("创建页面", "doc.badge.plus", "写一份新的页面", "ideas"),
++        ])
++
++        createGroup("工作区", rows: [
++          ("新分组", "folder.badge.plus", "整理会话列表", "new-section"),
++          ("新工作区", "square.stack.3d.up.badge.plus", "分开不同的空间", "new-space"),
++          ("新组织", "building.2", "管理团队与成员", "new-organization"),
++          ("邀请好友", "person.crop.circle.badge.plus", "一起使用 Pig Duet", "invite"),
++        ])
 +      }
-+      Section {
-+        ShellLink("新任务", "plus.square", context, "new-task")
-+        ShellLink("定时任务", "calendar.badge.plus", context, "routine-edit")
-+        ShellLink("创建页面", "doc.badge.plus", context, "ideas")
-+      }
-+      Section {
-+        ShellLink("新分组", "folder.badge.plus", context, "new-section")
-+        ShellLink("新工作区", "square.stack.3d.up.badge.plus", context, "new-space")
-+        ShellLink("新组织", "building.2", context, "new-organization")
-+        ShellLink("邀请好友", "person.crop.circle.badge.plus", context, "invite")
++      .padding(.horizontal, 16)
++      .padding(.top, 8)
++      .padding(.bottom, 108)
++    }
++    .background(DuetLook.ground.ignoresSafeArea())
++    .duetPage()
++  }
++
++  @ViewBuilder
++  private func createGroup(_ title: String, rows: [(String, String, String, String)]) -> some View {
++    VStack(alignment: .leading, spacing: 9) {
++      DuetSectionTitle(text: title)
++      DuetCard {
++        VStack(spacing: 0) {
++          ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
++            if index > 0 {
++              Rectangle().fill(DuetLook.hairline).frame(height: 0.6).padding(.leading, 56)
++            }
++            Button { context.open(row.3) } label: {
++              DuetLinkRow(title: row.0, symbol: row.1, subtitle: row.2)
++            }
++            .buttonStyle(DuetPressStyle(scale: 0.985))
++          }
++        }
 +      }
 +    }
 +  }
@@ -50917,16 +51655,42 @@ index 0000000..ddef0cd
 +struct ShareTarget: View {
 +  @ObservedObject var context: ShellContext
 +  var body: some View {
-+    List(context.channels, id: \.key) { channel in
-+      Button(channel.name) {
-+        var params = channel.destination
-+        params["share"] = "true"
-+        context.open("thread", params)
++    ScrollView {
++      LazyVStack(spacing: 10) {
++        ForEach(context.channels, id: \.key) { channel in
++          Button {
++            var params = channel.destination
++            params["share"] = "true"
++            context.open("thread", params)
++          } label: {
++            DuetCard {
++              HStack(spacing: 12) {
++                ShellAvatar(channel: channel, size: 44, token: context.avatarToken)
++                Text(channel.name)
++                  .font(DuetLook.font(.body, 400))
++                  .foregroundStyle(DuetLook.ink)
++                Spacer()
++                Image(systemName: "square.and.arrow.up")
++                  .font(.system(size: 15, weight: .semibold))
++                  .foregroundStyle(DuetLook.workingInk)
++              }
++              .padding(.horizontal, 14)
++              .padding(.vertical, 10)
++            }
++          }
++          .buttonStyle(DuetPressStyle(scale: 0.98))
++        }
++        if context.channels.isEmpty {
++          Button { context.open("new-bot") } label: {
++            DuetCard(padding: 16) { DuetLinkRow(title: "创建助手", symbol: "plus", tone: .accent) }
++          }
++          .buttonStyle(DuetPressStyle(scale: 0.98))
++        }
 +      }
++      .padding(.horizontal, 16)
++      .padding(.vertical, 12)
 +    }
-+    .overlay {
-+      if context.channels.isEmpty { Button("创建助手") { context.open("new-bot") } }
-+    }
++    .background(DuetLook.ground.ignoresSafeArea())
 +  }
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/Services.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/Services.swift
@@ -51038,11 +51802,13 @@ index 0000000..1276796
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/ShellAvatar.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/ShellAvatar.swift
 new file mode 100644
-index 0000000..675ee2b
+index 0000000..7ab0914
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/ShellAvatar.swift
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,1000 @@
 +// RakazoNativeShell target · s.frameworks = UIKit, SwiftUI · no resources.
++// Claude Duet line avatars: the medallion, pigment body, calligraphic wave and accessories of
++// Build 52's DuetLineAvatar (lib/bots/duet-line-avatar.ts), drawn natively with Core Animation.
 +import SwiftUI
 +import UIKit
 +
@@ -51055,27 +51821,93 @@ index 0000000..675ee2b
 +  var id: String { [name, color ?? "", avatarUrl ?? ""].joined(separator: "|") }
 +}
 +
++enum DuetAvatarShape: String, CaseIterable, Equatable {
++  case stone, bean, drop, leaf, acorn
++
++  /// The five pigment bodies from DUET_LINE_SHAPES (100 × 100 viewBox).
++  var path: String {
++    switch self {
++    case .stone:
++      return "M 50 29 C 62 29, 71 38, 70.5 50 C 70 62, 61.5 70.5, 50 70.5 C 38.5 70.5, 29.5 61.5, 29.5 50 C 29.5 38.5, 38 29, 50 29 Z"
++    case .bean:
++      return "M 50 34.5 C 61.5 31.5, 72.5 37.5, 72.5 49.5 C 72.5 60.5, 62.5 68.5, 50.5 66.5 C 43.0 65.2, 36.5 68.2, 30.5 62.2 C 25.0 56.5, 26.8 42.5, 34.0 36.5 C 40.2 31.5, 45.2 35.8, 50 34.5 Z"
++    case .drop:
++      return "M 50 26.5 C 55.5 34.5, 68 45.5, 68 55.5 C 68 65.5, 60 72.5, 50 72.5 C 40 72.5, 32 65.5, 32 55.5 C 32 45.5, 44.5 34.5, 50 26.5 Z"
++    case .leaf:
++      return "M 67.5 32.5 C 69.5 46.5, 62.5 60.0, 49.5 65.5 C 41.0 69.0, 33.5 67.5, 31.5 67.5 C 31.0 55.0, 37.5 42.0, 50.5 36.0 C 58.0 32.5, 64.5 32.0, 67.5 32.5 Z"
++    case .acorn:
++      return "M 50 28.5 C 61.5 28.5, 69.5 35.0, 69.5 43.0 C 69.5 46.5, 66.5 48.0, 66.0 52.0 C 64.5 62.5, 57.5 70.5, 50 72.0 C 42.5 70.5, 35.5 62.5, 34.0 52.0 C 33.5 48.0, 30.5 46.5, 30.5 43.0 C 30.5 35.0, 38.5 28.5, 50 28.5 Z"
++    }
++  }
++}
++
++enum DuetAvatarTint: String, CaseIterable, Equatable {
++  case clay, coral, peach, pencil, matcha, sky, fig, cloud
++
++  var lightHex: String {
++    switch self {
++    case .clay: return "#C66A4B"
++    case .coral: return "#DF6E5B"
++    case .peach: return "#E5986E"
++    case .pencil: return "#D9AE46"
++    case .matcha: return "#77A365"
++    case .sky: return "#6499CC"
++    case .fig: return "#946B9C"
++    case .cloud: return "#8E908A"
++    }
++  }
++
++  var darkHex: String {
++    switch self {
++    case .clay: return "#C86D4E"
++    case .coral: return "#E27360"
++    case .peach: return "#E79C73"
++    case .pencil: return "#DEB44E"
++    case .matcha: return "#7DA96B"
++    case .sky: return "#6BA0D3"
++    case .fig: return "#9C73A4"
++    case .cloud: return "#979993"
++    }
++  }
++
++  var rgb: (Int, Int, Int) {
++    switch self {
++    case .clay: return (198, 106, 75)
++    case .coral: return (223, 110, 91)
++    case .peach: return (229, 152, 110)
++    case .pencil: return (217, 174, 70)
++    case .matcha: return (119, 163, 101)
++    case .sky: return (100, 153, 204)
++    case .fig: return (148, 107, 156)
++    case .cloud: return (142, 144, 138)
++    }
++  }
++
++  func uiColor(dark: Bool) -> UIColor {
++    ShellAvatarLook.uiColor(dark ? darkHex : lightHex) ?? .systemGray
++  }
++}
++
++enum DuetAvatarAccessory: Int, CaseIterable, Equatable {
++  case none, sunglasses, sprout, crown, halo, headphones
++}
++
++struct DuetAvatarSpec: Equatable {
++  var shape: DuetAvatarShape
++  var tint: DuetAvatarTint
++  var accessory: DuetAvatarAccessory
++
++  static let chief = DuetAvatarSpec(shape: .stone, tint: .clay, accessory: .none)
++}
++
 +enum ShellAvatarLook {
-+  /// packages/contracts/src/bots/bot-avatar.ts BOT_COLOR_LIST: the twelve colours every bot starts from.
++  /// packages/contracts/src/bots/bot-avatar.ts BOT_COLOR_LIST: legacy palette names.
 +  private static let palette: [String: String] = [
 +    "black": "#171922", "white": "#F9F6F1", "violet": "#A369D9", "green": "#6EC04E",
 +    "orange": "#F6A14F", "cyan": "#2BB8CA", "blue": "#5C7EE9", "yellow": "#EEC945",
 +    "brown": "#8C5B4A", "red": "#EC4E2F", "magenta": "#DE70C6", "gray": "#8594A4",
 +  ]
 +
-+  /// The same colours on a dark page, so a light disc never glares.
-+  private static let darkPalette: [String: String] = [
-+    "#A369D9": "#8A4EBE", "#6EC04E": "#52A52E", "#F6A14F": "#DB862D", "#2BB8CA": "#009EB0",
-+    "#5C7EE9": "#4463CD", "#EEC945": "#D3AD10", "#8C5B4A": "#724332", "#EC4E2F": "#CF2B01",
-+    "#DE70C6": "#C254AC", "#8594A4": "#687686",
-+  ]
-+
-+  private static let fallbackPalette = [
-+    "#A369D9", "#6EC04E", "#F6A14F", "#2BB8CA", "#5C7EE9", "#EEC945", "#8C5B4A", "#EC4E2F",
-+    "#DE70C6", "#8594A4",
-+  ]
-+
-+  /// "#A369D9", "#A369D9::shape_3" and "#A369D9::wear_..." all start from the same colour.
 +  static func hex(_ raw: String?) -> String? {
 +    guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
 +      return nil
@@ -51095,10 +51927,112 @@ index 0000000..675ee2b
 +    return digits.allSatisfy { $0.isHexDigit }
 +  }
 +
-+  static func color(_ hex: String?, dark: Bool) -> UIColor? {
-+    guard let hex else { return nil }
-+    let resolved = dark ? (darkPalette[hex] ?? hex) : hex
-+    return uiColor(resolved)
++  private static func expand(_ hex: String) -> String? {
++    var digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
++    if digits.count == 3 { digits = digits.map { "\($0)\($0)" }.joined() }
++    guard digits.count == 6, digits.allSatisfy({ $0.isHexDigit }) else { return nil }
++    return "#" + digits.uppercased()
++  }
++
++  static func rgb(_ hex: String) -> (Int, Int, Int)? {
++    let clean = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
++    guard clean.count == 6, let value = UInt32(clean, radix: 16) else { return nil }
++    return (Int((value >> 16) & 0xFF), Int((value >> 8) & 0xFF), Int(value & 0xFF))
++  }
++
++  private static func nearestTint(hex: String, allowNeutral: Bool) -> DuetAvatarTint? {
++    guard let expanded = expand(hex), let (r, g, b) = rgb(expanded) else { return nil }
++    for tint in DuetAvatarTint.allCases {
++      if tint.lightHex.uppercased() == expanded || tint.darkHex.uppercased() == expanded {
++        return tint
++      }
++    }
++    let maxValue = max(r, g, b)
++    let minValue = min(r, g, b)
++    if !allowNeutral && maxValue - minValue < 16 && (maxValue < 42 || minValue > 225) { return nil }
++    var best: DuetAvatarTint = .clay
++    var bestDistance = Int.max
++    for tint in DuetAvatarTint.allCases {
++      let (tr, tg, tb) = tint.rgb
++      let dr = r - tr
++      let dg = g - tg
++      let db = b - tb
++      let distance = dr * dr + dg * dg + db * db
++      if distance < bestDistance {
++        bestDistance = distance
++        best = tint
++      }
++    }
++    return best
++  }
++
++  private static func fnv1a(_ text: String) -> UInt32 {
++    var hash: UInt32 = 2166136261
++    for unit in text.utf16 {
++      hash ^= UInt32(unit)
++      hash = hash &* 16777619
++    }
++    return hash
++  }
++
++  /// Parses `#RRGGBB::shape_1XX` and `duet:<shape>:<tint>:<accessory>`.
++  static func parseExplicit(_ raw: String?) -> DuetAvatarSpec? {
++    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
++      return nil
++    }
++    if trimmed.hasPrefix("duet:") {
++      let parts = String(trimmed.dropFirst(5)).split(separator: ":").map(String.init)
++      let shape = parts.first.flatMap { DuetAvatarShape(rawValue: $0) } ?? .stone
++      let tint = (parts.count > 1 ? parts[1].lowercased() : "clay")
++      let resolvedTint = DuetAvatarTint(rawValue: tint) ?? .clay
++      let rawAccessory = parts.count > 2 ? parts[2].lowercased() : "none"
++      let accessory =
++        DuetAvatarAccessory.allCases.first {
++          $0 != .none && String(describing: $0) == rawAccessory
++        } ?? .none
++      return DuetAvatarSpec(shape: shape, tint: resolvedTint, accessory: accessory)
++    }
++    let marker = "::shape_"
++    guard let range = trimmed.range(of: marker) else { return nil }
++    let hexPart = String(trimmed[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
++    let codeText = String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespaces)
++    guard let code = Int(codeText), code >= 100, code < 160 else { return nil }
++    let offset = code - 100
++    let shapeIndex = offset % 10
++    let accessoryIndex = offset / 10
++    guard DuetAvatarShape.allCases.indices.contains(shapeIndex),
++      let accessory = DuetAvatarAccessory(rawValue: accessoryIndex)
++    else { return nil }
++    let tint = nearestTint(hex: hexPart, allowNeutral: true) ?? .clay
++    return DuetAvatarSpec(
++      shape: DuetAvatarShape.allCases[shapeIndex], tint: tint, accessory: accessory)
++  }
++
++  /// Resolves any bot colour value to its Duet look exactly like resolveDuetLineSpec.
++  static func look(value: String?, name: String, identity: String? = nil) -> DuetAvatarSpec {
++    if let explicit = parseExplicit(value) { return explicit }
++    let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
++    if cleanName == "小猪包" { return .chief }
++    let seedInput =
++      [identity, cleanName, value].compactMap {
++        $0?.trimmingCharacters(in: .whitespacesAndNewlines)
++      }.first { !$0.isEmpty } ?? "rakazo"
++    let hash = fnv1a("duet-aiboline/v1/" + seedInput)
++    let shapes = DuetAvatarShape.allCases
++    let shape = shapes[Int(hash % UInt32(shapes.count))]
++    let baseColor: String
++    if let part = (value ?? "").split(separator: ":").first {
++      baseColor = String(part).trimmingCharacters(in: .whitespaces)
++    } else {
++      baseColor = ""
++    }
++    let mappedHex = hex(baseColor)
++    if let mappedHex, let tint = nearestTint(hex: mappedHex, allowNeutral: false) {
++      return DuetAvatarSpec(shape: shape, tint: tint, accessory: .none)
++    }
++    let tints = DuetAvatarTint.allCases
++    let tint = tints[Int((hash >> 3) % UInt32(tints.count))]
++    return DuetAvatarSpec(shape: shape, tint: tint, accessory: .none)
 +  }
 +
 +  static func uiColor(_ hex: String) -> UIColor? {
@@ -51113,28 +52047,459 @@ index 0000000..675ee2b
 +    )
 +  }
 +
-+  /// Ink that stays readable on the bot's own colour.
-+  static func ink(on color: UIColor) -> UIColor {
-+    var red: CGFloat = 0
-+    var green: CGFloat = 0
-+    var blue: CGFloat = 0
-+    var alpha: CGFloat = 1
-+    color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-+    let luminance = 0.299 * red + 0.587 * green + 0.114 * blue
-+    return luminance > 0.62 ? UIColor(white: 0.09, alpha: 1) : UIColor(white: 0.98, alpha: 1)
-+  }
-+
-+  /// The first glyph of a bot's name, for a bot without a picture.
++  /// The first glyph of a name, used by the account header.
 +  static func initial(_ name: String) -> String {
 +    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
 +    guard let first = trimmed.first else { return "·" }
 +    return String(first).uppercased()
 +  }
++}
 +
-+  /// A stable colour for a bot whose stored colour is missing: hash its name into the palette.
-+  static func fallbackHex(for name: String) -> String {
-+    let hash = name.unicodeScalars.reduce(UInt32(0)) { ($0 &* 31) &+ UInt32($1.value) }
-+    return fallbackPalette[Int(hash % UInt32(fallbackPalette.count))]
++/// A small SVG path reader covering the M/L/H/V/C/Q/Z commands used by the Duet shapes.
++private struct DuetPathScanner {
++  let chars: [Character]
++  var index = 0
++
++  init(_ source: String) { chars = Array(source) }
++
++  mutating func skipSeparators() {
++    while index < chars.count {
++      let c = chars[index]
++      if c.isWhitespace || c == "," { index += 1 } else { break }
++    }
++  }
++
++  var hasMore: Bool {
++    var probe = self
++    probe.skipSeparators()
++    return probe.index < chars.count
++  }
++
++  mutating func peekIsNumber() -> Bool {
++    skipSeparators()
++    guard index < chars.count else { return false }
++    let c = chars[index]
++    return c.isNumber || c == "-" || c == "+" || c == "."
++  }
++
++  mutating func nextCommand() -> Character? {
++    skipSeparators()
++    guard index < chars.count else { return nil }
++    let c = chars[index]
++    if c.isLetter { index += 1; return c }
++    return nil
++  }
++
++  mutating func number() -> CGFloat {
++    skipSeparators()
++    var sign: CGFloat = 1
++    if index < chars.count, chars[index] == "-" { sign = -1; index += 1 }
++    else if index < chars.count, chars[index] == "+" { index += 1 }
++    var value: CGFloat = 0
++    while index < chars.count, let digit = chars[index].wholeNumberValue, chars[index].isNumber {
++      value = value * 10 + CGFloat(digit)
++      index += 1
++    }
++    if index < chars.count, chars[index] == "." {
++      index += 1
++      var factor: CGFloat = 0.1
++      while index < chars.count, let digit = chars[index].wholeNumberValue, chars[index].isNumber {
++        value += CGFloat(digit) * factor
++        factor /= 10
++        index += 1
++      }
++    }
++    if index < chars.count, chars[index] == "e" || chars[index] == "E" {
++      index += 1
++      var expSign: CGFloat = 1
++      if index < chars.count, chars[index] == "-" { expSign = -1; index += 1 }
++      else if index < chars.count, chars[index] == "+" { index += 1 }
++      var exponent: CGFloat = 0
++      while index < chars.count, let digit = chars[index].wholeNumberValue, chars[index].isNumber {
++        exponent = exponent * 10 + CGFloat(digit)
++        index += 1
++      }
++      value *= pow(10, exponent * expSign)
++    }
++    return value * sign
++  }
++}
++
++private enum DuetSVGPath {
++  static func path(_ source: String, transform t: CGAffineTransform) -> CGPath {
++    let out = CGMutablePath()
++    var scanner = DuetPathScanner(source)
++    var command: Character = "M"
++    var current = CGPoint.zero
++    var start = CGPoint.zero
++    var guardCount = 0
++    while scanner.hasMore, guardCount < 4096 {
++      guardCount += 1
++      if let next = scanner.nextCommand() { command = next }
++      else if !scanner.peekIsNumber() { break }
++      switch command {
++      case "M", "m":
++        let x = scanner.number()
++        let y = scanner.number()
++        let relative = command == "m"
++        let point = relative ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
++        current = point
++        start = point
++        out.move(to: point.applying(t))
++        command = relative ? "l" : "L"
++      case "L", "l":
++        let x = scanner.number()
++        let y = scanner.number()
++        let relative = command == "l"
++        let point = relative ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
++        current = point
++        out.addLine(to: point.applying(t))
++      case "H", "h":
++        let x = scanner.number()
++        let point = CGPoint(x: command == "h" ? current.x + x : x, y: current.y)
++        current = point
++        out.addLine(to: point.applying(t))
++      case "V", "v":
++        let y = scanner.number()
++        let point = CGPoint(x: current.x, y: command == "v" ? current.y + y : y)
++        current = point
++        out.addLine(to: point.applying(t))
++      case "C", "c":
++        let x1 = scanner.number(), y1 = scanner.number()
++        let x2 = scanner.number(), y2 = scanner.number()
++        let x = scanner.number(), y = scanner.number()
++        let relative = command == "c"
++        let base = relative ? current : .zero
++        let c1 = CGPoint(x: base.x + x1, y: base.y + y1)
++        let c2 = CGPoint(x: base.x + x2, y: base.y + y2)
++        let point = CGPoint(x: base.x + x, y: base.y + y)
++        out.addCurve(to: point.applying(t), control1: c1.applying(t), control2: c2.applying(t))
++        current = point
++      case "Q", "q":
++        let x1 = scanner.number(), y1 = scanner.number()
++        let x = scanner.number(), y = scanner.number()
++        let relative = command == "q"
++        let base = relative ? current : .zero
++        let control = CGPoint(x: base.x + x1, y: base.y + y1)
++        let point = CGPoint(x: base.x + x, y: base.y + y)
++        out.addQuadCurve(to: point.applying(t), control: control.applying(t))
++        current = point
++      case "Z", "z":
++        out.closeSubpath()
++        current = start
++        command = "M"
++      default:
++        if scanner.peekIsNumber() { _ = scanner.number() }
++      }
++    }
++    return out
++  }
++}
++
++/// The idle calligraphy across the body: three cubic segments sampled into a living wave.
++private enum DuetWavePath {
++  private static let segments: [[CGPoint]] = [
++    [
++      CGPoint(x: 22.5, y: 50.2), CGPoint(x: 28.5, y: 52.0), CGPoint(x: 34.8, y: 44.6),
++      CGPoint(x: 43.0, y: 45.4),
++    ],
++    [
++      CGPoint(x: 43.0, y: 45.4), CGPoint(x: 50.2, y: 46.1), CGPoint(x: 55.0, y: 54.8),
++      CGPoint(x: 63.2, y: 54.8),
++    ],
++    [
++      CGPoint(x: 63.2, y: 54.8), CGPoint(x: 69.2, y: 54.8), CGPoint(x: 73.5, y: 51.0),
++      CGPoint(x: 77.5, y: 48.4),
++    ],
++  ]
++
++  private static func basePoint(_ u: CGFloat) -> CGPoint {
++    let scaled = u * CGFloat(segments.count)
++    let idx = min(segments.count - 1, max(0, Int(scaled)))
++    let t = scaled - CGFloat(idx)
++    let p = segments[idx]
++    let omt = 1 - t
++    let omt2 = omt * omt
++    let t2 = t * t
++    let x = omt2 * omt * p[0].x + 3 * omt2 * t * p[1].x + 3 * omt * t2 * p[2].x + t2 * t * p[3].x
++    let y = omt2 * omt * p[0].y + 3 * omt2 * t * p[1].y + 3 * omt * t2 * p[2].y + t2 * t * p[3].y
++    return CGPoint(x: x, y: y)
++  }
++
++  static func path(
++    phase: CGFloat, amplitude: CGFloat, cycles: CGFloat, transform t: CGAffineTransform
++  ) -> CGPath {
++    let count = 20
++    var points: [CGPoint] = []
++    points.reserveCapacity(count + 1)
++    for i in 0...count {
++      let u = CGFloat(i) / CGFloat(count)
++      let base = basePoint(u)
++      let env = sin(CGFloat.pi * u)
++      let angle = 2 * CGFloat.pi * cycles * u + phase
++      let sway = amplitude * env * sin(angle)
++      let drift = 0.4 * env * cos(angle)
++      points.append(CGPoint(x: base.x + drift, y: base.y + sway).applying(t))
++    }
++    let out = CGMutablePath()
++    out.move(to: points[0])
++    for i in 0..<count {
++      let p0 = points[max(i - 1, 0)]
++      let p1 = points[i]
++      let p2 = points[i + 1]
++      let p3 = points[min(i + 2, count)]
++      let c1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6)
++      let c2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6)
++      out.addCurve(to: p2, control1: c1, control2: c2)
++    }
++    return out
++  }
++}
++
++/// Draws one Claude Duet line avatar: a porcelain medallion with the pigment body, the ink wave
++/// and its accessory. While idle the wave breathes; a working avatar plays a brisker wave.
++@MainActor
++final class DuetLineAvatarView: UIView {
++  private let plate = CAShapeLayer()
++  private let content = CALayer()
++  private let body = CAShapeLayer()
++  private let wave = CAShapeLayer()
++  private let accessories = CALayer()
++  private var spec = DuetAvatarSpec.chief
++  private var working = false
++  private var lastSignature = ""
++
++  override init(frame: CGRect) {
++    super.init(frame: frame)
++    isUserInteractionEnabled = false
++    accessibilityElementsHidden = true
++    layer.addSublayer(plate)
++    content.addSublayer(body)
++    content.addSublayer(wave)
++    content.addSublayer(accessories)
++    layer.addSublayer(content)
++    body.fillRule = .nonZero
++    wave.fillColor = nil
++    wave.lineCap = .round
++    wave.lineJoin = .round
++  }
++
++  @available(*, unavailable)
++  required init?(coder: NSCoder) { fatalError() }
++
++  func configure(spec: DuetAvatarSpec, working: Bool) {
++    guard self.spec != spec || self.working != working else { return }
++    self.spec = spec
++    self.working = working
++    setNeedsLayout()
++  }
++
++  override func didMoveToWindow() {
++    super.didMoveToWindow()
++    lastSignature = ""
++    if window != nil { setNeedsLayout() } else { stopAnimations() }
++  }
++
++  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
++    super.traitCollectionDidChange(previousTraitCollection)
++    if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
++      lastSignature = ""
++      setNeedsLayout()
++    }
++  }
++
++  override func layoutSubviews() {
++    super.layoutSubviews()
++    let side = min(bounds.width, bounds.height)
++    guard side > 0 else { return }
++    let dark = traitCollection.userInterfaceStyle == .dark
++    let signature = "\(side)|\(spec.shape.rawValue)|\(spec.tint.rawValue)|\(spec.accessory.rawValue)|\(dark)|\(working)"
++    if signature == lastSignature { return }
++    lastSignature = signature
++
++    let s = side / 100
++    let box = CGRect(x: 0, y: 0, width: side, height: side)
++    let center = CGPoint(x: bounds.midX, y: bounds.midY)
++    let t = CGAffineTransform(a: s, b: 0, c: 0, d: s, tx: 0, ty: 0)
++
++    CATransaction.begin()
++    CATransaction.setDisableActions(true)
++    let ink = dark ? UIColor(red: 0.965, green: 0.953, blue: 0.929, alpha: 1)
++      : UIColor(red: 0.078, green: 0.078, blue: 0.075, alpha: 1)
++    let plateFill = dark
++      ? UIColor(red: CGFloat(38) / 255, green: CGFloat(37) / 255, blue: CGFloat(35) / 255, alpha: 1)
++      : UIColor.white
++    let plateBorder = dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 0, alpha: 0.07)
++
++    plate.anchorPoint = CGPoint(x: 0.5, y: 0.5)
++    plate.bounds = box
++    plate.position = center
++    plate.path = CGPath(ellipseIn: box.insetBy(dx: s, dy: s), transform: nil)
++    plate.fillColor = plateFill.cgColor
++    plate.strokeColor = plateBorder.cgColor
++    plate.lineWidth = (side <= 32 ? 1.8 : 1.5) * s
++
++    content.anchorPoint = CGPoint(x: 0.5, y: 0.5)
++    content.bounds = box
++    content.position = center
++
++    body.frame = box
++    body.path = DuetSVGPath.path(spec.shape.path, transform: t)
++    body.fillColor = spec.tint.uiColor(dark: dark).cgColor
++
++    wave.frame = box
++    wave.strokeColor = ink.cgColor
++    wave.lineWidth = 3.8 * s
++    wave.path = DuetWavePath.path(phase: 0, amplitude: 0, cycles: 1, transform: t)
++
++    drawAccessories(transform: t, scale: s, dark: dark, ink: ink)
++    CATransaction.commit()
++    updateAnimations(transform: t, side: side, ink: ink)
++  }
++
++  private func stopAnimations() {
++    content.removeAllAnimations()
++    wave.removeAllAnimations()
++    wave.path = DuetWavePath.path(phase: 0, amplitude: 0, cycles: 1, transform: currentTransform())
++  }
++
++  private func currentTransform() -> CGAffineTransform {
++    let side = min(bounds.width, bounds.height)
++    let s = side / 100
++    return CGAffineTransform(a: s, b: 0, c: 0, d: s, tx: 0, ty: 0)
++  }
++
++  private func updateAnimations(transform t: CGAffineTransform, side: CGFloat, ink: UIColor) {
++    content.removeAnimation(forKey: "breath")
++    wave.removeAnimation(forKey: "wave")
++    let reduced =
++      UIAccessibility.isReduceMotionEnabled || UserDefaults.standard.bool(forKey: "reduceMotion")
++    guard window != nil, !reduced else { return }
++
++    let amplitude: CGFloat = working ? 4.2 : 1.7
++    let cycles: CGFloat = working ? 2 : 1
++    let duration: CFTimeInterval = working ? 1.05 : 3.4
++    let phases: [CGFloat] = [0, CGFloat.pi * 0.5, CGFloat.pi, CGFloat.pi * 1.5, CGFloat.pi * 2]
++    let paths = phases.map {
++      DuetWavePath.path(phase: $0, amplitude: amplitude, cycles: cycles, transform: t)
++    }
++    let waveAnimation = CAKeyframeAnimation(keyPath: "path")
++    waveAnimation.values = paths
++    waveAnimation.duration = duration
++    waveAnimation.repeatCount = .infinity
++    waveAnimation.timingFunction = CAMediaTimingFunction(name: .linear)
++    waveAnimation.isRemovedOnCompletion = false
++    wave.add(waveAnimation, forKey: "wave")
++
++    let bob = CAKeyframeAnimation(keyPath: "transform.translation.y")
++    let bobAmp: CGFloat = working ? 1.4 : 2.1
++    bob.values = [0, -bobAmp * (side / 100), 0, bobAmp * 0.35, 0]
++    bob.duration = working ? 1.3 : 2.3
++    bob.repeatCount = .infinity
++    bob.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
++    content.add(bob, forKey: "breath")
++  }
++
++  private func drawAccessories(
++    transform t: CGAffineTransform, scale s: CGFloat, dark: Bool, ink: UIColor
++  ) {
++    accessories.sublayers?.forEach { $0.removeFromSuperlayer() }
++    accessories.frame = CGRect(x: 0, y: 0, width: min(bounds.width, bounds.height),
++                               height: min(bounds.width, bounds.height))
++    guard spec.accessory != .none else { return }
++    let lens = dark
++      ? UIColor(red: CGFloat(0x14) / 255, green: CGFloat(0x14) / 255, blue: CGFloat(0x13) / 255, alpha: 1)
++      : UIColor(red: CGFloat(0x1A) / 255, green: CGFloat(0x19) / 255, blue: CGFloat(0x18) / 255, alpha: 1)
++
++    func add(
++      _ path: CGPath, fill: UIColor?, stroke: UIColor?, width: CGFloat, cap: CGLineCap = .butt,
++      join: CGLineJoin = .miter
++    ) {
++      let layer = CAShapeLayer()
++      layer.frame = accessories.bounds
++      layer.path = path
++      layer.fillColor = fill?.cgColor
++      layer.strokeColor = stroke?.cgColor
++      layer.lineWidth = width * s
++      layer.lineCap = cap
++      layer.lineJoin = join
++      layer.fillRule = .nonZero
++      accessories.addSublayer(layer)
++    }
++
++    func svg(_ d: String, fill: UIColor?, stroke: UIColor?, width: CGFloat,
++             cap: CGLineCap = .butt, join: CGLineJoin = .miter, transform base: CGAffineTransform) {
++      add(DuetSVGPath.path(d, transform: base), fill: fill, stroke: stroke, width: width, cap: cap,
++          join: join)
++    }
++
++    func rounded(_ rect: CGRect, radius: CGFloat, fill: UIColor?, stroke: UIColor?, width: CGFloat,
++                 transform base: CGAffineTransform) {
++      let shape = UIBezierPath(
++        roundedRect: rect.scaled(by: s), cornerRadius: radius * s
++      )
++      add(shape.cgPath, fill: fill, stroke: stroke, width: width)
++    }
++
++    switch spec.accessory {
++    case .none:
++      return
++    case .sunglasses:
++      let g = CGAffineTransform(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty - 0.5 * s)
++      let highlight = UIColor(white: 1, alpha: 0.45)
++      rounded(CGRect(x: 33.5, y: 42.5, width: 14.5, height: 9.2), radius: 3.4, fill: lens,
++              stroke: ink, width: 1.4, transform: g)
++      rounded(CGRect(x: 52.0, y: 42.5, width: 14.5, height: 9.2), radius: 3.4, fill: lens,
++              stroke: ink, width: 1.4, transform: g)
++      svg("M 48.0 46.2 Q 50.0 44.8 52.0 46.2", fill: nil, stroke: ink, width: 1.6, cap: .round,
++          transform: g)
++      svg("M 35.8 45.0 L 39.2 45.0", fill: nil, stroke: highlight, width: 1.2, cap: .round,
++          transform: g)
++      svg("M 54.3 45.0 L 57.7 45.0", fill: nil, stroke: highlight, width: 1.2, cap: .round,
++          transform: g)
++    case .sprout:
++      let stem = UIColor(red: CGFloat(0x4D) / 255, green: CGFloat(0x88) / 255, blue: CGFloat(0x42) / 255, alpha: 1)
++      let leftLeaf = UIColor(red: CGFloat(0x6F) / 255, green: CGFloat(0xB3) / 255, blue: CGFloat(0x5C) / 255, alpha: 1)
++      let rightLeaf = UIColor(red: CGFloat(0x82) / 255, green: CGFloat(0xC2) / 255, blue: CGFloat(0x6F) / 255, alpha: 1)
++      svg("M 50.0 30.5 Q 49.2 22.0 52.4 17.5", fill: nil, stroke: stem, width: 2.2, cap: .round,
++          transform: t)
++      svg("M 50.4 23.0 C 44.0 17.0, 38.5 19.5, 41.2 24.5 C 43.2 28.0, 48.0 26.5, 50.4 23.0 Z",
++          fill: leftLeaf, stroke: stem, width: 1.1, transform: t)
++      svg("M 51.6 18.8 C 57.5 13.0, 62.5 16.5, 59.8 21.2 C 57.8 24.5, 53.5 22.8, 51.6 18.8 Z",
++          fill: rightLeaf, stroke: stem, width: 1.1, transform: t)
++    case .crown:
++      svg("M 38.5 31.0 L 40.5 19.5 L 46.2 24.5 L 50.0 17.0 L 53.8 24.5 L 59.5 19.5 L 61.5 31.0 Z",
++          fill: UIColor(red: CGFloat(0xF0) / 255, green: CGFloat(0xC2) / 255, blue: CGFloat(0x4B) / 255, alpha: 1), stroke: ink,
++          width: 1.5, join: .round, transform: t)
++      let dot = CGPath(
++        ellipseIn: CGRect(x: (50 - 1.5) * s, y: (16.2 - 1.5) * s, width: 3 * s, height: 3 * s),
++        transform: nil)
++      add(dot, fill: .white, stroke: nil, width: 0)
++    case .halo:
++      let gold = UIColor(red: CGFloat(0xEA) / 255, green: CGFloat(0xB8) / 255, blue: CGFloat(0x44) / 255, alpha: 1)
++      let oval = CGPath(
++        ellipseIn: CGRect(x: (50 - 13.5) * s, y: (18.5 - 3.8) * s, width: 27 * s, height: 7.6 * s),
++        transform: nil)
++      add(oval, fill: nil, stroke: gold, width: 2.4)
++      add(oval, fill: nil, stroke: UIColor(white: 1, alpha: 0.55), width: 0.9)
++    case .headphones:
++      let arc = UIBezierPath()
++      arc.addArc(
++        withCenter: CGPoint(x: 50 * s, y: 48 * s), radius: 20.5 * s, startAngle: .pi, endAngle: 0,
++        clockwise: true)
++      add(arc.cgPath, fill: nil, stroke: ink, width: 3.2, cap: .round)
++      rounded(CGRect(x: 25.5, y: 42.5, width: 6.5, height: 13.0), radius: 3.2, fill: lens,
++              stroke: ink, width: 1.3, transform: t)
++      rounded(CGRect(x: 68.0, y: 42.5, width: 6.5, height: 13.0), radius: 3.2, fill: lens,
++              stroke: ink, width: 1.3, transform: t)
++    }
++  }
++}
++
++/// The dark/light cloak of a badge: a view box 0..100 scaled onto the view's square.
++private extension CGRect {
++  func scaled(by factor: CGFloat) -> CGRect {
++    CGRect(x: minX * factor, y: minY * factor, width: width * factor, height: height * factor)
 +  }
 +}
 +
@@ -51218,13 +52583,14 @@ index 0000000..675ee2b
 +  }
 +}
 +
-+/// The circular avatar beside a channel: a photo when the bot has one, otherwise its own colour
-+/// and the first glyph of its name. Group chats stack miniature member avatars.
++/// The circular avatar beside a channel: a real uploaded photo when the bot has one, otherwise
++/// its Claude Duet line avatar (medallion + pigment body + ink wave + accessory). Group chats
++/// stack miniature member avatars.
 +@MainActor
 +final class ShellAvatarView: UIView {
 +  static let unreadRed = UIColor(red: 1, green: 0.23, blue: 0.19, alpha: 1)
 +  private let picture = UIImageView()
-+  private let tile = UILabel()
++  private let mascot = DuetLineAvatarView(frame: .zero)
 +  private let badge = UIView()
 +  private var miniA: ShellAvatarView?
 +  private var miniB: ShellAvatarView?
@@ -51232,7 +52598,6 @@ index 0000000..675ee2b
 +  private var key = ""
 +  private var singleSource: String?
 +  private var singleName = ""
-+  private var singleHex: String?
 +  private var grouped = false
 +
 +  init(frame: CGRect, mini: Bool = false) {
@@ -51247,11 +52612,8 @@ index 0000000..675ee2b
 +    picture.isHidden = true
 +    addSubview(picture)
 +
-+    tile.textAlignment = .center
-+    tile.adjustsFontSizeToFitWidth = true
-+    tile.minimumScaleFactor = 0.45
-+    tile.isHidden = true
-+    addSubview(tile)
++    mascot.isHidden = true
++    addSubview(mascot)
 +
 +    if !mini {
 +      // Created here, never as stored-property defaults: a default value would run for the mini
@@ -51272,7 +52634,7 @@ index 0000000..675ee2b
 +
 +  required init?(coder: NSCoder) { fatalError() }
 +
-+  func configure(channel: ShellChannel, token: String?) {
++  func configure(channel: ShellChannel, token: String?, working: Bool = false) {
 +    guard !isMini else { return }
 +    let members = channel.members ?? []
 +    badge.isHidden = !channel.unread
@@ -51286,17 +52648,17 @@ index 0000000..675ee2b
 +      singleSource = nil
 +      picture.image = nil
 +      picture.isHidden = true
-+      tile.isHidden = true
++      mascot.isHidden = true
 +      backgroundColor = .clear
 +      layer.borderWidth = 0
 +      miniA?.isHidden = false
 +      miniB?.isHidden = false
 +      miniA?.configureSingle(
 +        name: members[0].name, color: members[0].color, avatarUrl: members[0].avatarUrl,
-+        token: token)
++        token: token, identity: members[0].name, working: false)
 +      miniB?.configureSingle(
 +        name: members[1].name, color: members[1].color, avatarUrl: members[1].avatarUrl,
-+        token: token)
++        token: token, identity: members[1].name, working: false)
 +      setNeedsLayout()
 +      return
 +    }
@@ -51307,20 +52669,25 @@ index 0000000..675ee2b
 +    let name = channel.name
 +    let color = channel.color ?? member?.color
 +    let url = channel.avatarUrl ?? member?.avatarUrl
-+    let nextKey = "single|" + name + "|" + (color ?? "") + "|" + (url ?? "")
++    let nextKey =
++      "single|" + name + "|" + (color ?? "") + "|" + (url ?? "") + "|" + (working ? "1" : "0")
 +    guard nextKey != key else { return }
 +    key = nextKey
-+    configureSingle(name: name, color: color, avatarUrl: url, token: token)
++    configureSingle(
++      name: name, color: color, avatarUrl: url, token: token,
++      identity: channel.isGroup ? name : channel.id, working: working)
 +  }
 +
-+  private func configureSingle(name: String, color: String?, avatarUrl: String?, token: String?) {
++  private func configureSingle(
++    name: String, color: String?, avatarUrl: String?, token: String?, identity: String?,
++    working: Bool
++  ) {
 +    singleName = name
-+    singleHex = ShellAvatarLook.hex(color)
++    let spec = ShellAvatarLook.look(value: color, name: name, identity: identity)
++    mascot.configure(spec: spec, working: working)
 +    let trimmed = avatarUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 +    let source = trimmed.isEmpty ? nil : trimmed
 +    singleSource = source
-+    let initial = ShellAvatarLook.initial(name)
-+    tile.text = initial
 +    picture.image = nil
 +    if let source, let cached = ShellAvatarStore.shared.cached(source) {
 +      picture.image = cached
@@ -51337,26 +52704,22 @@ index 0000000..675ee2b
 +    }
 +  }
 +
-+  private func fallbackColor(dark: Bool) -> UIColor {
-+    let hex = ShellAvatarLook.fallbackHex(for: singleName)
-+    return ShellAvatarLook.color(hex, dark: dark) ?? .tertiarySystemFill
-+  }
-+
 +  private func pageColor() -> UIColor {
 +    UIColor(DuetLook.ground).resolvedColor(with: traitCollection)
 +  }
 +
 +  private func applyColors() {
-+    let dark = traitCollection.userInterfaceStyle == .dark
-+    let base = ShellAvatarLook.color(singleHex, dark: dark) ?? fallbackColor(dark: dark)
-+    backgroundColor = base
-+    tile.textColor = ShellAvatarLook.ink(on: base)
 +    let hasPicture = singleSource != nil && picture.image != nil
-+    picture.isHidden = !hasPicture
-+    tile.isHidden = hasPicture
-+    layer.borderWidth = isMini ? 1.5 : 0.5
-+    let border = isMini ? pageColor() : UIColor.separator.withAlphaComponent(0.28)
-+    layer.borderColor = border.cgColor
++    picture.isHidden = !hasPicture || grouped
++    mascot.isHidden = hasPicture || grouped
++    if grouped {
++      layer.borderWidth = 0
++    } else if isMini {
++      layer.borderWidth = 2
++      layer.borderColor = pageColor().cgColor
++    } else {
++      layer.borderWidth = 0
++    }
 +    badge.backgroundColor = ShellAvatarView.unreadRed
 +    badge.layer.borderColor = pageColor().cgColor
 +  }
@@ -51383,8 +52746,7 @@ index 0000000..675ee2b
 +    } else {
 +      picture.frame = bounds
 +      picture.layer.cornerRadius = side / 2
-+      tile.frame = bounds
-+      tile.font = .systemFont(ofSize: side * 0.44, weight: .semibold)
++      mascot.frame = bounds
 +    }
 +    guard !isMini else { return }
 +    let dot = max(8, min(14, side * 0.3))
@@ -51400,18 +52762,47 @@ index 0000000..675ee2b
 +  let channel: ShellChannel
 +  let size: CGFloat
 +  let token: String?
++  var working: Bool = false
 +
 +  func makeUIView(context: Context) -> ShellAvatarView {
 +    let view = ShellAvatarView(frame: CGRect(x: 0, y: 0, width: size, height: size))
-+    view.configure(channel: channel, token: token)
++    view.configure(channel: channel, token: token, working: working)
 +    return view
 +  }
 +
 +  func updateUIView(_ view: ShellAvatarView, context: Context) {
-+    view.configure(channel: channel, token: token)
++    view.configure(channel: channel, token: token, working: working)
 +  }
 +
 +  func sizeThatFits(_ proposal: ProposedViewSize, uiView: ShellAvatarView, context: Context) -> CGSize? {
++    CGSize(width: size, height: size)
++  }
++}
++
++/// A pure Duet line avatar for surfaces that only have a name and colour (the working mark).
++@MainActor
++struct DuetMascotBadge: UIViewRepresentable {
++  let name: String
++  let color: String?
++  let size: CGFloat
++  var working: Bool = false
++  var identity: String? = nil
++
++  func makeUIView(context: Context) -> DuetLineAvatarView {
++    let view = DuetLineAvatarView(frame: CGRect(x: 0, y: 0, width: size, height: size))
++    view.configure(spec: ShellAvatarLook.look(value: color, name: name, identity: identity),
++                   working: working)
++    return view
++  }
++
++  func updateUIView(_ view: DuetLineAvatarView, context: Context) {
++    view.configure(spec: ShellAvatarLook.look(value: color, name: name, identity: identity),
++                   working: working)
++  }
++
++  func sizeThatFits(
++    _ proposal: ProposedViewSize, uiView: DuetLineAvatarView, context: Context
++  ) -> CGSize? {
 +    CGSize(width: size, height: size)
 +  }
 +}
@@ -51579,10 +52970,10 @@ index 0000000..17e680f
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/TasksBoard.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/TasksBoard.swift
 new file mode 100644
-index 0000000..1079699
+index 0000000..44ae1f0
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/TasksBoard.swift
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,287 @@
 +// RakazoNativeShell target · s.frameworks = UIKit, SwiftUI · no resources.
 +import SwiftUI
 +
@@ -51725,6 +53116,7 @@ index 0000000..1079699
 +    .disabled(resource.busy)
 +    .task(id: context.revision) { await load() }
 +    .refreshable { await load() }
++    .duetList()
 +  }
 +}
 +
@@ -51785,6 +53177,7 @@ index 0000000..1079699
 +    .disabled(resource.busy)
 +    .task(id: context.revision) { await load() }
 +    .refreshable { await load() }
++    .duetList()
 +  }
 +}
 +
@@ -51865,14 +53258,15 @@ index 0000000..1079699
 +    }
 +    .disabled(resource.busy)
 +    .task { await load() }
++    .duetList()
 +  }
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/TasksHelper.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/TasksHelper.swift
 new file mode 100644
-index 0000000..5ab4d25
+index 0000000..0a89225
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/TasksHelper.swift
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,197 @@
 +// RakazoNativeShell target · s.frameworks = UIKit, SwiftUI · no resources.
 +import SwiftUI
 +
@@ -52053,6 +53447,7 @@ index 0000000..5ab4d25
 +    .disabled(resource.busy)
 +    .task(id: context.revision) { await load() }
 +    .refreshable { await load() }
++    .duetList()
 +    .confirmationDialog("停止这次执行？", isPresented: Binding(
 +      get: { stopping != nil }, set: { if !$0 { stopping = nil } }
 +    ), titleVisibility: .visible, presenting: stopping) { task in
@@ -52071,10 +53466,10 @@ index 0000000..5ab4d25
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/TasksRoutineEditor.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/TasksRoutineEditor.swift
 new file mode 100644
-index 0000000..a41c111
+index 0000000..d236e93
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/TasksRoutineEditor.swift
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,232 @@
 +// RakazoNativeShell target · s.frameworks = UIKit, SwiftUI · no resources.
 +import SwiftUI
 +
@@ -52262,6 +53657,7 @@ index 0000000..a41c111
 +    }
 +    .disabled(resource.busy)
 +    .task { await load() }
++    .duetList()
 +    .confirmationDialog("允许定时任务在你的电脑上执行以下指令？", isPresented: $authorizing, titleVisibility: .visible) {
 +      Button("允许并保存", action: save)
 +      Button("取消", role: .cancel) {}
@@ -52308,10 +53704,10 @@ index 0000000..a41c111
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/TasksRoutines.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/TasksRoutines.swift
 new file mode 100644
-index 0000000..16413aa
+index 0000000..b48adbc
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/TasksRoutines.swift
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,253 @@
 +// RakazoNativeShell target · s.frameworks = UIKit, SwiftUI · no resources.
 +import SwiftUI
 +
@@ -52375,6 +53771,7 @@ index 0000000..16413aa
 +    .disabled(resource.busy)
 +    .task(id: context.revision) { await load() }
 +    .refreshable { await load() }
++    .duetList()
 +  }
 +}
 +
@@ -52466,6 +53863,7 @@ index 0000000..16413aa
 +    .disabled(resource.busy)
 +    .task(id: context.revision) { await load() }
 +    .refreshable { await load() }
++    .duetList()
 +    .confirmationDialog("删除这项定时任务？", isPresented: $deleting, titleVisibility: .visible) {
 +      Button("删除", role: .destructive) { change("remove") }
 +      Button("取消", role: .cancel) {}
@@ -52560,14 +53958,15 @@ index 0000000..16413aa
 +    }
 +    .task(id: context.revision) { await load() }
 +    .refreshable { await load() }
++    .duetList()
 +  }
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/Welcome.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/Welcome.swift
 new file mode 100644
-index 0000000..2adea95
+index 0000000..d81f95b
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/Welcome.swift
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,266 @@
 +// RakazoNativeShell pod. Frameworks: UIKit, SwiftUI. No additional resources.
 +import SwiftUI
 +import UIKit
@@ -52802,6 +54201,7 @@ index 0000000..2adea95
 +        ShellLink("查看已有页面", "doc.text", context, "pages")
 +      }
 +    }
++    .duetList()
 +  }
 +}
 +
@@ -52835,10 +54235,10 @@ index 0000000..2adea95
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Pages/WorkReview.swift b/apps/mobile/modules/rakazo-native-shell/ios/Pages/WorkReview.swift
 new file mode 100644
-index 0000000..9c0a437
+index 0000000..bbac923
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Pages/WorkReview.swift
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,367 @@
 +// RakazoNativeShell pod. Link SwiftUI, UIKit, Combine. Uses the existing shell snapshot and App Group.
 +import Combine
 +import SwiftUI
@@ -53001,6 +54401,7 @@ index 0000000..9c0a437
 +      }
 +    }
 +    .listStyle(.insetGrouped)
++    .duetList()
 +    .onAppear(perform: reload)
 +    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in reload() }
 +    .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in reload() }
@@ -53052,6 +54453,7 @@ index 0000000..9c0a437
 +          else { glance }
 +        }
 +        .listStyle(.insetGrouped)
++        .duetList()
 +        .refreshable { _ = try? await context.request("refresh") }
 +      }
 +    }
@@ -53158,7 +54560,7 @@ index 0000000..9c0a437
 +                Button("打开对话") { open(item) }
 +              }
 +              .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-+              .background(Color(uiColor: .secondarySystemGroupedBackground),
++              .background(DuetLook.card,
 +                in: RoundedRectangle(cornerRadius: 20, style: .continuous))
 +              .padding(.horizontal)
 +            }
@@ -53354,10 +54756,10 @@ index 0000000..2303cc1
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Settings/DevicePreferences.swift b/apps/mobile/modules/rakazo-native-shell/ios/Settings/DevicePreferences.swift
 new file mode 100644
-index 0000000..aad88e6
+index 0000000..fdd540a
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Settings/DevicePreferences.swift
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,191 @@
 +// RakazoNativeShell pod, SwiftUI + UniformTypeIdentifiers. No new entitlements or resources.
 +import SwiftUI
 +import UniformTypeIdentifiers
@@ -53433,8 +54835,16 @@ index 0000000..aad88e6
 +            Button {
 +              model.open(.computerStatus, ["botId": bot.id])
 +            } label: {
-+              Label(bot.name, systemImage: "desktopcomputer")
++              HStack(spacing: 12) {
++                DuetIconBadge(symbol: "desktopcomputer")
++                Text(bot.name).font(DuetLook.font(.body, 400)).foregroundStyle(DuetLook.ink)
++                Spacer()
++                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
++                  .foregroundStyle(DuetLook.faintInk)
++              }
++              .contentShape(Rectangle())
 +            }
++            .duetCardRow()
 +          }
 +        }
 +      }
@@ -53445,6 +54855,7 @@ index 0000000..aad88e6
 +            UIApplication.shared.open(url)
 +          }
 +        }
++        .duetCardRow()
 +        if model.params["permission"] == "calendar" { link(.calendar, "查看日程") }
 +        if model.params["permission"] == nil { link(.folders) }
 +      }
@@ -53461,6 +54872,8 @@ index 0000000..aad88e6
 +            if enabled { model.verify(save) } else { save() }
 +          }
 +        ))
++        .tint(DuetLook.ink)
++        .duetCardRow()
 +        link(.folders)
 +        link(.startup, "屏幕常亮")
 +        link(.computers, "管理已连接的设备")
@@ -53469,9 +54882,9 @@ index 0000000..aad88e6
 +      }
 +    case .phoneApps:
 +      Section {
-+        Button("日历") { model.open(.thisPhone, ["permission": "calendar"]) }
-+        Button("通讯录") { model.open(.thisPhone, ["permission": "contacts"]) }
-+        Button("提醒事项") { model.open(.thisPhone, ["permission": "reminders"]) }
++        Button("日历") { model.open(.thisPhone, ["permission": "calendar"]) }.duetCardRow()
++        Button("通讯录") { model.open(.thisPhone, ["permission": "contacts"]) }.duetCardRow()
++        Button("提醒事项") { model.open(.thisPhone, ["permission": "reminders"]) }.duetCardRow()
 +        link(.browser, "浏览器")
 +        link(.folders, "文件")
 +        link(.mail)
@@ -53514,8 +54927,9 @@ index 0000000..aad88e6
 +          .swipeActions {
 +            Button("移除", role: .destructive) { save(bookmarks.filter { $0 != data }) }
 +          }
++          .duetCardRow()
 +      }
-+      Button("添加文件夹") { picking = true }
++      Button("添加文件夹") { picking = true }.duetCardRow()
 +    } footer: {
 +      Text("仅记录你在此 iPhone 上选择的文件夹。向左轻扫可撤销访问。")
 +    }
@@ -53539,10 +54953,10 @@ index 0000000..aad88e6
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Settings/NativePreferences.swift b/apps/mobile/modules/rakazo-native-shell/ios/Settings/NativePreferences.swift
 new file mode 100644
-index 0000000..7b734bc
+index 0000000..bf7c3b4
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Settings/NativePreferences.swift
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,459 @@
 +// RakazoNativeShell pod, SwiftUI + UIKit. Application icons come from with-alternate-app-icons.
 +import SwiftUI
 +import UIKit
@@ -53568,6 +54982,18 @@ index 0000000..7b734bc
 +  }
 +
 +  @ViewBuilder
++  private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
++    Group { content() }.duetCardRow()
++  }
++
++  @ViewBuilder
++  private func footer(_ text: String) -> some View {
++    Text(text)
++      .font(DuetLook.font(.footnote))
++      .foregroundStyle(DuetLook.mutedInk)
++  }
++
++  @ViewBuilder
 +  var body: some View {
 +    switch model.page {
 +    case .settings, .search: root
@@ -53577,38 +55003,59 @@ index 0000000..7b734bc
 +    case .haptics: haptics
 +    case .badges:
 +      Section {
-+        Picker("角标", selection: setting("badgeStyle", "numbers")) {
-+          Text("关闭").tag("none")
-+          Text("圆点").tag("dots")
-+          Text("数字").tag("numbers")
-+        }.pickerStyle(.inline)
++        card {
++          Picker("角标", selection: setting("badgeStyle", "numbers")) {
++            Text("关闭").tag("none")
++            Text("圆点").tag("dots")
++            Text("数字").tag("numbers")
++          }
++          .pickerStyle(.menu)
++          .tint(DuetLook.mutedInk)
++        }
++      } footer: {
++        footer("任务与频道在标签页上显示未读的样式。")
 +      }
 +    case .motion:
 +      Section {
-+        Picker("应用动效", selection: setting("reduceMotion", false)) {
-+          Text("跟随系统").tag(false)
-+          Text("减弱").tag(true)
-+        }.pickerStyle(.inline)
++        card {
++          Picker("应用动效", selection: setting("reduceMotion", false)) {
++            Text("跟随系统").tag(false)
++            Text("减弱").tag(true)
++          }
++          .pickerStyle(.menu)
++          .tint(DuetLook.mutedInk)
++        }
 +      } footer: {
-+        Text("减少应用中的动画效果，或跟随你的系统设置。")
++        footer("减少应用中的动画效果，或跟随你的系统设置。")
 +      }
 +    case .width:
 +      Section {
-+        Picker("对话记录宽度", selection: setting("transcriptWidth", "wide")) {
-+          Text("窄").tag("narrow")
-+          Text("中等").tag("medium")
-+          Text("宽").tag("wide")
-+        }.pickerStyle(.inline)
++        card {
++          Picker("对话记录宽度", selection: setting("transcriptWidth", "wide")) {
++            Text("窄").tag("narrow")
++            Text("中等").tag("medium")
++            Text("宽").tag("wide")
++          }
++          .pickerStyle(.menu)
++          .tint(DuetLook.mutedInk)
++        }
 +      } footer: {
-+        Text("对话和消息输入框可达到的最大宽度。")
++        footer("对话和消息输入框可达到的最大宽度。")
 +      }
 +    case .voice:
-+      Section("朗读") {
-+        Picker("语速", selection: setting("voiceRate", 1.0)) {
-+          ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
-+            Text(rate.formatted() + "×").tag(rate)
++      Section {
++        card {
++          Picker("语速", selection: setting("voiceRate", 1.0)) {
++            ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
++              Text(rate.formatted() + "×").tag(rate)
++            }
 +          }
++          .pickerStyle(.menu)
++          .tint(DuetLook.mutedInk)
 +        }
++      } header: {
++        Text("朗读").font(DuetLook.font(.footnote, 600)).foregroundStyle(DuetLook.mutedInk)
++          .textCase(nil)
 +      }
 +      Section {
 +        link(.language)
@@ -53617,36 +55064,64 @@ index 0000000..7b734bc
 +      }
 +    case .startup:
 +      Section {
-+        Picker("启动时打开", selection: setting("startupTab", "home")) {
-+          Text("首页").tag("home")
-+          Text("任务").tag("tasks")
-+          Text("创建").tag("create")
-+          Text("设置").tag("settings")
++        card {
++          Picker("启动时打开", selection: setting("startupTab", "home")) {
++            Text("首页").tag("home")
++            Text("任务").tag("tasks")
++            Text("创建").tag("create")
++            Text("设置").tag("settings")
++          }
++          .pickerStyle(.menu)
++          .tint(DuetLook.mutedInk)
 +        }
-+        Toggle("使用时保持屏幕常亮", isOn: setting("computer.keepAwake", false))
++        card {
++          Toggle("使用时保持屏幕常亮", isOn: setting("computer.keepAwake", false))
++            .tint(DuetLook.ink)
++        }
 +      }
 +    case .writing:
 +      Section {
-+        Toggle("检查拼写", isOn: setting("checkSpelling", true))
-+        Toggle("自动更正", isOn: setting("autocorrect", true))
++        card {
++          Toggle("检查拼写", isOn: setting("checkSpelling", true)).tint(DuetLook.ink)
++        }
++        card {
++          Toggle("自动更正", isOn: setting("autocorrect", true)).tint(DuetLook.ink)
++        }
 +        link(.instructions)
 +      }
 +    case .shortcut:
 +      Section {
-+        Button("给 Pig 发消息") { context.draft("") }
-+        Button("语音对话") {
-+          guard let main = context.channels.first(where: { $0.isMain }) ?? context.channels.first(where: { !$0.isGroup }) else {
-+            context.open("new-bot")
-+            return
++        card {
++          Button(action: { context.draft("") }) {
++            DuetButtonRow(title: "给 Pig 发消息", symbol: "bubble.left", tone: .chat)
 +          }
-+          context.open("voice-call", main.destination)
++          .buttonStyle(DuetPressStyle(scale: 0.985))
++        }
++        card {
++          Button(action: {
++            guard let main = context.channels.first(where: { $0.isMain })
++              ?? context.channels.first(where: { !$0.isGroup })
++            else {
++              context.open("new-bot")
++              return
++            }
++            context.open("voice-call", main.destination)
++          }) {
++            DuetButtonRow(title: "语音对话", symbol: "waveform", tone: .chat)
++          }
++          .buttonStyle(DuetPressStyle(scale: 0.985))
 +        }
 +      } footer: {
-+        Text("在“设置”的操作按钮中选择 Pig Duet 快捷指令，或将这两个控件添加到控制中心。")
++        footer("在“设置”的操作按钮中选择 Pig Duet 快捷指令，或将这两个控件添加到控制中心。")
 +      }
 +    case .privacy:
 +      Section {
-+        Button("数据使用说明") { context.open("privacy-notice") }
++        card {
++          Button(action: { context.open("privacy-notice") }) {
++            DuetButtonRow(title: "数据使用说明", symbol: "lock", tone: .docs)
++          }
++          .buttonStyle(DuetPressStyle(scale: 0.985))
++        }
 +        link(.aiDataSharing)
 +        link(.network)
 +        link(.otherDevices)
@@ -53659,9 +55134,13 @@ index 0000000..7b734bc
 +      }
 +    case .browser:
 +      Section {
-+        Picker("打开条款与政策链接", selection: setting("browserTarget", "system")) {
-+          Text("默认浏览器").tag("system")
-+          Text("应用内浏览器").tag("inApp")
++        card {
++          Picker("打开条款与政策链接", selection: setting("browserTarget", "system")) {
++            Text("默认浏览器").tag("system")
++            Text("应用内浏览器").tag("inApp")
++          }
++          .pickerStyle(.menu)
++          .tint(DuetLook.mutedInk)
 +        }
 +        link(.network)
 +        link(.savedLogins)
@@ -53670,8 +55149,28 @@ index 0000000..7b734bc
 +      }
 +    case .about:
 +      Section {
-+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-+        LabeledContent("Pig Duet", value: version ?? "")
++        card {
++          HStack(spacing: 12) {
++            DuetIconBadge(symbol: "sparkles", tone: .accent, size: 36)
++            VStack(alignment: .leading, spacing: 2) {
++              Text("Pig Duet")
++                .font(DuetLook.font(.cardTitle, 600, .serif))
++                .foregroundStyle(DuetLook.ink)
++              Text(
++                "版本 "
++                  + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
++                    ?? "")
++                  + " ("
++                  + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
++                  + ")"
++              )
++              .font(DuetLook.font(.footnote))
++              .foregroundStyle(DuetLook.mutedInk)
++            }
++            Spacer()
++          }
++          .padding(.vertical, 4)
++        }
 +        link(.whatsNew)
 +        link(.onboarding)
 +        link(.feedback)
@@ -53685,17 +55184,27 @@ index 0000000..7b734bc
 +      let suggestions = model.memoryOption("generate")
 +      let files = model.memoryOption("search")
 +      Section {
-+        Toggle("接收助手生成的记忆建议", isOn: suggestions)
-+        Toggle("读取和搜索记忆文件", isOn: files)
++        card {
++          Toggle("接收助手生成的记忆建议", isOn: suggestions).tint(DuetLook.ink)
++        }
++        card {
++          Toggle("读取和搜索记忆文件", isOn: files).tint(DuetLook.ink)
++        }
 +        if suggestions.wrappedValue || files.wrappedValue {
-+          Button("暂停本机记忆访问") {
-+            model.confirm("在这台 iPhone 上停止读取记忆文件和建议？") { model.pauseMemory() }
++          card {
++            Button {
++              model.confirm("在这台 iPhone 上停止读取记忆文件和建议？") { model.pauseMemory() }
++            } label: {
++              DuetButtonRow(title: "暂停本机记忆访问", symbol: "pause.circle", tone: .accent)
++            }
++            .buttonStyle(DuetPressStyle(scale: 0.985))
 +          }
 +        }
 +      } header: {
-+        Text("这台 iPhone")
++        Text("这台 iPhone").font(DuetLook.font(.footnote, 600)).foregroundStyle(DuetLook.mutedInk)
++          .textCase(nil)
 +      } footer: {
-+        Text("仅控制本机访问。要停止向记忆服务共享数据，请在“AI 数据共享”中撤销授权。")
++        footer("仅控制本机访问。要停止向记忆服务共享数据，请在“AI 数据共享”中撤销授权。")
 +      }
 +      Section { link(.aiDataSharing) }
 +    default: EmptyView()
@@ -53705,8 +55214,12 @@ index 0000000..7b734bc
 +  private var root: some View {
 +    Group {
 +      Section {
-+        PreferenceLink(page: .account, model: model, symbol: "person.crop.circle",
-+          label: context.accountName.isEmpty ? "账户" : context.accountName)
++        card {
++          Button { model.open(.account) } label: {
++            DuetAccountHeader(name: context.accountName)
++          }
++          .buttonStyle(DuetPressStyle(scale: 0.985))
++        }
 +        link(.usage, "chart.bar")
 +      }
 +      Section {
@@ -53757,10 +55270,14 @@ index 0000000..7b734bc
 +  private var appearance: some View {
 +    Group {
 +      Section {
-+        Picker("主题", selection: setting("appearance", "system")) {
-+          Text("跟随系统").tag("system")
-+          Text("浅色").tag("light")
-+          Text("深色").tag("dark")
++        card {
++          Picker("主题", selection: setting("appearance", "system")) {
++            Text("跟随系统").tag("system")
++            Text("浅色").tag("light")
++            Text("深色").tag("dark")
++          }
++          .pickerStyle(.menu)
++          .tint(DuetLook.mutedInk)
 +        }
 +        link(.appIcon)
 +        link(.avatarGeneration)
@@ -53768,7 +55285,21 @@ index 0000000..7b734bc
 +      }
 +      Section {
 +        let size = setting("transcriptTextSize", 16)
-+        Stepper("对话字号  \(size.wrappedValue)", value: size, in: 14...18)
++        card {
++          Stepper(value: size, in: 14...18) {
++            HStack(spacing: 12) {
++              DuetIconBadge(symbol: "textformat.size")
++              Text("对话字号")
++                .font(DuetLook.font(.body, 400))
++                .foregroundStyle(DuetLook.ink)
++              Spacer()
++              Text("\(size.wrappedValue)")
++                .font(DuetLook.font(.secondary))
++                .foregroundStyle(DuetLook.mutedInk)
++                .monospacedDigit()
++            }
++          }
++        }
 +        link(.width)
 +        link(.badges)
 +      }
@@ -53783,26 +55314,41 @@ index 0000000..7b734bc
 +        ("cap", "棒球帽"), ("tie", "领带"), ("bow-tie", "领结"), ("scarf", "围巾"),
 +        ("flower", "花朵"), ("sprout", "嫩芽"), ("feet", "脚印"),
 +      ]
-+      ForEach(choices, id: \.0) { key, title in
-+        let icon: String? = key.isEmpty ? nil : "AppIcon-" + key
-+        Button {
-+          Task {
-+            do {
-+              try await UIApplication.shared.setAlternateIconName(icon)
-+              alternateIcon = UIApplication.shared.alternateIconName
-+            } catch { model.message = "无法更改应用图标。请稍后再试。" }
-+          }
-+        } label: {
-+          HStack {
-+            Text(title)
-+            Spacer()
-+            if alternateIcon == icon { Image(systemName: "checkmark") }
++      Section {
++        ForEach(choices, id: \.0) { key, title in
++          let icon: String? = key.isEmpty ? nil : "AppIcon-" + key
++          card {
++            Button {
++              Task {
++                do {
++                  try await UIApplication.shared.setAlternateIconName(icon)
++                  alternateIcon = UIApplication.shared.alternateIconName
++                } catch { model.message = "无法更改应用图标。请稍后再试。" }
++              }
++            } label: {
++              HStack(spacing: 12) {
++                DuetIconBadge(symbol: "app.badge", tone: .docs)
++                Text(title)
++                  .font(DuetLook.font(.body, 400))
++                  .foregroundStyle(DuetLook.ink)
++                Spacer()
++                if alternateIcon == icon {
++                  Image(systemName: "checkmark")
++                    .font(.system(size: 14, weight: .semibold))
++                    .foregroundStyle(DuetLook.workingInk)
++                }
++              }
++              .contentShape(Rectangle())
++            }
++            .buttonStyle(DuetPressStyle(scale: 0.985))
++            .accessibilityAddTraits(alternateIcon == icon ? .isSelected : [])
 +          }
 +        }
-+        .accessibilityAddTraits(alternateIcon == icon ? .isSelected : [])
 +      }
 +    } else {
 +      Text("此设备不支持更改应用图标。")
++        .foregroundStyle(DuetLook.mutedInk)
++        .duetCardRow()
 +    }
 +  }
 +
@@ -53814,37 +55360,68 @@ index 0000000..7b734bc
 +      ("toolbarTap", "点按工具栏"), ("approvalAppear", "收到审批请求"),
 +    ]
 +    return Group {
-+      Section { Toggle("触感反馈", isOn: enabled) }
++      Section {
++        card {
++          Toggle("触感反馈", isOn: enabled).tint(DuetLook.ink)
++        }
++      }
 +      if enabled.wrappedValue {
-+        Section("强度") {
++        Section {
 +          ForEach(surfaces, id: \.0) { key, title in
 +            let level = setting("haptic." + key, 2)
-+            Picker(title, selection: Binding(
-+              get: { level.wrappedValue },
-+              set: { value in
-+                level.wrappedValue = value
-+                guard value > 0 else { return }
-+                let style: UIImpactFeedbackGenerator.FeedbackStyle = value == 1 ? .light : (value == 2 ? .medium : .heavy)
-+                UIImpactFeedbackGenerator(style: style).impactOccurred()
++            card {
++              Picker(title, selection: Binding(
++                get: { level.wrappedValue },
++                set: { value in
++                  level.wrappedValue = value
++                  guard value > 0 else { return }
++                  let style: UIImpactFeedbackGenerator.FeedbackStyle = value == 1 ? .light
++                    : (value == 2 ? .medium : .heavy)
++                  UIImpactFeedbackGenerator(style: style).impactOccurred()
++                }
++              )) {
++                Text("关闭").tag(0)
++                Text("轻").tag(1)
++                Text("标准").tag(2)
++                Text("强").tag(3)
 +              }
-+            )) {
-+              Text("关闭").tag(0)
-+              Text("轻").tag(1)
-+              Text("标准").tag(2)
-+              Text("强").tag(3)
++              .pickerStyle(.menu)
++              .tint(DuetLook.mutedInk)
 +            }
 +          }
++        } header: {
++          Text("强度").font(DuetLook.font(.footnote, 600)).foregroundStyle(DuetLook.mutedInk)
++            .textCase(nil)
 +        }
 +      }
 +    }
 +  }
 +}
++
++/// A single warm card button row inside a grouped settings list.
++@MainActor
++private struct DuetButtonRow: View {
++  let title: String
++  let symbol: String
++  var tone: DuetTone? = nil
++
++  var body: some View {
++    HStack(spacing: 12) {
++      DuetIconBadge(symbol: symbol, tone: tone)
++      Text(title)
++        .font(DuetLook.font(.body, 400))
++        .foregroundStyle(DuetLook.ink)
++      Spacer()
++    }
++    .contentShape(Rectangle())
++  }
++}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Settings/NotificationPreferences.swift b/apps/mobile/modules/rakazo-native-shell/ios/Settings/NotificationPreferences.swift
 new file mode 100644
-index 0000000..b7acde2
+index 0000000..0772d66
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Settings/NotificationPreferences.swift
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,97 @@
 +// RakazoNativeShell pod, SwiftUI + UIKit. Uses WidgetRefresh and the existing widget App Group.
 +import SwiftUI
 +import UIKit
@@ -53875,20 +55452,35 @@ index 0000000..b7acde2
 +  var body: some View {
 +    if model.page == .notifications {
 +      Section {
-+        Button("系统通知设置") {
++        Button {
 +          if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
 +            UIApplication.shared.open(url)
 +          }
++        } label: {
++          HStack(spacing: 12) {
++            DuetIconBadge(symbol: "bell", tone: .chat)
++            Text("系统通知设置").font(DuetLook.font(.body, 400)).foregroundStyle(DuetLook.ink)
++            Spacer()
++            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
++              .foregroundStyle(DuetLook.faintInk)
++          }
++          .contentShape(Rectangle())
 +        }
++        .duetCardRow()
 +        PreferenceLink(page: .badges, model: model)
 +        PreferenceLink(page: .chatPreferences, model: model, label: "通知声音")
 +      }
 +      Section {
 +        Toggle("在锁定屏幕上显示详情", isOn: sharedValue("aibo_settings_link_lock_screen", false))
++          .tint(DuetLook.ink)
++          .duetCardRow()
 +          .disabled(shared == nil)
 +        PreferenceLink(page: .quietHours, model: model)
 +      } footer: {
-+        if shared == nil { Text("此安装未启用与小组件共享设置。锁屏详情保持隐藏。") }
++        if shared == nil {
++          Text("此安装未启用与小组件共享设置。锁屏详情保持隐藏。")
++            .font(DuetLook.font(.footnote)).foregroundStyle(DuetLook.mutedInk)
++        }
 +      }
 +    } else if shared != nil {
 +      quietHours
@@ -53909,24 +55501,30 @@ index 0000000..b7acde2
 +    )
 +    let end = (start.wrappedValue + hours.wrappedValue * 60) % 1440
 +    return Section {
-+      Toggle("启用安静时段", isOn: enabled)
++      Toggle("启用安静时段", isOn: enabled).tint(DuetLook.ink).duetCardRow()
 +      if enabled.wrappedValue {
 +        DatePicker("开始", selection: from, displayedComponents: .hourAndMinute)
 +          .environment(\.timeZone, clock)
++          .duetCardRow()
 +        Stepper("持续 \(hours.wrappedValue) 小时", value: hours, in: 1...21)
++          .duetCardRow()
 +        LabeledContent("结束", value: String(format: "%02d:%02d", end / 60, end % 60))
++          .duetCardRow()
 +      }
 +    } footer: {
-+      if enabled.wrappedValue { Text("按这台 iPhone 的当地时间静音，晨间简报顺延至结束时。") }
++      if enabled.wrappedValue {
++        Text("按这台 iPhone 的当地时间静音，晨间简报顺延至结束时。")
++          .font(DuetLook.font(.footnote)).foregroundStyle(DuetLook.mutedInk)
++      }
 +    }
 +  }
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Settings/PreferenceIndex.swift b/apps/mobile/modules/rakazo-native-shell/ios/Settings/PreferenceIndex.swift
 new file mode 100644
-index 0000000..8362358
+index 0000000..14bea66
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Settings/PreferenceIndex.swift
-@@ -0,0 +1,481 @@
+@@ -0,0 +1,528 @@
 +// RakazoNativeShell pod, Foundation only. The settings index is compiled into the app.
 +import Foundation
 +
@@ -54408,12 +56006,59 @@ index 0000000..8362358
 +    return found.sorted { $0.1 < $1.1 }.map { $0.0 }
 +  }
 +}
++
++extension PreferencePage {
++  /// The Duet icon tile beside this page in lists.
++  var symbol: String {
++    switch self {
++    case .account, .profile, .spaceMembers, .organization, .organizationMembers: return "person.crop.circle"
++    case .usage, .billing, .wallet, .spendingLimit, .dataExport: return "chart.bar"
++    case .general: return "gearshape"
++    case .appearance, .appIcon: return "circle.lefthalf.filled"
++    case .notifications, .quietHours, .badges: return "bell"
++    case .voice, .meetings, .meetingTranscript, .meetingCalendar, .feedback: return "waveform"
++    case .memory, .memoryNote, .importMemory: return "brain"
++    case .instructions, .messaging, .peerChat, .teamConversation: return "text.bubble"
++    case .approvals, .approvalRuleAdd, .rulesDomains: return "checkmark.shield"
++    case .integrations, .integrationSetup, .botConnectors, .connections, .mcpServer, .botTemplate,
++         .botTemplates, .botTemplatesShare, .toolSource:
++      return "square.grid.2x2"
++    case .skills, .skill, .plugin, .labs, .agentImport: return "puzzlepiece.extension"
++    case .models, .modelPicker, .modelSettings, .botModel, .chatModel, .modelConnection: return "cpu"
++    case .computers, .otherDevices, .pairedDevice, .pairDevice, .thisPhone, .phoneApps, .computerStatus,
++         .folders:
++      return "desktopcomputer"
++    case .privacy, .aiDataSharing, .vault, .savedLogins, .network, .deleteAccount, .changePassword:
++      return "lock"
++    case .invite, .signIn: return "person.badge.plus"
++    case .about, .whatsNew, .legal, .server, .onboarding, .signupSurvey: return "info.circle"
++    case .language: return "globe"
++    case .timeZone, .routines, .tasks: return "clock"
++    case .chatPreferences, .writing: return "bubble.left"
++    case .shareSuggestions: return "square.and.arrow.up"
++    case .haptics, .motion: return "sparkles"
++    case .startup: return "power"
++    case .shortcut: return "command"
++    case .browser, .home: return "safari"
++    case .botProfile: return "square.and.arrow.up"
++    case .archivedBots: return "archivebox"
++    case .avatarGeneration: return "photo.artframe"
++    case .width: return "arrow.left.and.right"
++    case .mail: return "envelope"
++    case .calendar: return "calendar"
++    case .collections: return "bookmark"
++    case .coding: return "chevron.left.forwardslash.chevron.right"
++    case .space, .spaces, .organizationModels: return "square.stack.3d.up"
++    case .settings, .search, .signOut: return "gearshape"
++    }
++  }
++}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Settings/RakazoSettingsViewController.swift b/apps/mobile/modules/rakazo-native-shell/ios/Settings/RakazoSettingsViewController.swift
 new file mode 100644
-index 0000000..3dcee31
+index 0000000..8589888
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Settings/RakazoSettingsViewController.swift
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,326 @@
 +// RakazoNativeShell pod, UIKit + SwiftUI + LocalAuthentication. No added resources.
 +import LocalAuthentication
 +import SwiftUI
@@ -54441,7 +56086,7 @@ index 0000000..3dcee31
 +    addChild(host)
 +    host.view.fill(view)
 +    host.didMove(toParent: self)
-+    view.backgroundColor = .systemGroupedBackground
++    view.backgroundColor = UIColor(DuetLook.settingsGround)
 +    if model.page == .settings || model.page == .search {
 +      let search = UISearchController(searchResultsController: nil)
 +      search.searchResultsUpdater = self
@@ -54451,6 +56096,7 @@ index 0000000..3dcee31
 +      navigationItem.searchController = search
 +      navigationItem.hidesSearchBarWhenScrolling = false
 +      definesPresentationContext = true
++      search.searchBar.searchTextField.backgroundColor = UIColor(DuetLook.card)
 +    }
 +  }
 +
@@ -54741,10 +56387,10 @@ index 0000000..3dcee31
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/Settings/SettingsList.swift b/apps/mobile/modules/rakazo-native-shell/ios/Settings/SettingsList.swift
 new file mode 100644
-index 0000000..fdb5a40
+index 0000000..c746778
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/Settings/SettingsList.swift
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,310 @@
 +// RakazoNativeShell pod, SwiftUI + UIKit. No added resources.
 +import Combine
 +import SwiftUI
@@ -54774,9 +56420,18 @@ index 0000000..fdb5a40
 +                PreferenceControl(model: model, row: group.rows[i])
 +              }
 +            } header: {
-+              if let title = group.title { Text(title) }
++              if let title = group.title {
++                Text(title)
++                  .font(DuetLook.font(.footnote, 600))
++                  .foregroundStyle(DuetLook.mutedInk)
++                  .textCase(nil)
++              }
 +            } footer: {
-+              if let footer = group.footer { Text(footer) }
++              if let footer = group.footer {
++                Text(footer)
++                  .font(DuetLook.font(.footnote))
++                  .foregroundStyle(DuetLook.mutedInk)
++              }
 +            }
 +          }
 +        }
@@ -54785,6 +56440,7 @@ index 0000000..fdb5a40
 +      }
 +    }
 +    .listStyle(.insetGrouped)
++    .duetList()
 +    .scrollDismissesKeyboard(.interactively)
 +    .refreshable { await model.refreshAndWait() }
 +    .onReceive(model.context.$revision.dropFirst()) { _ in
@@ -54822,7 +56478,7 @@ index 0000000..fdb5a40
 +    let found = PreferenceIndex.results(model.query)
 +    Section {
 +      if found.isEmpty {
-+        Text("无结果").foregroundStyle(.secondary)
++        Text("无结果").foregroundStyle(DuetLook.mutedInk).duetCardRow()
 +      }
 +      ForEach(found, id: \.self) { page in
 +        PreferenceLink(page: page, model: model)
@@ -54835,8 +56491,15 @@ index 0000000..fdb5a40
 +        model.owner?.navigationItem.searchController?.isActive = false
 +        model.context.draft(question)
 +      } label: {
-+        Label("询问 Pig", systemImage: "bubble.left")
++        HStack(spacing: 10) {
++          DuetIconBadge(symbol: "bubble.left", tone: .chat)
++          Text("询问 Pig").foregroundStyle(DuetLook.ink)
++          Spacer()
++        }
++        .padding(.vertical, 3)
++        .contentShape(Rectangle())
 +      }
++      .duetCardRow()
 +      .accessibilityHint("在对话中打开草稿")
 +    }
 +  }
@@ -54854,17 +56517,32 @@ index 0000000..fdb5a40
 +    Button {
 +      model.open(page)
 +    } label: {
-+      HStack {
-+        if let symbol { Image(systemName: symbol).frame(width: 24) }
-+        Text(label ?? page.title).foregroundStyle(.primary)
-+        Spacer()
-+        if let value { Text(value).foregroundStyle(.secondary) }
-+        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
++      HStack(spacing: 12) {
++        if let symbol {
++          DuetIconBadge(symbol: symbol)
++        } else {
++          DuetIconBadge(symbol: page.symbol)
++        }
++        Text(label ?? page.title)
++          .font(DuetLook.font(.body, 400))
++          .foregroundStyle(DuetLook.ink)
++          .lineLimit(1)
++        Spacer(minLength: 8)
++        if let value {
++          Text(value)
++            .font(DuetLook.font(.secondary))
++            .foregroundStyle(DuetLook.mutedInk)
++            .lineLimit(1)
++        }
++        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
++          .foregroundStyle(DuetLook.faintInk)
 +          .accessibilityHidden(true)
 +      }
++      .padding(.vertical, 4)
 +      .contentShape(Rectangle())
 +    }
-+    .buttonStyle(.plain)
++    .buttonStyle(DuetPressStyle(scale: 0.985))
++    .duetCardRow()
 +  }
 +}
 +
@@ -54875,54 +56553,62 @@ index 0000000..fdb5a40
 +
 +  @ViewBuilder
 +  var body: some View {
-+    if let toggle = row.toggle {
-+      Toggle(isOn: Binding(
-+        get: { toggle },
-+        set: { model.choose(row, value: $0 ? "true" : "false") }
-+      )) { label }
-+    } else if let options = row.options {
-+      Picker(selection: Binding(
-+        get: { row.value ?? "" },
-+        set: { model.choose(row, value: $0) }
-+      )) {
-+        ForEach(options, id: \.value) { option in
-+          Text(option.title).tag(option.value)
++    Group {
++      if let toggle = row.toggle {
++        Toggle(isOn: Binding(
++          get: { toggle },
++          set: { model.choose(row, value: $0 ? "true" : "false") }
++        )) { label }
++        .tint(DuetLook.ink)
++      } else if let options = row.options {
++        Picker(selection: Binding(
++          get: { row.value ?? "" },
++          set: { model.choose(row, value: $0) }
++        )) {
++          ForEach(options, id: \.value) { option in
++            Text(option.title).tag(option.value)
++          }
++        } label: {
++          label
 +        }
-+      } label: {
-+        label
-+      }
-+      .pickerStyle(.menu)
-+    } else if row.route != nil || row.action != nil {
-+      Button(role: row.destructive == true ? .destructive : nil) {
-+        model.choose(row)
-+      } label: {
++        .pickerStyle(.menu)
++        .tint(DuetLook.mutedInk)
++      } else if row.route != nil || row.action != nil {
++        Button(role: row.destructive == true ? .destructive : nil) {
++          model.choose(row)
++        } label: {
++          HStack(spacing: 10) {
++            label
++            Spacer()
++            if let value = row.value {
++              Text(value).font(DuetLook.font(.secondary)).foregroundStyle(DuetLook.mutedInk)
++            }
++            if row.route != nil {
++              Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
++                .foregroundStyle(DuetLook.faintInk)
++                .accessibilityHidden(true)
++            }
++          }
++          .contentShape(Rectangle())
++        }
++      } else {
 +        HStack {
 +          label
-+          Spacer()
-+          if let value = row.value { Text(value).foregroundStyle(.secondary) }
-+          if row.route != nil {
-+            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-+              .accessibilityHidden(true)
++          if let value = row.value {
++            Spacer()
++            Text(value).font(DuetLook.font(.secondary)).foregroundStyle(DuetLook.mutedInk)
 +          }
-+        }
-+        .contentShape(Rectangle())
-+      }
-+    } else {
-+      HStack {
-+        label
-+        if let value = row.value {
-+          Spacer()
-+          Text(value).foregroundStyle(.secondary)
 +        }
 +      }
 +    }
++    .duetCardRow()
 +  }
 +
 +  private var label: some View {
-+    VStack(alignment: .leading, spacing: 4) {
-+      Text(row.title)
++    VStack(alignment: .leading, spacing: 3) {
++      Text(row.title).font(DuetLook.font(.body, 400)).foregroundStyle(DuetLook.ink)
 +      if let detail = row.detail {
-+        Text(detail).font(.footnote).foregroundStyle(.secondary)
++        Text(detail).font(DuetLook.font(.footnote)).foregroundStyle(DuetLook.mutedInk)
 +      }
 +    }
 +  }
@@ -54956,13 +56642,21 @@ index 0000000..fdb5a40
 +              get: { values[field.key] ?? "" },
 +              set: { values[field.key] = $0 }
 +            ))
++            .duetCardRow()
 +          } header: {
-+            if field.kind != "toggle" && field.kind != "choice" { Text(field.title) }
++            if field.kind != "toggle" && field.kind != "choice" {
++              Text(field.title).font(DuetLook.font(.footnote, 600)).foregroundStyle(DuetLook.mutedInk)
++            }
 +          }
 +        }
-+        if let detail = row.detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
-+        if let message = model.message { Text(message).foregroundStyle(.red).accessibilityAddTraits(.isStaticText) }
++        if let detail = row.detail {
++          Text(detail).font(DuetLook.font(.footnote)).foregroundStyle(DuetLook.mutedInk)
++        }
++        if let message = model.message { Text(message).foregroundStyle(DuetLook.danger).accessibilityAddTraits(.isStaticText) }
 +      }
++      .scrollContentBackground(.hidden)
++      .background(DuetLook.settingsGround.ignoresSafeArea())
++      .tint(DuetLook.ink)
 +      .disabled(model.saving)
 +      .navigationTitle(row.title)
 +      .navigationBarTitleDisplayMode(.inline)
@@ -55009,10 +56703,10 @@ index 0000000..fdb5a40
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/ios/WidgetBridge/DuetLook.swift b/apps/mobile/modules/rakazo-native-shell/ios/WidgetBridge/DuetLook.swift
 new file mode 100644
-index 0000000..2470b01
+index 0000000..f000653
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/ios/WidgetBridge/DuetLook.swift
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,163 @@
 +// RakazoNativeShell pod + RakazoWidgets. UIKit, SwiftUI, CoreText. Host Info.plist or the widget token resource.
 +import CoreText
 +import SwiftUI
@@ -55124,6 +56818,47 @@ index 0000000..2470b01
 +  static let ink = themed("ink", "ink", fallback: .label)
 +  static let accent = themed("ember", "peach", fallback: .systemOrange)
 +  static let clay = themed("clay", "peach", fallback: .systemOrange)
++
++  /// The Claude Duet surfaces from packages/ui-tokens duetWorkspaceTokens (light / dark).
++  static let settingsGround = duo(0xF6F5F1, 0x141414)
++  static let card = duo(0xFFFFFF, 0x21201F)
++  static let cardStroke = duoAlpha(0x1A1A1A, 0.05, 0xFFFFFF, 0.08)
++  static let warmFill = duo(0xEFECE6, 0x2D2C29)
++  static let field = duo(0xEAE7E0, 0x2C2B28)
++  static let mutedInk = duo(0x6F6B64, 0x9C9891)
++  static let faintInk = duo(0x918C84, 0x807C76)
++  static let hairline = duoAlpha(0x1A1918, 0.10, 0xFFFFFF, 0.12)
++  static let workingFill = duo(0xF4E3D7, 0x3A2A22)
++  static let workingInk = duo(0xB85432, 0xE08E6B)
++  static let peachFill = duo(0xF3CCBC, 0x4A3328)
++  static let peachInk = duo(0x1A1918, 0xF5EFEA)
++  static let link = duo(0x0C64C1, 0x459FFE)
++  static let danger = duo(0xC0392B, 0xFF6961)
++  static let rowFill = duo(0xF5F2EC, 0x262523)
++  static let sendFill = duo(0x1A1918, 0xF2F0EA)
++  static let sendInk = duo(0xFFFFFF, 0x1A1918)
++
++  static func duo(_ light: UInt32, _ dark: UInt32) -> Color {
++    Color(uiColor: uiDuo(light, dark))
++  }
++
++  static func duoAlpha(_ light: UInt32, _ la: CGFloat, _ dark: UInt32, _ da: CGFloat) -> Color {
++    Color(uiColor: UIColor { traits in
++      let value = traits.userInterfaceStyle == .dark ? dark : light
++      let alpha = traits.userInterfaceStyle == .dark ? da : la
++      return uiColor(value).withAlphaComponent(alpha)
++    })
++  }
++
++  static func uiDuo(_ light: UInt32, _ dark: UInt32) -> UIColor {
++    UIColor { traits in uiColor(traits.userInterfaceStyle == .dark ? dark : light) }
++  }
++
++  static func uiColor(_ value: UInt32) -> UIColor {
++    UIColor(
++      red: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
++      blue: CGFloat(value & 0xFF) / 255, alpha: 1)
++  }
 +
 +  private static func step(_ family: String, near target: CGFloat) -> CGFloat {
 +    let values = tokens.spacing[family]?.filter { $0 > 0 && abs($0 - target) <= 2 } ?? []
@@ -60259,10 +61994,10 @@ index 0000000..6a22596
 +}
 diff --git a/apps/mobile/modules/rakazo-native-shell/transcript.ts b/apps/mobile/modules/rakazo-native-shell/transcript.ts
 new file mode 100644
-index 0000000..de02431
+index 0000000..3bc909e
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-shell/transcript.ts
-@@ -0,0 +1,388 @@
+@@ -0,0 +1,416 @@
 +import {
 +  answerableAskMessageIds,
 +  containsLikelySecret,
@@ -60281,6 +62016,7 @@ index 0000000..de02431
 +import type { MobileMessage, MobileSnapshot } from "../../lib/api/mobile-types";
 +import { errorText } from "../../lib/api/user-error";
 +import { captureSessionScope } from "../../lib/api/verified-scope";
++import type { TranscriptFlight } from "../../lib/native/native-transcript";
 +import { openExternalUrl } from "../../lib/platform/open-url";
 +import { answerCard, cards } from "./card-actions";
 +import { nativeShell } from "./index";
@@ -60296,6 +62032,7 @@ index 0000000..de02431
 +  inverted: true;
 +  activity: string;
 +  jumpId?: string;
++  sendFlight?: TranscriptFlight | null;
 +  appearance: Record<string, unknown>;
 +  contentInsets: { top: number; bottom: number; left: number; right: number };
 +  onAction(event: { nativeEvent: Action }): void;
@@ -60307,6 +62044,7 @@ index 0000000..de02431
 +}: {
 +  DuetTokens: { bubbleSpacing: { maxWidthRatio: number }; rowSpacing: { regular: number } };
 +} = require("../../../../packages/ui-tokens/src/duet.ts");
++const SEND_FLIGHT_MS = 450;
 +const presentation: {
 +  transcriptRecord(key: string, id: string, values: object, seq?: number): RecordRow;
 +  secretPresentation(text: string): object;
@@ -60458,6 +62196,7 @@ index 0000000..de02431
 +    [snapshot, target.userId],
 +  );
 +  const records = useMemo(() => {
++    const now = Date.now();
 +    const result = messages.map((message) => {
 +      const { role, id, seq } = message;
 +      const own = role === "user" && (!message.author || message.author.id === target.userId);
@@ -60496,6 +62235,13 @@ index 0000000..de02431
 +    });
 +    for (const entry of awaiting) {
 +      const failed = entry.state === "failed";
++      const flightAt =
++        !failed &&
++        entry.createdAt &&
++        now >= entry.createdAt &&
++        now - entry.createdAt < SEND_FLIGHT_MS
++          ? entry.createdAt
++          : undefined;
 +      result.push(
 +        presentation.transcriptRecord(entry.localId, entry.localId, {
 +          role: "user",
@@ -60506,6 +62252,7 @@ index 0000000..de02431
 +          receipt: failed ? "未发送，点按重试" : "发送中…",
 +          failed,
 +          menu: failed ? { retry: "重试" } : {},
++          ...(flightAt !== undefined ? { flight: flightAt } : {}),
 +        }),
 +      );
 +    }
@@ -60593,11 +62340,27 @@ index 0000000..de02431
 +      pendingActions.current.delete(id);
 +    }
 +  }
++  const sendFlight = useMemo<TranscriptFlight | undefined>(() => {
++    const now = Date.now();
++    const entry = awaiting.find(
++      (item) =>
++        item.state !== "failed" && now >= item.createdAt && now - item.createdAt < SEND_FLIGHT_MS,
++    );
++    if (!entry) return undefined;
++    return {
++      fromRect: { x: 0, y: 0, width: 0, height: 0 },
++      toRect: null,
++      inkColor: palette.chatUser,
++      startedAt: entry.createdAt,
++      durationMs: SEND_FLIGHT_MS,
++    };
++  }, [awaiting, palette.chatUser]);
 +  return {
 +    inverted: true,
 +    threadId: target.threadId,
 +    messages: records,
 +    jumpId: target.messageId,
++    sendFlight: sendFlight ?? null,
 +    activity: connected ? "ready" : "reconnecting",
 +    // The native transcript starts its rows at x = 0; the same 16 pt gutter as the composer keeps
 +    // bubbles off the screen edge and keeps the task connector stem from being clipped.
@@ -62860,10 +64623,10 @@ index 0000000..c91e308
 +}
 diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoLineDrawingPlayer.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoLineDrawingPlayer.swift
 new file mode 100644
-index 0000000..3ac93d3
+index 0000000..e9ebe2e
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoLineDrawingPlayer.swift
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,283 @@
 +// RakazoNativeTranscript target · s.frameworks UIKit, QuartzCore · RakazoTranscriptAssets/drawings
 +import UIKit
 +
@@ -62988,6 +64751,9 @@ index 0000000..3ac93d3
 +  required init?(coder: NSCoder) { fatalError() }
 +
 +  override func sizeThatFits(_ size: CGSize) -> CGSize {
++    // A drawing whose key is missing from the catalog draws nothing: it must take no height, so
++    // an unknown `drawing:` image never leaves an empty square above the message text.
++    guard let clip, !clip.frames.isEmpty else { return .zero }
 +    let side = min(84, size.width)
 +    return CGSize(width: side, height: side)
 +  }
@@ -63033,6 +64799,8 @@ index 0000000..3ac93d3
 +      self.name = key
 +      clip = LineDrawing.load(key, custom: custom)
 +      canvas.isHidden = clip == nil
++      isHidden = clip == nil
++      invalidateIntrinsicContentSize()
 +      replay()
 +    } else {
 +      drawStep()
@@ -63996,10 +65764,10 @@ index 0000000..a437295
 +}
 diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoMarkdownView.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoMarkdownView.swift
 new file mode 100644
-index 0000000..c14a5b9
+index 0000000..99527fa
 --- /dev/null
 +++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoMarkdownView.swift
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,220 @@
 +// RakazoNativeTranscript target. UIKit / QuartzCore. Uses fonts, localized copy and drawings from the transcript bundle.
 +import UIKit
 +
@@ -64173,9 +65941,17 @@ index 0000000..c14a5b9
 +    var frames = [CGRect]()
 +    var height: CGFloat = 0
 +    var widest: CGFloat = 0
++    var placed = false
 +    for (index, child) in children.enumerated() {
 +      let block = blocks[index]
-+      if index > 0 {
++      let size = block == .rule ? CGSize(width: width, height: 1) : child.sizeThatFits(limit)
++      // A drawing that could not be found measures zero: skip it and its block gap entirely so
++      // the bubble keeps no empty square above its text.
++      if size.height <= 0 || size.width <= 0 || child.isHidden {
++        frames.append(.zero)
++        continue
++      }
++      if placed {
 +        switch (blocks[index - 1], block) {
 +        case (.list, .list): height += 3
 +        case (.heading, _): height += 6
@@ -64183,10 +65959,10 @@ index 0000000..c14a5b9
 +        default: height += 10
 +        }
 +      }
-+      let size = block == .rule ? CGSize(width: width, height: 1) : child.sizeThatFits(limit)
 +      frames.append(CGRect(x: 0, y: height, width: size.width, height: size.height))
 +      widest = max(widest, size.width)
 +      height += size.height
++      placed = true
 +    }
 +    let layout = Layout(width: width, size: CGSize(width: min(width, ceil(widest)), height: ceil(height)), frames: frames)
 +    measured = layout
@@ -65070,7 +66846,7 @@ index 0000000..73dd6b1
 +  }
 +}
 diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoSendFlight.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoSendFlight.swift
-index be54842..966fd63 100644
+index be54842..ecd03d0 100644
 --- a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoSendFlight.swift
 +++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoSendFlight.swift
 @@ -1,3 +1,4 @@
@@ -65078,7 +66854,17 @@ index be54842..966fd63 100644
  import UIKit
  
  /// One clock per send, even when the pending bubble moves from the live header
-@@ -28,7 +29,6 @@ final class RakazoSendFlight: NSObject, CAAnimationDelegate {
+@@ -19,8 +20,7 @@ final class RakazoSendFlight: NSObject, CAAnimationDelegate {
+ 
+   init?(request: TranscriptFlight) {
+     let age = max(0, Date().timeIntervalSince1970 * 1000 - request.startedAt)
+-    guard let stamp = Int64(exactly: request.startedAt), request.durationMs > age,
+-      !request.fromRect.isEmpty else { return nil }
++    guard let stamp = Int64(exactly: request.startedAt), request.durationMs > age else { return nil }
+     self.request = request
+     marker = "nt:flight:\(stamp)"
+     deadline = CACurrentMediaTime() + (request.durationMs - age) / 1000
+@@ -28,7 +28,6 @@ final class RakazoSendFlight: NSObject, CAAnimationDelegate {
      overlay.isUserInteractionEnabled = false
      overlay.accessibilityElementsHidden = true
      overlay.clipsToBounds = true
@@ -65086,7 +66872,7 @@ index be54842..966fd63 100644
      overlay.layer.cornerCurve = .continuous
      overlay.layer.addSublayer(ink)
    }
-@@ -42,11 +42,18 @@ final class RakazoSendFlight: NSObject, CAAnimationDelegate {
+@@ -42,11 +41,18 @@ final class RakazoSendFlight: NSObject, CAAnimationDelegate {
      }
      if bubble?.window !== window || bubble?.accessibilityIdentifier != marker {
        restoreBubble()
@@ -65107,7 +66893,27 @@ index be54842..966fd63 100644
          copy.autoresizingMask = [.flexibleWidth, .flexibleHeight]
          overlay.bounds = target.bounds
          copy.frame = overlay.bounds
-@@ -78,7 +85,8 @@ final class RakazoSendFlight: NSObject, CAAnimationDelegate {
+@@ -67,18 +73,25 @@ final class RakazoSendFlight: NSObject, CAAnimationDelegate {
+ 
+     // A second send can move this one's destination. Continue from the displayed
+     // geometry with the original deadline rather than replaying the launch.
+-    let start = destination.isEmpty ? request.fromRect : overlay.layer.presentation()?.frame ?? destination
++    var start = destination.isEmpty ? request.fromRect : overlay.layer.presentation()?.frame ?? destination
++    if start.isEmpty {
++      // The shell composer has no measured bubble origin; launch from the newest edge of the list.
++      let side = min(180, max(96, transcript.bounds.width * 0.32))
++      let local = CGRect(x: transcript.bounds.midX - side / 2, y: max(0, transcript.bounds.maxY - 72),
++                         width: side, height: 40)
++      start = transcript.convert(local, to: window)
++    }
+     destination = end
+     CATransaction.begin()
+     CATransaction.setDisableActions(true)
+     overlay.frame = end
+     ink.frame = overlay.bounds
+-    // Grow the ink around an unscaled snapshot. Scaling the entire layer would
+-    // stretch a short message to the width of the composer on its first frame.
++    // Grow the ink around an unscaled snapshot. Only its size and position travel.
      let initialBounds = CGRect(
        x: (end.width - start.width) / 2, y: (end.height - start.height) / 2,
        width: start.width, height: start.height)
@@ -65117,7 +66923,7 @@ index be54842..966fd63 100644
      let size = CABasicAnimation(keyPath: "bounds")
      size.fromValue = NSValue(cgRect: initialBounds)
      size.toValue = NSValue(cgRect: overlay.bounds)
-@@ -104,12 +112,8 @@ final class RakazoSendFlight: NSObject, CAAnimationDelegate {
+@@ -104,12 +117,8 @@ final class RakazoSendFlight: NSObject, CAAnimationDelegate {
      return nil
    }
  

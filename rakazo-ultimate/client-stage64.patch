@@ -1,0 +1,644 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 83923b47..dca2bf23 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -153,7 +153,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.rakazo.app",
+-      "buildNumber": "52",
++      "buildNumber": "58",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/thread/native-transcript.tsx b/apps/mobile/components/thread/native-transcript.tsx
+index d32e6bb1..772b14d5 100644
+--- a/apps/mobile/components/thread/native-transcript.tsx
++++ b/apps/mobile/components/thread/native-transcript.tsx
+@@ -1,4 +1,3 @@
+-import type { ThreadItem } from "@rakazo/core";
+ import { bestEffort } from "@rakazo/logging/best-effort";
+ import type { ContextType, ReactElement, ReactNode, RefObject } from "react";
+ import {
+@@ -13,7 +12,6 @@ import {
+ import type { ListRenderItem, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
+ import { I18nManager, useWindowDimensions } from "react-native";
+ import { useReducedMotion } from "react-native-reanimated";
+-import type { MobileMessage } from "../../lib/api/mobile-types";
+ import { threadCardWidth } from "../../lib/messages/message-presentation";
+ import { useUserBubbleTokens } from "../../lib/messages/user-bubble";
+ import { getHapticsEnabled, subscribeHaptics } from "../../lib/native/haptics";
+@@ -37,9 +35,9 @@ import {
+   THREAD_DRAWER_EDGE_BEZEL_WIDTH,
+   THREAD_SWIPE_REVEAL_MAX_DX,
+ } from "../../lib/thread/thread-gesture-mutex";
+-import type { useThreadRows } from "./thread-rows";
++import type { LiveThreadItem, useThreadRows } from "./thread-rows";
+ 
+-type Item = ThreadItem<MobileMessage>;
++type Item = LiveThreadItem;
+ type Visible = Pick<TranscriptRange, "first" | "last">;
+ type MediaViewport = NonNullable<ContextType<typeof ThreadMediaViewportContext>>;
+ type Commands = NonNullable<ThreadListScroll["list"]["current"]>;
+@@ -66,7 +64,8 @@ export function transcriptSlots(
+   const estimatedHeights = [0];
+   for (const item of data) {
+     itemKeys.push(`item:${keyExtractor(item)}`);
+-    const receipt = item.kind === "message" && item.message.id === receiptId;
++    const receipt =
++      (item.kind === "message" && item.message.id === receiptId) || item.kind === "outbox";
+     estimatedHeights.push(ROW_ESTIMATE + (receipt ? RECEIPT_HEIGHT : 0));
+   }
+   itemKeys.push("footer");
+diff --git a/apps/mobile/components/thread/thread-message-list.test.tsx b/apps/mobile/components/thread/thread-message-list.test.tsx
+index cb605d2f..1a773697 100644
+--- a/apps/mobile/components/thread/thread-message-list.test.tsx
++++ b/apps/mobile/components/thread/thread-message-list.test.tsx
+@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
+ import type { MobileMessage } from "../../lib/api/mobile-types";
+ import { threadColumnPadding } from "../../lib/thread/scroll/thread-edges";
+ import type { ThreadListScroll } from "../../lib/thread/scroll/thread-list-scroll";
++import type { SendAttempt } from "../../lib/thread/send/thread-feedback";
+ import type { ExpandedQuotesStore } from "./reply-line";
+ import { ExpandedQuotesContext } from "./reply-line";
+ import { ThreadMessageList } from "./thread-message-list";
+@@ -163,6 +164,47 @@ afterEach(() => {
+   container.remove();
+ });
+ 
++it("keeps an outbox row's clientNonce key when the server echo replaces it", async () => {
++  const root = createRoot(container);
++  const attempt = {
++    clientNonce: "send-1",
++    state: "accepted",
++    acceptedSeq: 7,
++  } as SendAttempt;
++  const outboxItem = {
++    kind: "outbox",
++    key: "outbox:send-1",
++    attempt,
++  } as ListProps["liveItems"][number];
++  const before = {
++    kind: "message",
++    message: { id: "old", role: "user", seq: 5, blocks: [{ kind: "text", text: "old" }] },
++  } as unknown as ListProps["liveItems"][number];
++  await act(async () =>
++    root.render(createElement(ThreadMessageList, listProps({ liveItems: [outboxItem, before] }))),
++  );
++  expect(native.flat?.data).toEqual([outboxItem, before]);
++  const extractBefore = native.flat?.keyExtractor as (item: unknown) => string;
++  expect(extractBefore(outboxItem)).toBe("outbox:send-1");
++
++  const echo = {
++    kind: "message",
++    message: {
++      id: "echo-7",
++      role: "user",
++      seq: 7,
++      blocks: [{ kind: "text", text: "new" }],
++    },
++  } as unknown as ListProps["liveItems"][number];
++  await act(async () =>
++    root.render(createElement(ThreadMessageList, listProps({ liveItems: [echo, before] }))),
++  );
++  const extractAfter = native.flat?.keyExtractor as (item: unknown) => string;
++  expect(extractAfter(echo)).toBe("outbox:send-1");
++  expect(extractAfter(before)).toBe("old");
++  await act(async () => root.unmount());
++});
++
+ it("pads message content and leaves the live list frame on the screen edge", async () => {
+   const props = listProps();
+   const root = createRoot(container);
+diff --git a/apps/mobile/components/thread/thread-message-list.tsx b/apps/mobile/components/thread/thread-message-list.tsx
+index 6a833af2..56ca1bed 100644
+--- a/apps/mobile/components/thread/thread-message-list.tsx
++++ b/apps/mobile/components/thread/thread-message-list.tsx
+@@ -1,4 +1,3 @@
+-import type { ThreadItem } from "@rakazo/core";
+ import { threadWindowMessages } from "@rakazo/core";
+ import type { ReactElement, ReactNode } from "react";
+ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+@@ -26,6 +25,7 @@ import type { ExpandedQuotesStore } from "./reply-line";
+ import { ExpandedQuotesContext } from "./reply-line";
+ import { SendFlightContext, TranscriptCell } from "./send-flight";
+ import { JumpToLatestButton } from "./thread-list-controls";
++import type { LiveThreadItem, OutboxThreadItem } from "./thread-rows";
+ import { ThreadScrollSurface } from "./thread-scroll-surface";
+ 
+ const styles = StyleSheet.create({
+@@ -41,6 +41,7 @@ const LIVE_VIEWABILITY_CONFIG = {
+ } as const;
+ 
+ const MAX_EXPANDED_QUOTES = 500;
++const rowSeparators = { highlight() {}, unhighlight() {}, updateProps() {} };
+ 
+ function messageKeyAliases(message: MobileMessage): string[] {
+   if (message.role !== "bot") return [];
+@@ -116,8 +117,8 @@ export function ThreadMessageList({
+   visibleMessages: MobileMessage[];
+   /** Enriched/clustered transcript rows used by pinned-page rendering and jump layout matching. */
+   displayMessages?: MobileMessage[];
+-  liveItems: ThreadItem<MobileMessage>[];
+-  renderItem: ListRenderItem<ThreadItem<MobileMessage>>;
++  liveItems: LiveThreadItem[];
++  renderItem: ListRenderItem<LiveThreadItem>;
+   renderMessageRow: (
+     message: MobileMessage,
+     options?: { enableJump?: boolean; index?: number },
+@@ -126,7 +127,7 @@ export function ThreadMessageList({
+   loadEarlierControl: ReactElement | null;
+   onApproachHistoryStart?: () => void;
+   historyBar?: HistoryBar;
+-  failedSendBubbles: ReactNode;
++  failedSendBubbles?: ReactNode;
+   errorNotice: ReactNode;
+   workingFooter: ReactNode;
+   loadingNewer: boolean;
+@@ -136,7 +137,7 @@ export function ThreadMessageList({
+   const tokens = useMobileTokens();
+   const native = useNativeTranscriptSetting() && supportsNativeTranscript;
+   const setLiveList = useCallback(
+-    (list: FlatList<ThreadItem<MobileMessage>> | null) => {
++    (list: FlatList<LiveThreadItem> | null) => {
+       scroll.list.current = list;
+     },
+     [scroll.list],
+@@ -164,7 +165,7 @@ export function ThreadMessageList({
+     ({
+       viewableItems,
+     }: {
+-      viewableItems: Array<{ item: ThreadItem<MobileMessage>; isViewable?: boolean | null }>;
++      viewableItems: Array<{ item: LiveThreadItem; isViewable?: boolean | null }>;
+     }) => {
+       const visibleKeys = new Set<string>();
+       for (const entry of viewableItems) {
+@@ -214,10 +215,12 @@ export function ThreadMessageList({
+     threadKey: string | undefined;
+     aliases: Map<string, string>;
+     messageKeys: Map<string, string>;
++    sendKeys: Map<number, string>;
+   }>({
+     threadKey,
+     aliases: new Map(),
+     messageKeys: new Map(),
++    sendKeys: new Map(),
+   });
+   const expandedQuotesRef = useRef<{
+     threadKey: string | undefined;
+@@ -254,9 +257,17 @@ export function ThreadMessageList({
+       store.threadKey = threadKey;
+       store.aliases.clear();
+       store.messageKeys.clear();
++      store.sendKeys.clear();
+     }
+     const usedKeys = new Set<string>();
+     for (const item of liveItems) {
++      if (item.kind === "outbox") {
++        usedKeys.add(item.key);
++        if (item.attempt.acceptedSeq !== undefined) {
++          store.sendKeys.set(item.attempt.acceptedSeq, item.key);
++        }
++        continue;
++      }
+       if (item.kind !== "message") continue;
+       const { id } = item.message;
+       usedKeys.add(id);
+@@ -267,6 +278,16 @@ export function ThreadMessageList({
+       if (item.kind !== "message") continue;
+       const { id } = item.message;
+       const isSynthetic = id.startsWith("progress:") || id.startsWith("subagent:");
++      if (!isSynthetic && !store.messageKeys.has(id) && item.message.seq !== undefined) {
++        // The server's echo takes over the sending row's clientNonce key, so the cell that drew
++        // the pending bubble becomes the delivered row without unmounting or re-measuring.
++        const sentKey = store.sendKeys.get(item.message.seq);
++        if (sentKey && !usedKeys.has(sentKey)) {
++          store.messageKeys.set(id, sentKey);
++          usedKeys.add(sentKey);
++          continue;
++        }
++      }
+       const tokens = messageKeyAliases(item.message);
+       if (!isSynthetic && !store.messageKeys.has(id)) {
+         const cardAlias = store.aliases.get(`card:${id}`);
+@@ -307,10 +328,12 @@ export function ThreadMessageList({
+   }, [liveItems, threadKey]);
+ 
+   const keyExtractor = useCallback(
+-    (item: ThreadItem<MobileMessage>) =>
+-      item.kind === "voiceChat"
++    (item: LiveThreadItem) =>
++      item.kind === "outbox"
+         ? item.key
+-        : (stableKeysRef.current.messageKeys.get(item.message.id) ?? item.message.id),
++        : item.kind === "voiceChat"
++          ? item.key
++          : (stableKeysRef.current.messageKeys.get(item.message.id) ?? item.message.id),
+     [],
+   );
+ 
+@@ -406,6 +429,16 @@ export function ThreadMessageList({
+                       </View>
+                     ),
+                   )}
++                  {pinnedNewerCursor === null
++                    ? liveItems
++                        .filter((item): item is OutboxThreadItem => item.kind === "outbox")
++                        .reverse()
++                        .map((item) => (
++                          <View key={item.key}>
++                            {renderItem({ item, index: 0, separators: rowSeparators })}
++                          </View>
++                        ))
++                    : null}
+                   {pinnedNewerCursor === null ? failedSendBubbles : null}
+                   {errorNotice}
+                   {pinnedNewerCursor === null ? (
+diff --git a/apps/mobile/components/thread/thread-rows.test.ts b/apps/mobile/components/thread/thread-rows.test.ts
+index e66ec558..faa43711 100644
+--- a/apps/mobile/components/thread/thread-rows.test.ts
++++ b/apps/mobile/components/thread/thread-rows.test.ts
+@@ -107,6 +107,97 @@ describe("useThreadRows 120Hz structural retention", () => {
+     act(() => root.unmount());
+   });
+ 
++  it("keeps the receipt under the newest message only while the other side has not answered", () => {
++    const root = createRoot(container);
++    const message = (id: string, role: "user" | "bot"): MobileMessage => ({
++      id,
++      role,
++      blocks: [{ kind: "text", text: id }],
++    });
++    let owner: string | undefined;
++    function Probe({ messages }: { messages: MobileMessage[] }) {
++      const { listExtraData } = useThreadRows({
++        snap: { messages } as MobileSnapshot,
++        userId: "user-1",
++        transcript: useThreadTranscript(messages, false),
++        rowActions: {} as MessageRowActions,
++        inGroup: false,
++        outbox: [],
++        readOnly: false,
++        onCall: false,
++        mentionBots: [],
++        columnWidth: 360,
++        readSeq: null,
++        highlightedMessageId: null,
++      });
++      owner = listExtraData.latestOutgoingUserMessageId;
++      return null;
++    }
++    const render = (messages: MobileMessage[]) => {
++      act(() => root.render(createElement(Probe, { messages })));
++      return owner;
++    };
++    // Waiting for an answer: the person's own newest message carries the receipt.
++    expect(render([message("u1", "user")])).toBe("u1");
++    // The answer arrived, so no receipt line hangs under the answered message (IMG_3764).
++    expect(render([message("u1", "user"), message("b1", "bot")])).toBeUndefined();
++    // A newer message of the person's takes the receipt back.
++    expect(render([message("u1", "user"), message("b1", "bot"), message("u2", "user")])).toBe("u2");
++    expect(
++      render([
++        message("u1", "user"),
++        message("b1", "bot"),
++        message("u2", "user"),
++        message("b2", "bot"),
++      ]),
++    ).toBeUndefined();
++    act(() => root.unmount());
++  });
++
++  it("keeps sending bubbles inside live items with a stable clientNonce key ahead of the transcript", () => {
++    const root = createRoot(container);
++    const message: MobileMessage = {
++      id: "m1",
++      role: "user",
++      blocks: [{ kind: "text", text: "hi" }],
++    };
++    const older = { clientNonce: "send-old", state: "pending", acceptedSeq: 4 } as SendAttempt;
++    const newer = { clientNonce: "send-new", state: "accepted", acceptedSeq: 5 } as SendAttempt;
++    let rowsResult: ReturnType<typeof useThreadRows> | undefined;
++    const renderOutboxBubble = vi.fn(() => null);
++    function Probe({ outbox }: { outbox: SendAttempt[] }) {
++      rowsResult = useThreadRows({
++        snap: { messages: [message] } as MobileSnapshot,
++        userId: "user-1",
++        transcript: useThreadTranscript([message], false),
++        rowActions: {} as MessageRowActions,
++        inGroup: false,
++        outbox,
++        readOnly: false,
++        onCall: false,
++        mentionBots: [],
++        columnWidth: 360,
++        readSeq: null,
++        highlightedMessageId: null,
++        renderOutboxBubble,
++      });
++      return null;
++    }
++    act(() => root.render(createElement(Probe, { outbox: [older, newer] })));
++    const items = rowsResult!.liveItems;
++    expect(items.slice(0, 3)).toMatchObject([
++      { kind: "outbox", key: "outbox:send-new" },
++      { kind: "outbox", key: "outbox:send-old" },
++      { kind: "message", message: { id: "m1" } },
++    ]);
++    const separators = { highlight() {}, unhighlight() {}, updateProps() {} };
++    rowsResult!.renderItem({ item: items[0]!, index: 0, separators });
++    expect(renderOutboxBubble).toHaveBeenCalledWith(newer, true);
++    rowsResult!.renderItem({ item: items[1]!, index: 1, separators });
++    expect(renderOutboxBubble).toHaveBeenLastCalledWith(older, false);
++    act(() => root.unmount());
++  });
++
+   it("keeps settled row message identity and non-run extraData references identical across streaming progress deltas", () => {
+     let rowsResult: ReturnType<typeof useThreadRows> | undefined;
+     const baseUser: MobileMessage = {
+diff --git a/apps/mobile/components/thread/thread-rows.tsx b/apps/mobile/components/thread/thread-rows.tsx
+index 7608a99c..c61dd607 100644
+--- a/apps/mobile/components/thread/thread-rows.tsx
++++ b/apps/mobile/components/thread/thread-rows.tsx
+@@ -21,6 +21,7 @@ import {
+   unreadDividerMessageId,
+   voiceChatHoldsMessage,
+ } from "@rakazo/core";
++import type { ReactElement } from "react";
+ import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
+ import type { ListRenderItemInfo } from "react-native";
+ import { StyleSheet, View } from "react-native";
+@@ -55,6 +56,15 @@ const rowStyles = StyleSheet.create({
+   row: { marginTop: 12, width: "100%" },
+ });
+ 
++/** A send still in the outbox, drawn as a list row until its server echo replaces it. */
++export type OutboxThreadItem = {
++  kind: "outbox";
++  /** Stable from the first frame through acknowledgement and echo, so the cell never remounts. */
++  key: string;
++  attempt: SendAttempt;
++};
++export type LiveThreadItem = ThreadItem<MobileMessage> | OutboxThreadItem;
++
+ function threadItemKey(item: ThreadItem<MobileMessage>): string {
+   return item.kind === "voiceChat" ? item.key : item.message.id;
+ }
+@@ -557,6 +567,7 @@ export function useThreadRows({
+   selectedIds,
+   canRegenerate = false,
+   speakingMessageId = null,
++  renderOutboxBubble,
+ }: {
+   snap: MobileSnapshot | null;
+   outbox?: readonly SendAttempt[];
+@@ -584,6 +595,8 @@ export function useThreadRows({
+   selectedIds?: ReadonlySet<string>;
+   canRegenerate?: boolean;
+   speakingMessageId?: string | null;
++  /** Draws an outbox attempt inside the live list; its row key is held by `liveItems`. */
++  renderOutboxBubble?: (attempt: SendAttempt, showSendingStatus: boolean) => ReactElement | null;
+ }) {
+   const { t } = useLingui();
+   const locale = useUiLocale();
+@@ -786,12 +799,15 @@ export function useThreadRows({
+     : outbox?.findLast(
+         ({ state }) => state === "pending" || state === "accepted" || state === "queued",
+       );
++  // A receipt line belongs under the newest thing the person said, and only while it waits for an
++  // answer. Once the other side has written back, "已读" under the answered message reads as if the
++  // chat were still waiting for a reply (IMG_3764).
+   const latestOutgoingUserMessageId = useMemo(() => {
+     if (receiptSend) return undefined;
+     for (let index = displayMessages.length - 1; index >= 0; index -= 1) {
+       const msg = displayMessages[index]!;
++      if (msg.role !== "user") return undefined;
+       if (
+-        msg.role === "user" &&
+         !otherAuthor(msg.author, userId) &&
+         !isPeerReceiptBlocks(msg.blocks) &&
+         !msg.id.startsWith("progress:")
+@@ -801,8 +817,31 @@ export function useThreadRows({
+     }
+     return undefined;
+   }, [displayMessages, userId, receiptSend]);
++  const prevOutboxItemsRef = useRef<{ signature: string; items: OutboxThreadItem[] }>({
++    signature: "",
++    items: [],
++  });
++  // Outbox attempts stay in the same data array as the transcript, keyed by `clientNonce` so the
++  // server echo takes over the very same row instead of unmounting from the list header.
++  const outboxItems = useMemo(() => {
++    const signature =
++      outbox
++        ?.map((attempt) => `${attempt.clientNonce}:${attempt.state}:${attempt.acceptedSeq ?? ""}`)
++        .join("|") ?? "";
++    if (signature === prevOutboxItemsRef.current.signature) return prevOutboxItemsRef.current.items;
++    const items = (outbox ?? [])
++      .map<OutboxThreadItem>((attempt) => ({
++        kind: "outbox",
++        key: `outbox:${attempt.clientNonce}`,
++        attempt,
++      }))
++      .reverse();
++    prevOutboxItemsRef.current = { signature, items };
++    return items;
++  }, [outbox]);
+   const prevItemsRef = useRef<Map<string, ThreadItem<MobileMessage>>>(new Map());
+-  // Group calls in reading order, then reverse for the inverted list.
++  // Group calls in reading order, then reverse for the inverted list. Sending rows sit ahead of the
++  // newest server row so they scroll and measure as part of the list itself.
+   const liveItems = useMemo(() => {
+     const rawItems = groupVoiceChats(displayMessages);
+     const nextMap = new Map<string, ThreadItem<MobileMessage>>();
+@@ -813,8 +852,9 @@ export function useThreadRows({
+       return retained;
+     });
+     prevItemsRef.current = nextMap;
+-    return retainedItems.reverse();
+-  }, [displayMessages]);
++    const reversed = retainedItems.reverse();
++    return outboxItems.length ? [...outboxItems, ...reversed] : reversed;
++  }, [displayMessages, outboxItems]);
+   const messagesById = useMemo(
+     () => new Map((snap?.messages ?? []).map((message) => [message.id, message])),
+     [snap?.messages],
+@@ -1010,8 +1050,13 @@ export function useThreadRows({
+   );
+ 
+   const firstVisibleMessageId = displayMessages[0]?.id;
+-  const renderVoiceOrMessage = ({ item }: ListRenderItemInfo<ThreadItem<MobileMessage>>) =>
+-    item.kind === "voiceChat" ? (
++  const renderVoiceOrMessage = ({ item }: ListRenderItemInfo<LiveThreadItem>) => {
++    if (item.kind === "outbox") {
++      return (
++        renderOutboxBubble?.(item.attempt, !receiptSend || receiptSend === item.attempt) ?? null
++      );
++    }
++    return item.kind === "voiceChat" ? (
+       <AvatarRow id={item.messages[0]?.id ?? item.key}>
+         <View
+           style={[
+@@ -1040,11 +1085,12 @@ export function useThreadRows({
+     ) : (
+       renderMessageRow(item.message)
+     );
++  };
+   const renderItemImplRef = useRef(renderVoiceOrMessage);
+   renderItemImplRef.current = renderVoiceOrMessage;
+ 
+   const renderItem = useCallback(
+-    (info: ListRenderItemInfo<ThreadItem<MobileMessage>>) => renderItemImplRef.current(info),
++    (info: ListRenderItemInfo<LiveThreadItem>) => renderItemImplRef.current(info),
+     [],
+   );
+ 
+diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
+index 45a70871..c25cd8af 100644
+--- a/apps/mobile/components/thread/thread-screen.tsx
++++ b/apps/mobile/components/thread/thread-screen.tsx
+@@ -3,7 +3,6 @@ import { msg, ph } from "@lingui/core/macro";
+ import { useLingui } from "@lingui/react/macro";
+ import type { AgentSkillCatalogEntry, GroupReplyPolicy } from "@rakazo/contracts";
+ import { attachmentMaxBytes, attachmentMaxCount, truncateReplyQuote } from "@rakazo/contracts";
+-import type { ThreadItem } from "@rakazo/core";
+ import {
+   answerableAskMessageIds,
+   buildComposerMentionOptions,
+@@ -219,6 +218,7 @@ import { ThreadMakePane } from "./thread-make-pane";
+ import { ThreadMessageList } from "./thread-message-list";
+ import { ThreadPinnedPagePane } from "./thread-pinned-page-pane";
+ import { useThreadPins } from "./thread-pins";
++import type { LiveThreadItem } from "./thread-rows";
+ import { useLatestRowActions, useThreadRows } from "./thread-rows";
+ import { useThreadRunError } from "./thread-run-error";
+ import { ThreadScreenCard } from "./thread-screen-card";
+@@ -1092,7 +1092,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     showPinnedPage: scroll.showPinnedPage,
+     foldedInto: reactionView.foldedInto as ReadonlyMap<string, string>,
+     clusteredTargetMap: new Map<string, string>() as ReadonlyMap<string, string>,
+-    liveItems: [] as ThreadItem<MobileMessage>[],
++    liveItems: [] as LiveThreadItem[],
+     applyMessageJump: undefined as
+       | ((target: { botId?: string; groupId?: string; messageId: string }) => Promise<unknown>)
+       | undefined,
+@@ -1105,7 +1105,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+       const liveIndex = ctx.liveItems.findIndex((item) =>
+         item.kind === "voiceChat"
+           ? item.messages.some((candidate) => candidate.id === resolvedId)
+-          : item.message.id === resolvedId,
++          : item.kind === "message" && item.message.id === resolvedId,
+       );
+       if (!ctx.showPinnedPage && liveIndex >= 0) {
+         setWorkspaceTab("chat");
+@@ -1687,7 +1687,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+   const {
+     liveItems,
+     liveSummary,
+-    receiptSend,
+     displayMessages,
+     clusteredTargetMap,
+     unreadDividerId,
+@@ -1719,6 +1718,16 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     selectedIds: selection.ids ?? undefined,
+     canRegenerate: Boolean(latestRegenPrompt),
+     speakingMessageId,
++    renderOutboxBubble: (attempt, showSendingStatus) => (
++      <FailedSendBubble
++        attempt={attempt}
++        showSendingStatus={showSendingStatus}
++        needsModel={needsModel}
++        onRetry={() => composer.retry(attempt)}
++        onDelete={() => feedback.discard(attempt)}
++        userBubble={userBubble}
++      />
++    ),
+   });
+   jumpContextRef.current = {
+     botId,
+@@ -2276,18 +2285,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+       </View>
+     ) : null;
+ 
+-  const failedSendBubbles = feedback.unsentSends.map((attempt) => (
+-    <FailedSendBubble
+-      key={attempt.clientNonce}
+-      attempt={attempt}
+-      showSendingStatus={!receiptSend || receiptSend === attempt}
+-      needsModel={needsModel}
+-      onRetry={() => composer.retry(attempt)}
+-      onDelete={() => feedback.discard(attempt)}
+-      userBubble={userBubble}
+-    />
+-  ));
+-
+   // Fetch failures stay visible at either paging edge; provider recovery belongs to the live end.
+   const visibleRunError = liveEndRunError(normalizedRunError, scroll.pinnedNewerCursor);
+   // A failed run can be tried again from its notice and its details, but not from a read-only chat.
+@@ -2463,7 +2460,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+                           onApproachHistoryStart={
+                             snap?.olderCursor != null ? paging.loadOlderNearStart : undefined
+                           }
+-                          failedSendBubbles={failedSendBubbles}
+                           errorNotice={errorNotice}
+                           workingFooter={workingFooter}
+                           loadingNewer={paging.loadingNewer}
+diff --git a/apps/mobile/lib/thread/send/own-send-motion.test.ts b/apps/mobile/lib/thread/send/own-send-motion.test.ts
+index 2ebd2c38..f405bb6d 100644
+--- a/apps/mobile/lib/thread/send/own-send-motion.test.ts
++++ b/apps/mobile/lib/thread/send/own-send-motion.test.ts
+@@ -4,7 +4,6 @@ import {
+   flightGeometry,
+   matchSendFlight,
+   SEND_FLIGHT_MS,
+-  SEND_SHIFT_MIN_PX,
+   sendEase,
+   sendShiftDuration,
+   startSendFlight,
+@@ -74,11 +73,14 @@ describe("one local flight per admission", () => {
+     expect(sendShiftDuration(100, 120, 1000, 870)).toBe(0);
+   });
+ 
+-  it("leaves a caption or receipt change instant and never re-pushes after the flight", () => {
+-    // The ••• capsule mounting or the previous "· 已读" leaving moves the list by a few points.
+-    expect(sendShiftDuration(100, 200, -17, 870)).toBe(0);
+-    expect(sendShiftDuration(100, 200, 23, 870)).toBe(0);
+-    expect(sendShiftDuration(100, 200, SEND_SHIFT_MIN_PX, 870)).toBe(350);
++  it("eases small receipt and capsule shifts too and never re-pushes after the flight", () => {
++    // The ••• capsule mounting or the previous "· 已读" leaving moves the list by a few points;
++    // those small shifts glide on the send's own clock instead of hard-snapping.
++    expect(sendShiftDuration(100, 200, -17, 870)).toBe(350);
++    expect(sendShiftDuration(100, 200, 23, 870)).toBe(350);
++    expect(sendShiftDuration(100, 200, 24, 870)).toBe(350);
++    expect(sendShiftDuration(100, 200, 0, 870)).toBe(0);
++    expect(sendShiftDuration(100, 200, 0.4, 870)).toBe(0);
+     // Past the flight the row is parked; a later capsule mount cannot animate the list again.
+     expect(sendShiftDuration(100, 560, 120, 870)).toBe(0);
+     expect(sendShiftDuration(100, 450, 120, 870)).toBe(120);
+diff --git a/apps/mobile/lib/thread/send/own-send-motion.ts b/apps/mobile/lib/thread/send/own-send-motion.ts
+index 270d6887..b647001f 100644
+--- a/apps/mobile/lib/thread/send/own-send-motion.ts
++++ b/apps/mobile/lib/thread/send/own-send-motion.ts
+@@ -68,10 +68,9 @@ export function flightGeometry(column: number, width: number, height: number, fr
+   };
+ }
+ 
+-// Only the shift the new row itself makes belongs to the send. A caption mounting or the previous
+-// receipt line leaving moves the list by a few points; animating that later re-push is the second
+-// micro-jump after a send, so a shift under half a text line stays instant.
+-export const SEND_SHIFT_MIN_PX = 24;
++// A receipt line leaving or the ••• capsule arriving moves the list by a few points. Those small
++// shifts ride the same clock as the row itself instead of snapping under a fixed threshold, so the
++// transcript never hard-jumps between the send's first frame, its echo and the reply state.
+ 
+ /** Animate shifts of existing inverted cells during a local send only. */
+ export function sendShiftDuration(start: number, now: number, delta: number, screen: number) {
+@@ -81,7 +80,7 @@ export function sendShiftDuration(start: number, now: number, delta: number, scr
+     !start ||
+     age < 0 ||
+     age > SEND_FLIGHT_MS ||
+-    Math.abs(delta) < SEND_SHIFT_MIN_PX ||
++    Math.abs(delta) < 0.5 ||
+     Math.abs(delta) > screen * 0.8
+   )
+     return 0;

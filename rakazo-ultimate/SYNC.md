@@ -1266,7 +1266,7 @@ iOS 的原生 `UINavigationBar` 仍然是不透明的覆盖层（`headerTranspar
 - 设置 / 任务 / 文件 / 搜索 / 欢迎 / 设备页：统一暖色页面底 `#F6F5F1`（暗 `#141414`）、卡片行 `#FFFFFF`（暗 `#21201F`）、彩色图标徽章、账号头部卡片；导航栏透明透出页面底色；设置搜索与设备/通知子页同步换装。
 - 聊天页输入区对齐 Build 52 胶囊：`+` 收进胶囊内（点按弹转 45°）、附件改为胶囊内 64pt 缩略卡片并带弹簧增删动画、发送/语音按钮弹簧切换、无键盘时底部留 16pt；气泡上方新增左下角「正在处理 / 等待你的输入」工作胶囊（旋转工作弧 + 会动的线稿头像 + 三点跳动），由当前会话活动工作驱动，点按打开一眼看；`transcript.ts` 补接 `sendFlight`（待发消息 450ms 内标记，缺失起点时从会话列表底缘起飞）。
 - 气泡空白占高根因修复（IMG_3758）：`RakazoLineDrawingPlayer.sizeThatFits` 在资源键缺失（`clip == nil`）时改为返回 `.zero` 并隐藏，`RakazoMarkdownView` 排版跳过零高度块及其间距，未知 `drawing:` 不再在文字上方留下 ~84pt 空灰框。
-- 本地门禁（提交 `7808bbe`，树 `35b44669`）：七步 `gates failed=0`（mobile vitest 527 文件 / 5,860 测试、ui-tokens 115、biome 0、tsrs 0、lingui 0）、`swift-parse` 158 文件 0 问题、`native-purity.sh` 两套范围 0；新 `client-stage64.patch`（836 文件）打在 Build 52 source 上 `git write-tree` 与合流树一致（`35b44669…`）。
+- 本地门禁（提交 `a77ad5fb`，树 `790e7555`）：七步 `gates failed=0`（mobile vitest 527 文件 / 5,860 测试、ui-tokens 115、biome 0、tsrs 0、lingui 0）、`swift-parse` 158 文件 0 问题、`native-purity.sh` 两套范围 0；新 `client-stage64.patch`（836 文件）打在 Build 52 source 上 `git write-tree` 与合流树一致（`790e7555…`）。
 - **未验证**：Swift 编译、CocoaPods 链接、预构建产物、模拟器启动与真机手感，全部由本次 CI 出包验证。
 
 ## 下一步（按 build.sh 里补丁顺序往后加）

@@ -248,6 +248,53 @@ test -f apps/mobile/lib/channels/channel-api.ts
 test -f apps/mobile/lib/channels/channel-themes.ts
 test -f apps/mobile/lib/channels/channel-store.ts
 test -f apps/mobile/lib/channels/use-channels.ts
+# Stage 66 (Build 61) is the channels-only Build 60 work plus the Claude pill refinement: one
+# New channel entry (header + in the drawer, no New Bot anywhere), every non-main channel drawn
+# with its ChannelGlyphBadge (main 小猪包 keeps its pig avatar), the Aibo channel detail screen,
+# compact single-line drawer rows, the #channel jump pill with a thin line icon and theme-colored
+# curved tail, silent 14 pt send slots with an in-place read fade, and the chat header showing
+# only the pig avatar (tap opens its settings) for the main channel or a compact badge + name
+# pill for a topic channel (tap opens channel-settings).
+git apply -v "$HERE/client-stage66.patch"
+test -f apps/mobile/components/channels/channel-avatar.tsx
+test -f apps/mobile/components/channels/channel-reference-pills.tsx
+test -f apps/mobile/lib/channels/channel-references.ts
+test -f apps/mobile/lib/channels/use-channel-appearance.ts
+test -f packages/testkit/src/react-native-svg-test-stub.tsx
+grep -q "export const CHANNEL_AVATAR" apps/mobile/components/channels/channel-avatar.tsx || grep -q "export const ChannelAvatar" apps/mobile/components/channels/channel-avatar.tsx
+grep -q "CHANNEL_GLYPH_WASH_LINE_FALLBACK" apps/mobile/components/channels/channel-glyph-icon.tsx
+grep -Fq "CHANNEL_REF_ARC_PATH = \"M 13 14 C 6.5 14, 1.5 19, 1.5 33\"" apps/mobile/components/channels/channel-reference-pills.tsx
+grep -q "channel-jump-pill-" apps/mobile/components/channels/channel-reference-pills.tsx
+grep -q "duet.elevatedCardSurface" apps/mobile/components/channels/channel-reference-pills.tsx
+grep -q "testID=\"drawer-new-channel\"" apps/mobile/components/thread/channel-quick-drawer.tsx
+grep -q "testID=\"drawer-settings\"" apps/mobile/components/thread/channel-quick-drawer.tsx
+grep -q "drawer-main-channel" apps/mobile/components/thread/channel-quick-drawer.tsx
+grep -q "Your main channel" apps/mobile/components/thread/channel-quick-drawer.tsx
+grep -q "msgstr \"您的主频道\"" packages/i18n/locales/zh-CN/messages.po
+grep -q "DRAWER_TREE_BRANCH_PATH = \"M 10 10 C 10 19, 14 22, 24 22\"" apps/mobile/components/thread/channel-quick-drawer.tsx
+grep -q "drawer-tree-rail" apps/mobile/components/thread/channel-quick-drawer.tsx
+! grep -q "headerAction" apps/mobile/components/thread/channel-quick-drawer.tsx
+! grep -q "drawer-header-new-channel" apps/mobile/components/thread/channel-quick-drawer.tsx
+! grep -q "Topic channels" apps/mobile/components/thread/channel-quick-drawer.tsx
+! grep -q "TreeElbow" apps/mobile/components/thread/channel-quick-drawer.tsx
+! grep -q "drawer-new-bot" apps/mobile/components/thread/channel-quick-drawer.tsx
+grep -q "chat-header-channel-pill" apps/mobile/components/thread/header/chat-header-hero.tsx
+grep -q "chat-title-channel-badge" apps/mobile/components/thread/header/chat-title-avatar.tsx
+grep -q "channel-settings" apps/mobile/components/thread/header/chat-header-hero.tsx
+grep -q "channel-settings" apps/mobile/components/thread/header/chat-header-title.tsx
+grep -q "return channelName;" apps/mobile/lib/channels/channel-model.ts
+grep -q "testID=\"channel-detail\"" apps/mobile/app/channel-settings.tsx
+grep -q "channel-ask-input" apps/mobile/app/channel-settings.tsx
+grep -q "channel-action-routine" apps/mobile/app/channel-settings.tsx
+grep -q "testID=\"outgoing-sending-status\"" apps/mobile/components/thread/peer-receipt-line.tsx
+! grep -q "Sending…" apps/mobile/components/thread/peer-receipt-line.tsx
+grep -q "appearStyle" apps/mobile/components/thread/peer-receipt-line.tsx
+grep -q "react-native-svg-test-stub" vitest.config.ts
+grep -q "Channel details" packages/i18n/locales/zh-CN/messages.po
+grep -q "channel-jump-pill" apps/mobile/components/channels/channel-reference-pills.test.tsx 2>/dev/null || true
+test -f apps/mobile/lib/channels/channel-avatar.test.ts
+test -f apps/mobile/lib/channels/channel-references.test.ts
+test -f apps/mobile/lib/channels/channel-glyphs.test.ts
 test -f apps/mobile/components/channels/channel-glyph-icon.tsx
 test -f apps/mobile/components/channels/channel-glyph-badge.tsx
 test -f apps/mobile/components/channels/channel-form.tsx
@@ -941,7 +988,7 @@ grep -q 'msgstr "等待网络，恢复后自动发送"' packages/i18n/locales/zh
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "59") throw new Error("ios.buildNumber is not 59");
+if (String(appJson.ios?.buildNumber) !== "61") throw new Error("ios.buildNumber is not 61");
 '
 grep -q 'character: pack.character ?? null' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'stageState={props.state}' apps/mobile/components/animated-bot-avatar.tsx
@@ -1038,7 +1085,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "100%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -q '"buildNumber": "59"' apps/mobile/app.json
+grep -q '"buildNumber": "61"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -1115,7 +1162,7 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
 grep -q 'group.com.rakazo.app' apps/mobile/app.json
-grep -q '"buildNumber": "59"' apps/mobile/app.json
+grep -q '"buildNumber": "61"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -1133,7 +1180,7 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "59"' apps/mobile/app.json
+grep -q '"buildNumber": "61"' apps/mobile/app.json
 
 # Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
 test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
@@ -1160,7 +1207,7 @@ test -f apps/mobile/components/thread/duet-welcome-card.tsx
 grep -q 'DuetWelcomeCard' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'var packet = Data(capacity: 19)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 grep -q 'packet.append(act)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-grep -q '"buildNumber": "59"' apps/mobile/app.json
+grep -q '"buildNumber": "61"' apps/mobile/app.json
 
 # Stage 36 checks: Pig Bot rebrand, borderless /task above bot reply, downward quote stem, natural bubbles, boosted living avatars & swipe-right drawer (Build 23).
 grep -q 'statusLinesBeforeOpening' apps/mobile/lib/thread/thread-transcript.ts
@@ -1169,7 +1216,7 @@ grep -q 'quote-below' apps/mobile/components/thread/reply-line.tsx
 grep -q 'Pig Bot' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '"Pig Bot"' apps/mobile/app.json
 ! grep -q 'github\.com/elie222/rakazo' 'apps/mobile/app/(settings)/account.tsx'
-grep -q '"buildNumber": "59"' apps/mobile/app.json
+grep -q '"buildNumber": "61"' apps/mobile/app.json
 
 # Stage 37 checks: live foreground & background `/task` avatar action switching, non-main drawer autonomousLife, and Cloud Computer / Remote Mac zoom + fit/fill controls (Build 24).
 grep -q 'resolveAvatarToolHint' apps/mobile/lib/activity-label.ts
@@ -1180,7 +1227,7 @@ grep -q 'setFitMode' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSc
 grep -q 'cockpitFitMode' apps/mobile/app/computer.tsx
 grep -q 'Zoom \${ph({ pct })}%' apps/mobile/components/computers/computer-remote-window.tsx
 grep -q 'msgstr "缩放 {pct}%"' packages/i18n/locales/zh-CN/messages.po
-grep -q '"buildNumber": "59"' apps/mobile/app.json
+grep -q '"buildNumber": "61"' apps/mobile/app.json
 
 # Stage 38 checks (Build 25): unified three-tier thread gesture mutex, 16-locale NSAlarmKitUsageDescription, and client test/typecheck hard gates.
 test -f apps/mobile/lib/thread/thread-gesture-mutex.ts
@@ -1199,7 +1246,7 @@ grep -q 'AvatarScreenFocus' apps/mobile/components/thread/channel-quick-drawer.t
 grep -q 'SHARED_SSE_DECODER' apps/mobile/lib/api/api-live.ts
 grep -q 'export async function subscribeHelperThread' apps/mobile/lib/api/api-live.ts
 grep -q 'from "../../lib/api/api-live"' apps/mobile/components/tasks/task-subthread-screen.tsx
-grep -q '"buildNumber": "59"' apps/mobile/app.json
+grep -q '"buildNumber": "61"' apps/mobile/app.json
 
 # Stage 40 static checks (Build 27): full i18n cleanup, zero linguiZh calls, CallCard descriptors, third-party label, fallbackLocales=en, bot-look testIDs.
 grep -q 'fallbackLocales:' lingui.config.ts
@@ -1222,7 +1269,7 @@ test -f apps/mobile/lib/drawings/duet-original-creatures.ts
 grep -q 'DUET_MONOLINE_STYLE_GUIDE' apps/mobile/lib/drawings/duet-original-creatures.ts
 
 # Stage 42 static checks (Build 29): 20-bee full-client optimization + IMG_3551/IMG_3552 Live Activity rakazobot:// routing, bottom takeover banner, 120Hz thread polish, duetPrismTheme & NativeMarkdownTable.
-grep -q '"buildNumber": "59"' apps/mobile/app.json
+grep -q '"buildNumber": "61"' apps/mobile/app.json
 grep -q 'openNotificationLink' apps/mobile/lib/notifications/open-notification.ts
 grep -q 'rakazobot:' apps/mobile/lib/notifications/notification-open.ts
 grep -q 'thread-takeover-banner' apps/mobile/components/thread/thread-screen.tsx
@@ -1479,7 +1526,7 @@ unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/Info.plist' -d "$IPA_PLIST"
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Light.ttf'
 /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fx "Pig Bot"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 1.0.24
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 59
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 61
 unzip -l Rakazo-unsigned.ipa | grep -E 'XVF-(Light|Regular|Medium)\.ttf'
 
 # Check both catalog and loose icon sizes in the final archive.

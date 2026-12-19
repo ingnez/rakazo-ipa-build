@@ -515,6 +515,92 @@ grep -q 'LiveProgressRing' apps/mobile/ios-widgets/WorkLiveActivity.swift
 grep -q 'LiveWorkingBar' apps/mobile/ios-widgets/WorkLiveActivity.swift
 grep -Fq '"version": "1.0.5"' apps/mobile/app.json
 grep -Fq '"buildNumber": "68"' apps/mobile/app.json
+# Stage 74 (Build 69) — puts the real Aibo typefaces in place (Anthropic Sans Mobile static
+# wght 300-700 slices + Italic under XVF, Anthropic Serif Mobile as XVFSerif for the drawer
+# wordmark, JetBrains Mono untouched), wires the seven remaining Core Haptics surfaces
+# (bubbleLift, cardSwipeAway, cardSwipeLater, cardPullSecond, deckLand, toolbarTap,
+# approvalAppear — no send/reply completion haptics and no answerReady sound), polishes the
+# typing dots with a soft spring wave and breathing, and roots out the long-background freeze:
+# native SSE watchdog on its own queue, per-stream queues, a 35 s JS read timeout, foreground
+# resync and large-gap cursor jumps, batched replay persistence with transient events skipped,
+# throttled watch roster invalidation with Keychain off the main thread, cached App Group
+# resolution and a LaunchWaitingRoom retry/home escape. Version goes to 1.0.6 (buildNumber 69).
+git apply -v "$HERE/client-stage74.patch"
+test -f apps/mobile/assets/fonts/xvf/XVF-Italic.ttf
+test -f apps/mobile/assets/fonts/xvf/XVFSerif-Regular.ttf
+test -f apps/mobile/assets/fonts/xvf/XVFSerif-Semibold.ttf
+test -f apps/mobile/assets/fonts/xvf/XVFSerif-Italic.ttf
+python3 - <<'PY'
+import struct
+def tables(path):
+    with open(path, 'rb') as f:
+        data = f.read()
+    count = struct.unpack('>H', data[4:6])[0]
+    out = {}
+    for i in range(count):
+        tag, _cs, off, length = struct.unpack('>4sIII', data[12 + i * 16:28 + i * 16])
+        out[tag.decode('latin1')] = (off, length)
+    return data, out
+expect = {
+    'XVF-Light.ttf': (300, 684), 'XVF-Regular.ttf': (400, 684), 'XVF-Medium.ttf': (500, 684),
+    'XVF-Semibold.ttf': (600, 684), 'XVF-Bold.ttf': (700, 684), 'XVF-Italic.ttf': (400, 634),
+    'XVFSerif-Regular.ttf': (400, 729), 'XVFSerif-Semibold.ttf': (600, 729),
+    'XVFSerif-Italic.ttf': (400, 633),
+}
+for name, (weight, glyphs) in expect.items():
+    data, t = tables('apps/mobile/assets/fonts/xvf/' + name)
+    os2_off, _ = t['OS/2']
+    fs = struct.unpack('>H', data[os2_off + 8:os2_off + 10])[0]
+    usw = struct.unpack('>H', data[os2_off + 4:os2_off + 6])[0]
+    maxp_off, _ = t['maxp']
+    ng = struct.unpack('>H', data[maxp_off + 4:maxp_off + 6])[0]
+    if fs != 0: raise SystemExit(f'{name}: fsType={fs} is not 0')
+    if usw != weight: raise SystemExit(f'{name}: weight {usw} != {weight}')
+    if ng != glyphs: raise SystemExit(f'{name}: glyphs {ng} != {glyphs}')
+    if b'Anthropic' not in data and 'Anthropic'.encode('utf-16-be') not in data:
+        raise SystemExit(f'{name}: not an Anthropic face')
+print('Aibo fonts ok')
+PY
+grep -q '"version": "1.0.6"' apps/mobile/app.json
+grep -q '"buildNumber": "69"' apps/mobile/app.json
+grep -q 'XVF-Italic.ttf' apps/mobile/app.json
+grep -q 'XVFSerif-Regular.ttf' apps/mobile/app.json
+grep -q 'XVFSerif-Semibold.ttf' apps/mobile/app.json
+grep -q 'fontFamily: "XVFSerif"' apps/mobile/components/thread/channel-quick-drawer.tsx
+! grep -q 'fontFamily: "Georgia"' apps/mobile/components/thread/channel-quick-drawer.tsx
+grep -q 'APP_SERIF_FONT_FAMILY = "XVFSerif"' apps/mobile/lib/app-font.ts
+grep -q 'hapticSurfaceSafe("bubbleLift")' apps/mobile/components/messages/message-context-menu.tsx
+grep -q 'hapticSurfaceSafe("toolbarTap")' apps/mobile/components/composer/thread-composer.tsx
+grep -q 'hapticSurfaceSafe("cardSwipeAway")' apps/mobile/components/inbox/inbox-swipe-content.ios.tsx
+grep -q 'hapticSurfaceSafe("cardSwipeLater")' apps/mobile/components/inbox/inbox-swipe-content.ios.tsx
+grep -q 'hapticSurfaceSafe("deckLand")' apps/mobile/components/inbox/inbox-swipe-content.ios.tsx
+grep -q 'hapticSurfaceSafe("cardPullSecond")' apps/mobile/components/thread/message-row.tsx
+grep -q 'hapticSurfaceSafe("deckLand")' apps/mobile/components/thread/message-row.tsx
+grep -q 'hapticSurfaceSafe("approvalAppear")' apps/mobile/lib/feedback/semantic-feedback.ts
+! grep -q 'hapticSuccess' apps/mobile/lib/thread/send/thread-send.ts
+! grep -q 'answerReady' apps/mobile/lib/thread/thread-live.ts
+grep -q 'TYPING_BEAT' apps/mobile/lib/thread/work-mark-motion.ts
+grep -q 'typingScale' apps/mobile/components/thread/typing-beat.tsx
+grep -Fq 'return base * (1 + 0.22 * sin(wave * CGFloat.pi * 2))' apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingMark.swift
+grep -q 'rakazo.sse.watchdog' apps/mobile/modules/rakazo-local-store/ios/RakazoSSEClient.swift
+! grep -q 'task.suspend()' apps/mobile/modules/rakazo-local-store/ios/RakazoSSEClient.swift
+grep -q 'rakazo.sse.client' apps/mobile/modules/rakazo-local-store/ios/RakazoSSEModule.swift
+grep -q 'READ_TIMEOUT_MS = 35_000' apps/mobile/lib/api/native-sse.ts
+grep -q 'SSEStreamReadTimeout' apps/mobile/lib/api/native-sse.ts
+grep -q 'calibratedCursor = Math.max(calibratedCursor, nextCursor)' apps/mobile/lib/thread/thread-live.ts
+grep -q 'const refreshed = await refresh().catch' apps/mobile/lib/thread/thread-live.ts
+grep -q 'applyRefreshedCursor(refreshed)' apps/mobile/lib/thread/thread-live.ts
+grep -q 'calibrate resumed thread run' apps/mobile/lib/thread/thread-live.ts
+grep -q 'TRANSIENT_TYPES' apps/mobile/lib/api/thread-platform.ios.ts
+grep -q 'persistBatch' apps/mobile/lib/api/thread-platform.ios.ts
+grep -q 'saveHistoryBatch' apps/mobile/lib/store/thread-history.ts
+grep -q 'persistBatch' apps/mobile/lib/api/thread-order.ts
+grep -q 'onEvents' apps/mobile/lib/api/native-sse.ts
+grep -q 'ROSTER_WATCH_MIN_INTERVAL_MS' apps/mobile/lib/api/roster-signals.ts
+grep -q 'watchKeychainQueue' apps/mobile/native/watch/WatchRelay.swift
+grep -q 'appGroupCache' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
+grep -q 'launch-waiting-room-retry' apps/mobile/components/launch/launch-waiting-room.tsx
+grep -q 'VERIFY_RETRY_MS' apps/mobile/app/thread.tsx
 # Stage 62 (Build 51) follows public helper steps after the foreground reply.
 grep -Fq 'publicHelperCaption(runningTasks, botId, snap.messages)' apps/mobile/components/thread/thread-screen.tsx
 grep -Fq 'card?.progressState?.currentAction' apps/mobile/lib/thread/duet-status.ts
@@ -623,7 +709,7 @@ test -f apps/mobile/assets/fonts/xvf/XVF-Bold.ttf
 node -e '
 const p = require("./apps/mobile/app.json").expo;
 const font = (p.plugins || []).find((x) => Array.isArray(x) && x[0] === "expo-font");
-if (p.version !== "1.0.5") throw new Error("version is not 1.0.5");
+if (p.version !== "1.0.6") throw new Error("version is not 1.0.6");
 if (p.ios.bundleIdentifier !== "com.ingnez.pigduet") throw new Error("ios.bundleIdentifier is not com.ingnez.pigduet");
 const sharing = (p.plugins || []).find((x) => Array.isArray(x) && x[0] === "expo-sharing");
 if (!sharing || sharing[1].ios?.appGroupId !== "group.com.ingnez.pigduet") throw new Error("share app group is not group.com.ingnez.pigduet");
@@ -1189,7 +1275,7 @@ grep -q 'msgstr "等待网络，恢复后自动发送"' packages/i18n/locales/zh
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "68") throw new Error("ios.buildNumber is not 68");
+if (String(appJson.ios?.buildNumber) !== "69") throw new Error("ios.buildNumber is not 69");
 '
 grep -q 'character: pack.character ?? null' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'stageState={props.state}' apps/mobile/components/animated-bot-avatar.tsx
@@ -1286,7 +1372,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "100%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -Fq '"buildNumber": "68"' apps/mobile/app.json
+grep -Fq '"buildNumber": "69"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -1363,7 +1449,7 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
 grep -q 'group.com.ingnez.pigduet' apps/mobile/app.json
-grep -q '"buildNumber": "68"' apps/mobile/app.json
+grep -q '"buildNumber": "69"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -1381,7 +1467,7 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "68"' apps/mobile/app.json
+grep -q '"buildNumber": "69"' apps/mobile/app.json
 
 # Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
 test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
@@ -1408,7 +1494,7 @@ test -f apps/mobile/components/thread/duet-welcome-card.tsx
 grep -q 'DuetWelcomeCard' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'var packet = Data(capacity: 19)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 grep -q 'packet.append(act)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-grep -q '"buildNumber": "68"' apps/mobile/app.json
+grep -q '"buildNumber": "69"' apps/mobile/app.json
 
 # Stage 36 checks: Pig Bot rebrand, borderless /task above bot reply, downward quote stem, natural bubbles, boosted living avatars & swipe-right drawer (Build 23).
 grep -q 'statusLinesBeforeOpening' apps/mobile/lib/thread/thread-transcript.ts
@@ -1417,7 +1503,7 @@ grep -q 'quote-below' apps/mobile/components/thread/reply-line.tsx
 grep -q 'const DRAWER_BRAND = "Pig Duet"' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '"Pig Bot"' apps/mobile/app.json
 ! grep -q 'github\.com/elie222/rakazo' 'apps/mobile/app/(settings)/account.tsx'
-grep -q '"buildNumber": "68"' apps/mobile/app.json
+grep -q '"buildNumber": "69"' apps/mobile/app.json
 
 # Stage 37 checks: live foreground & background `/task` avatar action switching, non-main drawer autonomousLife, and Cloud Computer / Remote Mac zoom + fit/fill controls (Build 24).
 grep -q 'resolveAvatarToolHint' apps/mobile/lib/activity-label.ts
@@ -1428,7 +1514,7 @@ grep -q 'setFitMode' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSc
 grep -q 'cockpitFitMode' apps/mobile/app/computer.tsx
 grep -q 'Zoom \${ph({ pct })}%' apps/mobile/components/computers/computer-remote-window.tsx
 grep -q 'msgstr "缩放 {pct}%"' packages/i18n/locales/zh-CN/messages.po
-grep -q '"buildNumber": "68"' apps/mobile/app.json
+grep -q '"buildNumber": "69"' apps/mobile/app.json
 
 # Stage 38 checks (Build 25): unified three-tier thread gesture mutex, 16-locale NSAlarmKitUsageDescription, and client test/typecheck hard gates.
 test -f apps/mobile/lib/thread/thread-gesture-mutex.ts
@@ -1447,7 +1533,7 @@ grep -q 'AvatarScreenFocus' apps/mobile/components/thread/channel-quick-drawer.t
 grep -q 'SHARED_SSE_DECODER' apps/mobile/lib/api/rpc-stream.ts
 grep -q 'export async function subscribeHelperThread' apps/mobile/lib/api/api-live.ts
 grep -q 'from "../../lib/api/api-live"' apps/mobile/components/tasks/task-subthread-screen.tsx
-grep -q '"buildNumber": "68"' apps/mobile/app.json
+grep -q '"buildNumber": "69"' apps/mobile/app.json
 
 # Stage 40 static checks (Build 27): full i18n cleanup, zero linguiZh calls, CallCard descriptors, third-party label, fallbackLocales=en, bot-look testIDs.
 grep -q 'fallbackLocales:' lingui.config.ts
@@ -1470,7 +1556,7 @@ test -f apps/mobile/lib/drawings/duet-original-creatures.ts
 grep -q 'DUET_MONOLINE_STYLE_GUIDE' apps/mobile/lib/drawings/duet-original-creatures.ts
 
 # Stage 42 static checks (Build 29): 20-bee full-client optimization + IMG_3551/IMG_3552 Live Activity rakazobot:// routing, bottom takeover banner, 120Hz thread polish, duetPrismTheme & NativeMarkdownTable.
-grep -q '"buildNumber": "68"' apps/mobile/app.json
+grep -q '"buildNumber": "69"' apps/mobile/app.json
 grep -q 'openNotificationLink' apps/mobile/lib/notifications/open-notification.ts
 grep -q 'rakazobot:' apps/mobile/lib/notifications/notification-open.ts
 grep -q 'thread-takeover-banner' apps/mobile/components/thread/thread-screen.tsx
@@ -1726,8 +1812,8 @@ unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/Info.plist' -d "$IPA_PLIST"
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Medium.ttf'
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Light.ttf'
 /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fx "Pig Bot"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 1.0.5
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 68
+/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 1.0.6
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 69
 /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx com.ingnez.pigduet
 /usr/libexec/PlistBuddy -c 'Print :ExpoShareIntoAppGroupId' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx group.com.ingnez.pigduet
 unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/PlugIns/*/Info.plist' -d "$IPA_PLIST"

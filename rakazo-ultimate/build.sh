@@ -601,6 +601,50 @@ grep -q 'watchKeychainQueue' apps/mobile/native/watch/WatchRelay.swift
 grep -q 'appGroupCache' apps/mobile/modules/rakazo-notifications/ios/RakazoShareBridge.swift
 grep -q 'launch-waiting-room-retry' apps/mobile/components/launch/launch-waiting-room.tsx
 grep -q 'VERIFY_RETRY_MS' apps/mobile/app/thread.tsx
+# Stage 75 (Build 70) — real-device fixes after Build 69: the Live Activity and Dynamic Island
+# return to the Build 66 clean rendering base (no AnyView, no Text timer, no fixedSize, no layer
+# shadows, no card glow; the island carries the pig mark left and a calm orange-white trimmed ring
+# right), the chat header gets a native UIBlurEffect backdrop masked to fade out by the button
+# row's bottom edge (never over a message below the controls) with clearer Liquid Glass buttons,
+# and the typing beat is bigger and bouncier (7.2 pt lift, 880 ms period, 0.26 spring scale,
+# 0.30-0.92 ink) in both RN and the native mark. Version goes to 1.0.7 (buildNumber 70).
+git apply -v "$HERE/client-stage75.patch"
+grep -q 'RakazoHeaderBlurView' apps/mobile/modules/rakazo-native-transcript/ios/RakazoHeaderBlurView.swift
+grep -q 'UIVisualEffectView' apps/mobile/modules/rakazo-native-transcript/ios/RakazoHeaderBlurView.swift
+grep -q 'CAGradientLayer' apps/mobile/modules/rakazo-native-transcript/ios/RakazoHeaderBlurView.swift
+grep -q 'RakazoHeaderBlurView' apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscriptModule.swift
+grep -q 'NativeHeaderBlur' apps/mobile/lib/native/native-transcript.ts
+grep -q 'NativeHeaderBlur' apps/mobile/components/thread/header/chat-header-frost.tsx
+grep -q 'layout.buttonTop + BUTTON' apps/mobile/components/thread/header/chat-header-bar.tsx
+grep -q 'variant="clear"' apps/mobile/components/thread/header/chat-header-bar.tsx
+grep -q 'variant="clear"' apps/mobile/components/thread/header/chat-header-hero.tsx
+grep -q 'variant?: "regular" | "clear"' apps/mobile/components/native/glass-surface.tsx
+grep -q 'variant' apps/mobile/components/native/glass-surface.ios.tsx
+grep -q 'struct LiveProgressRing' apps/mobile/ios-widgets/RakazoWidgets.swift
+grep -q '.trim(from: 0, to: 0.32)' apps/mobile/ios-widgets/RakazoWidgets.swift
+grep -q 'LiveProgressRing(size: 15)' apps/mobile/ios-widgets/WorkLiveActivity.swift
+if grep -v '^[[:space:]]*///' apps/mobile/ios-widgets/WorkLiveActivity.swift | grep -qE 'AnyView|fixedSize|style: \.timer|liveCardGlow|\.shadow\(|LiveTimerText|LiveWorkingBar'; then
+  echo "::error::WorkLiveActivity must stay on the Build 66 clean rendering base"
+  exit 1
+fi
+if grep -v '^[[:space:]]*///' apps/mobile/ios-widgets/RakazoWidgets.swift | grep -qE 'liveCardGlow|glowingAppMark|\.shadow\(|style: \.timer|LiveTimerText|LiveWorkingBar|LiveDoneMark'; then
+  echo "::error::RakazoWidgets must stay on the Build 66 clean rendering base"
+  exit 1
+fi
+! grep -q 'startedAt' apps/mobile/modules/rakazo-notifications/ios/WorkActivityAttributes.swift
+! grep -q 'startedAt' apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift
+grep -q 'WorkActivityAttributes()' apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift
+grep -q 'periodMs: 880' apps/mobile/lib/thread/work-mark-motion.ts
+grep -q 'liftHeight: 7.2' apps/mobile/lib/thread/work-mark-motion.ts
+grep -q 'scaleGain: 0.26' apps/mobile/lib/thread/work-mark-motion.ts
+grep -q 'opacityMin: 0.3' apps/mobile/lib/thread/work-mark-motion.ts
+grep -q 'opacityMax: 0.92' apps/mobile/lib/thread/work-mark-motion.ts
+grep -q 'TYPING_BEAT.periodMs' apps/mobile/components/thread/duet-status-line.tsx
+grep -Fq 'return base * (1 + 0.26 * sin(wave * CGFloat.pi * 2))' apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingMark.swift
+grep -q 'duration: 0.88' apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingMark.swift
+grep -q 'isRemovedOnCompletion = false' apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingMark.swift
+grep -Fq '"version": "1.0.7"' apps/mobile/app.json
+grep -Fq '"buildNumber": "70"' apps/mobile/app.json
 # Stage 62 (Build 51) follows public helper steps after the foreground reply.
 grep -Fq 'publicHelperCaption(runningTasks, botId, snap.messages)' apps/mobile/components/thread/thread-screen.tsx
 grep -Fq 'card?.progressState?.currentAction' apps/mobile/lib/thread/duet-status.ts
@@ -709,7 +753,7 @@ test -f apps/mobile/assets/fonts/xvf/XVF-Bold.ttf
 node -e '
 const p = require("./apps/mobile/app.json").expo;
 const font = (p.plugins || []).find((x) => Array.isArray(x) && x[0] === "expo-font");
-if (p.version !== "1.0.6") throw new Error("version is not 1.0.6");
+if (p.version !== "1.0.7") throw new Error("version is not 1.0.7");
 if (p.ios.bundleIdentifier !== "com.ingnez.pigduet") throw new Error("ios.bundleIdentifier is not com.ingnez.pigduet");
 const sharing = (p.plugins || []).find((x) => Array.isArray(x) && x[0] === "expo-sharing");
 if (!sharing || sharing[1].ios?.appGroupId !== "group.com.ingnez.pigduet") throw new Error("share app group is not group.com.ingnez.pigduet");
@@ -1275,7 +1319,7 @@ grep -q 'msgstr "等待网络，恢复后自动发送"' packages/i18n/locales/zh
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "69") throw new Error("ios.buildNumber is not 69");
+if (String(appJson.ios?.buildNumber) !== "70") throw new Error("ios.buildNumber is not 70");
 '
 grep -q 'character: pack.character ?? null' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'stageState={props.state}' apps/mobile/components/animated-bot-avatar.tsx
@@ -1372,7 +1416,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "100%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -Fq '"buildNumber": "69"' apps/mobile/app.json
+grep -Fq '"buildNumber": "70"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -1449,7 +1493,7 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'unreadCount' apps/mobile/components/thread/scroll-to-bottom-button.ios.tsx
 grep -q 'group.com.ingnez.pigduet' apps/mobile/app.json
-grep -q '"buildNumber": "69"' apps/mobile/app.json
+grep -q '"buildNumber": "70"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -1467,7 +1511,7 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "69"' apps/mobile/app.json
+grep -q '"buildNumber": "70"' apps/mobile/app.json
 
 # Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
 test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
@@ -1494,7 +1538,7 @@ test -f apps/mobile/components/thread/duet-welcome-card.tsx
 grep -q 'DuetWelcomeCard' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'var packet = Data(capacity: 19)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 grep -q 'packet.append(act)' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-grep -q '"buildNumber": "69"' apps/mobile/app.json
+grep -q '"buildNumber": "70"' apps/mobile/app.json
 
 # Stage 36 checks: Pig Bot rebrand, borderless /task above bot reply, downward quote stem, natural bubbles, boosted living avatars & swipe-right drawer (Build 23).
 grep -q 'statusLinesBeforeOpening' apps/mobile/lib/thread/thread-transcript.ts
@@ -1503,7 +1547,7 @@ grep -q 'quote-below' apps/mobile/components/thread/reply-line.tsx
 grep -q 'const DRAWER_BRAND = "Pig Duet"' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '"Pig Bot"' apps/mobile/app.json
 ! grep -q 'github\.com/elie222/rakazo' 'apps/mobile/app/(settings)/account.tsx'
-grep -q '"buildNumber": "69"' apps/mobile/app.json
+grep -q '"buildNumber": "70"' apps/mobile/app.json
 
 # Stage 37 checks: live foreground & background `/task` avatar action switching, non-main drawer autonomousLife, and Cloud Computer / Remote Mac zoom + fit/fill controls (Build 24).
 grep -q 'resolveAvatarToolHint' apps/mobile/lib/activity-label.ts
@@ -1514,7 +1558,7 @@ grep -q 'setFitMode' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSc
 grep -q 'cockpitFitMode' apps/mobile/app/computer.tsx
 grep -q 'Zoom \${ph({ pct })}%' apps/mobile/components/computers/computer-remote-window.tsx
 grep -q 'msgstr "缩放 {pct}%"' packages/i18n/locales/zh-CN/messages.po
-grep -q '"buildNumber": "69"' apps/mobile/app.json
+grep -q '"buildNumber": "70"' apps/mobile/app.json
 
 # Stage 38 checks (Build 25): unified three-tier thread gesture mutex, 16-locale NSAlarmKitUsageDescription, and client test/typecheck hard gates.
 test -f apps/mobile/lib/thread/thread-gesture-mutex.ts
@@ -1533,7 +1577,7 @@ grep -q 'AvatarScreenFocus' apps/mobile/components/thread/channel-quick-drawer.t
 grep -q 'SHARED_SSE_DECODER' apps/mobile/lib/api/rpc-stream.ts
 grep -q 'export async function subscribeHelperThread' apps/mobile/lib/api/api-live.ts
 grep -q 'from "../../lib/api/api-live"' apps/mobile/components/tasks/task-subthread-screen.tsx
-grep -q '"buildNumber": "69"' apps/mobile/app.json
+grep -q '"buildNumber": "70"' apps/mobile/app.json
 
 # Stage 40 static checks (Build 27): full i18n cleanup, zero linguiZh calls, CallCard descriptors, third-party label, fallbackLocales=en, bot-look testIDs.
 grep -q 'fallbackLocales:' lingui.config.ts
@@ -1556,7 +1600,7 @@ test -f apps/mobile/lib/drawings/duet-original-creatures.ts
 grep -q 'DUET_MONOLINE_STYLE_GUIDE' apps/mobile/lib/drawings/duet-original-creatures.ts
 
 # Stage 42 static checks (Build 29): 20-bee full-client optimization + IMG_3551/IMG_3552 Live Activity rakazobot:// routing, bottom takeover banner, 120Hz thread polish, duetPrismTheme & NativeMarkdownTable.
-grep -q '"buildNumber": "69"' apps/mobile/app.json
+grep -q '"buildNumber": "70"' apps/mobile/app.json
 grep -q 'openNotificationLink' apps/mobile/lib/notifications/open-notification.ts
 grep -q 'rakazobot:' apps/mobile/lib/notifications/notification-open.ts
 grep -q 'thread-takeover-banner' apps/mobile/components/thread/thread-screen.tsx
@@ -1812,8 +1856,8 @@ unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/Info.plist' -d "$IPA_PLIST"
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Medium.ttf'
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Light.ttf'
 /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fx "Pig Bot"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 1.0.6
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 69
+/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 1.0.7
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 70
 /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx com.ingnez.pigduet
 /usr/libexec/PlistBuddy -c 'Print :ExpoShareIntoAppGroupId' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx group.com.ingnez.pigduet
 unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/PlugIns/*/Info.plist' -d "$IPA_PLIST"

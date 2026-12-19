@@ -1,0 +1,1270 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index cdd8dd9d..21cbcb5d 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.0.6",
++    "version": "1.0.7",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "69",
++      "buildNumber": "70",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/native/glass-surface.ios.tsx b/apps/mobile/components/native/glass-surface.ios.tsx
+index c5dff480..d7b10be9 100644
+--- a/apps/mobile/components/native/glass-surface.ios.tsx
++++ b/apps/mobile/components/native/glass-surface.ios.tsx
+@@ -10,6 +10,7 @@ export function GlassSurface({
+   shape = "capsule",
+   cornerRadius = 22,
+   tint,
++  variant = "regular",
+   style,
+   fallbackStyle,
+   children,
+@@ -19,7 +20,7 @@ export function GlassSurface({
+   const modifiers = [
+     foregroundStyle("transparent"),
+     glassEffect({
+-      glass: { variant: "regular", ...(tint ? { tint } : {}) },
++      glass: { variant, ...(tint ? { tint } : {}) },
+       shape,
+       cornerRadius,
+     }),
+diff --git a/apps/mobile/components/native/glass-surface.tsx b/apps/mobile/components/native/glass-surface.tsx
+index f3593c8a..8feb3c04 100644
+--- a/apps/mobile/components/native/glass-surface.tsx
++++ b/apps/mobile/components/native/glass-surface.tsx
+@@ -8,6 +8,8 @@ export type GlassSurfaceProps = {
+   cornerRadius?: number;
+   /** Glass tint, e.g. for a selected or primary control. */
+   tint?: string;
++  /** Liquid Glass variant on iOS 26: `clear` is the more transparent look used by chat header controls. */
++  variant?: "regular" | "clear";
+   style?: StyleProp<ViewStyle>;
+   /** Applied where Liquid Glass is unavailable (Android, iOS before 26). */
+   fallbackStyle?: StyleProp<ViewStyle>;
+diff --git a/apps/mobile/components/thread/duet-status-line.tsx b/apps/mobile/components/thread/duet-status-line.tsx
+index a8719114..74a00ec9 100644
+--- a/apps/mobile/components/thread/duet-status-line.tsx
++++ b/apps/mobile/components/thread/duet-status-line.tsx
+@@ -13,7 +13,7 @@ import Animated, {
+ import { statusCapsuleFeedback } from "../../lib/feedback/semantic-feedback";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+ import type { DuetStatusView } from "../../lib/thread/duet-status";
+-import { workArrival, workGlyph } from "../../lib/thread/work-mark-motion";
++import { TYPING_BEAT, workArrival, workGlyph } from "../../lib/thread/work-mark-motion";
+ import { TypingDots, useLoopClock } from "./typing-beat";
+ import { WorkMark } from "./work-mark";
+ 
+@@ -35,7 +35,7 @@ export function DuetReplyCell({
+   const settled =
+     glyph === "check" || glyph === "stop" || glyph === "warning" || glyph === "question";
+   const progress = useLoopClock(
+-    glyph === "orbit" ? 2200 : glyph ? 1500 : 1000,
++    glyph === "orbit" ? 2200 : glyph ? 1500 : TYPING_BEAT.periodMs,
+     !reducedMotion && !settled,
+   );
+   const typing = view.kind === "typing";
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.test.tsx b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+index 9024a8a1..ef9696c8 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+@@ -207,7 +207,7 @@ describe("ChatHeaderBar Duet shell", () => {
+   }
+ 
+   it.each([0, 20, 48, 62])(
+-    "covers the status bar and controls with near-opaque wash, ending at the header edge at safe top %i",
++    "covers the status bar and controls with near-opaque wash, ending at the button row's bottom edge at safe top %i",
+     (safeTop) => {
+       for (const status of [false, true]) {
+         const layout = chatHeaderLayout({ safeTop, windowWidth: 440, floating: true, status });
+@@ -216,11 +216,11 @@ describe("ChatHeaderBar Duet shell", () => {
+         const solidEnd = Number(
+           view.querySelector("[data-solid-end]")?.getAttribute("data-solid-end"),
+         );
+-        // Build 68: the near-opaque part stops at the controls' top edge and the wash ends with
+-        // the header, never below it (so a message under the header is not whitened).
++        // Build 70: the near-opaque part stops at the controls' top edge; the blur and wash end
++        // at the 48 pt button row's bottom edge, never over a message below the header.
+         expect(solidEnd).toBe(layout.buttonTop);
+-        expect(end).toBe(layout.frostBottom);
+-        expect(end).toBeLessThanOrEqual(layout.statusBottom + 4);
++        expect(end).toBe(layout.buttonTop + 48);
++        expect(end).toBeLessThanOrEqual(layout.statusBottom);
+         expect(end).toBeGreaterThan(solidEnd);
+         expect(end).toBeLessThan(layout.clearance);
+       }
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.tsx b/apps/mobile/components/thread/header/chat-header-bar.tsx
+index f82e706e..25473c51 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -327,10 +327,11 @@ export function ChatHeaderBar({
+   const showBack = readOnly;
+   const showSidebarToggle = split && !readOnly;
+   const compactWorkspace = Boolean(workspaceTitle?.trim());
+-  // In chat mode the wash runs from the screen's top edge to the header's bottom edge
+-  // (layout.frostBottom, Build 68: no tail below the controls), so messages under the header stay
+-  // readable while the buttons still sit on a clean veil.
++  // In chat mode the frost runs from the screen's top edge down to the bottom of the 48 pt button
++  // row (Build 70): the native blur and its wash cover the status bar and the buttons only, never
++  // a message below them. The header's own area still keeps the avatar's height for its layer.
+   const headerHeight = compactWorkspace ? safeTop + 52 : layout.frostBottom;
++  const frostHeight = compactWorkspace ? safeTop + 52 : layout.buttonTop + BUTTON;
+   // The buttons sit on the 64 pt avatar's horizontal midline in chat mode, or inside the 52 pt
+   // title bar in workspace mode.
+   const buttonsTop = compactWorkspace ? safeTop + 2 : layout.buttonTop;
+@@ -373,6 +374,7 @@ export function ChatHeaderBar({
+     >
+       <GlassSurface
+         shape="circle"
++        variant="clear"
+         style={barStyles.drawerCircle}
+         fallbackStyle={{
+           backgroundColor: tokens.glassFill,
+@@ -418,6 +420,7 @@ export function ChatHeaderBar({
+     >
+       <GlassSurface
+         shape="circle"
++        variant="clear"
+         style={barStyles.userInitialBadge}
+         fallbackStyle={{
+           backgroundColor: tokens.glassFill,
+@@ -447,7 +450,7 @@ export function ChatHeaderBar({
+       style={[barStyles.area, { height: headerHeight }]}
+     >
+       <ChatHeaderFrost
+-        height={headerHeight}
++        height={frostHeight}
+         solidEnd={compactWorkspace ? undefined : layout.buttonTop}
+         compactTitle={compactWorkspace}
+       />
+@@ -505,6 +508,7 @@ export function ChatHeaderBar({
+             >
+               <GlassSurface
+                 shape="circle"
++                variant="clear"
+                 style={barStyles.drawerCircle}
+                 fallbackStyle={{
+                   backgroundColor: tokens.glassFill,
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.test.tsx b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+index f2f89d8e..9ec19881 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+@@ -63,6 +63,11 @@ vi.mock("react-native-svg", () => ({
+ vi.mock("../../../lib/native/native", () => ({
+   useMobileTokens: () => ({ background: "#0A0A0A" }),
+ }));
++vi.mock("../../../lib/native/native-transcript", () => ({
++  NativeHeaderBlur: ({ fadeStart }: { fadeStart?: number }) => (
++    <div data-testid="chat-header-blur" data-fade-start={String(fadeStart)} />
++  ),
++}));
+ 
+ import { ChatHeaderFrost, chatHeaderFrostStops } from "./chat-header-frost";
+ 
+@@ -80,36 +85,45 @@ function stops(html: string): { offset: number; color: string; opacity: number }
+ }
+ 
+ describe("the chat header's frost", () => {
+-  it("keeps a near-opaque veil over the status bar and controls top, fading to clear by the header edge", () => {
+-    // iPhone 17 Pro geometry: controls start at 70 pt, the header ends at 142 pt (Build 68: no tail).
+-    const html = renderToStaticMarkup(<ChatHeaderFrost height={142} solidEnd={70} />);
++  it("blurs behind a near-opaque top wash and fades to clear over the button row only", () => {
++    // Build 70: the frost ends at the 48 pt button row's bottom edge (70 + 48 = 118 pt), far above
++    // the first message resting under the header.
++    const html = renderToStaticMarkup(<ChatHeaderFrost height={118} solidEnd={70} />);
+     const wash = stops(html);
+     expect(wash.length).toBe(7);
+     expect(wash[0]?.offset).toBe(0);
+     expect(wash[0]?.color).toBe("#0A0A0A");
+     expect(wash[0]?.opacity).toBeGreaterThanOrEqual(0.95);
+-    // Every stop at or above the controls' top edge stays near-opaque (>= 0.92).
+-    const solidShare = 70 / 142;
+-    for (let i = 0; i < wash.length; i += 1) {
+-      const stop = wash[i]!;
+-      if (stop.offset <= solidShare + 0.001) expect(stop.opacity).toBeGreaterThanOrEqual(0.92);
+-      if (i > 0) expect(stop.opacity).toBeLessThanOrEqual(wash[i - 1]!.opacity);
++    // The top of the wash stays near-opaque; over the buttons it thins so the blur reads through,
++    // and it is gone at the bottom edge.
++    const solidShare = Math.round((70 / 118) * 1000) / 1000;
++    for (let i = 1; i < wash.length; i += 1) {
++      expect(wash[i]!.opacity).toBeLessThanOrEqual(wash[i - 1]!.opacity);
+     }
+-    // Below the controls' top the veil thins quickly and is gone at the header edge.
+-    expect(wash.some((stop) => stop.offset > solidShare && stop.opacity <= 0.75)).toBe(true);
+-    expect(wash.some((stop) => stop.offset > solidShare && stop.opacity <= 0.3)).toBe(true);
++    const atControls = wash.find((stop) => stop.offset === solidShare);
++    expect(atControls?.opacity).toBeGreaterThan(0.4);
++    expect(atControls?.opacity).toBeLessThan(0.7);
++    expect(wash.some((stop) => stop.offset > solidShare && stop.opacity <= 0.35)).toBe(true);
+     expect(wash.at(-1)?.offset).toBe(1);
+     expect(wash.at(-1)?.opacity).toBe(0);
+     expect(html).toContain("url(#");
+     expect(html).toContain('data-fill="url(#');
+   });
+ 
++  it("draws the native blur underneath, with its fade anchored to the controls' top edge", () => {
++    const html = renderToStaticMarkup(<ChatHeaderFrost height={118} solidEnd={70} />);
++    expect(html).toContain('data-testid="chat-header-blur"');
++    const start = Number(/data-fade-start="([^"]+)"/.exec(html)?.[1] ?? "");
++    expect(start).toBeCloseTo(70 / 118, 2);
++    expect(html.indexOf("chat-header-blur")).toBeLessThan(html.indexOf("<svg"));
++  });
++
+   it("anchors the near-opaque stretch to the controls' top edge on every screen height", () => {
+     for (const [height, solidEnd] of [
+-      [106, 56],
+-      [125, 68],
+-      [142, 70],
+-      [168, 84],
++      [98, 56],
++      [107, 59],
++      [118, 70],
++      [140, 84],
+     ] as const) {
+       const wash = chatHeaderFrostStops(height, solidEnd);
+       expect(wash[0]?.alpha).toBe(1);
+@@ -117,22 +131,22 @@ describe("the chat header's frost", () => {
+       expect(wash.at(-1)?.alpha).toBe(0);
+       const share = Math.round((solidEnd / height) * 1000) / 1000;
+       const solidStop = wash.find((stop) => stop.offset === share);
+-      expect(solidStop?.alpha).toBeGreaterThanOrEqual(0.92);
++      expect(solidStop?.alpha).toBeGreaterThan(0.4);
++      expect(solidStop?.alpha).toBeLessThan(0.7);
+     }
+   });
+ 
+   it("ends at the requested edge and takes no touches", () => {
+-    const html = renderToStaticMarkup(<ChatHeaderFrost height={132} />);
+-    expect(html).toContain('data-height="132"');
+-    expect(html).toContain('data-svg-height="132"');
++    const html = renderToStaticMarkup(<ChatHeaderFrost height={118} />);
++    expect(html).toContain('data-height="118"');
++    expect(html).toContain('data-svg-height="118"');
+     expect(html).toContain('data-pointer="none"');
+   });
+ 
+-  it("draws the same wash on every platform (no native material)", () => {
+-    // The old iOS variant laid a SwiftUI material over the page colour, and on a dark page that
+-    // material read as an opaque grey band. The wash is plain React Native + SVG now.
+-    const html = renderToStaticMarkup(<ChatHeaderFrost height={140} />);
++  it("keeps the wash as SVG on every platform and never reintroduces a SwiftUI material string", () => {
++    const html = renderToStaticMarkup(<ChatHeaderFrost height={118} />);
++    expect(html).toContain("<svg");
+     expect(html).not.toContain("swiftui");
+-    expect(html).not.toContain("material");
++    expect(html).not.toContain("ultraThin");
+   });
+ });
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.tsx b/apps/mobile/components/thread/header/chat-header-frost.tsx
+index 9b8b9467..23b52c90 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.tsx
+@@ -3,43 +3,46 @@ import { useId } from "react";
+ import { View } from "react-native";
+ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+ import { useMobileTokens } from "../../../lib/native/native";
++import { NativeHeaderBlur } from "../../../lib/native/native-transcript";
+ 
+ /**
+- * The chat header's wash (Build 67/68): a soft page-colour veil over the status bar and the top of
+- * the control row only. Build 67 let it hang 18 pt under the controls and washed out the first
+- * line of any message scrolled there; Build 68 keeps the near-opaque part above the controls' top
+- * edge and lets it fall to nothing by the controls' bottom edge, so a message below them is never
+- * veiled.
++ * The chat header's frost (Build 70): a native system blur (`UIBlurEffect` through
++ * `NativeHeaderBlur`) under a soft page-colour wash that fades to clear with a gradient alpha
++ * mask. The caller sizes this view to end at the button row's bottom edge (`buttonTop + 48`), so
++ * the blur covers the status bar and the button row only and never spills onto a message that has
++ * not yet scrolled under the header.
+  */
+ export const CHAT_HEADER_FROST_STOPS: readonly { offset: number; alpha: number }[] = [
+   { offset: 0, alpha: 1 },
+-  { offset: 0.3, alpha: 0.98 },
+-  { offset: 0.55, alpha: 0.92 },
+-  { offset: 0.72, alpha: 0.6 },
+-  { offset: 0.88, alpha: 0.18 },
++  { offset: 0.3, alpha: 0.97 },
++  { offset: 0.55, alpha: 0.88 },
++  { offset: 0.7, alpha: 0.56 },
++  { offset: 0.85, alpha: 0.26 },
++  { offset: 0.95, alpha: 0.05 },
+   { offset: 1, alpha: 0 },
+ ];
+ 
+ /**
+- * Stops anchored to where the controls begin: near-opaque (>= 0.92) from the top edge down to
+- * `solidEnd` (the buttons' top edge), then a quick smooth fade to 0 at `height` (the header's
+- * bottom edge), so nothing below the button row is covered.
++ * Stops anchored to where the controls begin: near-opaque from the top edge down to `solidEnd`
++ * (the buttons' top edge), then a smooth translucent pass over the button row that is fully clear
++ * at `height` (the button row's bottom edge). The native blur underneath carries the softening;
++ * the wash only keeps the page colour clean in both light and dark.
+  */
+ export function chatHeaderFrostStops(
+   height: number,
+   solidEnd?: number,
+ ): readonly { offset: number; alpha: number }[] {
+   if (!solidEnd || height <= 0) return CHAT_HEADER_FROST_STOPS;
+-  const solid = Math.min(0.92, Math.max(0.35, solidEnd / height));
++  const solid = Math.min(0.84, Math.max(0.3, solidEnd / height));
+   const fade = 1 - solid;
+   const at = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 1000) / 1000;
+   return [
+     { offset: 0, alpha: 1 },
+     { offset: at(solid * 0.55), alpha: 0.98 },
+-    { offset: at(solid), alpha: 0.93 },
+-    { offset: at(solid + fade * 0.3), alpha: 0.66 },
+-    { offset: at(solid + fade * 0.62), alpha: 0.2 },
+-    { offset: at(solid + fade * 0.85), alpha: 0.04 },
++    { offset: at(solid * 0.86), alpha: 0.9 },
++    { offset: at(solid), alpha: 0.56 },
++    { offset: at(solid + fade * 0.36), alpha: 0.32 },
++    { offset: at(solid + fade * 0.72), alpha: 0.08 },
+     { offset: 1, alpha: 0 },
+   ];
+ }
+@@ -47,18 +50,22 @@ export function chatHeaderFrostStops(
+ // The workspace's unbacked text title still needs a quiet surface.
+ const TITLE_STOPS = [
+   { offset: 0, alpha: 0.98 },
+-  { offset: 0.6, alpha: 0.97 },
+-  { offset: 0.79, alpha: 0.91 },
+-  { offset: 0.9, alpha: 0.55 },
++  { offset: 0.6, alpha: 0.95 },
++  { offset: 0.82, alpha: 0.7 },
++  { offset: 0.94, alpha: 0.16 },
+   { offset: 1, alpha: 0 },
+ ];
+ 
+ /** The gradient's id, per mounted header: two chats can be on screen during a push. */
+ const FROST_GRADIENT = "chat-header-frost-wash";
+ 
++/** Where the native blur starts its alpha fade when no control row edge is given. */
++const DEFAULT_FADE_START = 0.58;
++
+ /**
+- * The wash behind the chat header: messages scroll under it and soften into the page colour as they
+- * climb, with zero grey backdrop tint in dark mode. It never takes touches.
++ * The frost behind the chat header: a native blur masked to fade out by the header's bottom edge,
++ * under a page-colour gradient wash. Messages scroll under it and soften into the page colour as
++ * they climb; nothing below the button row is touched. It never takes touches.
+  */
+ export function ChatHeaderFrost({
+   height,
+@@ -66,7 +73,7 @@ export function ChatHeaderFrost({
+   compactTitle = false,
+ }: {
+   height: number;
+-  /** Y where the control row starts: the wash stays near-opaque to here, then fades out. */
++  /** Y where the control row starts: the wash stays near-opaque to here, then fades out over the row. */
+   solidEnd?: number;
+   compactTitle?: boolean;
+ }) {
+@@ -74,12 +81,25 @@ export function ChatHeaderFrost({
+   const instance = useId().replace(/[^a-zA-Z0-9_-]/g, "") || "a";
+   const gradientId = `${FROST_GRADIENT}-${instance}`;
+   const stops = compactTitle ? TITLE_STOPS : chatHeaderFrostStops(height, solidEnd);
++  const fadeStart =
++    solidEnd && height > 0 ? Math.min(0.94, Math.max(0.2, solidEnd / height)) : DEFAULT_FADE_START;
+   return (
+     <View
+       testID="chat-header-frost"
+       pointerEvents="none"
+       style={{ position: "absolute", left: 0, right: 0, top: 0, height }}
+     >
++      {NativeHeaderBlur ? (
++        <View
++          pointerEvents="none"
++          style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
++        >
++          <NativeHeaderBlur
++            fadeStart={fadeStart}
++            style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
++          />
++        </View>
++      ) : null}
+       <Svg width="100%" height={height}>
+         <Defs>
+           <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.tsx b/apps/mobile/components/thread/header/chat-header-hero.tsx
+index 42638dba..9dfeed60 100644
+--- a/apps/mobile/components/thread/header/chat-header-hero.tsx
++++ b/apps/mobile/components/thread/header/chat-header-hero.tsx
+@@ -140,7 +140,11 @@ export function ChatHeaderHero({
+             onPress={openChannelDetails}
+             style={{ maxWidth: layout.pillMaxWidth }}
+           >
+-            <GlassSurface style={styles.channelCapsule} fallbackStyle={styles.titleCapsuleFill}>
++            <GlassSurface
++              style={styles.channelCapsule}
++              variant="clear"
++              fallbackStyle={styles.titleCapsuleFill}
++            >
+               <TopicChannelBadge glyph={channel.glyph} theme={channel.theme} />
+               <ChatTitleLabel label={label} placeholder={!title.name} style={styles.channelTitle} />
+             </GlassSurface>
+@@ -252,7 +256,11 @@ export function ChatHeaderHero({
+             }}
+             style={{ maxWidth: layout.pillMaxWidth }}
+           >
+-            <GlassSurface style={styles.titleCapsule} fallbackStyle={styles.titleCapsuleFill}>
++            <GlassSurface
++              style={styles.titleCapsule}
++              variant="clear"
++              fallbackStyle={styles.titleCapsuleFill}
++            >
+               <ChatTitleLabel label={label} placeholder={!title.name} style={styles.title} />
+             </GlassSurface>
+             {pillBadge ? (
+diff --git a/apps/mobile/ios-widgets/RakazoWidgets.swift b/apps/mobile/ios-widgets/RakazoWidgets.swift
+index 4fc501ba..5349d810 100644
+--- a/apps/mobile/ios-widgets/RakazoWidgets.swift
++++ b/apps/mobile/ios-widgets/RakazoWidgets.swift
+@@ -18,10 +18,9 @@ private typealias Status = VoiceMessageAttributes.ContentState.Status
+ extension Color {
+   static let destructive = Color.red
+   static let muted = Color.white.opacity(0.66)
+-  /// Warm Pig Duet accent for live cards (Build 67): a soft orange glow and keyline.
++  /// Warm Pig Duet accent for the progress ring (Build 70).
+   static let accentWarm = Color(red: 0.96, green: 0.56, blue: 0.32)
+-  static let accentSoft = Color(red: 0.99, green: 0.72, blue: 0.50)
+-  static let accentGreen = Color(red: 0.36, green: 0.80, blue: 0.54)
++  static let accentSoft = Color(red: 0.99, green: 0.78, blue: 0.58)
+ }
+ 
+ /// The expanded island's status row: mark, label and signal share this height.
+@@ -32,97 +31,36 @@ func appMark(size: CGFloat) -> some View {
+     .clipShape(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+ }
+ 
+-/// The pig mark for live cards: a fine warm glow around the brand mark.
+-func glowingAppMark(size: CGFloat) -> some View {
+-  appMark(size: size)
+-    .shadow(color: Color.accentWarm.opacity(0.55), radius: size * 0.18)
+-    .overlay(
+-      RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+-        .strokeBorder(Color.accentSoft.opacity(0.35), lineWidth: 0.7)
+-    )
+-}
+-
+-/// A calm ring (Build 68): a plain trimmed circle with a warm arc — no ProgressView at all.
+-/// Build 67's indeterminate `ProgressView()` is refused by WidgetKit in a Live Activity and made
+-/// the whole card fail to appear.
++/// A calm static ring (Build 70): a plain trimmed circle with an orange-white arc, no timer, no
++/// ProgressView and no shadows — the clean right-hand signal beside the pig mark on the island.
+ struct LiveProgressRing: View {
+   var size: CGFloat = 16
+-  var tint: Color = .accentWarm
+   var body: some View {
+     ZStack {
+-      Circle().stroke(tint.opacity(0.24), lineWidth: max(1.5, size * 0.12))
+       Circle()
+-        .trim(from: 0, to: 0.28)
+-        .stroke(tint, style: StrokeStyle(lineWidth: max(1.5, size * 0.12), lineCap: .round))
++        .stroke(Color.white.opacity(0.24), lineWidth: max(1.6, size * 0.13))
++      Circle()
++        .trim(from: 0, to: 0.32)
++        .stroke(
++          LinearGradient(
++            colors: [Color.white, Color.accentSoft, Color.accentWarm],
++            startPoint: .top, endPoint: .bottom
++          ),
++          style: StrokeStyle(lineWidth: max(1.6, size * 0.13), lineCap: .round)
++        )
+         .rotationEffect(.degrees(-90))
+     }
+     .frame(width: size, height: size)
++    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] }
+   }
+ }
+ 
+-/// Native on-device stopwatch (`Text(date, style: .timer)`, iOS 14+): the system ticks every second
+-/// without waking the app. Build 68 replaces the open-ended `Text(timerInterval:)` range.
+-struct LiveTimerText: View {
+-  var start: Date
+-  var size: CGFloat = 13
+-  var body: some View {
+-    Text(start, style: .timer)
+-      .font(.system(size: size, weight: .medium).monospacedDigit())
+-      .foregroundStyle(Color.muted)
+-      .lineLimit(1)
+-      .fixedSize()
+-  }
+-}
+-
+-/// A slim warm bar under a working step (Build 68): a static gradient capsule instead of an
+-/// indeterminate `ProgressView`, which WidgetKit refuses to render in a Live Activity.
+-struct LiveWorkingBar: View {
+-  var tint: Color = .accentWarm
+-  var body: some View {
+-    Capsule()
+-      .fill(
+-        LinearGradient(
+-          colors: [tint.opacity(0.85), Color.accentSoft.opacity(0.45)],
+-          startPoint: .leading, endPoint: .trailing
+-        )
+-      )
+-      .frame(height: 4)
+-  }
+-}
+-
+-/// A soft green check for the instant a card's work finishes.
+-struct LiveDoneMark: View {
+-  var size: CGFloat = 18
+-  var body: some View {
+-    Image(systemName: "checkmark.circle.fill")
+-      .font(.system(size: size, weight: .semibold))
+-      .foregroundStyle(Color.accentGreen)
+-      .shadow(color: Color.accentGreen.opacity(0.45), radius: 3)
+-  }
+-}
+-
+-/// Warm hairline glow around a Live Activity lock-screen card.
+-func liveCardGlow(stale: Bool) -> some View {
+-  RoundedRectangle(cornerRadius: 26, style: .continuous)
+-    .strokeBorder(
+-      LinearGradient(
+-        colors: [
+-          Color.accentSoft.opacity(stale ? 0.10 : 0.42),
+-          Color.accentWarm.opacity(stale ? 0.06 : 0.18),
+-        ],
+-        startPoint: .topLeading, endPoint: .bottomTrailing
+-      ),
+-      lineWidth: 1
+-    )
+-}
+-
+ /// What a voice message shows on the Lock Screen and in the Dynamic Island while it records.
+ struct VoiceMessageLiveActivity: Widget {
+   var body: some WidgetConfiguration {
+     ActivityConfiguration(for: VoiceMessageAttributes.self) { context in
+       lockScreen(context.state)
+         .padding(16)
+-        .overlay(liveCardGlow(stale: context.isStale))
+         .activityBackgroundTint(Color(white: 0.12))
+         .activitySystemActionForegroundColor(.white)
+     } dynamicIsland: { context in
+@@ -156,21 +94,18 @@ struct VoiceMessageLiveActivity: Widget {
+           }
+         }
+       } compactLeading: {
+-        glowingAppMark(size: 22).padding(.leading, 2)
++        appMark(size: 22).padding(.leading, 2)
+       } compactTrailing: {
+         // Updates never open the island (that always vibrates), so thinking is spelled out here.
+         if state.status == .thinking {
+           Text("Thinking…").font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
+             .padding(.trailing, 4)
+-        } else if state.status == .listening {
+-          listeningWave(size: 13).padding(.trailing, 2)
+         } else {
+           compactSignal(state.status).padding(.trailing, 2)
+         }
+       } minimal: {
+         compactSignal(state.status)
+       }
+-      .keylineTint(Color.accentSoft.opacity(0.75))
+     }
+   }
+ 
+@@ -178,7 +113,7 @@ struct VoiceMessageLiveActivity: Widget {
+ 
+   private func lockScreen(_ state: VoiceMessageAttributes.ContentState) -> some View {
+     HStack(alignment: state.status == .listening ? .center : .top, spacing: 14) {
+-      glowingAppMark(size: 44)
++      appMark(size: 44)
+       VStack(alignment: .leading, spacing: 4) {
+         HStack(spacing: 6) {
+           activity(state.status, size: 15)
+@@ -201,7 +136,9 @@ struct VoiceMessageLiveActivity: Widget {
+   private func activity(_ status: Status, size: CGFloat) -> some View {
+     switch status {
+     case .listening:
+-      listeningWave(size: size)
++      Image(systemName: "waveform").font(.system(size: size, weight: .semibold))
++        .foregroundStyle(.white)
++        .symbolEffect(.variableColor.iterative)
+     case .thinking:
+       Image(systemName: "ellipsis").font(.system(size: size, weight: .bold))
+         .foregroundStyle(Color.muted)
+@@ -210,27 +147,6 @@ struct VoiceMessageLiveActivity: Widget {
+     }
+   }
+ 
+-  /// The live voice signal: a warm waveform whose bars ripple through the system's own
+-  /// variable-color effect (no per-frame timer in the widget), sat on a faint glowing capsule.
+-  @ViewBuilder
+-  private func listeningWave(size: CGFloat) -> some View {
+-    Image(systemName: "waveform")
+-      .font(.system(size: size, weight: .semibold))
+-      .foregroundStyle(
+-        LinearGradient(
+-          colors: [Color.accentSoft, Color.white],
+-          startPoint: .leading, endPoint: .trailing
+-        )
+-      )
+-      .symbolEffect(.variableColor.iterative)
+-      .shadow(color: Color.accentWarm.opacity(0.55), radius: 3)
+-      .frame(width: size * 1.45, height: size * 1.2)
+-      .background(
+-        Capsule().fill(Color.accentWarm.opacity(0.18))
+-          .padding(.horizontal, -4).padding(.vertical, -2)
+-      )
+-  }
+-
+   @ViewBuilder
+   private func compactSignal(_ status: Status) -> some View {
+     switch status {
+diff --git a/apps/mobile/ios-widgets/WorkLiveActivity.swift b/apps/mobile/ios-widgets/WorkLiveActivity.swift
+index 8f423145..e70db9a3 100644
+--- a/apps/mobile/ios-widgets/WorkLiveActivity.swift
++++ b/apps/mobile/ios-widgets/WorkLiveActivity.swift
+@@ -11,109 +11,58 @@ private typealias Ask = WorkActivityAttributes.ContentState.Ask
+ /// as a row each. A tap opens that bot's chat; elsewhere on the card, the first row's. A bot that
+ /// stops to ask shows its question and its choices here, and a tap answers it without the app.
+ ///
+-/// Build 67/68: the card carries a warm keyline, a native on-device stopwatch (`Text(start, style:
+-/// .timer)`), a calm static ring and slim bar (no indeterminate `ProgressView`, which WidgetKit
+-/// refuses inside a Live Activity) and a soft green check for the moment the work finishes.
++/// Build 70: back on the Build 66 rendering base that rendered cleanly on device — no `AnyView`,
++/// no `Text(..., style: .timer)`, no `.fixedSize()`, no layer shadows and no card-glow overlay —
++/// plus one plain static ring (a trimmed circle, orange-white) on the right, so the compact pill
++/// reads as pig mark on the left and a calm progress ring on the right.
+ struct WorkLiveActivity: Widget {
+   var body: some WidgetConfiguration {
+     ActivityConfiguration(for: WorkActivityAttributes.self) { context in
+-      lockScreen(
+-        context.state,
+-        stale: context.isStale,
+-        startedAt: context.attributes.startedAt,
+-        done: isDone(context.state)
+-      )
+-      .padding(16)
+-      .overlay(liveCardGlow(stale: context.isStale))
+-      .activityBackgroundTint(Color(white: 0.12))
+-      .activitySystemActionForegroundColor(.white)
+-      .widgetURL(context.state.rows.first?.link)
++      lockScreen(context.state, stale: context.isStale)
++        .padding(16)
++        .activityBackgroundTint(Color(white: 0.12))
++        .activitySystemActionForegroundColor(.white)
++        .widgetURL(context.state.rows.first?.link)
+     } dynamicIsland: { context in
+       let state = context.state
+       let stale = context.isStale
+-      let done = isDone(state)
+-      let startedAt = context.attributes.startedAt
+       return DynamicIsland {
+         DynamicIslandExpandedRegion(.leading) {
+           HStack(spacing: 10) {
+-            glowingAppMark(size: islandRow)
+-            VStack(alignment: .leading, spacing: 1) {
+-              Text(heading(state)).font(.system(size: 17, weight: .semibold))
+-                .foregroundStyle(.white).lineLimit(1)
+-              if done {
+-                Text("已完成").font(.system(size: 12, weight: .medium))
+-                  .foregroundStyle(Color.accentGreen)
+-              } else if state.count > 1 {
+-                Text("\(state.count) 个任务").font(.system(size: 12, weight: .medium))
+-                  .foregroundStyle(Color.muted)
+-              }
+-            }
++            appMark(size: islandRow)
++            Text(heading(state)).font(.system(size: 17, weight: .semibold))
++              .foregroundStyle(.white).lineLimit(1)
+           }
+           .frame(height: islandRow)
+         }
+         DynamicIslandExpandedRegion(.trailing) {
+-          if done {
+-            LiveDoneMark(size: 18).frame(height: islandRow).padding(.trailing, 4)
+-          } else if let row = state.rows.first, state.count == 1 {
+-            trailingStatus(row, stale: stale, startedAt: startedAt)
+-              .frame(height: islandRow).padding(.trailing, 4)
++          if let row = state.rows.first, state.count == 1 {
++            status(row, stale: stale).frame(height: islandRow).padding(.trailing, 4)
+           } else if stale {
+             staleBadge().frame(height: islandRow).padding(.trailing, 4)
+           } else {
+-            HStack(spacing: 6) {
+-              countBadge(state.count)
+-              if let startedAt {
+-                LiveTimerText(start: startedAt, size: 13)
+-              } else {
+-                LiveProgressRing(size: 16)
+-              }
+-            }
+-            .frame(height: islandRow)
+-            .padding(.trailing, 4)
++            LiveProgressRing(size: 16).frame(height: islandRow).padding(.trailing, 4)
+           }
+         }
+         DynamicIslandExpandedRegion(.bottom) {
+           Group {
+-            if done {
+-              HStack(spacing: 8) {
+-                LiveDoneMark(size: 16)
+-                Text("任务已完成").font(.system(size: 15, weight: .semibold))
+-                  .foregroundStyle(.white)
+-              }
+-            } else if state.count == 1, let row = state.rows.first {
+-              VStack(alignment: .leading, spacing: 6) {
+-                if !row.line.isEmpty {
+-                  HStack(alignment: .firstTextBaseline, spacing: 6) {
+-                    line(row).font(.system(size: 16))
+-                    if let startedAt, !stale, row.status == .working {
+-                      LiveTimerText(start: startedAt, size: 13)
+-                    }
+-                  }
+-                }
+-                if let ask = row.ask {
+-                  question(ask, row)
+-                } else if !stale, row.status == .working {
+-                  LiveWorkingBar()
+-                }
++            if state.count == 1, let row = state.rows.first {
++              VStack(alignment: .leading, spacing: 4) {
++                if !row.line.isEmpty { line(row).font(.system(size: 16)) }
++                if let ask = row.ask { question(ask, row) }
+               }
+             } else {
+-              VStack(alignment: .leading, spacing: 8) {
+-                rows(Array(state.rows.prefix(3)), stale: stale, startedAt: startedAt)
+-                if !stale { LiveWorkingBar() }
+-              }
++              rows(Array(state.rows.prefix(3)), stale: stale)
+             }
+           }
+           .frame(maxWidth: .infinity, alignment: .leading)
+           .padding(.top, 6).padding(.bottom, 4)
+-          .opacity(stale && !done ? 0.68 : 1)
+         }
+       } compactLeading: {
+-        glowingAppMark(size: 22).padding(.leading, 2)
++        appMark(size: 22).padding(.leading, 2)
+       } compactTrailing: {
+         // Updates never open the island, so a question is spelled out here.
+-        if done {
+-          LiveDoneMark(size: 15).padding(.trailing, 2)
+-        } else if stale {
++        if stale {
+           Image(systemName: "clock.badge.questionmark")
+             .font(.system(size: 13, weight: .medium))
+             .foregroundStyle(Color.muted)
+@@ -121,93 +70,65 @@ struct WorkLiveActivity: Widget {
+         } else if state.waiting > 0 {
+           Text("需要你").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+             .padding(.trailing, 4)
+-        } else if state.count > 1 {
+-          countBadge(state.count).padding(.trailing, 2)
+-        } else if let startedAt {
+-          LiveTimerText(start: startedAt, size: 12).padding(.trailing, 2)
+         } else {
+           LiveProgressRing(size: 15).padding(.trailing, 2)
+         }
+       } minimal: {
+-        if done {
+-          AnyView(LiveDoneMark(size: 13))
+-        } else if stale {
+-          AnyView(
+-            Image(systemName: "clock")
+-              .font(.system(size: 13, weight: .medium))
+-              .foregroundStyle(Color.muted)
+-          )
+-        } else {
+-          state.waiting > 0
+-            ? AnyView(Image(systemName: "exclamationmark").font(.system(size: 13, weight: .bold)))
+-            : AnyView(LiveProgressRing(size: 13))
+-        }
++        minimalMark(state, stale: stale)
+       }
+-      .keylineTint(Color.accentSoft.opacity(0.85))
+       .widgetURL(state.rows.first?.link)
+     }
+   }
+ 
+-  /// The work is over: the server ends the card straight away, or a finished state shows the
+-  /// soft green check for the beat before it leaves.
+-  private func isDone(_ state: State) -> Bool {
+-    state.finished == true || state.count == 0
++  /// The tiny presentation inside the status-bar pill: a plain builder, never `AnyView`.
++  @ViewBuilder
++  private func minimalMark(_ state: State, stale: Bool) -> some View {
++    if stale {
++      Image(systemName: "clock")
++        .font(.system(size: 13, weight: .medium))
++        .foregroundStyle(Color.muted)
++    } else if state.waiting > 0 {
++      Image(systemName: "exclamationmark").font(.system(size: 13, weight: .bold))
++    } else {
++      LiveProgressRing(size: 13)
++    }
+   }
+ 
+   @ViewBuilder
+-  private func lockScreen(_ state: State, stale: Bool, startedAt: Date?, done: Bool) -> some View {
+-    if done {
+-      HStack(spacing: 14) {
+-        LiveDoneMark(size: 34)
+-        VStack(alignment: .leading, spacing: 3) {
+-          Text("任务已完成").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+-          Text("所有 Bot 都已收工").font(.system(size: 14)).foregroundStyle(Color.muted)
+-        }
+-        Spacer(minLength: 0)
+-      }
+-    } else if state.count == 1, let row = state.rows.first {
++  private func lockScreen(_ state: State, stale: Bool) -> some View {
++    if state.count == 1, let row = state.rows.first {
+       HStack(alignment: row.line.isEmpty ? .center : .top, spacing: 14) {
+-        glowingAppMark(size: 44)
++        appMark(size: 44)
+         VStack(alignment: .leading, spacing: 4) {
+-          HStack(alignment: .firstTextBaseline, spacing: 6) {
++          HStack(alignment: .firstTextBaseline) {
+             Text(row.title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+             Spacer(minLength: 8)
+-            status(row, stale: stale, startedAt: startedAt)
++            status(row, stale: stale)
+           }
+           .foregroundStyle(.white)
+           if !row.line.isEmpty { line(row).font(.system(size: 15)) }
+-          if let ask = row.ask {
+-            question(ask, row)
+-          } else if !stale, row.status == .working {
+-            LiveWorkingBar()
+-          }
++          if let ask = row.ask { question(ask, row) }
+         }
+         .frame(maxWidth: .infinity, alignment: .leading)
+       }
+-      .opacity(stale ? 0.68 : 1)
++      .opacity(stale ? 0.72 : 1)
+     } else {
+       VStack(alignment: .leading, spacing: 10) {
+         HStack(spacing: 10) {
+-          glowingAppMark(size: 24)
++          appMark(size: 24)
+           Text(heading(state)).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+-          countBadge(state.count)
+-          Spacer(minLength: 8)
+           if stale {
++            Spacer(minLength: 8)
+             staleBadge()
+-          } else if let startedAt {
+-            LiveTimerText(start: startedAt, size: 13)
+-          } else {
+-            LiveProgressRing(size: 16)
+           }
+         }
+-        rows(state.rows, stale: stale, startedAt: startedAt)
+-        if !stale { LiveWorkingBar() }
++        rows(state.rows, stale: stale)
+       }
+-      .opacity(stale ? 0.68 : 1)
++      .opacity(stale ? 0.72 : 1)
+     }
+   }
+ 
+-  private func rows(_ rows: [Row], stale: Bool = false, startedAt: Date? = nil) -> some View {
++  private func rows(_ rows: [Row], stale: Bool = false) -> some View {
+     VStack(alignment: .leading, spacing: 8) {
+       ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+         Link(destination: row.link ?? URL(string: "rakazobot://")!) {
+@@ -217,7 +138,7 @@ struct WorkLiveActivity: Widget {
+               .lineLimit(1).layoutPriority(1)
+             line(row, limit: 1).font(.system(size: 15))
+             Spacer(minLength: 8)
+-            status(row, stale: stale, startedAt: startedAt)
++            status(row, stale: stale)
+           }
+         }
+       }
+@@ -231,66 +152,21 @@ struct WorkLiveActivity: Widget {
+       : String(localized: "\(state.count) 个 Bot")
+   }
+ 
+-  private func countBadge(_ count: Int) -> some View {
+-    Text("\(count)")
+-      .font(.system(size: 11, weight: .bold))
+-      .foregroundStyle(.white)
+-      .padding(.horizontal, 6).padding(.vertical, 2)
+-      .background(Capsule().fill(Color.accentWarm.opacity(0.55)))
+-      .fixedSize()
+-  }
+-
+   @ViewBuilder
+-  private func trailingStatus(_ row: Row, stale: Bool, startedAt: Date?) -> some View {
++  private func status(_ row: Row, stale: Bool = false) -> some View {
+     if stale {
+       staleBadge()
+     } else if row.status == .waiting {
+       Text("需要你").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+-        .fixedSize()
+     } else {
+-      HStack(spacing: 6) {
+-        LiveProgressRing(size: 15)
+-        if let startedAt {
+-          LiveTimerText(start: startedAt, size: 13)
+-        } else {
+-          working(size: 15)
+-        }
+-      }
+-    }
+-  }
+-
+-  @ViewBuilder
+-  private func status(_ row: Row, stale: Bool = false, startedAt: Date? = nil) -> some View {
+-    if stale {
+-      staleBadge()
+-    } else if row.status == .waiting {
+-      Text("需要你").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+-        .fixedSize()
+-    } else {
+-      HStack(spacing: 6) {
+-        LiveProgressRing(size: 14)
+-        if let startedAt {
+-          LiveTimerText(start: startedAt, size: 13)
+-        } else {
+-          working(size: 15)
+-        }
+-      }
++      LiveProgressRing(size: 15)
+     }
+   }
+ 
+   private func staleBadge() -> some View {
+-    HStack(spacing: 4) {
+-      Image(systemName: "clock.badge.questionmark").font(.system(size: 11, weight: .medium))
+-      Text("待同步").font(.system(size: 12, weight: .medium))
+-    }
+-    .foregroundStyle(Color.muted)
+-    .fixedSize()
+-  }
+-
+-  private func working(size: CGFloat) -> some View {
+-    Image(systemName: "ellipsis").font(.system(size: size, weight: .bold))
+-      .foregroundStyle(Color.accentSoft)
+-      .symbolEffect(.variableColor.iterative)
++    Text("待同步")
++      .font(.system(size: 12, weight: .medium))
++      .foregroundStyle(Color.muted)
+   }
+ 
+   private func line(_ row: Row, limit: Int = 2) -> some View {
+diff --git a/apps/mobile/lib/native/native-transcript.ts b/apps/mobile/lib/native/native-transcript.ts
+index fa1cf608..bcde988d 100644
+--- a/apps/mobile/lib/native/native-transcript.ts
++++ b/apps/mobile/lib/native/native-transcript.ts
+@@ -97,6 +97,10 @@ export type TranscriptMarkProps = ViewProps &
+     onTap: () => void;
+   };
+ export type TranscriptArcProps = ViewProps & TranscriptArc;
++export type HeaderBlurProps = ViewProps & {
++  /** Where the blur begins fading out, as a share of the view height (0...1). */
++  fadeStart?: number;
++};
+ 
+ const moduleName = "RakazoNativeTranscript";
+ const available = (() => {
+@@ -126,6 +130,7 @@ export const NativeTranscriptItem = transcriptView<TranscriptItemProps>("RakazoT
+ export const NativeLiveTextFade = transcriptView<TranscriptFadeProps>("RakazoLiveTextFadeView");
+ export const NativeWorkingMark = transcriptView<TranscriptMarkProps>("RakazoWorkingMarkView");
+ export const NativeWorkingArc = transcriptView<TranscriptArcProps>("RakazoWorkingArcView");
++export const NativeHeaderBlur = transcriptView<HeaderBlurProps>("RakazoHeaderBlurView");
+ export const supportsNativeTranscript = Boolean(
+   NativeTranscriptView &&
+     NativeTranscriptItem &&
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 7cbf6f78..dfef0526 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.0.6");
+-    expect(app.ios.buildNumber).toBe("69");
++    expect(app.version).toBe("1.0.7");
++    expect(app.ios.buildNumber).toBe("70");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(
+diff --git a/apps/mobile/lib/thread/work-mark-motion.test.ts b/apps/mobile/lib/thread/work-mark-motion.test.ts
+index 169c6c92..c8d66986 100644
+--- a/apps/mobile/lib/thread/work-mark-motion.test.ts
++++ b/apps/mobile/lib/thread/work-mark-motion.test.ts
+@@ -41,6 +41,14 @@ describe("live reply marks", () => {
+     expect(peaks[2]!).toBeLessThan(78);
+   });
+ 
++  it("uses a lively, clearly visible spring beat (Build 70)", () => {
++    expect(TYPING_BEAT.periodMs).toBeLessThanOrEqual(900);
++    expect(TYPING_BEAT.liftHeight).toBeGreaterThanOrEqual(6.5);
++    expect(TYPING_BEAT.scaleGain).toBeGreaterThanOrEqual(0.24);
++    expect(TYPING_BEAT.opacityMin).toBeLessThanOrEqual(0.32);
++    expect(TYPING_BEAT.opacityMax).toBeGreaterThanOrEqual(0.9);
++  });
++
+   it("gives each dot a light spring scale and breathing while it lifts", () => {
+     const peak = Array.from({ length: 101 }, (_, index) => typingLift(index / 100, 1)).reduce(
+       (best, sample) => (sample > best ? sample : best),
+diff --git a/apps/mobile/lib/thread/work-mark-motion.ts b/apps/mobile/lib/thread/work-mark-motion.ts
+index dc32ff05..9e46f73b 100644
+--- a/apps/mobile/lib/thread/work-mark-motion.ts
++++ b/apps/mobile/lib/thread/work-mark-motion.ts
+@@ -106,27 +106,27 @@ export function workLobe(progress: number, side: -1 | 1) {
+ }
+ 
+ /**
+- * Build 69 typing beat. One shared parameter table drives the RN worklets (typing-beat.tsx) and
+- * the native mark (RakazoWorkingMark.swift samples the same curves into CAKeyframeAnimation once
+- * per state change, never per frame over the bridge).
++ * Build 70 typing beat: bigger, snappier and truly bouncy to the eye. One shared parameter table
++ * drives the RN worklets (typing-beat.tsx) and the native mark (RakazoWorkingMark.swift samples
++ * the same curves into CAKeyframeAnimation once per state change, never per frame over the bridge).
+  */
+ export const TYPING_BEAT = {
+-  /** One full wave per second, the same period the capsule clock runs on. */
+-  periodMs: 1000,
+-  liftStart: 0.06,
+-  stagger: 0.145,
+-  window: 0.36,
+-  /** Peak rise in points; the old linear wave topped out at 4.8. */
+-  liftHeight: 5.4,
++  /** One full wave every 880 ms: lighter and livelier than the old one-second beat. */
++  periodMs: 880,
++  liftStart: 0.05,
++  stagger: 0.13,
++  window: 0.4,
++  /** Peak rise in points; with the spring overshoot this tops out at ~7.6 pt. */
++  liftHeight: 7.2,
+   /** A soft spring: the rise leans forward, the fall settles behind the plain sine. */
+-  overshoot: 0.22,
+-  scaleGain: 0.18,
+-  dotBreath: 0.035,
+-  opacityMin: 0.36,
+-  opacityGain: 0.42,
+-  opacityMax: 0.82,
+-  clusterScale: 0.028,
+-  clusterOpacity: 0.05,
++  overshoot: 0.26,
++  scaleGain: 0.26,
++  dotBreath: 0.045,
++  opacityMin: 0.3,
++  opacityGain: 0.62,
++  opacityMax: 0.92,
++  clusterScale: 0.045,
++  clusterOpacity: 0.07,
+ } as const;
+ 
+ /** A short left-to-right spring wave; each dot lifts once, overshoots a touch and settles. */
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoHeaderBlurView.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoHeaderBlurView.swift
+new file mode 100644
+index 00000000..0ce2d63e
+--- /dev/null
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoHeaderBlurView.swift
+@@ -0,0 +1,59 @@
++import ExpoModulesCore
++import UIKit
++
++/// The chat header's native frosted backdrop (Build 70): a system blur (`UIBlurEffect`) over the
++/// status bar and the button row, masked by a vertical alpha gradient so it stays solid down to the
++/// controls' top edge and settles to fully clear by the view's bottom edge. The React Native side
++/// sizes this view to end exactly at the button row's bottom, so a message below the controls is
++/// never blurred or veiled.
++final class RakazoHeaderBlurView: ExpoView {
++  /// Where the blur starts fading out, as a share of the view's height (0...1): the controls' top
++  /// edge divided by the frost height.
++  var fadeStart: CGFloat = 0.6
++
++  private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
++  private let maskLayer = CAGradientLayer()
++
++  required init(appContext: AppContext? = nil) {
++    super.init(appContext: appContext)
++    isUserInteractionEnabled = false
++    backgroundColor = .clear
++    blur.isUserInteractionEnabled = false
++    addSubview(blur)
++    maskLayer.startPoint = CGPoint(x: 0.5, y: 0)
++    maskLayer.endPoint = CGPoint(x: 0.5, y: 1)
++    maskLayer.colors = [
++      UIColor.white.cgColor,
++      UIColor.white.cgColor,
++      UIColor.white.cgColor,
++      UIColor.white.withAlphaComponent(0.66).cgColor,
++      UIColor.white.withAlphaComponent(0.2).cgColor,
++      UIColor.white.withAlphaComponent(0).cgColor,
++    ]
++    blur.layer.mask = maskLayer
++  }
++
++  override func didMoveToWindow() {
++    super.didMoveToWindow()
++    blur.effect = window == nil ? nil : UIBlurEffect(style: .systemUltraThinMaterial)
++  }
++
++  override func layoutSubviews() {
++    super.layoutSubviews()
++    CATransaction.begin()
++    CATransaction.setDisableActions(true)
++    blur.frame = bounds
++    maskLayer.frame = CGRect(origin: .zero, size: bounds.size)
++    let solid = min(0.94, max(0.2, fadeStart))
++    let fade = 1 - solid
++    maskLayer.locations = [
++      NSNumber(value: 0),
++      NSNumber(value: Double(solid * 0.65)),
++      NSNumber(value: Double(solid)),
++      NSNumber(value: Double(solid + fade * 0.35)),
++      NSNumber(value: Double(solid + fade * 0.7)),
++      NSNumber(value: 1),
++    ]
++    CATransaction.commit()
++  }
++}
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscriptModule.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscriptModule.swift
+index e59e1d4d..6badcc5f 100644
+--- a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscriptModule.swift
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoNativeTranscriptModule.swift
+@@ -125,6 +125,12 @@ public final class RakazoNativeTranscriptModule: Module {
+       Prop("strokeWidth") { (view: RakazoWorkingArcView, value: CGFloat) in view.arc.strokeWidth = value }
+       OnViewDidUpdateProps { (view: RakazoWorkingArcView) in view.setNeedsLayout() }
+     }
++    // Build 70: the chat header's native blur backdrop, faded out by a vertical alpha mask.
++    View(RakazoHeaderBlurView.self) {
++      ViewName("RakazoHeaderBlurView")
++      Prop("fadeStart") { (view: RakazoHeaderBlurView, value: CGFloat) in view.fadeStart = value }
++      OnViewDidUpdateProps { (view: RakazoHeaderBlurView) in view.setNeedsLayout() }
++    }
+   }
+ }
+ 
+diff --git a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingMark.swift b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingMark.swift
+index 001a4037..a29efb54 100644
+--- a/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingMark.swift
++++ b/apps/mobile/modules/rakazo-native-transcript/ios/RakazoWorkingMark.swift
+@@ -168,7 +168,11 @@ final class RakazoWorkingMarkView: ExpoView {
+     let animation = CAKeyframeAnimation(keyPath: property)
+     animation.values = (0...60).map { sample(CGFloat($0) / 60) }
+     animation.duration = duration
+-    if repeatLoop { animation.repeatCount = .infinity }
++    animation.timingFunction = CAMediaTimingFunction(name: .linear)
++    if repeatLoop {
++      animation.repeatCount = .infinity
++      animation.isRemovedOnCompletion = false
++    }
+     part.add(animation, forKey: property)
+   }
+ 
+@@ -182,29 +186,29 @@ final class RakazoWorkingMarkView: ExpoView {
+       dot.position = CGPoint(x: typing ? 3.5 + slot * 11 : 9, y: 9)
+       icon.addSublayer(dot)
+       if typing {
+-        dot.opacity = reduced ? 0.6 : 0.36
++        dot.opacity = reduced ? 0.6 : 0.30
+         guard !reduced else { continue }
+-        // Build 69: the same soft spring wave as lib/thread/work-mark-motion.ts (TYPING_BEAT).
+-        // One lift with a touch of overshoot, a light per-dot bounce scale, a faint breathing
+-        // pulse, and a gentle whole-cluster breath (added below), sampled once into keyframes.
++        // Build 70: the same big spring wave as lib/thread/work-mark-motion.ts (TYPING_BEAT) — a
++        // 7.2 pt lift with a spring overshoot, a clear per-dot bounce scale, a brighter ink pulse,
++        // and a gentle whole-cluster breath (added below), sampled once into keyframes.
+         func lift(_ t: CGFloat) -> CGFloat {
+-          let wave = min(1, max(0, (t - 0.06 - slot * 0.145) / 0.36))
++          let wave = min(1, max(0, (t - 0.05 - slot * 0.13) / 0.4))
+           let base = pow(sin(wave * CGFloat.pi), 2)
+-          return base * (1 + 0.22 * sin(wave * CGFloat.pi * 2))
++          return base * (1 + 0.26 * sin(wave * CGFloat.pi * 2))
+         }
+         func scale(_ t: CGFloat) -> CGFloat {
+           let breathing = sin((t - slot * 0.08) * CGFloat.pi * 2)
+-          return 1 + 0.18 * lift(t) + 0.035 * breathing
++          return 1 + 0.26 * lift(t) + 0.045 * breathing
+         }
+         func ink(_ t: CGFloat) -> CGFloat {
+-          min(0.82, 0.36 + 0.42 * lift(t))
++          min(0.92, 0.30 + 0.62 * lift(t))
+         }
+         frames(dot, "transform.translation.x", duration: 0.21, repeatLoop: false) {
+           (1 - slot) * 7 * (1 - $0)
+         }
+-        frames(dot, "transform.translation.y", duration: 1) { -5.4 * lift($0) }
+-        frames(dot, "transform.scale", duration: 1) { scale($0) }
+-        frames(dot, "opacity", duration: 1) { ink($0) }
++        frames(dot, "transform.translation.y", duration: 0.88) { -7.2 * lift($0) }
++        frames(dot, "transform.scale", duration: 0.88) { scale($0) }
++        frames(dot, "opacity", duration: 0.88) { ink($0) }
+       } else {
+         func lobe(_ t: CGFloat) -> CATransform3D {
+           let p = min(1, max(0, (t - 0.13) / 0.74))
+@@ -224,8 +228,8 @@ final class RakazoWorkingMarkView: ExpoView {
+     }
+     if typing && !reduced {
+       // Whole-cluster breath, matching typingBreath in work-mark-motion.ts.
+-      frames(icon, "transform.scale", duration: 1) { 1 + 0.028 * sin($0 * CGFloat.pi * 2) }
+-      frames(icon, "opacity", duration: 1) { 0.975 + 0.05 * sin($0 * CGFloat.pi * 2) }
++      frames(icon, "transform.scale", duration: 0.88) { 1 + 0.045 * sin($0 * CGFloat.pi * 2) }
++      frames(icon, "opacity", duration: 0.88) { 0.965 + 0.07 * sin($0 * CGFloat.pi * 2) }
+     }
+   }
+ 
+diff --git a/apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift b/apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift
+index 21f9ba5d..5e34a1ce 100644
+--- a/apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift
++++ b/apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift
+@@ -72,7 +72,7 @@ final class WorkActivities {
+       staleDate: nil)
+     guard
+       let activity = try? Activity.request(
+-        attributes: WorkActivityAttributes(startedAt: Date()), content: content, pushType: .token)
++        attributes: WorkActivityAttributes(), content: content, pushType: .token)
+     else { return }
+     pushBackedIds.insert(activity.id)
+     watch(activity)
+@@ -94,7 +94,7 @@ final class WorkActivities {
+     let staleDate = Date().addingTimeInterval(30 * 60)
+     guard
+       let activity = try? Activity.request(
+-        attributes: WorkActivityAttributes(startedAt: Date()),
++        attributes: WorkActivityAttributes(),
+         content: ActivityContent(state: state, staleDate: staleDate),
+         pushType: nil)
+     else { return }
+diff --git a/apps/mobile/modules/rakazo-notifications/ios/WorkActivityAttributes.swift b/apps/mobile/modules/rakazo-notifications/ios/WorkActivityAttributes.swift
+index 5dc2adcd..1a2e78fa 100644
+--- a/apps/mobile/modules/rakazo-notifications/ios/WorkActivityAttributes.swift
++++ b/apps/mobile/modules/rakazo-notifications/ios/WorkActivityAttributes.swift
+@@ -5,10 +5,6 @@ import Foundation
+ /// ends it by push, so the state's fields match that payload. Compiled into this module and the
+ /// widget extension.
+ struct WorkActivityAttributes: ActivityAttributes {
+-  /// When this card's batch of work began, read only by the on-device timer. Optional with a
+-  /// default so the server's `{}` push-to-start attributes and stored cards still decode.
+-  var startedAt: Date? = nil
+-
+   struct ContentState: Codable, Hashable {
+     /// The card a waiting bot needs answered, as the Lock Screen and the Dynamic Island show it.
+     /// It holds the question and its choices only: a protected input reads as needed, never as
+@@ -52,9 +48,6 @@ struct WorkActivityAttributes: ActivityAttributes {
+     var waiting: Int
+     /// Bots waiting on the user first, then the newest work.
+     var rows: [Row]
+-    /// Set when the work just finished, so the card can show its soft green check before it
+-    /// leaves. Optional so older payloads and stored cards keep decoding.
+-    var finished: Bool? = nil
+   }
+ }
+ 

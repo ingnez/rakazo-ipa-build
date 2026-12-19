@@ -1,0 +1,772 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index ffe639ba..564e5245 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.0.2",
++    "version": "1.0.3",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -88,7 +88,7 @@
+         {
+           "ios": {
+             "enabled": true,
+-            "appGroupId": "group.com.rakazo.app",
++            "appGroupId": "group.com.ingnez.pigduet",
+             "activationRule": {
+               "supportsText": true,
+               "supportsWebUrlWithMaxCount": 1,
+@@ -152,8 +152,8 @@
+       "zh-Hant": "./locales/zh-Hant.json"
+     },
+     "ios": {
+-      "bundleIdentifier": "com.rakazo.app",
+-      "buildNumber": "65",
++      "bundleIdentifier": "com.ingnez.pigduet",
++      "buildNumber": "66",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+@@ -187,7 +187,7 @@
+     },
+     "android": {
+       "blockedPermissions": ["android.permission.READ_MEDIA_VISUAL_USER_SELECTED"],
+-      "package": "com.rakazo.app",
++      "package": "com.ingnez.pigduet",
+       "versionCode": 10,
+       "softwareKeyboardLayoutMode": "resize",
+       "icon": "./assets/bot-icon.png",
+@@ -212,34 +212,34 @@
+               "appExtensions": [
+                 {
+                   "targetName": "RakazoWatch",
+-                  "bundleIdentifier": "com.rakazo.app.watchkitapp",
++                  "bundleIdentifier": "com.ingnez.pigduet.watchkitapp",
+                   "entitlements": {
+-                    "com.apple.security.application-groups": ["group.com.rakazo.app"]
++                    "com.apple.security.application-groups": ["group.com.ingnez.pigduet"]
+                   }
+                 },
+                 {
+                   "targetName": "RakazoWatchComplications",
+-                  "bundleIdentifier": "com.rakazo.app.watchkitapp.complications",
++                  "bundleIdentifier": "com.ingnez.pigduet.watchkitapp.complications",
+                   "entitlements": {
+-                    "com.apple.security.application-groups": ["group.com.rakazo.app"]
++                    "com.apple.security.application-groups": ["group.com.ingnez.pigduet"]
+                   }
+                 },
+                 {
+                   "targetName": "RakazoWidgets",
+-                  "bundleIdentifier": "com.rakazo.app.widgets"
++                  "bundleIdentifier": "com.ingnez.pigduet.widgets"
+                 },
+                 {
+                   "targetName": "expo-sharing-extension",
+-                  "bundleIdentifier": "com.rakazo.app.expo-sharing-extension",
++                  "bundleIdentifier": "com.ingnez.pigduet.expo-sharing-extension",
+                   "entitlements": {
+-                    "com.apple.security.application-groups": ["group.com.rakazo.app"]
++                    "com.apple.security.application-groups": ["group.com.ingnez.pigduet"]
+                   }
+                 },
+                 {
+                   "targetName": "AgentNotifications",
+-                  "bundleIdentifier": "com.rakazo.app.notifications",
++                  "bundleIdentifier": "com.ingnez.pigduet.notifications",
+                   "entitlements": {
+-                    "com.apple.security.application-groups": ["group.com.rakazo.app"],
++                    "com.apple.security.application-groups": ["group.com.ingnez.pigduet"],
+                     "com.apple.developer.usernotifications.communication": true
+                   }
+                 }
+diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
+index 1c4eda51..e687aba2 100644
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -364,9 +364,14 @@ function Home({
+     }, [paneVisible, userId]),
+   );
+ 
++  // Bumped on every foreground return: the badge generation just changed, so the loaded inbox
++  // count is stale and the effect below must read the inbox again to update the icon.
++  const [badgeEpoch, setBadgeEpoch] = useState(0);
+   useEffect(() => {
+     const subscription = AppState.addEventListener("change", (state) => {
+-      if (state === "active") forgetAppBadge();
++      if (state !== "active") return;
++      forgetAppBadge();
++      setBadgeEpoch((epoch) => epoch + 1);
+     });
+     return () => subscription.remove();
+   }, []);
+@@ -430,12 +435,14 @@ function Home({
+     void loadBots().catch(() => undefined);
+     void loadActivity().catch(() => undefined);
+   });
++  // Not gated on paneVisible: reading a chat in the stacked thread screen changes unread state
++  // and with it the icon badge, so the inbox beneath must recount while the chat is in front.
+   useEffect(
+     () =>
+-      willRedirectToMainBot || !paneVisible
++      willRedirectToMainBot || !hasSession
+         ? undefined
+         : onInboxChanged(() => void refreshBots().catch(() => undefined)),
+-    [paneVisible, refreshBots, willRedirectToMainBot],
++    [hasSession, refreshBots, willRedirectToMainBot],
+   );
+ 
+   const archivedCount = useArchivedCount(me?.spaceId, hasSession && !willRedirectToMainBot);
+@@ -636,8 +643,16 @@ function Home({
+     : null;
+   useEffect(() => {
+     if (badgeCount === null || badgeLoad === null) return;
+-    void syncInboxAppBadge(badgeCount, badgeLoad.generation);
+-  }, [badgeCount, badgeLoad]);
++    let cancelled = false;
++    void syncInboxAppBadge(badgeCount, badgeLoad.generation).then((applied) => {
++      // A foreground return (or another reset) since the inbox read left this count stale. Read
++      // the inbox again so the icon shows the server's real unread count, never a stale push badge.
++      if (!cancelled && !applied) void refreshBots().catch(() => undefined);
++    });
++    return () => {
++      cancelled = true;
++    };
++  }, [badgeCount, badgeLoad, badgeEpoch, refreshBots]);
+   const initials = accountDisplay(me ?? {}, t`You`).initial ?? "?";
+   const organizeSpace = organizeTarget
+     ? organizeTarget.spaceId === me?.spaceId
+diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
+index 2e376ea9..766a830a 100644
+--- a/apps/mobile/components/thread/thread-screen.tsx
++++ b/apps/mobile/components/thread/thread-screen.tsx
+@@ -114,7 +114,7 @@ import {
+   usePinnedWorkspacePages,
+ } from "../../lib/make/pinned-workspace-pages";
+ import { deriveQuickReplies } from "../../lib/messages/quick-replies";
+-import { hapticArrival, hapticImpact, hapticSelection } from "../../lib/native/haptics";
++import { hapticImpact, hapticSelection } from "../../lib/native/haptics";
+ import { showIOSActionSheet } from "../../lib/native/ios-action-sheet";
+ import { useMobileTokens, useResolvedAppearance, useThemedStyles } from "../../lib/native/native";
+ import { useWorkActivityCard } from "../../lib/notifications/work-activity";
+@@ -715,16 +715,6 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     [visibleMessages],
+   );
+   const latestMessage = latestArrivalMessage(reactionView.visibleMessages, peerTranscript.markerOf);
+-  // A reply that lands while this chat is on screen is felt, once, at the softest weight: it is
+-  // news, not an answer to a touch. The first message of a visit is not "arriving" — it was there
+-  // when the chat opened.
+-  const lastFeltArrival = useRef<string | undefined>(latestMessage?.id);
+-  useEffect(() => {
+-    const id = latestMessage?.id;
+-    if (!id || id === lastFeltArrival.current) return;
+-    lastFeltArrival.current = id;
+-    if (latestMessage?.role === "bot" && focused && foreground) hapticArrival();
+-  }, [latestMessage?.id, latestMessage?.role, focused, foreground]);
+   const composerMentionTargets = useMemo(
+     () =>
+       buildComposerMentionOptions({
+diff --git a/apps/mobile/lib/cards/ask-card.test.tsx b/apps/mobile/lib/cards/ask-card.test.tsx
+index ef13d1a3..0fb65bb4 100644
+--- a/apps/mobile/lib/cards/ask-card.test.tsx
++++ b/apps/mobile/lib/cards/ask-card.test.tsx
+@@ -377,7 +377,6 @@ it("closes the current sheet and keeps the card saved when refresh fails", async
+         readOnly: false,
+         rpc,
+         isCurrentTarget: () => true,
+-        isFocused: () => true,
+         refresh,
+         markRead: vi.fn(),
+       },
+diff --git a/apps/mobile/lib/composer/incoming-share.test.ts b/apps/mobile/lib/composer/incoming-share.test.ts
+index 4aafce05..be5aa6d3 100644
+--- a/apps/mobile/lib/composer/incoming-share.test.ts
++++ b/apps/mobile/lib/composer/incoming-share.test.ts
+@@ -25,7 +25,7 @@ const state = vi.hoisted(() => ({
+   remove: vi.fn(),
+   // The iOS app group container; null on Android and on iOS builds without the extension.
+   container: null as { uri: string; files: string[] } | null,
+-  containerGroup: "group.com.rakazo.app",
++  containerGroup: "group.com.ingnez.pigduet",
+   iosAppGroup: undefined as string | undefined,
+ }));
+ vi.mock("react-native", () => ({
+@@ -147,7 +147,7 @@ beforeEach(() => {
+   vi.useFakeTimers();
+   state.os = "android";
+   state.container = null;
+-  state.containerGroup = "group.com.rakazo.app";
++  state.containerGroup = "group.com.ingnez.pigduet";
+   state.iosAppGroup = undefined;
+   state.signedPayloads = null;
+   state.signedAppGroup = null;
+diff --git a/apps/mobile/lib/composer/incoming-share.ts b/apps/mobile/lib/composer/incoming-share.ts
+index 5b1de262..d5f12c2e 100644
+--- a/apps/mobile/lib/composer/incoming-share.ts
++++ b/apps/mobile/lib/composer/incoming-share.ts
+@@ -83,7 +83,7 @@ export function markIncomingSystemUrlHandled(url: string | null | undefined): vo
+   lastHandledUrl = { url: normalized, at: Date.now() };
+ }
+ 
+-const DEFAULT_IOS_SHARE_APP_GROUP = "group.com.rakazo.app";
++const DEFAULT_IOS_SHARE_APP_GROUP = "group.com.ingnez.pigduet";
+ 
+ function nativeShareBridge(): NativeShareBridge | null {
+   if (Platform.OS !== "ios") return null;
+diff --git a/apps/mobile/lib/notifications/app-badge.test.ts b/apps/mobile/lib/notifications/app-badge.test.ts
+index 17cc9812..052aafbb 100644
+--- a/apps/mobile/lib/notifications/app-badge.test.ts
++++ b/apps/mobile/lib/notifications/app-badge.test.ts
+@@ -68,3 +68,15 @@ it("does not write before a live inbox has loaded", async () => {
+   await badge.syncInboxAppBadge(0, null);
+   expect(Notifications.setBadgeCountAsync).not.toHaveBeenCalled();
+ });
++
++it("asks for a fresh inbox read when a foreground bump left the loaded count stale", async () => {
++  const badge = await load();
++  const loaded = badge.appBadgeGeneration();
++  expect(badge.inboxBadgeGenerationMatches(loaded)).toBe(true);
++  badge.forgetAppBadge();
++  expect(badge.inboxBadgeGenerationMatches(loaded)).toBe(false);
++  expect(await badge.syncInboxAppBadge(0, loaded)).toBe(false);
++  expect(badge.inboxBadgeGenerationMatches(badge.appBadgeGeneration())).toBe(true);
++  expect(await badge.syncInboxAppBadge(0, badge.appBadgeGeneration())).toBe(true);
++  expect(badge.inboxBadgeGenerationMatches(null)).toBe(false);
++});
+diff --git a/apps/mobile/lib/notifications/app-badge.ts b/apps/mobile/lib/notifications/app-badge.ts
+index c9989785..a6bcdc18 100644
+--- a/apps/mobile/lib/notifications/app-badge.ts
++++ b/apps/mobile/lib/notifications/app-badge.ts
+@@ -41,12 +41,19 @@ export function appBadgeGeneration(): number {
+   return generation;
+ }
+ 
++/** Whether this inbox read still belongs to the current icon-badge epoch. */
++export function inboxBadgeGenerationMatches(loadedGeneration: number | null): boolean {
++  return loadedGeneration !== null && loadedGeneration === generation;
++}
++
++/** Writes the inbox count when its read is current; false asks for a fresh inbox read. */
+ export async function syncInboxAppBadge(
+   count: number,
+   loadedGeneration: number | null,
+-): Promise<void> {
+-  if (loadedGeneration !== generation) return;
++): Promise<boolean> {
++  if (!inboxBadgeGenerationMatches(loadedGeneration)) return false;
+   await syncAppBadge(count);
++  return true;
+ }
+ 
+ export async function clearAppBadge(): Promise<void> {
+diff --git a/apps/mobile/lib/platform/app-version.ts b/apps/mobile/lib/platform/app-version.ts
+index 8f2c54e5..95064ca6 100644
+--- a/apps/mobile/lib/platform/app-version.ts
++++ b/apps/mobile/lib/platform/app-version.ts
+@@ -17,7 +17,7 @@ export type AppUpdateIdentity =
+     };
+ 
+ export type AppVersionInfo = {
+-  /** Store / native binary version, e.g. `1.0.2` (Build 65: the build number stays internal). */
++  /** Store / native binary version, e.g. `1.0.3` (Build 66: the build number stays internal). */
+   nativeLabel: string | null;
+   update: AppUpdateIdentity;
+ };
+@@ -39,7 +39,7 @@ function fallbackNativeVersion(): { version: string | null; build: string | null
+ }
+ 
+ /**
+- * Build 65: user-visible version shows only the short version (`1.0.2`), never the parenthesized
++ * Build 66: user-visible version shows only the short version (`1.0.3`), never the parenthesized
+  * build number. The build (CFBundleVersion) stays in app.json for IPA/Xcode and diagnostics.
+  */
+ export function formatNativeVersionLabel(
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 8aa1a2f3..de0ce662 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -1,3 +1,4 @@
++import { readFileSync } from "node:fs";
+ import type { ConfigContext, ExpoConfig } from "expo/config";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import appConfig from "../../../app.config";
+@@ -432,4 +433,39 @@ describe("mobile app config", () => {
+       expect(appConfig(context(config))).toBe(config);
+     });
+   });
++
++  it("pins the permanent Pig Duet bundle id, app group and extension ids in app.json", () => {
++    const app = JSON.parse(
++      readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
++    ).expo;
++    expect(app.version).toBe("1.0.3");
++    expect(app.ios.buildNumber).toBe("66");
++    expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
++    expect(app.android.package).toBe("com.ingnez.pigduet");
++    const sharing = app.plugins.find(
++      (plugin: unknown) => Array.isArray(plugin) && plugin[0] === "expo-sharing",
++    );
++    expect(sharing[1].ios.appGroupId).toBe("group.com.ingnez.pigduet");
++    const extensions = Object.fromEntries(
++      app.extra.eas.build.experimental.ios.appExtensions.map((entry: { targetName: string }) => [
++        entry.targetName,
++        entry,
++      ]),
++    );
++    expect(extensions.RakazoWidgets.bundleIdentifier).toBe("com.ingnez.pigduet.widgets");
++    expect(extensions.AgentNotifications.bundleIdentifier).toBe("com.ingnez.pigduet.notifications");
++    expect(extensions["expo-sharing-extension"].bundleIdentifier).toBe(
++      "com.ingnez.pigduet.expo-sharing-extension",
++    );
++    expect(extensions.RakazoWatch.bundleIdentifier).toBe("com.ingnez.pigduet.watchkitapp");
++    expect(extensions.RakazoWatchComplications.bundleIdentifier).toBe(
++      "com.ingnez.pigduet.watchkitapp.complications",
++    );
++    for (const [name, extension] of Object.entries(extensions)) {
++      const groups = (extension as { entitlements?: Record<string, string[]> }).entitlements?.[
++        "com.apple.security.application-groups"
++      ];
++      if (groups) expect(groups, name).toEqual(["group.com.ingnez.pigduet"]);
++    }
++  });
+ });
+diff --git a/apps/mobile/lib/thread/send/thread-send.test.tsx b/apps/mobile/lib/thread/send/thread-send.test.tsx
+index c09b308a..d15cf359 100644
+--- a/apps/mobile/lib/thread/send/thread-send.test.tsx
++++ b/apps/mobile/lib/thread/send/thread-send.test.tsx
+@@ -218,7 +218,7 @@ it("merges a normal send without reloading and recovers only a missed echo once"
+   }
+ });
+ 
+-it("taps only valid sends and confirms delivery only for the visible chat", async () => {
++it("taps only valid sends and never confirms delivery with a haptic", async () => {
+   let delivered!: Parameters<typeof feedbackModule.subscribeDelivered>[0];
+   const subscription = vi
+     .spyOn(feedbackModule, "subscribeDelivered")
+@@ -245,12 +245,12 @@ it("taps only valid sends and confirms delivery only for the visible chat", asyn
+       },
+     } as Parameters<typeof delivered>[0];
+     delivered(attempt);
+-    expect(hapticSuccess).toHaveBeenCalledTimes(1);
++    expect(hapticSuccess).not.toHaveBeenCalled();
+     navigation.focused = false;
+     delivered(attempt);
+     navigation.focused = true;
+     delivered({ ...attempt, payload: { ...attempt.payload, originThreadKey: "bot-2" } });
+-    expect(hapticSuccess).toHaveBeenCalledTimes(1);
++    expect(hapticSuccess).not.toHaveBeenCalled();
+   } finally {
+     navigation.focused = true;
+     await act(async () => view.root.unmount());
+@@ -315,11 +315,12 @@ it("shows the bots at work outside the app once the server accepts a run", async
+   }
+ });
+ 
+-it("does not confirm a card answer accepted after navigation leaves the mounted chat", async () => {
++it("answers cards without a completion haptic while the mounted chat stays current", async () => {
+   const accept = deferred();
+   vi.mocked(rpc).mockReturnValueOnce(accept.promise as never);
+   const view = await chat([]);
+   vi.mocked(hapticSuccess).mockClear();
++  view.refresh.mockClear();
+   try {
+     const saving = view.sender().answer({ id: "ask-1", runId: "run-1" } as never, "yes");
+     navigation.focused = false;
+@@ -328,7 +329,8 @@ it("does not confirm a card answer accepted after navigation leaves the mounted
+     expect(hapticSuccess).not.toHaveBeenCalled();
+     navigation.focused = true;
+     await view.sender().answer({ id: "ask-2", runId: "run-1" } as never, "yes");
+-    expect(hapticSuccess).toHaveBeenCalledOnce();
++    expect(hapticSuccess).not.toHaveBeenCalled();
++    expect(view.refresh).toHaveBeenCalledTimes(2);
+   } finally {
+     navigation.focused = true;
+     await act(async () => view.root.unmount());
+diff --git a/apps/mobile/lib/thread/send/thread-send.ts b/apps/mobile/lib/thread/send/thread-send.ts
+index f1bb5d3e..df2cd441 100644
+--- a/apps/mobile/lib/thread/send/thread-send.ts
++++ b/apps/mobile/lib/thread/send/thread-send.ts
+@@ -31,7 +31,7 @@ import { sendRealtimeCallText } from "../../call-level";
+ import { findSwitchTarget } from "../../calls/bot-switch";
+ import { subscribeComposerOffer } from "../../composer/composer-offer";
+ import { dateLocaleForUi } from "../../i18n/i18n";
+-import { hapticImpact, hapticSuccess } from "../../native/haptics";
++import { hapticImpact } from "../../native/haptics";
+ import { chatSettingsRoute } from "../../navigation/chat-settings-route";
+ import { cancelFocusPrompt } from "../../notifications/focus-prompt";
+ import { resumeLiveNotifications } from "../../notifications/live-notifications";
+@@ -553,7 +553,6 @@ export function useThreadSend({
+       !navigation.isFocused()
+     )
+       return;
+-    hapticSuccess();
+     if (reroutedToGroup && groupTarget) {
+       router.push({
+         pathname: "/group-thread",
+@@ -611,7 +610,6 @@ export function useThreadSend({
+           readOnly,
+           rpc,
+           isCurrentTarget,
+-          isFocused: () => navigation.isFocused(),
+           refresh,
+           markRead: markCaughtUp,
+         },
+diff --git a/apps/mobile/lib/thread/thread-answer.test.ts b/apps/mobile/lib/thread/thread-answer.test.ts
+index 9aa9eac6..b73a1702 100644
+--- a/apps/mobile/lib/thread/thread-answer.test.ts
++++ b/apps/mobile/lib/thread/thread-answer.test.ts
+@@ -16,7 +16,6 @@ function setup(refresh: () => Promise<void>, overrides: Partial<ThreadAnswerCont
+     groupId: undefined,
+     readOnly: false,
+     isCurrentTarget: () => true,
+-    isFocused: () => true,
+     ...spies,
+     ...overrides,
+   };
+@@ -69,7 +68,7 @@ describe("mobile ask answers", () => {
+     // Saved to the Vault unless the person turned that off.
+     expect(h.rpc.mock.lastCall![1]).not.toHaveProperty("remember");
+     expect(h.refresh).toHaveBeenCalledTimes(1);
+-    expect(hapticSuccess).toHaveBeenCalledTimes(1);
++    expect(hapticSuccess).not.toHaveBeenCalled();
+   });
+ 
+   it("sends remember false for a login used for this run only", async () => {
+@@ -131,22 +130,17 @@ describe("mobile ask answers", () => {
+     expect(hapticSuccess).not.toHaveBeenCalled();
+   });
+ 
+-  it.each([false, true])(
+-    "uses navigation focus at answer completion (%s) while keeping the target refresh",
+-    async (focusedAtCompletion) => {
+-      let focused = !focusedAtCompletion;
+-      const request = deferred();
+-      const h = setup(async () => undefined, { isFocused: () => focused });
+-      h.rpc.mockReturnValueOnce(request.promise);
+-      const saving = h.answerMessage(message, "yes");
+-      expect(hapticSuccess).not.toHaveBeenCalled();
+-      focused = focusedAtCompletion;
+-      request.resolve();
+-      await saving;
+-      expect(hapticSuccess).toHaveBeenCalledTimes(focusedAtCompletion ? 1 : 0);
+-      expect(h.refresh).toHaveBeenCalledOnce();
+-    },
+-  );
++  it("never fires a completion haptic when an answer is saved while focused", async () => {
++    const request = deferred();
++    const h = setup(async () => undefined);
++    h.rpc.mockReturnValueOnce(request.promise);
++    const saving = h.answerMessage(message, "yes");
++    expect(hapticSuccess).not.toHaveBeenCalled();
++    request.resolve();
++    await saving;
++    expect(hapticSuccess).not.toHaveBeenCalled();
++    expect(h.refresh).toHaveBeenCalledOnce();
++  });
+ 
+   it("skips the refresh after the viewer has moved to another thread", async () => {
+     const h = setup(async () => undefined, { isCurrentTarget: () => false });
+diff --git a/apps/mobile/lib/thread/thread-answer.ts b/apps/mobile/lib/thread/thread-answer.ts
+index 35eb4e01..906984c8 100644
+--- a/apps/mobile/lib/thread/thread-answer.ts
++++ b/apps/mobile/lib/thread/thread-answer.ts
+@@ -1,6 +1,5 @@
+ import type { LoginFieldInput, RpcInput } from "@rakazo/contracts";
+ import type { MobileMessage } from "../api/mobile-types";
+-import { hapticSuccess } from "../native/haptics";
+ import { isApprovalRevisionConflict } from "./send/approval-conflict";
+ 
+ export { isApprovalRevisionConflict };
+@@ -11,23 +10,13 @@ export type ThreadAnswerContext = {
+   readOnly: boolean;
+   rpc: (proc: "threads/answer", body: RpcInput<"threads/answer">) => Promise<unknown>;
+   isCurrentTarget: (botId: string | undefined, groupId: string | undefined) => boolean;
+-  isFocused: () => boolean;
+   refresh: () => Promise<unknown>;
+   markRead: () => void;
+ };
+ 
+ /** Sends an ask answer or dismissal; resolves once the server accepts it. */
+ export async function answerThreadMessage(
+-  {
+-    botId,
+-    groupId,
+-    readOnly,
+-    rpc,
+-    isCurrentTarget,
+-    isFocused,
+-    refresh,
+-    markRead,
+-  }: ThreadAnswerContext,
++  { botId, groupId, readOnly, rpc, isCurrentTarget, refresh, markRead }: ThreadAnswerContext,
+   message: Pick<MobileMessage, "id" | "runId"> & Partial<Pick<MobileMessage, "blocks">>,
+   answer: string,
+   fields?: readonly LoginFieldInput[],
+@@ -56,7 +45,6 @@ export async function answerThreadMessage(
+   }
+   // The answer is saved once the server accepts it; a failed refresh only delays the card.
+   if (isCurrentTarget(botId, groupId)) {
+-    if (isFocused()) hapticSuccess();
+     await refresh().catch(() => undefined);
+   }
+ }
+diff --git a/apps/mobile/lib/thread/thread-foreground.test.ts b/apps/mobile/lib/thread/thread-foreground.test.ts
+index e97239c7..adc85cfd 100644
+--- a/apps/mobile/lib/thread/thread-foreground.test.ts
++++ b/apps/mobile/lib/thread/thread-foreground.test.ts
+@@ -49,7 +49,7 @@ vi.mock("../platform/store-review", () => ({ noteRunCompleted: vi.fn() }));
+ 
+ type LiveEvent = { type: string; seq: number; runId?: string };
+ const ref = <T>(current: T) => ({ current });
+-/** How many times a finished run asked for its answer cue; the cue now carries sound too. */
++/** Build 66 removed the answerReady cue: a finished run must never ask for it. */
+ const answerReadyCalls = () =>
+   vi.mocked(appFeedback).mock.calls.filter(([event]) => event === "answerReady").length;
+ 
+@@ -622,12 +622,13 @@ describe("thread foreground subscription", () => {
+     await act(async () => {});
+     expect(status()).toBe("idle");
+     expect(snapRef.current?.run).toBeNull();
+-    expect(answerReadyCalls()).toBe(1);
++    expect(answerReadyCalls()).toBe(0);
++    expect(noteRunCompleted).toHaveBeenCalledTimes(1);
+     expect(refresh).not.toHaveBeenCalled();
+     act(() => root.unmount());
+   });
+ 
+-  it("confirms live completions once from projectionFloor without calling threads/head", async () => {
++  it("records live completions once from projectionFloor without buzzing or calling threads/head", async () => {
+     const actual = await vi.importActual<typeof CoreModule>("@rakazo/core");
+     vi.mocked(reduceThreadSnapshot).mockImplementation(actual.reduceThreadSnapshot);
+     type Event = Parameters<Parameters<typeof subscribeThread>[2]>[0];
+@@ -695,42 +696,42 @@ describe("thread foreground subscription", () => {
+     expect(answerReadyCalls()).toBe(0);
+     deliver(event("run.completed", 13, "run-1"));
+     expect(snapRef.current?.run).toBeNull();
+-    expect(answerReadyCalls()).toBe(1);
++    expect(answerReadyCalls()).toBe(0);
+     deliver(event("run.completed", 13, "run-1"));
+     deliver(event("run.completed", 14, "run-1"));
+     deliver(event("run.failed", 15, "run-2"));
+     deliver(event("run.cancelled", 16, "run-3"));
+-    expect(answerReadyCalls()).toBe(1);
++    expect(answerReadyCalls()).toBe(0);
+     expect(noteRunCompleted).toHaveBeenCalledTimes(1);
+ 
+     await render(false);
+     expect(subscribeThread).toHaveBeenCalledTimes(1);
+     deliver(event("run.completed", 18, "hidden-run"));
+-    expect(answerReadyCalls()).toBe(1);
++    expect(answerReadyCalls()).toBe(0);
+ 
+     await render(true);
+     expect(subscribeThread).toHaveBeenCalledTimes(1);
+     deliver(event("run.completed", 18, "hidden-run"));
+     deliver(event("run.completed", 19, "live-focus-run"));
+-    expect(answerReadyCalls()).toBe(2);
++    expect(answerReadyCalls()).toBe(0);
+ 
+-    // Backgrounding then foregrounding seeds hapticFloor from liveCursor/snapshot without threads/head.
++    // Backgrounding then foregrounding seeds the floor from liveCursor/snapshot without threads/head.
+     await render(true, false);
+     if (snapRef.current) snapRef.current.cursor = 21;
+     await render(true);
+     expect(rpc).not.toHaveBeenCalled();
+     deliver(event("run.completed", 21, "background-run"));
+-    expect(answerReadyCalls()).toBe(2);
++    expect(answerReadyCalls()).toBe(0);
+     deliver(event("run.started", 22, "run-4"));
+     deliver(event("run.completed", 23, "run-4"));
+-    expect(answerReadyCalls()).toBe(3);
++    expect(answerReadyCalls()).toBe(0);
+     expect(noteRunCompleted).toHaveBeenCalledTimes(4);
+     await act(async () => {});
+     expect(refresh).not.toHaveBeenCalled();
+     act(() => root.unmount());
+   });
+ 
+-  it("seeds hapticFloor from the newest of liveCursor, opening refresh, and saved snapshot without threads/head", async () => {
++  it("seeds the projection floor from the snapshot cursor without threads/head", async () => {
+     const actual = await vi.importActual<typeof CoreModule>("@rakazo/core");
+     vi.mocked(reduceThreadSnapshot).mockImplementation(actual.reduceThreadSnapshot);
+     type Event = Parameters<Parameters<typeof subscribeThread>[2]>[0];
+@@ -801,12 +802,14 @@ describe("thread foreground subscription", () => {
+       deliver(event("run.completed", 12, "historical-run"));
+       deliver(event("run.completed", 15, "covered-run"));
+       expect(answerReadyCalls()).toBe(0);
++      expect(noteRunCompleted).not.toHaveBeenCalled();
+       expect(reduceThreadSnapshot).not.toHaveBeenCalled();
+       expect(commitSnap).not.toHaveBeenCalled();
+       expect(snapRef.current).toBe(snapshot);
+       deliver(event("run.started", 16, "live-run"));
+       deliver(event("run.completed", 17, "live-run"));
+-      expect(answerReadyCalls()).toBe(1);
++      expect(answerReadyCalls()).toBe(0);
++      expect(noteRunCompleted).toHaveBeenCalledTimes(1);
+       expect(snapRef.current?.cursor).toBe(17);
+       expect(snapRef.current?.run).toBeNull();
+       expect(snapRef.current?.messages).toEqual(snapshot.messages);
+diff --git a/apps/mobile/lib/thread/thread-live.ts b/apps/mobile/lib/thread/thread-live.ts
+index f5f7d3c4..66c457bb 100644
+--- a/apps/mobile/lib/thread/thread-live.ts
++++ b/apps/mobile/lib/thread/thread-live.ts
+@@ -294,11 +294,6 @@ export function useThreadLiveSubscription({
+       cursorInitialized = true;
+       if (!resuming) liveProjectionFloor.current = next?.cursor ?? -1;
+       const projectionFloor = liveProjectionFloor.current;
+-      const hapticFloor = Math.max(
+-        liveCursor.current ?? -1,
+-        next?.cursor ?? -1,
+-        snapRef.current?.cursor ?? -1,
+-      );
+       liveCursor.current = cursor;
+       let retryMs = 250;
+       while (!abort.signal.aborted && sessionGeneration === currentSessionGeneration()) {
+@@ -346,9 +341,6 @@ export function useThreadLiveSubscription({
+                 if (newEvent && visible.current && (event.seq ?? -1) > projectionFloor) {
+                   noteRunCompleted();
+                 }
+-                if (newEvent && visible.current && (event.seq ?? -1) > hapticFloor) {
+-                  appFeedback("answerReady");
+-                }
+               }
+               if (snapRef.current === null) {
+                 // Frames arrived while unhydrated (opening fetch failed): hydrate via snapshotRefresh
+diff --git a/apps/mobile/lib/thread/thread-read.test.tsx b/apps/mobile/lib/thread/thread-read.test.tsx
+index 3827499f..7ccb1475 100644
+--- a/apps/mobile/lib/thread/thread-read.test.tsx
++++ b/apps/mobile/lib/thread/thread-read.test.tsx
+@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
+   focused: true,
+   appState: "active",
+   listeners: new Set<(next: string) => void>(),
++  notifyInboxChanged: vi.fn(),
+ }));
+ 
+ vi.mock("expo-router", () => {
+@@ -44,6 +45,7 @@ vi.mock("../notifications/live-notifications", () => ({
+   dismissThreadNotifications: vi.fn(async () => {}),
+ }));
+ vi.mock("../api/user-error", () => ({ errorText: (_: unknown, fallback: string) => fallback }));
++vi.mock("../inbox/inbox-changes", () => ({ notifyInboxChanged: state.notifyInboxChanged }));
+ 
+ import { useThreadRead } from "./thread-read";
+ 
+@@ -74,6 +76,7 @@ beforeEach(() => {
+   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+   state.rpc.mockReset();
+   state.alert.mockReset();
++  state.notifyInboxChanged.mockReset();
+   state.focused = true;
+   state.appState = "active";
+   state.listeners.clear();
+@@ -85,6 +88,20 @@ afterEach(() => {
+   vi.unstubAllGlobals();
+ });
+ 
++it("asks the inbox to recount the icon badge once a read is accepted", async () => {
++  state.rpc.mockResolvedValue({ unreadAfterSeq: null });
++  render({ botId: "bot-1", focused: true });
++  act(() => latest.markReadIfVisible());
++  await flush();
++  expect(state.notifyInboxChanged).toHaveBeenCalledTimes(1);
++
++  state.notifyInboxChanged.mockClear();
++  state.rpc.mockRejectedValue(new Error("offline"));
++  render({ botId: "bot-2", focused: true });
++  await flush();
++  expect(state.notifyInboxChanged).not.toHaveBeenCalled();
++});
++
+ it("starts a fresh read visit when a retained thread regains focus", async () => {
+   state.rpc.mockResolvedValue({ unreadAfterSeq: 3 });
+   render({ botId: "bot-1", focused: true });
+diff --git a/apps/mobile/lib/thread/thread-read.ts b/apps/mobile/lib/thread/thread-read.ts
+index 428f0fdd..34511e4e 100644
+--- a/apps/mobile/lib/thread/thread-read.ts
++++ b/apps/mobile/lib/thread/thread-read.ts
+@@ -7,6 +7,7 @@ import { Alert, AppState } from "react-native";
+ import { rpc } from "../api/api";
+ import type { MobileMessage } from "../api/mobile-types";
+ import { errorText } from "../api/user-error";
++import { notifyInboxChanged } from "../inbox/inbox-changes";
+ import { dismissThreadNotifications } from "../notifications/live-notifications";
+ import { createResumeTracker } from "../platform/app-foreground";
+ 
+@@ -99,6 +100,7 @@ export function useThreadRead({
+       }),
+     )
+       .then(() => {
++        notifyInboxChanged();
+         if (readVisit.current.visit === visit) {
+           setMarkedUnread({ visit, messageId: message.id });
+         }
+@@ -159,6 +161,9 @@ export function useThreadRead({
+             seq: answer.unreadAfterSeq ?? null,
+           }),
+         );
++        // Reading here clears this chat's unread flag on the server; let the inbox recount the
++        // icon badge from every chat's real state instead of keeping a push's old number.
++        notifyInboxChanged();
+       })
+       .catch(() => {
+         if (readVisibleTarget.current === target) readVisibleTarget.current = null;
+diff --git a/apps/mobile/native/notifications/NotificationService.swift b/apps/mobile/native/notifications/NotificationService.swift
+index 761f82a5..00a59f34 100644
+--- a/apps/mobile/native/notifications/NotificationService.swift
++++ b/apps/mobile/native/notifications/NotificationService.swift
+@@ -206,8 +206,8 @@ final class NotificationService: UNNotificationServiceExtension {
+         candidateGroups.append(derived)
+       }
+     }
+-    if !candidateGroups.contains("group.com.rakazo.app") {
+-      candidateGroups.append("group.com.rakazo.app")
++    if !candidateGroups.contains("group.com.ingnez.pigduet") {
++      candidateGroups.append("group.com.ingnez.pigduet")
+     }
+     let container = candidateGroups.lazy.compactMap {
+       FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
+diff --git a/apps/mobile/plugins/with-agent-notifications.js b/apps/mobile/plugins/with-agent-notifications.js
+index ef1bcb63..133272f4 100644
+--- a/apps/mobile/plugins/with-agent-notifications.js
++++ b/apps/mobile/plugins/with-agent-notifications.js
+@@ -7,7 +7,7 @@ const TARGET = "AgentNotifications";
+ const SOURCE = path.join(__dirname, "..", "native", "notifications", "NotificationService.swift");
+ const ENTITLEMENT = "com.apple.developer.usernotifications.communication";
+ const APP_GROUPS_ENTITLEMENT = "com.apple.security.application-groups";
+-const DEFAULT_APP_GROUP = "group.com.rakazo.app";
++const DEFAULT_APP_GROUP = "group.com.ingnez.pigduet";
+ const COMMUNICATION_INTENT = "INSendMessageIntent";
+ 
+ const INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
+diff --git a/apps/mobile/plugins/with-agent-notifications.test.js b/apps/mobile/plugins/with-agent-notifications.test.js
+index 3a5dc19f..d3f104f8 100644
+--- a/apps/mobile/plugins/with-agent-notifications.test.js
++++ b/apps/mobile/plugins/with-agent-notifications.test.js
+@@ -69,10 +69,12 @@ it("lists the extension for EAS signing with the communication entitlement", ()
+     targetName: "AgentNotifications",
+     bundleIdentifier: `${app.ios.bundleIdentifier}.notifications`,
+     entitlements: {
+-      "com.apple.security.application-groups": ["group.com.rakazo.app"],
++      "com.apple.security.application-groups": ["group.com.ingnez.pigduet"],
+       "com.apple.developer.usernotifications.communication": true,
+     },
+   });
++  expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
++  expect(extension.bundleIdentifier).toBe("com.ingnez.pigduet.notifications");
+   expect(app.ios.entitlements["com.apple.developer.usernotifications.communication"]).toBe(true);
+ });
+ 
+@@ -111,7 +113,7 @@ it("gives the extension its own Info.plist reference and a bundle name", () => {
+     );
+     expect(
+       readFileSync(join(directory, "AgentNotifications/AgentNotifications.entitlements"), "utf8"),
+-    ).toContain("group.com.rakazo.app");
++    ).toContain("group.com.ingnez.pigduet");
+   } finally {
+     rmSync(directory, { recursive: true, force: true });
+   }

@@ -1,0 +1,348 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 70bf9488..ffe639ba 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.0.1",
++    "version": "1.0.2",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -153,7 +153,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.rakazo.app",
+-      "buildNumber": "64",
++      "buildNumber": "65",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/app/index.tsx b/apps/mobile/app/index.tsx
+index 9fd66ca9..1c4eda51 100644
+--- a/apps/mobile/app/index.tsx
++++ b/apps/mobile/app/index.tsx
+@@ -423,6 +423,9 @@ function Home({
+   useSpaceChanges("preferences", loadBots, inboxShown, { onForeground: false });
+   useForegroundPoll(loadBots, INBOX_SIGNALLED_POLL_INTERVAL_MS, inboxShown);
+   useAppResume(() => {
++    // Returning from Settings after allowing notifications, or after APNs rolled the token,
++    // registers the fresh device token right away.
++    if (hasSession && !onShareSelect) void registerPushToken().catch(() => undefined);
+     if (willRedirectToMainBot) return;
+     void loadBots().catch(() => undefined);
+     void loadActivity().catch(() => undefined);
+diff --git a/apps/mobile/lib/notifications/push.test.ts b/apps/mobile/lib/notifications/push.test.ts
+index a90b93f7..7ffce055 100644
+--- a/apps/mobile/lib/notifications/push.test.ts
++++ b/apps/mobile/lib/notifications/push.test.ts
+@@ -42,6 +42,8 @@ vi.mock("expo-notifications", () => ({
+   getPermissionsAsync: vi.fn(),
+   requestPermissionsAsync: vi.fn(),
+   getExpoPushTokenAsync: vi.fn(async () => ({ data: "ExponentPushToken[fake]" })),
++  getDevicePushTokenAsync: vi.fn(),
++  addPushTokenListener: vi.fn(() => ({ remove: vi.fn() })),
+ }));
+ 
+ import { requireOptionalNativeModule } from "expo-modules-core";
+@@ -53,7 +55,7 @@ import * as session from "../api/session";
+ import { restoreSessionToken } from "../api/session";
+ import { signOut } from "../auth/api-auth";
+ import { resumeLiveNotifications, stopLiveNotifications } from "./live-notifications";
+-import { registerCallPushToken, registerPushToken } from "./push";
++import { normalizeApnsDeviceToken, registerCallPushToken, registerPushToken } from "./push";
+ 
+ const settled = <T>(promise: Promise<T>) =>
+   Promise.race([promise, new Promise((done) => setTimeout(done, 100, "still waiting"))]);
+@@ -84,6 +86,13 @@ beforeEach(async () => {
+   vi.mocked(Notifications.requestPermissionsAsync).mockImplementation(
+     () => native.run(() => undefined).then(() => permission.promise) as never,
+   );
++  // No native APNs token unless a test gives one; the Expo token path stays the fallback.
++  vi.mocked(Notifications.getDevicePushTokenAsync).mockRejectedValue(
++    new Error("no APNs device token"),
++  );
++  vi.mocked(Notifications.getExpoPushTokenAsync).mockResolvedValue({
++    data: "ExponentPushToken[fake]",
++  } as never);
+   await restoreSessionToken("fake-session");
+ });
+ 
+@@ -127,7 +136,102 @@ describe("push registration on iOS", () => {
+   });
+ });
+ 
++const APNS_HEX = "0123456789abcdef".repeat(4);
++const NEXT_APNS_HEX = "fedcba9876543210".repeat(4);
++
++function pushRegistrationBodies(): unknown[] {
++  return fetch.mock.calls
++    .filter(([url]) => String(url).endsWith("/rpc/notifications/registerPush"))
++    .map((call) => JSON.parse(String((call as unknown as [string, RequestInit])[1].body)).json);
++}
++
++describe("APNs device token", () => {
++  it("normalizes angle brackets, spaces and upper case to lowercase hex", () => {
++    expect(normalizeApnsDeviceToken(`<${APNS_HEX.toUpperCase()}>`)).toBe(APNS_HEX);
++    expect(normalizeApnsDeviceToken(APNS_HEX.replace(/(.{8})/g, "$1 ").trim())).toBe(APNS_HEX);
++  });
++
++  it("rejects non-hex, short, overly long and missing values", () => {
++    expect(normalizeApnsDeviceToken("ExponentPushToken[fake]")).toBeUndefined();
++    expect(normalizeApnsDeviceToken("0123456789abcdef".repeat(3))).toBeUndefined();
++    expect(normalizeApnsDeviceToken("z".repeat(64))).toBeUndefined();
++    expect(normalizeApnsDeviceToken(APNS_HEX.repeat(4))).toBeUndefined();
++    expect(normalizeApnsDeviceToken(undefined)).toBeUndefined();
++    expect(normalizeApnsDeviceToken(APNS_HEX)).toBe(APNS_HEX);
++  });
++
++  it("registers the raw APNs token without waiting for Expo", async () => {
++    const expoAnswer = deferred<{ data: string }>();
++    vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
++      type: "ios",
++      data: `<${APNS_HEX.toUpperCase()}>`,
++    } as never);
++    vi.mocked(Notifications.getExpoPushTokenAsync).mockReturnValue(expoAnswer.promise as never);
++
++    const registration = registerPushToken();
++    await vi.waitFor(() => expect(Notifications.requestPermissionsAsync).toHaveBeenCalled());
++    permission.resolve({ granted: true });
++    // Expo is still pending; the APNs token must already be on its way.
++    await registration;
++
++    expect(pushRegistrationBodies()).toEqual([{ token: APNS_HEX }]);
++    expoAnswer.resolve({ data: "ExponentPushToken[fake]" });
++    await flush();
++  });
++
++  it("still registers the APNs token when the Expo token request throws", async () => {
++    vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
++      type: "ios",
++      data: APNS_HEX,
++    } as never);
++    vi.mocked(Notifications.getExpoPushTokenAsync).mockRejectedValue(
++      new Error("no APNs key for this bundle"),
++    );
++
++    const registration = registerPushToken();
++    await vi.waitFor(() => expect(Notifications.requestPermissionsAsync).toHaveBeenCalled());
++    permission.resolve({ granted: true });
++    await registration;
++
++    expect(pushRegistrationBodies()).toEqual([{ token: APNS_HEX }]);
++  });
++
++  it("re-registers when the APNs device token rolls and skips an unchanged one", async () => {
++    vi.mocked(Notifications.getExpoPushTokenAsync).mockRejectedValue(new Error("no Expo project"));
++    vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
++      type: "ios",
++      data: APNS_HEX,
++    } as never);
++
++    const first = registerPushToken();
++    await vi.waitFor(() => expect(Notifications.requestPermissionsAsync).toHaveBeenCalled());
++    permission.resolve({ granted: true });
++    await first;
++    expect(pushRegistrationBodies()).toEqual([{ token: APNS_HEX }]);
++
++    await registerPushToken();
++    expect(pushRegistrationBodies()).toHaveLength(1);
++
++    vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
++      type: "ios",
++      data: NEXT_APNS_HEX,
++    } as never);
++    await registerPushToken();
++    expect(pushRegistrationBodies()).toEqual([{ token: APNS_HEX }, { token: NEXT_APNS_HEX }]);
++  });
++});
++
+ describe("push registration on Android", () => {
++  it("keeps using the Expo token and never asks for the iOS APNs token", async () => {
++    Platform.OS = "android";
++    vi.mocked(Notifications.getPermissionsAsync).mockResolvedValue({ granted: true } as never);
++
++    await registerPushToken();
++
++    expect(Notifications.getDevicePushTokenAsync).not.toHaveBeenCalled();
++    expect(pushRegistrationBodies()).toEqual([{ token: "ExponentPushToken[fake]" }]);
++  });
++
+   it("does not ask again once notifications are allowed", async () => {
+     Platform.OS = "android";
+     vi.mocked(Notifications.getPermissionsAsync).mockResolvedValue({ granted: true } as never);
+diff --git a/apps/mobile/lib/notifications/push.ts b/apps/mobile/lib/notifications/push.ts
+index d64f24d8..b0a3ef93 100644
+--- a/apps/mobile/lib/notifications/push.ts
++++ b/apps/mobile/lib/notifications/push.ts
+@@ -14,6 +14,8 @@ import { resumeLiveNotifications } from "./live-notifications";
+ 
+ const PUSH_REGISTRATION_KEY = "rakazo.push-registration.v1";
+ const CALL_PUSH_DEBOUNCE_MS = 50;
++/** Apple device tokens are hex, usually 64 characters; the server routes these straight to APNs. */
++const APNS_DEVICE_TOKEN = /^[0-9a-f]{64,200}$/;
+ 
+ type StoredPushRegistration = {
+   apiBase: string;
+@@ -21,6 +23,9 @@ type StoredPushRegistration = {
+   buildId: string;
+   platform: string;
+   presentation: "android_sender" | "plain";
++  /** Token given to notifications/registerPush: Expo push token on Android, APNs hex on iOS. */
++  pushToken?: string;
++  /** Expo push token only, for registerCallPushToken. Older builds stored the same value as pushToken. */
+   expoToken?: string;
+   voipToken?: string;
+   deviceId?: string;
+@@ -69,6 +74,7 @@ async function readStoredPushRegistration(): Promise<StoredPushRegistration | nu
+       buildId: parsed.buildId,
+       platform: parsed.platform,
+       presentation: parsed.presentation === "android_sender" ? "android_sender" : "plain",
++      ...(typeof parsed.pushToken === "string" ? { pushToken: parsed.pushToken } : {}),
+       ...(typeof parsed.expoToken === "string" ? { expoToken: parsed.expoToken } : {}),
+       ...(typeof parsed.voipToken === "string" ? { voipToken: parsed.voipToken } : {}),
+       ...(typeof parsed.deviceId === "string" ? { deviceId: parsed.deviceId } : {}),
+@@ -107,12 +113,60 @@ export function registerPushToken(): Promise<void> {
+   return task;
+ }
+ 
+-async function runRegisterPushToken(): Promise<void> {
+-  if (!(await notificationsAllowed())) return;
++/** Strips the <> and spaces some bridges add, lowercases, and rejects anything that is not APNs hex. */
++export function normalizeApnsDeviceToken(value: unknown): string | undefined {
++  if (typeof value !== "string") return undefined;
++  const normalized = value.replace(/[<>\s]/g, "").toLowerCase();
++  return APNS_DEVICE_TOKEN.test(normalized) ? normalized : undefined;
++}
++
++/** The raw APNs device token; undefined on Android, in the simulator, or before APNs answers. */
++async function nativeApnsDeviceToken(): Promise<string | undefined> {
++  if (Platform.OS !== "ios") return undefined;
++  try {
++    const device = await Notifications.getDevicePushTokenAsync();
++    return normalizeApnsDeviceToken((device as { data?: unknown } | null)?.data);
++  } catch {
++    return undefined;
++  }
++}
++
++/** Expo's push token (Android FCM, or iOS when APNs gave us nothing). Never rejects. */
++async function expoPushToken(): Promise<string | undefined> {
+   try {
+     const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
+-    if (!projectId) return;
++    if (!projectId) return undefined;
+     const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
++    return typeof token === "string" && token.length > 0 ? token : undefined;
++  } catch {
++    return undefined;
++  }
++}
++
++type ResolvedPushTokens = { token?: string; expoToken?: string };
++
++/**
++ * iOS registers the raw APNs device token: a self-signed build (com.ingnez.pigduet) has no Expo
++ * project of its own, so Expo's token request may fail or hang and must never hold up the device
++ * token. Android keeps using its Expo (FCM) token. A late Expo token still feeds the call push.
++ */
++async function resolvePushTokens(): Promise<ResolvedPushTokens> {
++  const expoTokenRequest = expoPushToken();
++  const apnsToken = await nativeApnsDeviceToken();
++  if (apnsToken) {
++    void expoTokenRequest.then((expoToken) => {
++      if (expoToken) return registerCallPushToken({ expoToken }).catch(() => undefined);
++    });
++    return { token: apnsToken };
++  }
++  const expoToken = await expoTokenRequest;
++  return expoToken ? { token: expoToken, expoToken } : {};
++}
++
++async function runRegisterPushToken(): Promise<void> {
++  if (!(await notificationsAllowed())) return;
++  try {
++    const { token, expoToken } = await resolvePushTokens();
+     if (!token) return;
+     const generation = currentSessionGeneration();
+     const apiBase = currentApiBase();
+@@ -131,9 +185,9 @@ async function runRegisterPushToken(): Promise<void> {
+       existing.sessionHash === sessionHash &&
+       existing.buildId === buildId &&
+       existing.platform === platform &&
+-      existing.expoToken === token;
++      (existing.pushToken ?? existing.expoToken) === token;
+     if (alreadyRegistered) {
+-      await registerCallPushToken({ expoToken: token });
++      if (expoToken) await registerCallPushToken({ expoToken });
+       return;
+     }
+     // The server can push the moment this registration lands, before any Space load
+@@ -172,14 +226,15 @@ async function runRegisterPushToken(): Promise<void> {
+         buildId,
+         platform,
+         presentation,
+-        expoToken: token,
++        pushToken: token,
++        ...(expoToken ? { expoToken } : {}),
+         registeredAt: Date.now(),
+       });
+     }
+-    await registerCallPushToken({ expoToken: token });
++    if (expoToken) await registerCallPushToken({ expoToken });
+   } catch {
+     // Expo Go without an EAS project id and Android builds without a Firebase config
+-    // cannot mint an Expo push token.
++    // cannot mint an Expo push token; iOS keeps its APNs device token path.
+   }
+ }
+ 
+@@ -216,6 +271,24 @@ registerSessionDiskCache((sameAccount) => {
+   }
+ });
+ 
++// APNs can roll the device token while the app runs (reinstall, restore, Apple reissuing it).
++// Re-register on every new token so the server never keeps sending to the retired one.
++let pushTokenRefreshSubscription: { remove?: () => void } | undefined;
++function watchNativePushTokenChanges(): void {
++  if (Platform.OS !== "ios" || pushTokenRefreshSubscription) return;
++  if (typeof Notifications.addPushTokenListener !== "function") return;
++  try {
++    pushTokenRefreshSubscription = Notifications.addPushTokenListener(() => {
++      void loadSessionToken()
++        .then((sessionToken) => (sessionToken ? registerPushToken() : undefined))
++        .catch(() => undefined);
++    });
++  } catch {
++    pushTokenRefreshSubscription = undefined;
++  }
++}
++watchNativePushTokenChanges();
++
+ async function installationId() {
+   deviceIdPromise ??= (async () => {
+     const stored = await SecureStore.getItemAsync("rakazo.call-device");
+diff --git a/apps/mobile/lib/platform/app-version.ts b/apps/mobile/lib/platform/app-version.ts
+index bd479f0b..8f2c54e5 100644
+--- a/apps/mobile/lib/platform/app-version.ts
++++ b/apps/mobile/lib/platform/app-version.ts
+@@ -17,7 +17,7 @@ export type AppUpdateIdentity =
+     };
+ 
+ export type AppVersionInfo = {
+-  /** Store / native binary version, e.g. `1.0.1` (Build 64: the build number stays internal). */
++  /** Store / native binary version, e.g. `1.0.2` (Build 65: the build number stays internal). */
+   nativeLabel: string | null;
+   update: AppUpdateIdentity;
+ };
+@@ -39,7 +39,7 @@ function fallbackNativeVersion(): { version: string | null; build: string | null
+ }
+ 
+ /**
+- * Build 64: user-visible version shows only the short version (`1.0.1`), never the parenthesized
++ * Build 65: user-visible version shows only the short version (`1.0.2`), never the parenthesized
+  * build number. The build (CFBundleVersion) stays in app.json for IPA/Xcode and diagnostics.
+  */
+ export function formatNativeVersionLabel(

@@ -1,0 +1,1745 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 564e5245..820d9848 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.0.3",
++    "version": "1.0.4",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -153,7 +153,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "66",
++      "buildNumber": "67",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/thread/channel-quick-drawer.test.tsx b/apps/mobile/components/thread/channel-quick-drawer.test.tsx
+index a2e8a0d0..fb083871 100644
+--- a/apps/mobile/components/thread/channel-quick-drawer.test.tsx
++++ b/apps/mobile/components/thread/channel-quick-drawer.test.tsx
+@@ -19,7 +19,7 @@ const rpc = vi.hoisted(() =>
+ );
+ const syncBotsNotificationAvatars = vi.hoisted(() => vi.fn(async () => undefined));
+ const botAvatarCalls = vi.hoisted(() => vi.fn());
+-const glyphBadgeCalls = vi.hoisted(() => vi.fn());
++const glyphIconCalls = vi.hoisted(() => vi.fn());
+ const duetLineCalls = vi.hoisted(() => vi.fn());
+ const groupAvatarCalls = vi.hoisted(() => vi.fn());
+ 
+@@ -194,9 +194,9 @@ vi.mock("../bots/duet-line-avatar", () => ({
+     return null;
+   },
+ }));
+-vi.mock("../channels/channel-glyph-badge", () => ({
+-  ChannelGlyphBadge: (props: { glyph?: string; theme?: string; size?: number }) => {
+-    glyphBadgeCalls(props);
++vi.mock("../channels/channel-glyph-icon", () => ({
++  ChannelGlyphIcon: (props: { name?: string; variant?: string; size?: number; color?: string }) => {
++    glyphIconCalls(props);
+     return null;
+   },
+ }));
+@@ -275,7 +275,7 @@ describe("ChannelQuickDrawer", () => {
+     container = document.createElement("div");
+     writeFastMainBot.mockReset();
+     botAvatarCalls.mockReset();
+-    glyphBadgeCalls.mockReset();
++    glyphIconCalls.mockReset();
+     duetLineCalls.mockReset();
+     groupAvatarCalls.mockReset();
+     rpc.mockReset();
+@@ -300,7 +300,7 @@ describe("ChannelQuickDrawer", () => {
+     }
+   });
+ 
+-  it("keeps the three-part compact drawer: pig header, bordered main capsule with 您的主频道 subtitle, Bézier-rail topic rows followed by + New channel, and Settings", async () => {
++  it("keeps the three-part compact drawer: Pig Duet serif brand header, highlighted main channel row, hairline arc-rail channel rows followed by + New channel, and Settings", async () => {
+     const onSelectBot = vi.fn();
+     root = createRoot(container);
+     await act(async () => {
+@@ -331,10 +331,11 @@ describe("ChannelQuickDrawer", () => {
+     expect(newChannel).not.toBeNull();
+     expect(container.querySelector('[data-testid="drawer-memory-center"]')).not.toBeNull();
+     expect(container.querySelector('[data-testid="drawer-settings"]')).not.toBeNull();
+-    // Header has only the pig brand; no top-right + button or Old New Bot row.
++    // Header has only the Pig Duet brand (Claude → Pig, Duet kept) with the round pig avatar.
++    expect(container.textContent).toContain("Pig Duet");
+     expect(container.querySelector('[data-testid="drawer-header-new-channel"]')).toBeNull();
+     expect(container.querySelector('[data-testid="drawer-new-bot"]')).toBeNull();
+-    // Main channel is a bordered capsule with the exact subtitle "Your main channel".
++    // Main channel is a highlighted row with the exact subtitle "Your main channel".
+     expect(container.querySelector('[data-testid="drawer-main-channel"]')).not.toBeNull();
+     expect(container.textContent).toContain("Your main channel");
+     expect(container.textContent).not.toContain("Main Bot");
+@@ -348,14 +349,15 @@ describe("ChannelQuickDrawer", () => {
+       ),
+     );
+     expect(newChannelIndex).toBeGreaterThan(lastTopicIndex);
+-    // The connecting rail is a smooth cubic Bézier arc, not a right-angle elbow.
++    // The connecting rail is a thin r = 10 cubic arc (╰) off a straight trunk, not an elbow.
+     const railPaths = Array.from(
+       container.querySelectorAll('[data-testid="drawer-tree-rail"] path'),
+       (path) => path.getAttribute("data-d") ?? "",
+     );
+     expect(railPaths.length).toBeGreaterThan(0);
+-    expect(railPaths.every((d) => d.includes("C 10 19, 14 22, 24 22"))).toBe(true);
+-    expect(railPaths.some((d) => d.includes("Q"))).toBe(false);
++    expect(railPaths.every((d) => d.includes("C 8 17.52 12.48 22 18 22"))).toBe(true);
++    expect(railPaths.every((d) => d.includes("M 8 0 L 8 12"))).toBe(true);
++    expect(railPaths.every((d) => !d.includes("Q"))).toBe(true);
+ 
+     // Active banner renders above the topic rows; + New channel closes the channel list before groups.
+     const html = container.innerHTML;
+@@ -364,14 +366,16 @@ describe("ChannelQuickDrawer", () => {
+     expect(html.indexOf("IdleBot")).toBeLessThan(html.indexOf("drawer-new-channel"));
+     expect(html.indexOf("drawer-new-channel")).toBeLessThan(html.indexOf("Group Chats"));
+ 
+-    // Brand DuetLineAvatar has autonomousLife=false.
+-    expect(duetLineCalls).toHaveBeenCalledWith(expect.objectContaining({ autonomousLife: false }));
+-    // Only the main channel keeps its pig BotAvatar; every topic channel is a ChannelGlyphBadge.
++    // The brand header shows the round main-channel pig avatar (static, no autonomous life).
++    expect(botAvatarCalls).toHaveBeenCalledWith(
++      expect.objectContaining({ identity: "bot-main", size: 30, autonomousLife: false }),
++    );
++    // Only the main channel keeps its pig BotAvatar; every topic channel is a bare tinted line glyph.
+     expect(botAvatarCalls).toHaveBeenCalledWith(expect.objectContaining({ identity: "bot-main" }));
+     expect(botAvatarCalls.mock.calls.some(([props]) => props.identity === "bot-idle")).toBe(false);
+     expect(botAvatarCalls.mock.calls.some(([props]) => props.identity === "bot-work")).toBe(false);
+-    expect(glyphBadgeCalls).toHaveBeenCalledWith(
+-      expect.objectContaining({ size: 28, glyph: expect.any(String), theme: expect.any(String) }),
++    expect(glyphIconCalls).toHaveBeenCalledWith(
++      expect.objectContaining({ variant: "line", size: 22, color: expect.any(String) }),
+     );
+ 
+     // Switching to specialist bot NEVER overwrites writeFastMainBot.
+diff --git a/apps/mobile/components/thread/channel-quick-drawer.tsx b/apps/mobile/components/thread/channel-quick-drawer.tsx
+index ea15ab0b..39345ced 100644
+--- a/apps/mobile/components/thread/channel-quick-drawer.tsx
++++ b/apps/mobile/components/thread/channel-quick-drawer.tsx
+@@ -25,6 +25,8 @@ import { AvatarScreenFocus } from "../../lib/bots/avatar-life";
+ import { formatDuetLineLook } from "../../lib/bots/duet-line-avatar";
+ import { mobileLogoAvatarActivity } from "../../lib/bots/logo-avatar-activity";
+ import { channelFromBot } from "../../lib/channels/channel-model";
++import { channelThemeColors } from "../../lib/channels/channel-themes";
++import { useChannelAppearance } from "../../lib/channels/use-channel-appearance";
+ import { useChannelPrefs } from "../../lib/channels/use-channels";
+ import { chatRpc } from "../../lib/chat-rpc";
+ import type { InboxSpace } from "../../lib/inbox/inbox-spaces";
+@@ -54,7 +56,7 @@ import { useOpenTask } from "../../lib/tasks/open-task-context";
+ import { BotAvatar } from "../bots/bot-avatar";
+ import { DuetLineAvatar } from "../bots/duet-line-avatar";
+ import { GroupAvatar } from "../bots/group-avatar";
+-import { ChannelGlyphBadge } from "../channels/channel-glyph-badge";
++import { ChannelGlyphIcon } from "../channels/channel-glyph-icon";
+ import { NativeSymbol } from "../native/native-symbol";
+ 
+ export type ChannelQuickSwarmBatch = {
+@@ -79,6 +81,8 @@ export type ChannelQuickDrawerProps = {
+   onSelectGroup?: (groupId: string, name: string) => void;
+ };
+ 
++/** The drawer brand wordmark (Claude → Pig, Duet kept); a proper name, same in every locale. */
++const DRAWER_BRAND = "Pig Duet";
+ const DRAWER_VIEWPORT_OVERSCAN = 120;
+ const DRAWER_SCROLL_STEP = 60;
+ const ESTIMATED_BOT_ROW_HEIGHT = 44;
+@@ -86,31 +90,37 @@ const ESTIMATED_GROUP_ROW_HEIGHT = 56;
+ const ESTIMATED_MAIN_BOT_HEIGHT = 66;
+ const ESTIMATED_SECTION_HEADER_HEIGHT = 28;
+ 
+-/** Smooth cubic Bézier branch from the drawer's faint warm trunk into one compact channel row. */
+-export const DRAWER_TREE_BRANCH_PATH = "M 10 10 C 10 19, 14 22, 24 22";
+-export const DRAWER_TREE_TRUNK_PATH = "M 10 0 L 10 46";
++/**
++ * Build 67 tree rail, matching Claude Duet's channel sidebar: one hairline ghost-grey trunk runs
++ * straight down every row, and each row bends out of it with a calm r = 10 quarter-circle arc
++ * (`╰`) that ends just before the row's line glyph. No elbows, no thick strokes, no accent colour.
++ */
++export const DRAWER_TREE_RAIL_WIDTH = 24;
++export const DRAWER_TREE_ROW_HEIGHT = 44;
++export const DRAWER_TREE_TRUNK_PATH = "M 8 0 L 8 44";
++export const DRAWER_TREE_BRANCH_PATH = "M 8 0 L 8 12 C 8 17.52 12.48 22 18 22 L 22 22";
++
++export function drawerTreeRailPath(isLast = false): string {
++  return isLast ? DRAWER_TREE_BRANCH_PATH : `${DRAWER_TREE_BRANCH_PATH} M 8 12 L 8 44`;
++}
+ 
+ function TreeRail({ color, isLast = false }: { color: string; isLast?: boolean }) {
+-  const height = isLast ? 44 : 46;
+   return (
+     <View testID="drawer-tree-rail" pointerEvents="none" style={styles.treeRail}>
+       <Svg
+-        width={24}
+-        height={height}
+-        viewBox={`0 0 24 ${height}`}
++        width={DRAWER_TREE_RAIL_WIDTH}
++        height={DRAWER_TREE_ROW_HEIGHT}
++        viewBox={`0 0 ${DRAWER_TREE_RAIL_WIDTH} ${DRAWER_TREE_ROW_HEIGHT}`}
+         accessible={false}
+         style={styles.treeRailSvg}
+       >
+         <Path
+-          d={
+-            isLast
+-              ? `M 10 0 L 10 10 C 10 19, 14 22, 24 22`
+-              : `${DRAWER_TREE_TRUNK_PATH} ${DRAWER_TREE_BRANCH_PATH}`
+-          }
++          d={drawerTreeRailPath(isLast)}
+           stroke={color}
+-          strokeWidth={1.25}
++          strokeWidth={1}
+           fill="none"
+           strokeLinecap="round"
++          strokeLinejoin="round"
+         />
+       </Svg>
+     </View>
+@@ -203,7 +213,11 @@ export function ChannelQuickDrawer({
+   const { height: windowHeight } = useWindowDimensions();
+   const tokens = useMobileTokens();
+   const appearance = useResolvedAppearance();
++  const channelAppearance = useChannelAppearance();
+   const duet = duetWorkspaceTokens(appearance);
++  // Hairline tree line: a whisper of warm grey in light mode, a whisper of white in dark mode.
++  const treeLineColor =
++    appearance === "dark" ? "rgba(255, 255, 255, 0.16)" : "rgba(26, 25, 24, 0.14)";
+   const spaces = useSyncExternalStore(subscribeSearchInbox, getSearchInbox, getSearchInbox);
+   const mainBotId = useSyncExternalStore(subscribeMainBot, getMainBotId, getMainBotId);
+   const ledger = useLedger(routeKey);
+@@ -502,12 +516,6 @@ export function ChannelQuickDrawer({
+       .map((entry) => entry.group);
+   }, [activeTaskCountsByGroup, currentGroupId, groups]);
+ 
+-  const rawSpaceName = activeSpace?.name?.trim();
+-  const workspaceTitle =
+-    !rawSpaceName || rawSpaceName === "Personal" || rawSpaceName === "主空间"
+-      ? "Pig Bot"
+-      : rawSpaceName;
+-
+   function switchToBot(bot: DrawerBotRow) {
+     hapticSelection();
+     if (mainBot && bot.id === mainBot.id) {
+@@ -624,15 +632,31 @@ export function ChannelQuickDrawer({
+       >
+         <View style={styles.header}>
+           <View style={styles.brandRow}>
+-            <DuetLineAvatar
+-              color={formatDuetLineLook("stone", "clay", "none")}
+-              chief
+-              size={32}
+-              plate={false}
+-              autonomousLife={false}
+-            />
++            {mainBot ? (
++              <BotAvatar
++                name={mainBot.name}
++                color={mainBot.color}
++                avatarSet={mainBot.avatarSet}
++                identity={mainBot.id}
++                size={30}
++                plate={false}
++                autonomousLife={false}
++                motion="static"
++                status={mainBot.status}
++                surface="home-list"
++                unread={false}
++              />
++            ) : (
++              <DuetLineAvatar
++                color={formatDuetLineLook("stone", "clay", "none")}
++                chief
++                size={30}
++                plate={false}
++                autonomousLife={false}
++              />
++            )}
+             <Text numberOfLines={1} style={[styles.headerTitle, { color: tokens.foreground }]}>
+-              {workspaceTitle}
++              {DRAWER_BRAND}
+             </Text>
+           </View>
+         </View>
+@@ -697,8 +721,7 @@ export function ChannelQuickDrawer({
+                     return [
+                       styles.mainBotPill,
+                       {
+-                        backgroundColor: selected ? tokens.secondary : "transparent",
+-                        borderColor: selected ? tokens.border : "transparent",
++                        backgroundColor: selected ? duet.workspaceActiveSegment : "transparent",
+                         opacity: pressed ? 0.78 : 1,
+                       },
+                     ];
+@@ -905,10 +928,7 @@ export function ChannelQuickDrawer({
+               ];
+               return (
+                 <View key={bot.id} style={styles.treeRowWrap}>
+-                  <TreeRail
+-                    color={duet.stemNeutralStroke ?? tokens.border}
+-                    isLast={index === sortedOtherBots.length - 1}
+-                  />
++                  <TreeRail color={treeLineColor} isLast={index === sortedOtherBots.length - 1} />
+                   <View style={styles.treeRowBody}>
+                     <MenuView
+                       actions={menuActions}
+@@ -932,12 +952,15 @@ export function ChannelQuickDrawer({
+                           pressed ? { opacity: 0.74 } : undefined,
+                         ]}
+                       >
+-                        <ChannelGlyphBadge
+-                          glyph={channel.glyph}
+-                          theme={channel.theme}
+-                          size={28}
+-                          unread={false}
+-                        />
++                        <View style={styles.channelIconSlot}>
++                          <ChannelGlyphIcon
++                            name={channel.glyph}
++                            variant="line"
++                            size={22}
++                            color={channelThemeColors(channel.theme, channelAppearance).ink}
++                            testID="drawer-channel-icon"
++                          />
++                        </View>
+                         <Text
+                           numberOfLines={1}
+                           style={[styles.rowTitle, { color: tokens.foreground }]}
+@@ -980,9 +1003,15 @@ export function ChannelQuickDrawer({
+                   params: activeSpace?.id ? { spaceId: activeSpace.id } : {},
+                 });
+               }}
+-              style={({ pressed }) => [styles.createRow, { opacity: pressed ? 0.68 : 1 }]}
++              style={({ pressed }) => [
++                styles.createRow,
++                styles.newChannelRow,
++                { opacity: pressed ? 0.68 : 1 },
++              ]}
+             >
+-              <NativeSymbol ios="plus" android="add" size={19} color={tokens.foreground} />
++              <View style={styles.channelIconSlot}>
++                <NativeSymbol ios="plus" android="add" size={19} color={tokens.foreground} />
++              </View>
+               <Text
+                 style={[styles.createLabel, { color: tokens.foreground }]}
+               >{t`New channel`}</Text>
+@@ -1285,8 +1314,11 @@ const styles = StyleSheet.create({
+   },
+   headerTitle: {
+     flex: 1,
+-    fontSize: 22,
+-    fontWeight: "700",
++    // Claude Duet's serif wordmark, renamed per the brand rule: Claude → Pig, Duet kept.
++    fontFamily: "Georgia",
++    fontSize: 24,
++    fontWeight: "600",
++    letterSpacing: 0.2,
+   },
+   headerDivider: {
+     height: StyleSheet.hairlineWidth,
+@@ -1304,10 +1336,9 @@ const styles = StyleSheet.create({
+     alignItems: "center",
+     gap: 12,
+     minHeight: 56,
+-    borderRadius: 18,
++    borderRadius: 16,
+     borderCurve: "continuous",
+-    borderWidth: StyleSheet.hairlineWidth,
+-    paddingHorizontal: 16,
++    paddingHorizontal: 14,
+     paddingVertical: 8,
+   },
+   mainBotTitle: {
+@@ -1322,9 +1353,15 @@ const styles = StyleSheet.create({
+     alignItems: "stretch",
+   },
+   treeRail: {
+-    width: 24,
++    width: DRAWER_TREE_RAIL_WIDTH,
+     alignItems: "flex-start",
+   },
++  channelIconSlot: {
++    width: 26,
++    height: 26,
++    alignItems: "center",
++    justifyContent: "center",
++  },
+   treeRailSvg: {
+     zIndex: 1,
+   },
+@@ -1346,6 +1383,11 @@ const styles = StyleSheet.create({
+     paddingVertical: 10,
+     borderRadius: 12,
+   },
++  // "+ New channel" sits directly under the last topic channel and lines up with its icon glyph.
++  newChannelRow: {
++    marginLeft: DRAWER_TREE_RAIL_WIDTH,
++    gap: 10,
++  },
+   createLabel: {
+     fontSize: 17,
+     fontWeight: "600",
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.test.tsx b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+index 808699ca..487bc8d4 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+@@ -1,6 +1,6 @@
+ // @vitest-environment jsdom
+ 
+-import { chatHeaderLayout } from "@rakazo/core";
++import { CHAT_HEADER_BUTTON_SIZE, chatHeaderLayout } from "@rakazo/core";
+ import type { ReactNode } from "react";
+ import { act, createElement } from "react";
+ import type { Root } from "react-dom/client";
+@@ -162,7 +162,9 @@ vi.mock("../../native/native-symbol", () => ({
+ }));
+ 
+ vi.mock("./chat-header-frost", () => ({
+-  ChatHeaderFrost: ({ height }: { height: number }) => <div data-fade-end={height} />,
++  ChatHeaderFrost: ({ height, solidEnd }: { height: number; solidEnd?: number }) => (
++    <div data-fade-end={height} data-solid-end={solidEnd} />
++  ),
+ }));
+ vi.mock("./chat-header-hero", () => ({ ChatHeaderHero: () => null }));
+ vi.mock("./chat-header-title", () => ({
+@@ -205,20 +207,26 @@ describe("ChatHeaderBar Duet shell", () => {
+   }
+ 
+   it.each([0, 20, 48, 62])(
+-    "keeps scrolled messages clear between the controls at safe top %i",
++    "covers the whole control row with the thick wash and fades out below it at safe top %i",
+     (safeTop) => {
+       for (const status of [false, true]) {
+         const layout = chatHeaderLayout({ safeTop, windowWidth: 440, floating: true, status });
+         const view = renderBar({ safeTop, layout });
+         const end = Number(view.querySelector("[data-fade-end]")?.getAttribute("data-fade-end"));
+-        expect(end).toBeGreaterThan(safeTop);
+-        expect(end).toBeLessThanOrEqual((layout.avatarTop + layout.avatarBottom) / 2);
+-        expect(end).toBeLessThan(layout.pillTop);
++        const solidEnd = Number(
++          view.querySelector("[data-solid-end]")?.getAttribute("data-solid-end"),
++        );
++        // Near-opaque through the status bar and the full button/channel row, then a soft tail.
++        expect(solidEnd).toBe(layout.statusBottom);
++        expect(solidEnd).toBeGreaterThanOrEqual(layout.buttonTop + CHAT_HEADER_BUTTON_SIZE);
++        expect(end).toBe(layout.frostBottom);
++        expect(end).toBeGreaterThan(solidEnd);
++        expect(end).toBeLessThan(layout.clearance);
+       }
+     },
+   );
+ 
+-  it("shows only the 48pt circular drawer button on iPhone (!split && !readOnly) and opens /integrations & /account from 96x48 capsule", () => {
++  it("shows one round drawer button and one symmetric round account button (no right capsule) in chat mode", () => {
+     queryClient.setQueryData(rpcQuery("me").queryKey, {
+       userId: "u1",
+       name: "Iris",
+@@ -237,13 +245,11 @@ describe("ChatHeaderBar Duet shell", () => {
+     act(() => drawerBtn.click());
+     expect(onOpenDrawer).toHaveBeenCalledOnce();
+ 
+-    const pluginsBtn = view.querySelector<HTMLButtonElement>('[data-testid="chat-header-ledger"]')!;
+-    expect(pluginsBtn.getAttribute("aria-label")).toBe("Plugins");
+-    expect(pluginsBtn.querySelectorAll("svg-path")).toHaveLength(1);
+-    expect(pluginsBtn.querySelectorAll("svg-circle")).toHaveLength(0);
+-    act(() => pluginsBtn.click());
+-    expect(mocks.push).toHaveBeenCalledWith("/integrations");
+-
++    // Build 67: the old two-segment right capsule (Plugins puzzle + avatar) is gone; the right side
++    // is a single round button that mirrors the drawer button and opens Account (where Plugins lives).
++    expect(view.querySelector('[data-testid="chat-header-capsule"]')).toBeNull();
++    expect(view.querySelector('[data-testid="chat-header-ledger"]')).toBeNull();
++    expect(view.querySelectorAll("svg-path")).toHaveLength(0);
+     const settingsBtn = view.querySelector<HTMLButtonElement>(
+       '[data-testid="chat-header-actions"]',
+     )!;
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.tsx b/apps/mobile/components/thread/header/chat-header-bar.tsx
+index 4b534b34..35d66f0e 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -6,7 +6,7 @@ import { accountDisplay, displayName as safeDisplayName } from "@rakazo/core";
+ import { chatPalette } from "@rakazo/ui-tokens";
+ import { useRoute, useRouter } from "expo-router";
+ import { Alert, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+-import Svg, { Line, Path } from "react-native-svg";
++import Svg, { Line } from "react-native-svg";
+ import type { MobileMe, MobileSnapshot } from "../../../lib/api/mobile-types";
+ import { useReferral } from "../../../lib/billing/referral";
+ import { confirmDeleteBot } from "../../../lib/bots/bot-lifecycle";
+@@ -24,7 +24,10 @@ import { ChatHeaderHero } from "./chat-header-hero";
+ import type { ChatTitleParams } from "./chat-header-title";
+ import { useChatTitle } from "./chat-header-title";
+ 
+-/** Header touch targets matching Claude Duet's 48 pt top controls and 96×48 right capsule. */
++/**
++ * Header controls matching Claude Duet (Build 67): the drawer and account buttons are 48 pt round
++ * glass circles on the avatar's midline, and the workspace capsule keeps its 96×48 footprint.
++ */
+ const BUTTON = 48;
+ const DRAWER_BUTTON = 48;
+ const CAPSULE_WIDTH = 96;
+@@ -85,7 +88,6 @@ export function ChatHeaderBar({
+   hideQuickDrawerButton,
+   restore,
+   state,
+-  ledgerBadge,
+   parallelCount,
+   statusLabel,
+   onStatusPress,
+@@ -119,10 +121,10 @@ export function ChatHeaderBar({
+   /** Handles tapping the right `[ⓘ]` / `[👥]` info segment (falls back to profile/roster). */
+   onHeaderInfoPress?: () => void;
+   restore?: { onPress: () => void; pending?: boolean };
++  /** Rows still working behind the ledger (kept for callers; the top bar shows no dot). */
++  ledgerBadge?: number;
+   /** What the bot is doing, for the avatar's face. */
+   state?: AvatarStageState;
+-  /** Rows still working behind the ledger. */
+-  ledgerBadge?: number;
+   /** Parallel Swarm/helper count forwarded to the hero status pill. */
+   parallelCount?: number;
+   /** What a working bot is doing, on the line under its name; absent at rest. */
+@@ -325,25 +327,21 @@ export function ChatHeaderBar({
+   const showBack = readOnly;
+   const showSidebarToggle = split && !readOnly;
+   const compactWorkspace = Boolean(workspaceTitle?.trim());
++  // In chat mode the wash runs from the screen's top edge through the whole control row and out
++  // over its soft fade tail (layout.frostBottom), so scrolling messages never cut through buttons.
+   const headerHeight = compactWorkspace ? safeTop + 52 : layout.frostBottom;
+-  // Keep the hit area and resting clearance. The fade ends at the controls' centre,
+-  // independently of the name, working line, or height of a docked call.
+-  const fadeHeight = compactWorkspace ? headerHeight : (layout.avatarTop + layout.avatarBottom) / 2;
+-  // The buttons centre vertically on the 64 pt avatar in chat mode, or inside the 52 pt title bar in workspace mode.
+-  const buttonsTop = compactWorkspace ? safeTop + 2 : layout.avatarTop + 6;
++  // The buttons sit on the 64 pt avatar's horizontal midline in chat mode, or inside the 52 pt
++  // title bar in workspace mode.
++  const buttonsTop = compactWorkspace ? safeTop + 2 : layout.buttonTop;
+ 
+   const handleOpenDrawer = () => {
+     hapticImpact();
+     onOpenDrawer?.();
+   };
+ 
+-  const handleOpenPluginsSegment = () => {
++  const handleBackToChat = () => {
+     hapticImpact();
+-    if (compactWorkspace && onShowWorkspace) {
+-      onShowWorkspace();
+-      return;
+-    }
+-    router.push("/integrations");
++    onShowWorkspace?.();
+   };
+ 
+   const handleOpenAccountSettings = () => {
+@@ -351,6 +349,51 @@ export function ChatHeaderBar({
+     router.push("/account");
+   };
+ 
++  // Build 67: the right side is one round 48 pt glass button, mirroring the drawer button (Claude
++  // Duet's single account circle). The old puzzle shortcut to /integrations is gone from the top
++  // bar; Plugins stays reachable from Account (tap this button → Plugins row) and from a channel's
++  // detail page.
++  const accountCircleButton = (
++    <Pressable
++      testID="chat-header-actions"
++      accessibilityRole="button"
++      accessibilityLabel={t`Settings`}
++      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
++      onPress={handleOpenAccountSettings}
++      onLongPress={
++        menuActions.length === 0 && onHeaderInfoPress
++          ? () => {
++              hapticImpact();
++              onHeaderInfoPress();
++            }
++          : undefined
++      }
++      style={({ pressed }) => [barStyles.drawerButtonWrap, { opacity: pressed ? 0.68 : 1 }]}
++    >
++      <GlassSurface
++        shape="circle"
++        style={barStyles.drawerCircle}
++        fallbackStyle={{
++          backgroundColor: tokens.glassFill,
++          borderWidth: StyleSheet.hairlineWidth,
++          borderColor: tokens.glassStroke,
++        }}
++      >
++        {userInitial ? (
++          <Text
++            numberOfLines={1}
++            maxFontSizeMultiplier={1.25}
++            style={[barStyles.userInitialText, { color: tokens.foreground }]}
++          >
++            {userInitial}
++          </Text>
++        ) : (
++          <NativeSymbol ios="person" android="person-outline" size={20} color={tokens.foreground} />
++        )}
++      </GlassSurface>
++    </Pressable>
++  );
++
+   const settingsSegmentButton = (
+     <Pressable
+       testID="chat-header-actions"
+@@ -402,7 +445,11 @@ export function ChatHeaderBar({
+       pointerEvents="box-none"
+       style={[barStyles.area, { height: headerHeight }]}
+     >
+-      <ChatHeaderFrost height={fadeHeight} compactTitle={compactWorkspace} />
++      <ChatHeaderFrost
++        height={headerHeight}
++        solidEnd={compactWorkspace ? undefined : layout.statusBottom}
++        compactTitle={compactWorkspace}
++      />
+       {compactWorkspace ? (
+         <View
+           pointerEvents="none"
+@@ -524,13 +571,10 @@ export function ChatHeaderBar({
+             >
+               <Text style={[barStyles.text, { color: tokens.foreground }]}>{t`Restore`}</Text>
+             </Pressable>
+-          ) : (
++          ) : compactWorkspace && onShowWorkspace ? (
+             <GlassSurface
+               shape="capsule"
+-              style={[
+-                barStyles.rightCapsule,
+-                compactWorkspace && onShowWorkspace ? barStyles.rightCapsuleFluid : null,
+-              ]}
++              style={[barStyles.rightCapsule, barStyles.rightCapsuleFluid]}
+               fallbackStyle={{
+                 backgroundColor: tokens.glassFill,
+                 borderWidth: StyleSheet.hairlineWidth,
+@@ -539,51 +583,26 @@ export function ChatHeaderBar({
+             >
+               <View
+                 testID="chat-header-capsule"
+-                style={[
+-                  barStyles.rightCapsuleInner,
+-                  compactWorkspace && onShowWorkspace ? barStyles.rightCapsuleFluid : null,
+-                ]}
++                style={[barStyles.rightCapsuleInner, barStyles.rightCapsuleFluid]}
+               >
+                 <Pressable
+                   testID="chat-header-ledger"
+                   accessibilityRole="button"
+-                  accessibilityLabel={
+-                    compactWorkspace && onShowWorkspace ? t`Back to chat` : t`Plugins`
+-                  }
++                  accessibilityLabel={t`Back to chat`}
+                   hitSlop={{ top: 6, bottom: 6, left: 6, right: 0 }}
+-                  onPress={handleOpenPluginsSegment}
++                  onPress={handleBackToChat}
+                   style={({ pressed }) => [
+                     barStyles.capsuleSegment,
+-                    compactWorkspace && onShowWorkspace ? barStyles.capsuleTextSegment : null,
++                    barStyles.capsuleTextSegment,
+                     { opacity: pressed ? 0.65 : 1 },
+                   ]}
+                 >
+-                  {compactWorkspace && onShowWorkspace ? (
+-                    <Text
+-                      numberOfLines={1}
+-                      style={[barStyles.capsuleText, { color: tokens.foreground }]}
+-                    >
+-                      {t`Back to chat`}
+-                    </Text>
+-                  ) : (
+-                    <>
+-                      <Svg width={24} height={24} viewBox="0 0 24 24" accessible={false}>
+-                        <Path
+-                          d="M2.5 8.5Q2.5 6.5 4.5 6.5H8Q10 6.5 10 8.5V14H16Q18 14 18 16V19.5Q18 21.5 16 21.5H4.5Q2.5 21.5 2.5 19.5ZM2.5 14H10V21.5M14 4.5Q14 2.5 16 2.5H19.5Q21.5 2.5 21.5 4.5V8Q21.5 10 19.5 10H16Q14 10 14 8Z"
+-                          stroke={tokens.foreground}
+-                          strokeWidth={1.65}
+-                          strokeLinecap="round"
+-                          strokeLinejoin="round"
+-                          fill="none"
+-                        />
+-                      </Svg>
+-                      {(ledgerBadge ?? 0) > 0 ? (
+-                        <View
+-                          style={[barStyles.capsuleBadgeDot, { backgroundColor: tokens.warning }]}
+-                        />
+-                      ) : null}
+-                    </>
+-                  )}
++                  <Text
++                    numberOfLines={1}
++                    style={[barStyles.capsuleText, { color: tokens.foreground }]}
++                  >
++                    {t`Back to chat`}
++                  </Text>
+                 </Pressable>
+                 {menuActions.length > 0 ? (
+                   <MenuView
+@@ -601,6 +620,17 @@ export function ChatHeaderBar({
+                 )}
+               </View>
+             </GlassSurface>
++          ) : menuActions.length > 0 ? (
++            <MenuView
++              actions={menuActions}
++              colorScheme={appearance}
++              shouldOpenOnLongPress
++              onPressAction={(event) => runAction(event.nativeEvent.event as ChatAction["id"])}
++            >
++              {accountCircleButton}
++            </MenuView>
++          ) : (
++            accountCircleButton
+           )}
+         </View>
+       </View>
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.test.tsx b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+index 0a8b9cf9..a9b0f2ad 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+@@ -64,7 +64,11 @@ vi.mock("../../../lib/native/native", () => ({
+   useMobileTokens: () => ({ background: "#0A0A0A" }),
+ }));
+ 
+-import { CHAT_HEADER_FROST_STOPS, ChatHeaderFrost } from "./chat-header-frost";
++import {
++  CHAT_HEADER_FROST_STOPS,
++  ChatHeaderFrost,
++  chatHeaderFrostStops,
++} from "./chat-header-frost";
+ 
+ /** The stops the wash drew, top first. */
+ function stops(html: string): { offset: number; color: string; opacity: number }[] {
+@@ -80,21 +84,25 @@ function stops(html: string): { offset: number; color: string; opacity: number }
+ }
+ 
+ describe("the chat header's frost", () => {
+-  it("fades the page colour out over the messages instead of laying a solid bar over them", () => {
+-    const html = renderToStaticMarkup(<ChatHeaderFrost height={140} />);
++  it("lays a thick page-colour veil over the controls and thins it out softly below them", () => {
++    // iPhone 17 Pro geometry: controls end at 143 pt, wash ends 18 pt later at 161 pt.
++    const html = renderToStaticMarkup(<ChatHeaderFrost height={161} solidEnd={143} />);
+     const wash = stops(html);
+     expect(wash.length).toBe(CHAT_HEADER_FROST_STOPS.length);
+-    // Soften text under the clock, then let it back through before the controls.
+     expect(wash[0]?.offset).toBe(0);
+     expect(wash[0]?.color).toBe("#0A0A0A");
+-    expect(wash[0]?.opacity).toBeGreaterThan(0.5);
+-    expect(wash[0]?.opacity).toBeLessThan(1);
+-    // …thinning out as it goes down, and clear at the header's foot: a message crossing it is
+-    // never cut by a hard edge and reads through all the way up.
+-    for (let i = 1; i < wash.length; i += 1) {
+-      expect(wash[i]?.opacity).toBeLessThan(wash[i - 1]?.opacity ?? 0);
++    // The top edge is opaque so nothing reads through the clock and the control row.
++    expect(wash[0]?.opacity).toBeGreaterThanOrEqual(0.95);
++    // Every stop at or above the end of the controls stays near-opaque (>= 0.9).
++    const solidShare = 143 / 161;
++    for (let i = 0; i < wash.length; i += 1) {
++      const stop = wash[i]!;
++      if (stop.offset <= solidShare + 0.001) expect(stop.opacity).toBeGreaterThanOrEqual(0.9);
++      if (i > 0) expect(stop.opacity).toBeLessThanOrEqual(wash[i - 1]!.opacity);
+     }
+-    expect(wash.some((stop) => stop.offset < 0.9 && stop.opacity < 0.2)).toBe(true);
++    // Soft fade tail: still opaque-ish inside the tail, down to clear at the end.
++    expect(wash.some((stop) => stop.offset > solidShare && stop.opacity <= 0.75)).toBe(true);
++    expect(wash.some((stop) => stop.offset < 1 && stop.opacity <= 0.3)).toBe(true);
+     expect(wash.at(-1)?.offset).toBe(1);
+     expect(wash.at(-1)?.opacity).toBe(0);
+     // The wash is the gradient: no opaque panel behind it.
+@@ -102,6 +110,23 @@ describe("the chat header's frost", () => {
+     expect(html).toContain('data-fill="url(#');
+   });
+ 
++  it("anchors the near-opaque stretch to the controls' bottom on every screen height", () => {
++    for (const [height, solidEnd] of [
++      [124, 106],
++      [143, 125],
++      [161, 143],
++      [186, 168],
++    ] as const) {
++      const wash = chatHeaderFrostStops(height, solidEnd);
++      expect(wash[0]?.alpha).toBe(1);
++      expect(wash.at(-1)?.offset).toBe(1);
++      expect(wash.at(-1)?.alpha).toBe(0);
++      const share = Math.round((solidEnd / height) * 1000) / 1000;
++      const solidStop = wash.find((stop) => stop.offset === share);
++      expect(solidStop?.alpha).toBeGreaterThanOrEqual(0.9);
++    }
++  });
++
+   it("ends at the requested edge and takes no touches", () => {
+     const html = renderToStaticMarkup(<ChatHeaderFrost height={132} />);
+     expect(html).toContain('data-height="132"');
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.tsx b/apps/mobile/components/thread/header/chat-header-frost.tsx
+index 21693f62..c4b988a0 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.tsx
+@@ -4,15 +4,45 @@ import { View } from "react-native";
+ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+ import { useMobileTokens } from "../../../lib/native/native";
+ 
+-/** Only the clock needs contrast. Between the buttons the transcript stays clear. */
++/**
++ * The chat header's wash (Build 67): a thick, soft page-colour veil that keeps the status bar and
++ * the whole control row (drawer, channel capsule, account) covered — so a message scrolling up
++ * softens away instead of cutting through the buttons — and then thins out over a short tail.
++ */
+ export const CHAT_HEADER_FROST_STOPS: readonly { offset: number; alpha: number }[] = [
+-  { offset: 0, alpha: 0.85 },
+-  { offset: 0.38, alpha: 0.73 },
+-  { offset: 0.62, alpha: 0.48 },
+-  { offset: 0.82, alpha: 0.14 },
++  { offset: 0, alpha: 1 },
++  { offset: 0.4, alpha: 0.98 },
++  { offset: 0.72, alpha: 0.95 },
++  { offset: 0.86, alpha: 0.92 },
++  { offset: 0.92, alpha: 0.72 },
++  { offset: 0.97, alpha: 0.3 },
+   { offset: 1, alpha: 0 },
+ ];
+ 
++/**
++ * Stops anchored to where the controls end: near-opaque (>= 0.9) from the top edge down to
++ * `solidEnd`, then a smooth tail that fades to 0 at `height`. Keeps the veil heavy on a tall
++ * island phone and on a flat status bar alike, instead of tying it to a fixed screen fraction.
++ */
++export function chatHeaderFrostStops(
++  height: number,
++  solidEnd?: number,
++): readonly { offset: number; alpha: number }[] {
++  if (!solidEnd || height <= 0) return CHAT_HEADER_FROST_STOPS;
++  const solid = Math.min(0.92, Math.max(0.35, solidEnd / height));
++  const fade = 1 - solid;
++  const at = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 1000) / 1000;
++  return [
++    { offset: 0, alpha: 1 },
++    { offset: at(solid * 0.45), alpha: 0.98 },
++    { offset: at(solid * 0.8), alpha: 0.95 },
++    { offset: at(solid), alpha: 0.92 },
++    { offset: at(solid + fade * 0.35), alpha: 0.72 },
++    { offset: at(solid + fade * 0.7), alpha: 0.3 },
++    { offset: 1, alpha: 0 },
++  ];
++}
++
+ // The workspace's unbacked text title still needs a quiet surface.
+ const TITLE_STOPS = [
+   { offset: 0, alpha: 0.98 },
+@@ -31,14 +61,18 @@ const FROST_GRADIENT = "chat-header-frost-wash";
+  */
+ export function ChatHeaderFrost({
+   height,
++  solidEnd,
+   compactTitle = false,
+ }: {
+   height: number;
++  /** Y where the control row ends: the wash stays near-opaque to here, then fades out. */
++  solidEnd?: number;
+   compactTitle?: boolean;
+ }) {
+   const tokens = chatPalette(useMobileTokens());
+   const instance = useId().replace(/[^a-zA-Z0-9_-]/g, "") || "a";
+   const gradientId = `${FROST_GRADIENT}-${instance}`;
++  const stops = compactTitle ? TITLE_STOPS : chatHeaderFrostStops(height, solidEnd);
+   return (
+     <View
+       testID="chat-header-frost"
+@@ -48,7 +82,7 @@ export function ChatHeaderFrost({
+       <Svg width="100%" height={height}>
+         <Defs>
+           <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+-            {(compactTitle ? TITLE_STOPS : CHAT_HEADER_FROST_STOPS).map((stop) => (
++            {stops.map((stop) => (
+               <Stop
+                 key={stop.offset}
+                 offset={stop.offset}
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.tsx b/apps/mobile/components/thread/header/chat-header-hero.tsx
+index 7c60949a..42638dba 100644
+--- a/apps/mobile/components/thread/header/chat-header-hero.tsx
++++ b/apps/mobile/components/thread/header/chat-header-hero.tsx
+@@ -130,10 +130,7 @@ export function ChatHeaderHero({
+       {isTopicChannel && channel ? (
+         <View
+           pointerEvents="box-none"
+-          style={[
+-            heroStyles.row,
+-            { top: layout.avatarTop + HEADER_BUTTON_TOP_OFFSET, height: HEADER_BUTTON },
+-          ]}
++          style={[heroStyles.row, { top: layout.buttonTop, height: HEADER_BUTTON }]}
+         >
+           <Pressable
+             testID="chat-header-channel-pill"
+@@ -143,9 +140,9 @@ export function ChatHeaderHero({
+             onPress={openChannelDetails}
+             style={{ maxWidth: layout.pillMaxWidth }}
+           >
+-            <GlassSurface style={styles.titleCapsule} fallbackStyle={styles.titleCapsuleFill}>
++            <GlassSurface style={styles.channelCapsule} fallbackStyle={styles.titleCapsuleFill}>
+               <TopicChannelBadge glyph={channel.glyph} theme={channel.theme} />
+-              <ChatTitleLabel label={label} placeholder={!title.name} style={styles.title} />
++              <ChatTitleLabel label={label} placeholder={!title.name} style={styles.channelTitle} />
+             </GlassSurface>
+           </Pressable>
+         </View>
+@@ -320,7 +317,6 @@ export function ChatHeaderHero({
+ 
+ /** Matches ChatHeaderBar's 48 pt side buttons so every control shares one centre line. */
+ const HEADER_BUTTON = 48;
+-const HEADER_BUTTON_TOP_OFFSET = 6;
+ 
+ /**
+  * Clean line-art glyph on the theme's round plate: the 24 pt wash glyph looked like a blob
+@@ -334,7 +330,7 @@ function TopicChannelBadge({ glyph, theme }: { glyph: ChannelGlyphName; theme: C
+       testID="chat-header-channel-badge"
+       style={[heroStyles.topicBadge, { backgroundColor: colors.plate, borderColor: colors.border }]}
+     >
+-      <ChannelGlyphIcon name={glyph} variant="line" size={15} color={colors.ink} />
++      <ChannelGlyphIcon name={glyph} variant="line" size={16} color={colors.ink} />
+     </View>
+   );
+ }
+@@ -363,9 +359,9 @@ const heroStyles = StyleSheet.create({
+     borderRadius: CHAT_HEADER_AVATAR / 2,
+   },
+   topicBadge: {
+-    width: 22,
+-    height: 22,
+-    borderRadius: 11,
++    width: 28,
++    height: 28,
++    borderRadius: 14,
+     borderWidth: 0.5,
+     alignItems: "center",
+     justifyContent: "center",
+diff --git a/apps/mobile/components/thread/header/thread-header-styles.ts b/apps/mobile/components/thread/header/thread-header-styles.ts
+index 25050099..a34f876f 100644
+--- a/apps/mobile/components/thread/header/thread-header-styles.ts
++++ b/apps/mobile/components/thread/header/thread-header-styles.ts
+@@ -1,4 +1,4 @@
+-import { CHAT_HEADER_PILL_HEIGHT } from "@rakazo/core";
++import { CHAT_HEADER_BUTTON_SIZE, CHAT_HEADER_PILL_HEIGHT } from "@rakazo/core";
+ import { StyleSheet } from "react-native";
+ import { mobileTokens } from "../../../lib/appearance/appearance";
+ 
+@@ -23,6 +23,25 @@ export function createThreadHeaderStyles() {
+       borderWidth: StyleSheet.hairlineWidth,
+       borderColor: tokens.glassStroke,
+     },
++    // Build 67: the centred channel capsule matches the 48 pt round header buttons (Claude Duet's
++    // single-height control row), with a 28 pt tinted glyph plate and generous side padding.
++    channelCapsule: {
++      flexDirection: "row",
++      alignItems: "center",
++      justifyContent: "center",
++      gap: 9,
++      height: CHAT_HEADER_BUTTON_SIZE,
++      paddingLeft: 10,
++      paddingRight: 16,
++      borderRadius: CHAT_HEADER_BUTTON_SIZE / 2,
++    },
++    channelTitle: {
++      flexShrink: 1,
++      fontSize: 15,
++      lineHeight: 20,
++      fontWeight: "600",
++      color: tokens.foreground,
++    },
+     title: {
+       // A long name ends in "…" before it reaches the buttons beside the avatar.
+       flexShrink: 1,
+diff --git a/apps/mobile/components/thread/thread-message-list.test.tsx b/apps/mobile/components/thread/thread-message-list.test.tsx
+index 87da3cf2..718ef486 100644
+--- a/apps/mobile/components/thread/thread-message-list.test.tsx
++++ b/apps/mobile/components/thread/thread-message-list.test.tsx
+@@ -595,7 +595,7 @@ it("keeps the working footer in a fixed-height bottom slot through null and dots
+   await act(async () =>
+     root.render(createElement(ThreadMessageList, listProps({ workingFooter: null }))),
+   );
+-  expect(slotOf()).toMatchObject({ height: 32, justifyContent: "center" });
++  expect(slotOf()).toMatchObject({ height: 56, justifyContent: "center" });
+   const emptyHeight = slotOf().height;
+   await act(async () =>
+     root.render(
+diff --git a/apps/mobile/components/thread/thread-message-list.tsx b/apps/mobile/components/thread/thread-message-list.tsx
+index 8572c7a5..939057b5 100644
+--- a/apps/mobile/components/thread/thread-message-list.tsx
++++ b/apps/mobile/components/thread/thread-message-list.tsx
+@@ -30,13 +30,15 @@ import type { LiveThreadItem, OutboxThreadItem } from "./thread-rows";
+ import { ThreadScrollSurface } from "./thread-scroll-surface";
+ 
+ /**
+- * Build 64: a fixed bottom slot for the working footer. The thinking capsule / dots row is a
+- * single line, so reserving its height keeps the inverted ListHeaderComponent's total height
+- * constant through null ↔ dots (no 1-frame shove of the whole transcript when a reply finishes
+- * or starts). Taller footer content (a live screen preview) falls back to natural height.
++ * Build 64/67: a fixed bottom slot for the working footer. The thinking capsule / dots row is a
++ * single line — 12 pt top margin plus the 44 pt indicator box (DirectReplyIndicator and the
++ * non-direct ActivityMark row both measure 56 pt) — so the slot reserves exactly 56 pt. Null ↔
++ * dots ↔ a settled reply then leave the inverted ListHeaderComponent's total height unchanged,
++ * with no margin jitter and no tall-state flip near the footer height. Only a genuinely tall
++ * live screen preview (well over 72 pt) falls back to its natural height.
+  */
+-const WORKING_FOOTER_SLOT_HEIGHT = 32;
+-const WORKING_FOOTER_TALL_HEIGHT = 60;
++const WORKING_FOOTER_SLOT_HEIGHT = 56;
++const WORKING_FOOTER_TALL_HEIGHT = 72;
+ 
+ const styles = StyleSheet.create({
+   // Full screen width. Column padding stays on the content so the indicator
+diff --git a/apps/mobile/ios-widgets/RakazoWidgets.swift b/apps/mobile/ios-widgets/RakazoWidgets.swift
+index 6ea6ec81..38d49afe 100644
+--- a/apps/mobile/ios-widgets/RakazoWidgets.swift
++++ b/apps/mobile/ios-widgets/RakazoWidgets.swift
+@@ -18,6 +18,10 @@ private typealias Status = VoiceMessageAttributes.ContentState.Status
+ extension Color {
+   static let destructive = Color.red
+   static let muted = Color.white.opacity(0.66)
++  /// Warm Pig Duet accent for live cards (Build 67): a soft orange glow and keyline.
++  static let accentWarm = Color(red: 0.96, green: 0.56, blue: 0.32)
++  static let accentSoft = Color(red: 0.99, green: 0.72, blue: 0.50)
++  static let accentGreen = Color(red: 0.36, green: 0.80, blue: 0.54)
+ }
+ 
+ /// The expanded island's status row: mark, label and signal share this height.
+@@ -28,12 +32,91 @@ func appMark(size: CGFloat) -> some View {
+     .clipShape(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+ }
+ 
++/// The pig mark for live cards: a fine warm glow around the brand mark.
++func glowingAppMark(size: CGFloat) -> some View {
++  appMark(size: size)
++    .shadow(color: Color.accentWarm.opacity(0.55), radius: size * 0.18)
++    .overlay(
++      RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
++        .strokeBorder(Color.accentSoft.opacity(0.35), lineWidth: 0.7)
++    )
++}
++
++/// A light on-device ring: the system spins the progress view itself, so no timer runs in the
++/// widget. Tinted with the warm accent and sat on a faint ring for a soft halo.
++struct LiveProgressRing: View {
++  var size: CGFloat = 16
++  var tint: Color = .accentWarm
++  var body: some View {
++    ZStack {
++      Circle().stroke(tint.opacity(0.26), lineWidth: max(1.5, size * 0.12))
++      ProgressView()
++        .progressViewStyle(.circular)
++        .tint(tint)
++        .scaleEffect(size / 22)
++    }
++    .frame(width: size, height: size)
++  }
++}
++
++/// Native on-device stopwatch (iOS 16+ Text(timerInterval:)): the system ticks every second
++/// without waking the app.
++struct LiveTimerText: View {
++  var start: Date
++  var size: CGFloat = 13
++  var body: some View {
++    Text(timerInterval: start...Date.distantFuture, countsDown: false)
++      .font(.system(size: size, weight: .medium).monospacedDigit())
++      .foregroundStyle(Color.muted)
++      .lineLimit(1)
++      .fixedSize()
++  }
++}
++
++/// A slim indeterminate system bar under a working step; also system-driven, no timers.
++struct LiveWorkingBar: View {
++  var tint: Color = .accentWarm
++  var body: some View {
++    ProgressView()
++      .progressViewStyle(.linear)
++      .tint(tint)
++      .scaleEffect(x: 1, y: 0.7, anchor: .center)
++  }
++}
++
++/// A soft green check for the instant a card's work finishes.
++struct LiveDoneMark: View {
++  var size: CGFloat = 18
++  var body: some View {
++    Image(systemName: "checkmark.circle.fill")
++      .font(.system(size: size, weight: .semibold))
++      .foregroundStyle(Color.accentGreen)
++      .shadow(color: Color.accentGreen.opacity(0.45), radius: 3)
++  }
++}
++
++/// Warm hairline glow around a Live Activity lock-screen card.
++func liveCardGlow(stale: Bool) -> some View {
++  RoundedRectangle(cornerRadius: 26, style: .continuous)
++    .strokeBorder(
++      LinearGradient(
++        colors: [
++          Color.accentSoft.opacity(stale ? 0.10 : 0.42),
++          Color.accentWarm.opacity(stale ? 0.06 : 0.18),
++        ],
++        startPoint: .topLeading, endPoint: .bottomTrailing
++      ),
++      lineWidth: 1
++    )
++}
++
+ /// What a voice message shows on the Lock Screen and in the Dynamic Island while it records.
+ struct VoiceMessageLiveActivity: Widget {
+   var body: some WidgetConfiguration {
+     ActivityConfiguration(for: VoiceMessageAttributes.self) { context in
+       lockScreen(context.state)
+         .padding(16)
++        .overlay(liveCardGlow(stale: context.isStale))
+         .activityBackgroundTint(Color(white: 0.12))
+         .activitySystemActionForegroundColor(.white)
+     } dynamicIsland: { context in
+@@ -67,18 +150,21 @@ struct VoiceMessageLiveActivity: Widget {
+           }
+         }
+       } compactLeading: {
+-        appMark(size: 22).padding(.leading, 2)
++        glowingAppMark(size: 22).padding(.leading, 2)
+       } compactTrailing: {
+         // Updates never open the island (that always vibrates), so thinking is spelled out here.
+         if state.status == .thinking {
+           Text("Thinking…").font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
+             .padding(.trailing, 4)
++        } else if state.status == .listening {
++          listeningWave(size: 13).padding(.trailing, 2)
+         } else {
+           compactSignal(state.status).padding(.trailing, 2)
+         }
+       } minimal: {
+         compactSignal(state.status)
+       }
++      .keylineTint(Color.accentSoft.opacity(0.75))
+     }
+   }
+ 
+@@ -86,7 +172,7 @@ struct VoiceMessageLiveActivity: Widget {
+ 
+   private func lockScreen(_ state: VoiceMessageAttributes.ContentState) -> some View {
+     HStack(alignment: state.status == .listening ? .center : .top, spacing: 14) {
+-      appMark(size: 44)
++      glowingAppMark(size: 44)
+       VStack(alignment: .leading, spacing: 4) {
+         HStack(spacing: 6) {
+           activity(state.status, size: 15)
+@@ -109,9 +195,7 @@ struct VoiceMessageLiveActivity: Widget {
+   private func activity(_ status: Status, size: CGFloat) -> some View {
+     switch status {
+     case .listening:
+-      Image(systemName: "waveform").font(.system(size: size, weight: .semibold))
+-        .foregroundStyle(.white)
+-        .symbolEffect(.variableColor.iterative)
++      listeningWave(size: size)
+     case .thinking:
+       Image(systemName: "ellipsis").font(.system(size: size, weight: .bold))
+         .foregroundStyle(Color.muted)
+@@ -120,6 +204,27 @@ struct VoiceMessageLiveActivity: Widget {
+     }
+   }
+ 
++  /// The live voice signal: a warm waveform whose bars ripple through the system's own
++  /// variable-color effect (no per-frame timer in the widget), sat on a faint glowing capsule.
++  @ViewBuilder
++  private func listeningWave(size: CGFloat) -> some View {
++    Image(systemName: "waveform")
++      .font(.system(size: size, weight: .semibold))
++      .foregroundStyle(
++        LinearGradient(
++          colors: [Color.accentSoft, Color.white],
++          startPoint: .leading, endPoint: .trailing
++        )
++      )
++      .symbolEffect(.variableColor.iterative)
++      .shadow(color: Color.accentWarm.opacity(0.55), radius: 3)
++      .frame(width: size * 1.45, height: size * 1.2)
++      .background(
++        Capsule().fill(Color.accentWarm.opacity(0.18))
++          .padding(.horizontal, -4).padding(.vertical, -2)
++      )
++  }
++
+   @ViewBuilder
+   private func compactSignal(_ status: Status) -> some View {
+     switch status {
+diff --git a/apps/mobile/ios-widgets/WorkLiveActivity.swift b/apps/mobile/ios-widgets/WorkLiveActivity.swift
+index 0f15cd8b..6c69d762 100644
+--- a/apps/mobile/ios-widgets/WorkLiveActivity.swift
++++ b/apps/mobile/ios-widgets/WorkLiveActivity.swift
+@@ -10,49 +10,110 @@ private typealias Ask = WorkActivityAttributes.ContentState.Ask
+ /// The user's bots at work, on the Lock Screen and in the Dynamic Island: one bot in full, more
+ /// as a row each. A tap opens that bot's chat; elsewhere on the card, the first row's. A bot that
+ /// stops to ask shows its question and its choices here, and a tap answers it without the app.
++///
++/// Build 67: the card carries a warm keyline, a native on-device stopwatch (`Text(timerInterval:)`,
++/// ticking without waking the app), a system-driven progress ring / bar and a soft green check for
++/// the moment the work finishes.
+ struct WorkLiveActivity: Widget {
+   var body: some WidgetConfiguration {
+     ActivityConfiguration(for: WorkActivityAttributes.self) { context in
+-      lockScreen(context.state, stale: context.isStale)
+-        .padding(16)
+-        .activityBackgroundTint(Color(white: 0.12))
+-        .activitySystemActionForegroundColor(.white)
+-        .widgetURL(context.state.rows.first?.link)
++      lockScreen(
++        context.state,
++        stale: context.isStale,
++        startedAt: context.attributes.startedAt,
++        done: isDone(context.state)
++      )
++      .padding(16)
++      .overlay(liveCardGlow(stale: context.isStale))
++      .activityBackgroundTint(Color(white: 0.12))
++      .activitySystemActionForegroundColor(.white)
++      .widgetURL(context.state.rows.first?.link)
+     } dynamicIsland: { context in
+       let state = context.state
+       let stale = context.isStale
++      let done = isDone(state)
++      let startedAt = context.attributes.startedAt
+       return DynamicIsland {
+         DynamicIslandExpandedRegion(.leading) {
+           HStack(spacing: 10) {
+-            appMark(size: islandRow)
+-            Text(heading(state)).font(.system(size: 17, weight: .semibold)).lineLimit(1)
++            glowingAppMark(size: islandRow)
++            VStack(alignment: .leading, spacing: 1) {
++              Text(heading(state)).font(.system(size: 17, weight: .semibold))
++                .foregroundStyle(.white).lineLimit(1)
++              if done {
++                Text("已完成").font(.system(size: 12, weight: .medium))
++                  .foregroundStyle(Color.accentGreen)
++              } else if state.count > 1 {
++                Text("\(state.count) 个任务").font(.system(size: 12, weight: .medium))
++                  .foregroundStyle(Color.muted)
++              }
++            }
+           }
+           .frame(height: islandRow)
+         }
+         DynamicIslandExpandedRegion(.trailing) {
+-          if let row = state.rows.first, state.count == 1 {
+-            status(row, stale: stale).frame(height: islandRow).padding(.trailing, 4)
++          if done {
++            LiveDoneMark(size: 18).frame(height: islandRow).padding(.trailing, 4)
++          } else if let row = state.rows.first, state.count == 1 {
++            trailingStatus(row, stale: stale, startedAt: startedAt)
++              .frame(height: islandRow).padding(.trailing, 4)
+           } else if stale {
+             staleBadge().frame(height: islandRow).padding(.trailing, 4)
++          } else {
++            HStack(spacing: 6) {
++              countBadge(state.count)
++              if let startedAt {
++                LiveTimerText(start: startedAt, size: 13)
++              } else {
++                LiveProgressRing(size: 16)
++              }
++            }
++            .frame(height: islandRow)
++            .padding(.trailing, 4)
+           }
+         }
+         DynamicIslandExpandedRegion(.bottom) {
+           Group {
+-            if state.count == 1, let row = state.rows.first {
+-              if !row.line.isEmpty { line(row).font(.system(size: 16)) }
+-              if let ask = row.ask { question(ask, row) }
++            if done {
++              HStack(spacing: 8) {
++                LiveDoneMark(size: 16)
++                Text("任务已完成").font(.system(size: 15, weight: .semibold))
++                  .foregroundStyle(.white)
++              }
++            } else if state.count == 1, let row = state.rows.first {
++              VStack(alignment: .leading, spacing: 6) {
++                if !row.line.isEmpty {
++                  HStack(alignment: .firstTextBaseline, spacing: 6) {
++                    line(row).font(.system(size: 16))
++                    if let startedAt, !stale, row.status == .working {
++                      LiveTimerText(start: startedAt, size: 13)
++                    }
++                  }
++                }
++                if let ask = row.ask {
++                  question(ask, row)
++                } else if !stale, row.status == .working {
++                  LiveWorkingBar()
++                }
++              }
+             } else {
+-              rows(Array(state.rows.prefix(3)), stale: stale)
++              VStack(alignment: .leading, spacing: 8) {
++                rows(Array(state.rows.prefix(3)), stale: stale, startedAt: startedAt)
++                if !stale { LiveWorkingBar() }
++              }
+             }
+           }
+           .frame(maxWidth: .infinity, alignment: .leading)
+           .padding(.top, 6).padding(.bottom, 4)
++          .opacity(stale && !done ? 0.68 : 1)
+         }
+       } compactLeading: {
+-        appMark(size: 22).padding(.leading, 2)
++        glowingAppMark(size: 22).padding(.leading, 2)
+       } compactTrailing: {
+         // Updates never open the island, so a question is spelled out here.
+-        if stale {
++        if done {
++          LiveDoneMark(size: 15).padding(.trailing, 2)
++        } else if stale {
+           Image(systemName: "clock.badge.questionmark")
+             .font(.system(size: 13, weight: .medium))
+             .foregroundStyle(Color.muted)
+@@ -60,11 +121,17 @@ struct WorkLiveActivity: Widget {
+         } else if state.waiting > 0 {
+           Text("需要你").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+             .padding(.trailing, 4)
++        } else if state.count > 1 {
++          countBadge(state.count).padding(.trailing, 2)
++        } else if let startedAt {
++          LiveTimerText(start: startedAt, size: 12).padding(.trailing, 2)
+         } else {
+-          working(size: 15).padding(.trailing, 2)
++          LiveProgressRing(size: 15).padding(.trailing, 2)
+         }
+       } minimal: {
+-        if stale {
++        if done {
++          AnyView(LiveDoneMark(size: 13))
++        } else if stale {
+           AnyView(
+             Image(systemName: "clock")
+               .font(.system(size: 13, weight: .medium))
+@@ -73,48 +140,74 @@ struct WorkLiveActivity: Widget {
+         } else {
+           state.waiting > 0
+             ? AnyView(Image(systemName: "exclamationmark").font(.system(size: 13, weight: .bold)))
+-            : AnyView(working(size: 13))
++            : AnyView(LiveProgressRing(size: 13))
+         }
+       }
++      .keylineTint(Color.accentSoft.opacity(0.85))
+       .widgetURL(state.rows.first?.link)
+     }
+   }
+ 
++  /// The work is over: the server ends the card straight away, or a finished state shows the
++  /// soft green check for the beat before it leaves.
++  private func isDone(_ state: State) -> Bool {
++    state.finished == true || state.count == 0
++  }
++
+   @ViewBuilder
+-  private func lockScreen(_ state: State, stale: Bool) -> some View {
+-    if state.count == 1, let row = state.rows.first {
++  private func lockScreen(_ state: State, stale: Bool, startedAt: Date?, done: Bool) -> some View {
++    if done {
++      HStack(spacing: 14) {
++        LiveDoneMark(size: 34)
++        VStack(alignment: .leading, spacing: 3) {
++          Text("任务已完成").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
++          Text("所有 Bot 都已收工").font(.system(size: 14)).foregroundStyle(Color.muted)
++        }
++        Spacer(minLength: 0)
++      }
++    } else if state.count == 1, let row = state.rows.first {
+       HStack(alignment: row.line.isEmpty ? .center : .top, spacing: 14) {
+-        appMark(size: 44)
++        glowingAppMark(size: 44)
+         VStack(alignment: .leading, spacing: 4) {
+-          HStack(alignment: .firstTextBaseline) {
++          HStack(alignment: .firstTextBaseline, spacing: 6) {
+             Text(row.title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+             Spacer(minLength: 8)
+-            status(row, stale: stale)
++            status(row, stale: stale, startedAt: startedAt)
+           }
+           .foregroundStyle(.white)
+           if !row.line.isEmpty { line(row).font(.system(size: 15)) }
+-          if let ask = row.ask { question(ask, row) }
++          if let ask = row.ask {
++            question(ask, row)
++          } else if !stale, row.status == .working {
++            LiveWorkingBar()
++          }
+         }
+         .frame(maxWidth: .infinity, alignment: .leading)
+       }
+-      .opacity(stale ? 0.72 : 1)
++      .opacity(stale ? 0.68 : 1)
+     } else {
+       VStack(alignment: .leading, spacing: 10) {
+         HStack(spacing: 10) {
+-          appMark(size: 24)
++          glowingAppMark(size: 24)
+           Text(heading(state)).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
++          countBadge(state.count)
++          Spacer(minLength: 8)
+           if stale {
+-            Spacer(minLength: 8)
+             staleBadge()
++          } else if let startedAt {
++            LiveTimerText(start: startedAt, size: 13)
++          } else {
++            LiveProgressRing(size: 16)
+           }
+         }
+-        rows(state.rows, stale: stale)
++        rows(state.rows, stale: stale, startedAt: startedAt)
++        if !stale { LiveWorkingBar() }
+       }
+-      .opacity(stale ? 0.72 : 1)
++      .opacity(stale ? 0.68 : 1)
+     }
+   }
+ 
+-  private func rows(_ rows: [Row], stale: Bool = false) -> some View {
++  private func rows(_ rows: [Row], stale: Bool = false, startedAt: Date? = nil) -> some View {
+     VStack(alignment: .leading, spacing: 8) {
+       ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+         Link(destination: row.link ?? URL(string: "rakazobot://")!) {
+@@ -124,7 +217,7 @@ struct WorkLiveActivity: Widget {
+               .lineLimit(1).layoutPriority(1)
+             line(row, limit: 1).font(.system(size: 15))
+             Spacer(minLength: 8)
+-            status(row, stale: stale)
++            status(row, stale: stale, startedAt: startedAt)
+           }
+         }
+       }
+@@ -138,28 +231,65 @@ struct WorkLiveActivity: Widget {
+       : String(localized: "\(state.count) 个 Bot")
+   }
+ 
++  private func countBadge(_ count: Int) -> some View {
++    Text("\(count)")
++      .font(.system(size: 11, weight: .bold))
++      .foregroundStyle(.white)
++      .padding(.horizontal, 6).padding(.vertical, 2)
++      .background(Capsule().fill(Color.accentWarm.opacity(0.55)))
++      .fixedSize()
++  }
++
+   @ViewBuilder
+-  private func status(_ row: Row, stale: Bool = false) -> some View {
++  private func trailingStatus(_ row: Row, stale: Bool, startedAt: Date?) -> some View {
+     if stale {
+       staleBadge()
+     } else if row.status == .waiting {
+       Text("需要你").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+         .fixedSize()
+     } else {
+-      working(size: 15)
++      HStack(spacing: 6) {
++        LiveProgressRing(size: 15)
++        if let startedAt {
++          LiveTimerText(start: startedAt, size: 13)
++        } else {
++          working(size: 15)
++        }
++      }
++    }
++  }
++
++  @ViewBuilder
++  private func status(_ row: Row, stale: Bool = false, startedAt: Date? = nil) -> some View {
++    if stale {
++      staleBadge()
++    } else if row.status == .waiting {
++      Text("需要你").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
++        .fixedSize()
++    } else {
++      HStack(spacing: 6) {
++        LiveProgressRing(size: 14)
++        if let startedAt {
++          LiveTimerText(start: startedAt, size: 13)
++        } else {
++          working(size: 15)
++        }
++      }
+     }
+   }
+ 
+   private func staleBadge() -> some View {
+-    Text("待同步")
+-      .font(.system(size: 12, weight: .medium))
+-      .foregroundStyle(Color.muted)
+-      .fixedSize()
++    HStack(spacing: 4) {
++      Image(systemName: "clock.badge.questionmark").font(.system(size: 11, weight: .medium))
++      Text("待同步").font(.system(size: 12, weight: .medium))
++    }
++    .foregroundStyle(Color.muted)
++    .fixedSize()
+   }
+ 
+   private func working(size: CGFloat) -> some View {
+     Image(systemName: "ellipsis").font(.system(size: size, weight: .bold))
+-      .foregroundStyle(Color.muted)
++      .foregroundStyle(Color.accentSoft)
+       .symbolEffect(.variableColor.iterative)
+   }
+ 
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index de0ce662..2ca91568 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.0.3");
+-    expect(app.ios.buildNumber).toBe("66");
++    expect(app.version).toBe("1.0.4");
++    expect(app.ios.buildNumber).toBe("67");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(
+diff --git a/apps/mobile/lib/thread/send/own-send-motion.test.ts b/apps/mobile/lib/thread/send/own-send-motion.test.ts
+index f405bb6d..7248abbb 100644
+--- a/apps/mobile/lib/thread/send/own-send-motion.test.ts
++++ b/apps/mobile/lib/thread/send/own-send-motion.test.ts
+@@ -4,6 +4,8 @@ import {
+   flightGeometry,
+   matchSendFlight,
+   SEND_FLIGHT_MS,
++  SEND_SETTLE_MAX_SHIFT,
++  SEND_SETTLE_MS,
+   sendEase,
+   sendShiftDuration,
+   startSendFlight,
+@@ -81,8 +83,25 @@ describe("one local flight per admission", () => {
+     expect(sendShiftDuration(100, 200, 24, 870)).toBe(350);
+     expect(sendShiftDuration(100, 200, 0, 870)).toBe(0);
+     expect(sendShiftDuration(100, 200, 0.4, 870)).toBe(0);
+-    // Past the flight the row is parked; a later capsule mount cannot animate the list again.
++    // Past the flight large jumps stay untouched (paging / keyboard / scroll inertia).
+     expect(sendShiftDuration(100, 560, 120, 870)).toBe(0);
+     expect(sendShiftDuration(100, 450, 120, 870)).toBe(120);
+   });
++
++  it("settles small final landings smoothly outside the send window and ignores big moves", () => {
++    // Build 67: a late echo or outbox → message handoff often lands after 450 ms. A 2–6 pt shift
++    // now eases over SEND_SETTLE_MS instead of snapping in one frame.
++    expect(sendShiftDuration(100, 1200, 4, 870)).toBe(SEND_SETTLE_MS);
++    expect(sendShiftDuration(100, 1200, -6, 870)).toBe(SEND_SETTLE_MS);
++    expect(sendShiftDuration(100, 1200, SEND_SETTLE_MAX_SHIFT, 870)).toBe(SEND_SETTLE_MS);
++    expect(sendShiftDuration(100, 1200, -SEND_SETTLE_MAX_SHIFT, 870)).toBe(SEND_SETTLE_MS);
++    // No flight at all (e.g. a settled reply's footer swap) still glides when small.
++    expect(sendShiftDuration(0, 500, 3, 870)).toBe(SEND_SETTLE_MS);
++    // Bigger moves and sub-pixel noise are left alone.
++    expect(sendShiftDuration(100, 1200, SEND_SETTLE_MAX_SHIFT + 0.5, 870)).toBe(0);
++    expect(sendShiftDuration(100, 1200, 120, 870)).toBe(0);
++    expect(sendShiftDuration(0, 500, 120, 870)).toBe(0);
++    expect(sendShiftDuration(100, 1200, 0.4, 870)).toBe(0);
++    expect(sendShiftDuration(100, 1200, -0.4, 870)).toBe(0);
++  });
+ });
+diff --git a/apps/mobile/lib/thread/send/own-send-motion.ts b/apps/mobile/lib/thread/send/own-send-motion.ts
+index f3a67be1..ebd069ab 100644
+--- a/apps/mobile/lib/thread/send/own-send-motion.ts
++++ b/apps/mobile/lib/thread/send/own-send-motion.ts
+@@ -113,17 +113,28 @@ export function flightGeometry(column: number, width: number, height: number, fr
+ // shifts ride the same clock as the row itself instead of snapping under a fixed threshold, so the
+ // transcript never hard-jumps between the send's first frame, its echo and the reply state.
+ 
+-/** Animate shifts of existing inverted cells during a local send only. */
++/** Small landings after the send window glide over this short settle instead of snapping. */
++export const SEND_SETTLE_MS = 180;
++/**
++ * The largest shift that counts as a small landing (echo, receipt slot, footer swap, settled
++ * reply). Bigger moves are paging, keyboard or scroll inertia and must stay untouched.
++ */
++export const SEND_SETTLE_MAX_SHIFT = 48;
++
++/**
++ * Animate shifts of existing inverted cells. Inside the send flight window every shift up to the
++ * screen share rides the flight clock; after the window (Build 67) a small landing of up to 48 pt
++ * still eases over SEND_SETTLE_MS so the final 2–6 pt of an echo, outbox handoff or settled reply
++ * never snap in one frame. Large shifts always return 0 so scrolling, paging and the keyboard keep
++ * their native motion.
++ */
+ export function sendShiftDuration(start: number, now: number, delta: number, screen: number) {
+   "worklet";
++  const distance = Math.abs(delta);
++  if (distance < 0.5 || distance > screen * 0.8) return 0;
+   const age = now - start;
+-  if (
+-    !start ||
+-    age < 0 ||
+-    age > SEND_FLIGHT_MS ||
+-    Math.abs(delta) < 0.5 ||
+-    Math.abs(delta) > screen * 0.8
+-  )
+-    return 0;
+-  return Math.max(120, SEND_FLIGHT_MS - age);
++  if (start && age >= 0 && age <= SEND_FLIGHT_MS) {
++    return Math.max(120, SEND_FLIGHT_MS - age);
++  }
++  return distance <= SEND_SETTLE_MAX_SHIFT ? SEND_SETTLE_MS : 0;
+ }
+diff --git a/apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift b/apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift
+index 5e34a1ce..21f9ba5d 100644
+--- a/apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift
++++ b/apps/mobile/modules/rakazo-notifications/ios/RakazoWorkActivities.swift
+@@ -72,7 +72,7 @@ final class WorkActivities {
+       staleDate: nil)
+     guard
+       let activity = try? Activity.request(
+-        attributes: WorkActivityAttributes(), content: content, pushType: .token)
++        attributes: WorkActivityAttributes(startedAt: Date()), content: content, pushType: .token)
+     else { return }
+     pushBackedIds.insert(activity.id)
+     watch(activity)
+@@ -94,7 +94,7 @@ final class WorkActivities {
+     let staleDate = Date().addingTimeInterval(30 * 60)
+     guard
+       let activity = try? Activity.request(
+-        attributes: WorkActivityAttributes(),
++        attributes: WorkActivityAttributes(startedAt: Date()),
+         content: ActivityContent(state: state, staleDate: staleDate),
+         pushType: nil)
+     else { return }
+diff --git a/apps/mobile/modules/rakazo-notifications/ios/WorkActivityAttributes.swift b/apps/mobile/modules/rakazo-notifications/ios/WorkActivityAttributes.swift
+index 1a2e78fa..5dc2adcd 100644
+--- a/apps/mobile/modules/rakazo-notifications/ios/WorkActivityAttributes.swift
++++ b/apps/mobile/modules/rakazo-notifications/ios/WorkActivityAttributes.swift
+@@ -5,6 +5,10 @@ import Foundation
+ /// ends it by push, so the state's fields match that payload. Compiled into this module and the
+ /// widget extension.
+ struct WorkActivityAttributes: ActivityAttributes {
++  /// When this card's batch of work began, read only by the on-device timer. Optional with a
++  /// default so the server's `{}` push-to-start attributes and stored cards still decode.
++  var startedAt: Date? = nil
++
+   struct ContentState: Codable, Hashable {
+     /// The card a waiting bot needs answered, as the Lock Screen and the Dynamic Island show it.
+     /// It holds the question and its choices only: a protected input reads as needed, never as
+@@ -48,6 +52,9 @@ struct WorkActivityAttributes: ActivityAttributes {
+     var waiting: Int
+     /// Bots waiting on the user first, then the newest work.
+     var rows: [Row]
++    /// Set when the work just finished, so the card can show its soft green check before it
++    /// leaves. Optional so older payloads and stored cards keep decoding.
++    var finished: Bool? = nil
+   }
+ }
+ 
+diff --git a/packages/core/src/threads/chat-header-layout.test.ts b/packages/core/src/threads/chat-header-layout.test.ts
+index 3300b3a2..a5470662 100644
+--- a/packages/core/src/threads/chat-header-layout.test.ts
++++ b/packages/core/src/threads/chat-header-layout.test.ts
+@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
+ import {
+   CHAT_HEADER_AVATAR,
+   CHAT_HEADER_BUTTON_LANE,
++  CHAT_HEADER_BUTTON_SIZE,
+   CHAT_HEADER_CONTENT_GAP,
+   CHAT_HEADER_FROST_FOOT,
+   CHAT_HEADER_PILL_HEIGHT,
+@@ -45,6 +46,14 @@ describe("the chat header's layout", () => {
+         expect(g.frostBottom).toBeGreaterThan(g.pillBottom);
+       });
+ 
++      it("centres the round header controls on the avatar's horizontal midline", () => {
++        expect(g.buttonTop + CHAT_HEADER_BUTTON_SIZE / 2).toBe(
++          g.avatarTop + CHAT_HEADER_AVATAR / 2,
++        );
++        expect(g.buttonTop).toBeGreaterThan(g.avatarTop);
++        expect(g.buttonTop + CHAT_HEADER_BUTTON_SIZE).toBeLessThanOrEqual(g.avatarBottom);
++      });
++
+       it("never lets the avatar start above the screen or reach into a cutout's status row", () => {
+         expect(g.avatarTop).toBeGreaterThanOrEqual(0);
+         if (device.safeTop >= 44) expect(g.avatarTop).toBeGreaterThanOrEqual(device.safeTop);
+@@ -67,18 +76,19 @@ describe("the chat header's layout", () => {
+ 
+   it("is a 64 pt avatar, as in the reference", () => {
+     expect(CHAT_HEADER_AVATAR).toBe(64);
++    expect(CHAT_HEADER_BUTTON_SIZE).toBe(48);
+     expect(CHAT_HEADER_BUTTON_LANE).toBe(116);
+   });
+ 
+   it("starts the avatar just inside the content on a bar that does not float", () => {
+     const g = chatHeaderLayout({ safeTop: 24, windowWidth: 400, floating: false });
+     expect(g.avatarTop).toBe(4);
+-    expect(g.clearance).toBe(4 + 64 - 14 + 28 + 8);
++    expect(g.clearance).toBe(4 + 64 - 14 + 28 + 22);
+   });
+ 
+-  it("takes far less of a Pro Max than the old 96 pt stage did", () => {
++  it("takes far less of a Pro Max than the old 96 pt stage did (with its fade tail)", () => {
+     const g = chatHeaderLayout({ safeTop: 62, windowWidth: 440, floating: true });
+-    expect(g.clearance / 956).toBeLessThan(0.16);
++    expect(g.clearance / 956).toBeLessThan(0.18);
+   });
+ 
+   describe("the working status line under the name", () => {
+diff --git a/packages/core/src/threads/chat-header-layout.ts b/packages/core/src/threads/chat-header-layout.ts
+index fcec2fbb..dc47ceb1 100644
+--- a/packages/core/src/threads/chat-header-layout.ts
++++ b/packages/core/src/threads/chat-header-layout.ts
+@@ -14,9 +14,17 @@ export const CHAT_HEADER_PILL_HEIGHT = 28;
+ /** How far the pill reaches up over the avatar's bottom edge. */
+ export const CHAT_HEADER_PILL_OVERLAP = 14;
+ /** Air between the header's last row and the first message at rest. */
+-export const CHAT_HEADER_CONTENT_GAP = 8;
+-/** The frosted header ends this far under its last row; the first message starts below it. */
+-export const CHAT_HEADER_FROST_FOOT = 4;
++export const CHAT_HEADER_CONTENT_GAP = 22;
++/**
++ * The soft fade tail under the header's last row (Build 67): the wash stays near-opaque across the
++ * buttons and channel capsule, then thins out over this much height so no hard edge cuts a message.
++ */
++export const CHAT_HEADER_FROST_FOOT = 18;
++/**
++ * The square side of the header's round controls (drawer, account) and of the centred channel
++ * capsule: all three share one height so they read as a single row.
++ */
++export const CHAT_HEADER_BUTTON_SIZE = 48;
+ /** What each side keeps for the back/drawer and capsule buttons (96 pt capsule + 16 pt margin). */
+ export const CHAT_HEADER_BUTTON_LANE = 116;
+ export const CHAT_HEADER_PILL_MAX_WIDTH = 220;
+@@ -31,6 +39,8 @@ export type ChatHeaderLayout = {
+   /** The avatar's box, from the screen's top edge. */
+   avatarTop: number;
+   avatarBottom: number;
++  /** Top of the round header controls: centred on the avatar's horizontal midline. */
++  buttonTop: number;
+   /** The pill, from the screen's top edge. */
+   pillTop: number;
+   pillBottom: number;
+@@ -44,7 +54,7 @@ export type ChatHeaderLayout = {
+   statusBottom: number;
+   /** The widest the status line may grow before its text ends in "…". */
+   statusMaxWidth: number;
+-  /** Where the frosted header ends. */
++  /** Where the frosted header's wash ends (last row plus the soft fade tail). */
+   frostBottom: number;
+   /** The space the message list reserves at its top, so the first message rests under the header. */
+   clearance: number;
+@@ -68,6 +78,7 @@ export function chatHeaderLayout({
+   // Leave the notch and the top clock clear. The overlapping name pill stays in the layout.
+   const avatarTop = floating ? (safeTop >= CUTOUT_SAFE_TOP ? safeTop + 3 : safeTop + 2) : 4;
+   const avatarBottom = avatarTop + CHAT_HEADER_AVATAR;
++  const buttonTop = avatarTop + (CHAT_HEADER_AVATAR - CHAT_HEADER_BUTTON_SIZE) / 2;
+   const pillTop = avatarBottom - CHAT_HEADER_PILL_OVERLAP;
+   const pillBottom = pillTop + CHAT_HEADER_PILL_HEIGHT;
+   // The status line only takes room while a bot is working; at rest it has no height at all.
+@@ -80,6 +91,7 @@ export function chatHeaderLayout({
+   return {
+     avatarTop,
+     avatarBottom,
++    buttonTop,
+     pillTop,
+     pillBottom,
+     pillMaxWidth,

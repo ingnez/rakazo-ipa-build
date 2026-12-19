@@ -1,0 +1,526 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 820d9848..d4fefc9e 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.0.4",
++    "version": "1.0.5",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -153,7 +153,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "67",
++      "buildNumber": "68",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.test.tsx b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+index 487bc8d4..9024a8a1 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+@@ -1,6 +1,6 @@
+ // @vitest-environment jsdom
+ 
+-import { CHAT_HEADER_BUTTON_SIZE, chatHeaderLayout } from "@rakazo/core";
++import { chatHeaderLayout } from "@rakazo/core";
+ import type { ReactNode } from "react";
+ import { act, createElement } from "react";
+ import type { Root } from "react-dom/client";
+@@ -207,7 +207,7 @@ describe("ChatHeaderBar Duet shell", () => {
+   }
+ 
+   it.each([0, 20, 48, 62])(
+-    "covers the whole control row with the thick wash and fades out below it at safe top %i",
++    "covers the status bar and controls with near-opaque wash, ending at the header edge at safe top %i",
+     (safeTop) => {
+       for (const status of [false, true]) {
+         const layout = chatHeaderLayout({ safeTop, windowWidth: 440, floating: true, status });
+@@ -216,10 +216,11 @@ describe("ChatHeaderBar Duet shell", () => {
+         const solidEnd = Number(
+           view.querySelector("[data-solid-end]")?.getAttribute("data-solid-end"),
+         );
+-        // Near-opaque through the status bar and the full button/channel row, then a soft tail.
+-        expect(solidEnd).toBe(layout.statusBottom);
+-        expect(solidEnd).toBeGreaterThanOrEqual(layout.buttonTop + CHAT_HEADER_BUTTON_SIZE);
++        // Build 68: the near-opaque part stops at the controls' top edge and the wash ends with
++        // the header, never below it (so a message under the header is not whitened).
++        expect(solidEnd).toBe(layout.buttonTop);
+         expect(end).toBe(layout.frostBottom);
++        expect(end).toBeLessThanOrEqual(layout.statusBottom + 4);
+         expect(end).toBeGreaterThan(solidEnd);
+         expect(end).toBeLessThan(layout.clearance);
+       }
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.tsx b/apps/mobile/components/thread/header/chat-header-bar.tsx
+index 35d66f0e..f82e706e 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -327,8 +327,9 @@ export function ChatHeaderBar({
+   const showBack = readOnly;
+   const showSidebarToggle = split && !readOnly;
+   const compactWorkspace = Boolean(workspaceTitle?.trim());
+-  // In chat mode the wash runs from the screen's top edge through the whole control row and out
+-  // over its soft fade tail (layout.frostBottom), so scrolling messages never cut through buttons.
++  // In chat mode the wash runs from the screen's top edge to the header's bottom edge
++  // (layout.frostBottom, Build 68: no tail below the controls), so messages under the header stay
++  // readable while the buttons still sit on a clean veil.
+   const headerHeight = compactWorkspace ? safeTop + 52 : layout.frostBottom;
+   // The buttons sit on the 64 pt avatar's horizontal midline in chat mode, or inside the 52 pt
+   // title bar in workspace mode.
+@@ -447,7 +448,7 @@ export function ChatHeaderBar({
+     >
+       <ChatHeaderFrost
+         height={headerHeight}
+-        solidEnd={compactWorkspace ? undefined : layout.statusBottom}
++        solidEnd={compactWorkspace ? undefined : layout.buttonTop}
+         compactTitle={compactWorkspace}
+       />
+       {compactWorkspace ? (
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.test.tsx b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+index a9b0f2ad..f2f89d8e 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+@@ -64,11 +64,7 @@ vi.mock("../../../lib/native/native", () => ({
+   useMobileTokens: () => ({ background: "#0A0A0A" }),
+ }));
+ 
+-import {
+-  CHAT_HEADER_FROST_STOPS,
+-  ChatHeaderFrost,
+-  chatHeaderFrostStops,
+-} from "./chat-header-frost";
++import { ChatHeaderFrost, chatHeaderFrostStops } from "./chat-header-frost";
+ 
+ /** The stops the wash drew, top first. */
+ function stops(html: string): { offset: number; color: string; opacity: number }[] {
+@@ -84,38 +80,36 @@ function stops(html: string): { offset: number; color: string; opacity: number }
+ }
+ 
+ describe("the chat header's frost", () => {
+-  it("lays a thick page-colour veil over the controls and thins it out softly below them", () => {
+-    // iPhone 17 Pro geometry: controls end at 143 pt, wash ends 18 pt later at 161 pt.
+-    const html = renderToStaticMarkup(<ChatHeaderFrost height={161} solidEnd={143} />);
++  it("keeps a near-opaque veil over the status bar and controls top, fading to clear by the header edge", () => {
++    // iPhone 17 Pro geometry: controls start at 70 pt, the header ends at 142 pt (Build 68: no tail).
++    const html = renderToStaticMarkup(<ChatHeaderFrost height={142} solidEnd={70} />);
+     const wash = stops(html);
+-    expect(wash.length).toBe(CHAT_HEADER_FROST_STOPS.length);
++    expect(wash.length).toBe(7);
+     expect(wash[0]?.offset).toBe(0);
+     expect(wash[0]?.color).toBe("#0A0A0A");
+-    // The top edge is opaque so nothing reads through the clock and the control row.
+     expect(wash[0]?.opacity).toBeGreaterThanOrEqual(0.95);
+-    // Every stop at or above the end of the controls stays near-opaque (>= 0.9).
+-    const solidShare = 143 / 161;
++    // Every stop at or above the controls' top edge stays near-opaque (>= 0.92).
++    const solidShare = 70 / 142;
+     for (let i = 0; i < wash.length; i += 1) {
+       const stop = wash[i]!;
+-      if (stop.offset <= solidShare + 0.001) expect(stop.opacity).toBeGreaterThanOrEqual(0.9);
++      if (stop.offset <= solidShare + 0.001) expect(stop.opacity).toBeGreaterThanOrEqual(0.92);
+       if (i > 0) expect(stop.opacity).toBeLessThanOrEqual(wash[i - 1]!.opacity);
+     }
+-    // Soft fade tail: still opaque-ish inside the tail, down to clear at the end.
++    // Below the controls' top the veil thins quickly and is gone at the header edge.
+     expect(wash.some((stop) => stop.offset > solidShare && stop.opacity <= 0.75)).toBe(true);
+-    expect(wash.some((stop) => stop.offset < 1 && stop.opacity <= 0.3)).toBe(true);
++    expect(wash.some((stop) => stop.offset > solidShare && stop.opacity <= 0.3)).toBe(true);
+     expect(wash.at(-1)?.offset).toBe(1);
+     expect(wash.at(-1)?.opacity).toBe(0);
+-    // The wash is the gradient: no opaque panel behind it.
+     expect(html).toContain("url(#");
+     expect(html).toContain('data-fill="url(#');
+   });
+ 
+-  it("anchors the near-opaque stretch to the controls' bottom on every screen height", () => {
++  it("anchors the near-opaque stretch to the controls' top edge on every screen height", () => {
+     for (const [height, solidEnd] of [
+-      [124, 106],
+-      [143, 125],
+-      [161, 143],
+-      [186, 168],
++      [106, 56],
++      [125, 68],
++      [142, 70],
++      [168, 84],
+     ] as const) {
+       const wash = chatHeaderFrostStops(height, solidEnd);
+       expect(wash[0]?.alpha).toBe(1);
+@@ -123,7 +117,7 @@ describe("the chat header's frost", () => {
+       expect(wash.at(-1)?.alpha).toBe(0);
+       const share = Math.round((solidEnd / height) * 1000) / 1000;
+       const solidStop = wash.find((stop) => stop.offset === share);
+-      expect(solidStop?.alpha).toBeGreaterThanOrEqual(0.9);
++      expect(solidStop?.alpha).toBeGreaterThanOrEqual(0.92);
+     }
+   });
+ 
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.tsx b/apps/mobile/components/thread/header/chat-header-frost.tsx
+index c4b988a0..9b8b9467 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.tsx
+@@ -5,24 +5,25 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+ import { useMobileTokens } from "../../../lib/native/native";
+ 
+ /**
+- * The chat header's wash (Build 67): a thick, soft page-colour veil that keeps the status bar and
+- * the whole control row (drawer, channel capsule, account) covered — so a message scrolling up
+- * softens away instead of cutting through the buttons — and then thins out over a short tail.
++ * The chat header's wash (Build 67/68): a soft page-colour veil over the status bar and the top of
++ * the control row only. Build 67 let it hang 18 pt under the controls and washed out the first
++ * line of any message scrolled there; Build 68 keeps the near-opaque part above the controls' top
++ * edge and lets it fall to nothing by the controls' bottom edge, so a message below them is never
++ * veiled.
+  */
+ export const CHAT_HEADER_FROST_STOPS: readonly { offset: number; alpha: number }[] = [
+   { offset: 0, alpha: 1 },
+-  { offset: 0.4, alpha: 0.98 },
+-  { offset: 0.72, alpha: 0.95 },
+-  { offset: 0.86, alpha: 0.92 },
+-  { offset: 0.92, alpha: 0.72 },
+-  { offset: 0.97, alpha: 0.3 },
++  { offset: 0.3, alpha: 0.98 },
++  { offset: 0.55, alpha: 0.92 },
++  { offset: 0.72, alpha: 0.6 },
++  { offset: 0.88, alpha: 0.18 },
+   { offset: 1, alpha: 0 },
+ ];
+ 
+ /**
+- * Stops anchored to where the controls end: near-opaque (>= 0.9) from the top edge down to
+- * `solidEnd`, then a smooth tail that fades to 0 at `height`. Keeps the veil heavy on a tall
+- * island phone and on a flat status bar alike, instead of tying it to a fixed screen fraction.
++ * Stops anchored to where the controls begin: near-opaque (>= 0.92) from the top edge down to
++ * `solidEnd` (the buttons' top edge), then a quick smooth fade to 0 at `height` (the header's
++ * bottom edge), so nothing below the button row is covered.
+  */
+ export function chatHeaderFrostStops(
+   height: number,
+@@ -34,11 +35,11 @@ export function chatHeaderFrostStops(
+   const at = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 1000) / 1000;
+   return [
+     { offset: 0, alpha: 1 },
+-    { offset: at(solid * 0.45), alpha: 0.98 },
+-    { offset: at(solid * 0.8), alpha: 0.95 },
+-    { offset: at(solid), alpha: 0.92 },
+-    { offset: at(solid + fade * 0.35), alpha: 0.72 },
+-    { offset: at(solid + fade * 0.7), alpha: 0.3 },
++    { offset: at(solid * 0.55), alpha: 0.98 },
++    { offset: at(solid), alpha: 0.93 },
++    { offset: at(solid + fade * 0.3), alpha: 0.66 },
++    { offset: at(solid + fade * 0.62), alpha: 0.2 },
++    { offset: at(solid + fade * 0.85), alpha: 0.04 },
+     { offset: 1, alpha: 0 },
+   ];
+ }
+@@ -65,7 +66,7 @@ export function ChatHeaderFrost({
+   compactTitle = false,
+ }: {
+   height: number;
+-  /** Y where the control row ends: the wash stays near-opaque to here, then fades out. */
++  /** Y where the control row starts: the wash stays near-opaque to here, then fades out. */
+   solidEnd?: number;
+   compactTitle?: boolean;
+ }) {
+diff --git a/apps/mobile/components/thread/typing-beat.tsx b/apps/mobile/components/thread/typing-beat.tsx
+index 34661285..ebe7afc9 100644
+--- a/apps/mobile/components/thread/typing-beat.tsx
++++ b/apps/mobile/components/thread/typing-beat.tsx
+@@ -114,5 +114,18 @@ export function TypingDots({
+ export function TypingBeat({ color }: { color: string }) {
+   const reduced = useReducedMotion();
+   const progress = useLoopClock(1000, !reduced);
+-  return <TypingDots progress={progress} color={color} reduced={reduced} />;
++  // Build 68: a soft elastic breathing on the whole cluster (the dots keep their staggered wave).
++  const breathing = useAnimatedStyle(() => {
++    if (reduced) return { transform: [{ scale: 1 }] };
++    const wave = Math.sin(progress.value * Math.PI * 2);
++    return {
++      opacity: 0.92 + wave * 0.06,
++      transform: [{ scale: 1 + wave * 0.035 }],
++    };
++  });
++  return (
++    <Animated.View style={breathing}>
++      <TypingDots progress={progress} color={color} reduced={reduced} />
++    </Animated.View>
++  );
+ }
+diff --git a/apps/mobile/ios-widgets/RakazoWidgets.swift b/apps/mobile/ios-widgets/RakazoWidgets.swift
+index 38d49afe..4fc501ba 100644
+--- a/apps/mobile/ios-widgets/RakazoWidgets.swift
++++ b/apps/mobile/ios-widgets/RakazoWidgets.swift
+@@ -42,30 +42,31 @@ func glowingAppMark(size: CGFloat) -> some View {
+     )
+ }
+ 
+-/// A light on-device ring: the system spins the progress view itself, so no timer runs in the
+-/// widget. Tinted with the warm accent and sat on a faint ring for a soft halo.
++/// A calm ring (Build 68): a plain trimmed circle with a warm arc — no ProgressView at all.
++/// Build 67's indeterminate `ProgressView()` is refused by WidgetKit in a Live Activity and made
++/// the whole card fail to appear.
+ struct LiveProgressRing: View {
+   var size: CGFloat = 16
+   var tint: Color = .accentWarm
+   var body: some View {
+     ZStack {
+-      Circle().stroke(tint.opacity(0.26), lineWidth: max(1.5, size * 0.12))
+-      ProgressView()
+-        .progressViewStyle(.circular)
+-        .tint(tint)
+-        .scaleEffect(size / 22)
++      Circle().stroke(tint.opacity(0.24), lineWidth: max(1.5, size * 0.12))
++      Circle()
++        .trim(from: 0, to: 0.28)
++        .stroke(tint, style: StrokeStyle(lineWidth: max(1.5, size * 0.12), lineCap: .round))
++        .rotationEffect(.degrees(-90))
+     }
+     .frame(width: size, height: size)
+   }
+ }
+ 
+-/// Native on-device stopwatch (iOS 16+ Text(timerInterval:)): the system ticks every second
+-/// without waking the app.
++/// Native on-device stopwatch (`Text(date, style: .timer)`, iOS 14+): the system ticks every second
++/// without waking the app. Build 68 replaces the open-ended `Text(timerInterval:)` range.
+ struct LiveTimerText: View {
+   var start: Date
+   var size: CGFloat = 13
+   var body: some View {
+-    Text(timerInterval: start...Date.distantFuture, countsDown: false)
++    Text(start, style: .timer)
+       .font(.system(size: size, weight: .medium).monospacedDigit())
+       .foregroundStyle(Color.muted)
+       .lineLimit(1)
+@@ -73,14 +74,19 @@ struct LiveTimerText: View {
+   }
+ }
+ 
+-/// A slim indeterminate system bar under a working step; also system-driven, no timers.
++/// A slim warm bar under a working step (Build 68): a static gradient capsule instead of an
++/// indeterminate `ProgressView`, which WidgetKit refuses to render in a Live Activity.
+ struct LiveWorkingBar: View {
+   var tint: Color = .accentWarm
+   var body: some View {
+-    ProgressView()
+-      .progressViewStyle(.linear)
+-      .tint(tint)
+-      .scaleEffect(x: 1, y: 0.7, anchor: .center)
++    Capsule()
++      .fill(
++        LinearGradient(
++          colors: [tint.opacity(0.85), Color.accentSoft.opacity(0.45)],
++          startPoint: .leading, endPoint: .trailing
++        )
++      )
++      .frame(height: 4)
+   }
+ }
+ 
+diff --git a/apps/mobile/ios-widgets/WorkLiveActivity.swift b/apps/mobile/ios-widgets/WorkLiveActivity.swift
+index 6c69d762..8f423145 100644
+--- a/apps/mobile/ios-widgets/WorkLiveActivity.swift
++++ b/apps/mobile/ios-widgets/WorkLiveActivity.swift
+@@ -11,9 +11,9 @@ private typealias Ask = WorkActivityAttributes.ContentState.Ask
+ /// as a row each. A tap opens that bot's chat; elsewhere on the card, the first row's. A bot that
+ /// stops to ask shows its question and its choices here, and a tap answers it without the app.
+ ///
+-/// Build 67: the card carries a warm keyline, a native on-device stopwatch (`Text(timerInterval:)`,
+-/// ticking without waking the app), a system-driven progress ring / bar and a soft green check for
+-/// the moment the work finishes.
++/// Build 67/68: the card carries a warm keyline, a native on-device stopwatch (`Text(start, style:
++/// .timer)`), a calm static ring and slim bar (no indeterminate `ProgressView`, which WidgetKit
++/// refuses inside a Live Activity) and a soft green check for the moment the work finishes.
+ struct WorkLiveActivity: Widget {
+   var body: some WidgetConfiguration {
+     ActivityConfiguration(for: WorkActivityAttributes.self) { context in
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 2ca91568..ad35f74f 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.0.4");
+-    expect(app.ios.buildNumber).toBe("67");
++    expect(app.version).toBe("1.0.5");
++    expect(app.ios.buildNumber).toBe("68");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(
+diff --git a/apps/mobile/lib/thread/refresh.test.ts b/apps/mobile/lib/thread/refresh.test.ts
+index 9438ee54..a069e7a2 100644
+--- a/apps/mobile/lib/thread/refresh.test.ts
++++ b/apps/mobile/lib/thread/refresh.test.ts
+@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
+ import { threadRefreshDelayMs } from "./refresh";
+ 
+ describe("thread refresh cadence", () => {
+-  it("keeps an active run covered without a live subscription on a slow safety poll", () => {
+-    expect(threadRefreshDelayMs("running")).toBe(10_000);
+-    expect(threadRefreshDelayMs("queued", { liveSubscribed: false })).toBe(10_000);
+-    expect(threadRefreshDelayMs("leased", { liveSubscribed: false })).toBe(10_000);
++  it("keeps an active run covered without a live subscription on a 5 s safety poll", () => {
++    expect(threadRefreshDelayMs("running")).toBe(5_000);
++    expect(threadRefreshDelayMs("queued", { liveSubscribed: false })).toBe(5_000);
++    expect(threadRefreshDelayMs("leased", { liveSubscribed: false })).toBe(5_000);
+     expect(threadRefreshDelayMs("waiting_input")).toBe(60_000);
+     expect(threadRefreshDelayMs(undefined)).toBe(60_000);
+   });
+diff --git a/apps/mobile/lib/thread/refresh.ts b/apps/mobile/lib/thread/refresh.ts
+index 5365a6b8..9c9835c5 100644
+--- a/apps/mobile/lib/thread/refresh.ts
++++ b/apps/mobile/lib/thread/refresh.ts
+@@ -1,7 +1,7 @@
+ const ACTIVE_REFRESH_STATUSES = new Set(["queued", "leased", "running"]);
+ 
+-/** Full snapshot while an active run has no live subscription. */
+-const ACTIVE_UNSUBSCRIBED_REFRESH_MS = 10_000;
++/** Full snapshot while an active run has no live subscription (Build 68: 5 s, an earlier catch-up). */
++const ACTIVE_UNSUBSCRIBED_REFRESH_MS = 5_000;
+ /**
+  * Safety poll while live events already update the same run. SSE carries
+  * every message and progress delta, so the snapshot is only a gap detector.
+diff --git a/apps/mobile/lib/thread/send/thread-feedback.test.tsx b/apps/mobile/lib/thread/send/thread-feedback.test.tsx
+index ca32995b..d2db2bb2 100644
+--- a/apps/mobile/lib/thread/send/thread-feedback.test.tsx
++++ b/apps/mobile/lib/thread/send/thread-feedback.test.tsx
+@@ -41,6 +41,10 @@ import {
+ } from "./thread-feedback";
+ 
+ vi.mock("react-native", () => ({
++  AppState: {
++    currentState: "active",
++    addEventListener: () => ({ remove: () => undefined }),
++  },
+   View: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+   Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
+   Image: () => null,
+diff --git a/apps/mobile/lib/thread/thread-live.ts b/apps/mobile/lib/thread/thread-live.ts
+index 66c457bb..45ba1dee 100644
+--- a/apps/mobile/lib/thread/thread-live.ts
++++ b/apps/mobile/lib/thread/thread-live.ts
+@@ -25,6 +25,7 @@ import { subscribeNetworkPathChange } from "../api/network-path";
+ import { currentSessionGeneration } from "../api/session";
+ import { errorText } from "../api/user-error";
+ import { appFeedback } from "../feedback/semantic-feedback";
++import { subscribeAppState } from "../platform/app-foreground";
+ import { noteRunCompleted } from "../platform/store-review";
+ import type { ThreadJumpAnchor } from "./thread-jump";
+ import type { BrowserDestination } from "./thread-screen-preview";
+@@ -247,6 +248,30 @@ export function useThreadLiveSubscription({
+         await refresh();
+       }
+     });
++    // Build 68: every return to active (from the background, the notification centre or a banner)
++    // reconciles the snapshot once and wakes any reconnect wait, so a frame missed while the app
++    // was covered can never leave the chat on 「•••」 with the reply already stored on the server.
++    const unsubscribeAppState = subscribeAppState((state) => {
++      if (state !== "active" || abort.signal.aborted) return;
++      if (sessionGeneration !== currentSessionGeneration()) return;
++      void bestEffort("foreground thread resync", snapshotRefresh.invalidate());
++      if (sleepAbort) {
++        networkReconnect = true;
++        sleepAbort.abort();
++      }
++    });
++    // A stream that went silent while a run is still active (or whose cursor stalled on a gap)
++    // is reconciled through the snapshot at least every 15 s until events flow again.
++    let lastStreamActivityAt = Date.now();
++    const stallWatchdog = setInterval(() => {
++      if (abort.signal.aborted) return;
++      if (sessionGeneration !== currentSessionGeneration()) return;
++      if (!hasActiveSnapshotRun(snapRef.current)) return;
++      if (jumpScrollTarget.current || expandedHistoryThread.current) return;
++      if (Date.now() - lastStreamActivityAt < 15_000) return;
++      lastStreamActivityAt = Date.now();
++      void bestEffort("stalled thread resync", snapshotRefresh.invalidate());
++    }, 5_000);
+     liveSubscribed.current = false;
+     let progressFrame: number | null = null;
+     const savedReady = showSavedThread(abort.signal);
+@@ -306,10 +331,12 @@ export function useThreadLiveSubscription({
+         let failure: unknown;
+         try {
+           liveSubscribed.current = true;
++          lastStreamActivityAt = Date.now();
+           await subscribeThread(
+             groupId ? { groupId } : { botId: botId! },
+             cursor,
+             (event) => {
++              lastStreamActivityAt = Date.now();
+               if (
+                 abort.signal.aborted ||
+                 currentAttempt.signal.aborted ||
+@@ -524,6 +551,8 @@ export function useThreadLiveSubscription({
+       }
+     })();
+     return () => {
++      clearInterval(stallWatchdog);
++      unsubscribeAppState();
+       unsubscribeNetwork();
+       if (progressFrame !== null && typeof cancelAnimationFrame === "function") {
+         cancelAnimationFrame(progressFrame);
+diff --git a/apps/mobile/modules/rakazo-local-store/ios/RakazoSSEClient.swift b/apps/mobile/modules/rakazo-local-store/ios/RakazoSSEClient.swift
+index 0f7b5889..382d75e9 100644
+--- a/apps/mobile/modules/rakazo-local-store/ios/RakazoSSEClient.swift
++++ b/apps/mobile/modules/rakazo-local-store/ios/RakazoSSEClient.swift
+@@ -10,7 +10,6 @@ final class RakazoSSEClient: NSObject, URLSessionDataDelegate, @unchecked Sendab
+   private var task: URLSessionDataTask?
+   private var waiter: Promise?
+   private var pending: [[String: Any]] = []
+-  private var suspended = false
+ 
+   init(queue: DispatchQueue, limit: Int) {
+     parser = RakazoSSEParser(limit: limit)
+@@ -49,10 +48,6 @@ final class RakazoSSEClient: NSObject, URLSessionDataDelegate, @unchecked Sendab
+       promise.reject("ERR_SSE_READ", "A stream can have only one reader.")
+     } else {
+       waiter = promise
+-      if suspended {
+-        suspended = false
+-        task?.resume()
+-      }
+     }
+   }
+ 
+@@ -75,12 +70,9 @@ final class RakazoSSEClient: NSObject, URLSessionDataDelegate, @unchecked Sendab
+       waiter.resolve(item)
+       return
+     }
+-    // The consumer may be committing a previous batch or filling a gap over HTTP.
+-    // Pause the socket until it asks for more, including during a large replay.
+-    if !suspended, let task {
+-      suspended = true
+-      task.suspend()
+-    }
++    // Build 68: never suspend the URLSession task from a delegate callback. The consumer may be
++    // committing a batch or filling a gap over HTTP; its next read drains this queue in order.
++    // Suspending a live HTTP/2 stream mid-response risked the stream being torn down.
+     pending.append(item)
+   }
+ 
+diff --git a/packages/core/src/threads/chat-header-layout.ts b/packages/core/src/threads/chat-header-layout.ts
+index dc47ceb1..f4f476c7 100644
+--- a/packages/core/src/threads/chat-header-layout.ts
++++ b/packages/core/src/threads/chat-header-layout.ts
+@@ -16,10 +16,10 @@ export const CHAT_HEADER_PILL_OVERLAP = 14;
+ /** Air between the header's last row and the first message at rest. */
+ export const CHAT_HEADER_CONTENT_GAP = 22;
+ /**
+- * The soft fade tail under the header's last row (Build 67): the wash stays near-opaque across the
+- * buttons and channel capsule, then thins out over this much height so no hard edge cuts a message.
++ * The wash ends with the header's last row (Build 68): no fade tail hangs under the controls, so a
++ * message scrolled up under the header is never veiled below the button row.
+  */
+-export const CHAT_HEADER_FROST_FOOT = 18;
++export const CHAT_HEADER_FROST_FOOT = 2;
+ /**
+  * The square side of the header's round controls (drawer, account) and of the centred channel
+  * capsule: all three share one height so they read as a single row.

@@ -1,0 +1,4420 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index c29f39f4..fd4f6c5b 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.3",
++    "version": "1.1.4",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "77",
++      "buildNumber": "78",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/cards/AskActions.tsx b/apps/mobile/components/cards/AskActions.tsx
+index 104d2aa2..41894df8 100644
+--- a/apps/mobile/components/cards/AskActions.tsx
++++ b/apps/mobile/components/cards/AskActions.tsx
+@@ -8,7 +8,7 @@ import {
+   resolveAskChoice,
+ } from "@rakazo/core";
+ import { routineApprovalActionLabel } from "@rakazo/i18n/routine-approval";
+-import { typeScale } from "@rakazo/ui-tokens";
++import { fontWeight, typeScale } from "@rakazo/ui-tokens";
+ import { useState } from "react";
+ import type { ViewProps } from "react-native";
+ import {
+@@ -35,6 +35,29 @@ export { PendingAskWizardHeader };
+ 
+ const styles = StyleSheet.create({
+   optionLabel: { ...typeScale.body, flex: 1 },
++  // Build 78: approval actions sit in one non-wrapping row, each cell flex: 1 / minWidth: 0 so the
++  // two capsules always split the card symmetrically and can never push past its right edge.
++  approvalRow: {
++    flexDirection: "row",
++    alignItems: "stretch",
++    gap: 8,
++    width: "100%",
++  },
++  approvalCell: { flex: 1, minWidth: 0 },
++  approvalButton: {
++    minHeight: 44,
++    borderRadius: 999,
++    borderWidth: StyleSheet.hairlineWidth,
++    paddingHorizontal: 12,
++    paddingVertical: 8,
++    alignItems: "center",
++    justifyContent: "center",
++  },
++  approvalLabel: {
++    fontSize: 16,
++    fontWeight: fontWeight.semibold,
++    textAlign: "center",
++  },
+   revisionNotice: {
+     ...typeScale.caption,
+     paddingTop: 2,
+@@ -67,6 +90,72 @@ const styles = StyleSheet.create({
+   },
+ });
+ 
++/**
++ * A self-drawn full-width approval capsule. Using a plain Pressable instead of the native SwiftUI
++ * action button keeps two equal-width cells symmetric on every iPhone width: the native Host
++ * measures with an unbounded maxWidth and previously blew the row past the card's right edge.
++ */
++function ApprovalRowButton({
++  label,
++  primary,
++  disabled,
++  busy,
++  accessibilityActions,
++  onAccessibilityAction,
++  onPress,
++}: {
++  label: string;
++  primary: boolean;
++  disabled?: boolean;
++  busy?: boolean;
++  accessibilityActions?: ViewProps["accessibilityActions"];
++  onAccessibilityAction?: ViewProps["onAccessibilityAction"];
++  onPress: () => void;
++}) {
++  const tokens = useMobileTokens();
++  const inactive = Boolean(disabled || busy);
++  const ink = primary ? tokens.primaryForeground : tokens.foreground;
++  return (
++    <Pressable
++      accessibilityRole="button"
++      accessibilityLabel={label}
++      accessibilityState={{ disabled: inactive }}
++      accessibilityActions={accessibilityActions}
++      onAccessibilityAction={onAccessibilityAction}
++      disabled={inactive}
++      onPress={onPress}
++      style={({ pressed }) => [
++        styles.approvalButton,
++        {
++          backgroundColor: primary ? tokens.primary : tokens.muted,
++          borderColor: primary ? tokens.primary : tokens.border,
++          opacity: inactive ? 0.55 : pressed ? 0.78 : 1,
++        },
++      ]}
++    >
++      {busy ? (
++        <ActivityIndicator size="small" color={ink} />
++      ) : (
++        <Text
++          numberOfLines={1}
++          adjustsFontSizeToFit
++          minimumFontScale={0.8}
++          style={[styles.approvalLabel, { color: ink }]}
++        >
++          {label}
++        </Text>
++      )}
++    </Pressable>
++  );
++}
++
++/** Deny (and other secondary choices) sit on the left; Allow once sits on the right. */
++function approvalRowRank(action: AskAction) {
++  if (action.id === "allow") return 2;
++  if (action.id === "deny") return 0;
++  return 1;
++}
++
+ export function AskActions({
+   actions,
+   site,
+@@ -134,7 +223,6 @@ export function AskActions({
+   // instead of two wide stacked bars; the same actions and answers stay untouched.
+   const approvalRow = approval && !routineUpdate && instructions === undefined;
+   const row = approval && instructions !== undefined;
+-  const stacked = false;
+   // These sit in the menu beside the card's title (AskTitle).
+   const menuAnswers = approvalMenuAnswers({ routineUpdate, actions });
+   const displayActions =
+@@ -147,6 +235,9 @@ export function AskActions({
+       : actions;
+ 
+   const inlineActions = displayActions.filter((action) => !menuAnswers.includes(action.id));
++  const orderedApprovalActions = approvalRow
++    ? [...inlineActions].sort((a, b) => approvalRowRank(a) - approvalRowRank(b))
++    : inlineActions;
+ 
+   async function submit(answer: string) {
+     if (disabled || submitting) return;
+@@ -221,98 +312,113 @@ export function AskActions({
+         />
+       ) : null}
+       <View
+-        style={{
+-          flexDirection: approvalRow ? "row-reverse" : row ? "row" : "column",
+-          // Option rows stack full width; a wrapping column sizes its line to the
+-          // widest row's own width, which collapses stretched rows.
+-          flexWrap: approvalRow || row ? "wrap" : "nowrap",
+-          alignItems: approvalRow ? "center" : undefined,
+-          gap: approvalRow ? 8 : approval ? 6 : 8,
+-        }}
++        style={
++          approvalRow
++            ? { gap: 8 }
++            : {
++                flexDirection: row ? "row" : "column",
++                // Option rows stack full width; a wrapping column sizes its line to the
++                // widest row's own width, which collapses stretched rows.
++                flexWrap: row ? "wrap" : "nowrap",
++                gap: approval ? 6 : 8,
++              }
++        }
+       >
+-        {inlineActions.map((action) => {
+-          const emphasized = action.id === "allow";
+-          if (instructions !== undefined)
+-            return (
+-              <NativeActionButton
+-                key={action.id}
+-                accessibilityActions={accessibilityActions}
+-                onAccessibilityAction={onAccessibilityAction}
+-                label={
+-                  action.id === "edit"
+-                    ? action.label
+-                    : action.id === "allow"
+-                      ? t`Apply`
+-                      : t`Dismiss`
+-                }
+-                prominence={emphasized ? "primary" : "secondary"}
+-                fill={false}
+-                disabled={disabled || submitting}
+-                busy={pendingAction === action.id || (action.id === "allow" && submitting)}
+-                onPress={() =>
+-                  action.id === "edit"
+-                    ? setEditing((value) => !value)
+-                    : void submit(
+-                        editing && action.id === "allow"
+-                          ? JSON.stringify({ instructions: draft })
+-                          : action.id,
+-                      )
+-                }
+-              />
+-            );
+-          const label =
+-            (routineUpdate && routineApprovalActionLabel(action.id)) ||
+-            askActionLabel(action, { approval, site });
+-          if (approval)
++        {approvalRow ? (
++          <View style={styles.approvalRow}>
++            {orderedApprovalActions.map((action) => (
++              <View key={action.id} style={styles.approvalCell}>
++                <ApprovalRowButton
++                  label={askActionLabel(action, { approval, site })}
++                  primary={action.id === "allow"}
++                  disabled={disabled || submitting}
++                  busy={pendingAction === action.id}
++                  accessibilityActions={accessibilityActions}
++                  onAccessibilityAction={onAccessibilityAction}
++                  onPress={() => void submit(action.id)}
++                />
++              </View>
++            ))}
++          </View>
++        ) : (
++          inlineActions.map((action) => {
++            const emphasized = action.id === "allow";
++            if (instructions !== undefined)
++              return (
++                <NativeActionButton
++                  key={action.id}
++                  accessibilityActions={accessibilityActions}
++                  onAccessibilityAction={onAccessibilityAction}
++                  label={
++                    action.id === "edit"
++                      ? action.label
++                      : action.id === "allow"
++                        ? t`Apply`
++                        : t`Dismiss`
++                  }
++                  prominence={emphasized ? "primary" : "secondary"}
++                  fill={false}
++                  disabled={disabled || submitting}
++                  busy={pendingAction === action.id || (action.id === "allow" && submitting)}
++                  onPress={() =>
++                    action.id === "edit"
++                      ? setEditing((value) => !value)
++                      : void submit(
++                          editing && action.id === "allow"
++                            ? JSON.stringify({ instructions: draft })
++                            : action.id,
++                        )
++                  }
++                />
++              );
++            const label =
++              (routineUpdate && routineApprovalActionLabel(action.id)) ||
++              askActionLabel(action, { approval, site });
++            if (approval)
++              return (
++                <NativeActionButton
++                  key={action.id}
++                  accessibilityActions={accessibilityActions}
++                  onAccessibilityAction={onAccessibilityAction}
++                  label={label}
++                  prominence={emphasized ? "primary" : "secondary"}
++                  fill={false}
++                  disabled={disabled || submitting}
++                  busy={pendingAction === action.id}
++                  onPress={() => void submit(action.id)}
++                />
++              );
++            // A question's options read as a list of answers, not a stack of call-to-action pills.
++            const chosen = chosenOption?.id === action.id;
++            // An answered question keeps only the chosen option (or inline custom answer); one closed without a choice keeps all, dimmed.
++            if (customAnswer || (chosenOption && !chosen)) return null;
++            const inactive = disabled || submitting;
+             return (
+-              <NativeActionButton
++              <AskOptionRow
+                 key={action.id}
++                letter={askOptionLetter(actions.indexOf(action))}
++                label={label}
++                selected={chosen}
++                muted={Boolean(disabled && !chosen)}
++                dimmed={Boolean(inactive && !chosen && pendingAction !== action.id)}
++                disabled={inactive}
++                accessibilityState={{
++                  disabled: inactive,
++                  // Options carry a selection state only once the question has an answer.
++                  ...(selectedAnswer === undefined ? {} : { selected: chosen }),
++                }}
+                 accessibilityActions={accessibilityActions}
+                 onAccessibilityAction={onAccessibilityAction}
+-                label={label}
+-                prominence={emphasized ? "primary" : "secondary"}
+-                fill={approvalRow || stacked}
+-                size={approvalRow ? "compact" : "default"}
+-                style={
+-                  approvalRow
+-                    ? { flex: 1, minHeight: 40, borderRadius: 999, paddingVertical: 8 }
+-                    : undefined
+-                }
+-                disabled={disabled || submitting}
+-                busy={pendingAction === action.id}
+                 onPress={() => void submit(action.id)}
++                trailing={
++                  pendingAction === action.id ? (
++                    <ActivityIndicator size="small" color={tokens.mutedForeground} />
++                  ) : null
++                }
+               />
+             );
+-          // A question's options read as a list of answers, not a stack of call-to-action pills.
+-          const chosen = chosenOption?.id === action.id;
+-          // An answered question keeps only the chosen option (or inline custom answer); one closed without a choice keeps all, dimmed.
+-          if (customAnswer || (chosenOption && !chosen)) return null;
+-          const inactive = disabled || submitting;
+-          return (
+-            <AskOptionRow
+-              key={action.id}
+-              letter={askOptionLetter(actions.indexOf(action))}
+-              label={label}
+-              selected={chosen}
+-              muted={Boolean(disabled && !chosen)}
+-              dimmed={Boolean(inactive && !chosen && pendingAction !== action.id)}
+-              disabled={inactive}
+-              accessibilityState={{
+-                disabled: inactive,
+-                // Options carry a selection state only once the question has an answer.
+-                ...(selectedAnswer === undefined ? {} : { selected: chosen }),
+-              }}
+-              accessibilityActions={accessibilityActions}
+-              onAccessibilityAction={onAccessibilityAction}
+-              onPress={() => void submit(action.id)}
+-              trailing={
+-                pendingAction === action.id ? (
+-                  <ActivityIndicator size="small" color={tokens.mutedForeground} />
+-                ) : null
+-              }
+-            />
+-          );
+-        })}
++          })
++        )}
+         {approval &&
+         anySite &&
+         !disabled &&
+diff --git a/apps/mobile/components/cards/ask-actions.test.tsx b/apps/mobile/components/cards/ask-actions.test.tsx
+index e22ba6a3..a2c6a71c 100644
+--- a/apps/mobile/components/cards/ask-actions.test.tsx
++++ b/apps/mobile/components/cards/ask-actions.test.tsx
+@@ -6,54 +6,71 @@ import type { Root } from "react-dom/client";
+ import { createRoot } from "react-dom/client";
+ import { afterEach, beforeEach, expect, it, vi } from "vitest";
+ 
+-vi.mock("react-native", () => ({
+-  ActivityIndicator: () => null,
+-  Alert: { alert: vi.fn() },
+-  Appearance: { getColorScheme: () => "light", addChangeListener: () => ({ remove() {} }) },
+-  Pressable: ({
+-    children,
+-    accessibilityLabel,
+-    accessibilityState,
+-    onPress,
+-  }: {
+-    children?: ReactNode;
+-    accessibilityLabel?: string;
+-    accessibilityState?: { selected?: boolean };
+-    onPress?: () => void;
+-  }) =>
+-    createElement(
+-      "button",
+-      {
+-        type: "button",
+-        "aria-label": accessibilityLabel,
+-        "aria-pressed": accessibilityState?.selected ? "true" : "false",
+-        onClick: onPress,
+-      },
++vi.mock("react-native", () => {
++  const flattenStyle = (style: unknown): Record<string, unknown> => {
++    if (!style) return {};
++    if (Array.isArray(style)) return Object.assign({}, ...style.map(flattenStyle));
++    if (typeof style === "function")
++      return flattenStyle((style as (state: { pressed: boolean }) => unknown)({ pressed: false }));
++    return typeof style === "object" ? (style as Record<string, unknown>) : {};
++  };
++  return {
++    ActivityIndicator: () => null,
++    Alert: { alert: vi.fn() },
++    Appearance: { getColorScheme: () => "light", addChangeListener: () => ({ remove() {} }) },
++    Pressable: ({
+       children,
+-    ),
+-  StyleSheet: { create: <T,>(styles: T) => styles },
+-  Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
+-  TextInput: ({
+-    accessibilityLabel,
+-    value,
+-    onChangeText,
+-    onSubmitEditing,
+-  }: {
+-    accessibilityLabel?: string;
+-    value?: string;
+-    onChangeText?: (text: string) => void;
+-    onSubmitEditing?: () => void;
+-  }) =>
+-    createElement("input", {
+-      "aria-label": accessibilityLabel,
+-      value: value ?? "",
+-      onChange: (event: { target: { value: string } }) => onChangeText?.(event.target.value),
+-      onKeyDown: (event: { key: string }) => {
+-        if (event.key === "Enter") onSubmitEditing?.();
+-      },
+-    }),
+-  View: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+-}));
++      accessibilityLabel,
++      accessibilityState,
++      onPress,
++      disabled,
++      style,
++    }: {
++      children?: ReactNode;
++      accessibilityLabel?: string;
++      accessibilityState?: { selected?: boolean; disabled?: boolean };
++      onPress?: () => void;
++      disabled?: boolean;
++      style?: unknown;
++    }) =>
++      createElement(
++        "button",
++        {
++          type: "button",
++          "aria-label": accessibilityLabel,
++          "aria-pressed": accessibilityState?.selected ? "true" : "false",
++          "data-style": JSON.stringify(flattenStyle(style)),
++          disabled: Boolean(disabled || accessibilityState?.disabled),
++          onClick: onPress,
++        },
++        children,
++      ),
++    StyleSheet: { create: <T,>(styles: T) => styles },
++    Text: ({ children, numberOfLines }: { children?: ReactNode; numberOfLines?: number }) =>
++      createElement("span", { "data-lines": numberOfLines }, children),
++    TextInput: ({
++      accessibilityLabel,
++      value,
++      onChangeText,
++      onSubmitEditing,
++    }: {
++      accessibilityLabel?: string;
++      value?: string;
++      onChangeText?: (text: string) => void;
++      onSubmitEditing?: () => void;
++    }) =>
++      createElement("input", {
++        "aria-label": accessibilityLabel,
++        value: value ?? "",
++        onChange: (event: { target: { value: string } }) => onChangeText?.(event.target.value),
++        onKeyDown: (event: { key: string }) => {
++          if (event.key === "Enter") onSubmitEditing?.();
++        },
++      }),
++    View: ({ children, style }: { children?: ReactNode; style?: unknown }) =>
++      createElement("div", { "data-style": JSON.stringify(flattenStyle(style)) }, children),
++  };
++});
+ vi.mock("../../lib/appearance/appearance", () => ({ mobileTokens: () => ({}) }));
+ vi.mock("../../lib/native/native", () => ({ native: {}, useMobileTokens: () => ({}) }));
+ vi.mock("../native/native-symbol", () => ({ NativeSymbol: () => null }));
+@@ -66,7 +83,12 @@ vi.mock("../native/native-action-button", () => ({
+     label: string;
+     onPress?: () => void;
+     disabled?: boolean;
+-  }) => createElement("button", { type: "button", onClick: onPress, disabled }, label),
++  }) =>
++    createElement(
++      "button",
++      { type: "button", "data-native-action": "true", onClick: onPress, disabled },
++      label,
++    ),
+ }));
+ 
+ import { ALLOW_ANY_SITE_ANSWER } from "@rakazo/contracts";
+@@ -100,9 +122,47 @@ it("offers Always allow only when the approval card does", async () => {
+     );
+   const labels = () => [...container.querySelectorAll("button")].map((item) => item.textContent);
+   await show(actions);
+-  expect(labels()).toEqual(["Allow once", "Always allow this tool", "Deny"]);
++  expect(labels()).toEqual(["Deny", "Always allow this tool", "Allow once"]);
+   await show(actions.filter((action) => action.id !== "always"));
+-  expect(labels()).toEqual(["Allow once", "Deny"]);
++  expect(labels()).toEqual(["Deny", "Allow once"]);
++});
++
++it("lays approval buttons out in one safe non-wrapping row of equal flex cells", async () => {
++  await act(async () =>
++    root.render(
++      <AskActions
++        actions={[
++          { id: "allow", label: "Allow once" },
++          { id: "deny", label: "Deny" },
++        ]}
++        approval
++        onAnswer={async () => undefined}
++      />,
++    ),
++  );
++  const buttons = [...container.querySelectorAll("button")];
++  expect(buttons.map((b) => b.textContent)).toEqual(["Deny", "Allow once"]);
++  // Self-drawn capsules: no SwiftUI action button with an unbounded maxWidth in this row.
++  expect(container.querySelectorAll("[data-native-action]").length).toBe(0);
++  const styleOf = (node: Element) =>
++    JSON.parse(node.getAttribute("data-style") ?? "{}") as Record<string, unknown>;
++  const cells = buttons.map((button) => button.parentElement!);
++  const row = cells[0]!.parentElement!;
++  const rowStyle = styleOf(row);
++  expect(rowStyle.flexDirection).toBe("row");
++  expect(rowStyle.flexWrap).toBeUndefined();
++  expect(rowStyle.gap).toBe(8);
++  for (const cell of cells) {
++    const cellStyle = styleOf(cell);
++    expect(cellStyle.flex).toBe(1);
++    expect(cellStyle.minWidth).toBe(0);
++  }
++  for (const button of buttons) {
++    const buttonStyle = styleOf(button);
++    expect(buttonStyle.maxWidth).toBeUndefined();
++    expect(buttonStyle.borderRadius).toBe(999);
++    expect(buttonStyle.minHeight).toBe(44);
++  }
+ });
+ 
+ it("lists a question's options as rows and marks the chosen one", async () => {
+diff --git a/apps/mobile/components/cards/command-approval-detail.test.tsx b/apps/mobile/components/cards/command-approval-detail.test.tsx
+new file mode 100644
+index 00000000..ad019d5b
+--- /dev/null
++++ b/apps/mobile/components/cards/command-approval-detail.test.tsx
+@@ -0,0 +1,151 @@
++// @vitest-environment jsdom
++
++import type { ReactNode } from "react";
++import { act } from "react";
++import type { Root } from "react-dom/client";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++
++vi.mock("react-native", async () => {
++  const { createElement } = await import("react");
++  const flattenStyle = (style: unknown): Record<string, unknown> => {
++    if (!style) return {};
++    if (Array.isArray(style)) return Object.assign({}, ...style.map(flattenStyle));
++    return typeof style === "object" ? (style as Record<string, unknown>) : {};
++  };
++  return {
++    Pressable: ({
++      children,
++      accessibilityLabel,
++      accessibilityState,
++      onPress,
++    }: {
++      children?: ReactNode;
++      accessibilityLabel?: string;
++      accessibilityState?: { expanded?: boolean };
++      onPress?: () => void;
++    }) =>
++      createElement(
++        "button",
++        {
++          type: "button",
++          "aria-label": accessibilityLabel,
++          "aria-expanded": accessibilityState?.expanded ? "true" : "false",
++          onClick: onPress,
++        },
++        children,
++      ),
++    StyleSheet: {
++      create: <T,>(styles: T) => styles,
++      hairlineWidth: 1,
++    },
++    Text: ({
++      children,
++      numberOfLines,
++      style,
++    }: {
++      children?: ReactNode;
++      numberOfLines?: number;
++      style?: unknown;
++    }) =>
++      createElement(
++        "span",
++        {
++          "data-lines": numberOfLines,
++          "data-style": JSON.stringify(flattenStyle(style)),
++        },
++        children,
++      ),
++    View: ({ children, style }: { children?: ReactNode; style?: unknown }) =>
++      createElement("div", { "data-style": JSON.stringify(flattenStyle(style)) }, children),
++  };
++});
++
++vi.mock("../../lib/native/native", () => ({
++  useMobileTokens: () => ({
++    foreground: "#111111",
++    mutedForeground: "#666666",
++    muted: "#f2f2f2",
++    border: "#dddddd",
++    link: "#0066cc",
++  }),
++}));
++
++import {
++  COMMAND_PREVIEW_CHARS,
++  COMMAND_PREVIEW_LINES,
++  CommandApprovalDetailView,
++  isLongCommand,
++} from "./command-approval-detail";
++
++let root: Root;
++let container: HTMLDivElement;
++
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  container = document.createElement("div");
++  root = createRoot(container);
++});
++
++afterEach(async () => {
++  await act(async () => root.unmount());
++  vi.unstubAllGlobals();
++});
++
++const longCommand = Array.from({ length: 24 }, (_, index) => `echo line-${index + 1}`).join("\n");
++
++it("treats multi-line and very long single-line commands as long", () => {
++  expect(isLongCommand("ls -la")).toBe(false);
++  expect(isLongCommand(Array.from({ length: COMMAND_PREVIEW_LINES }, () => "x").join("\n"))).toBe(
++    false,
++  );
++  expect(
++    isLongCommand(Array.from({ length: COMMAND_PREVIEW_LINES + 1 }, () => "x").join("\n")),
++  ).toBe(true);
++  expect(isLongCommand("x".repeat(COMMAND_PREVIEW_CHARS + 1))).toBe(true);
++});
++
++it("collapses a long shell command to 8 lines and expands/collapses it on demand", async () => {
++  await act(async () =>
++    root.render(<CommandApprovalDetailView detail={{ command: longCommand, meta: [] }} />),
++  );
++  const command = () =>
++    [...container.querySelectorAll("span")].find((node) => node.textContent === longCommand)!;
++  expect(command().getAttribute("data-lines")).toBe("8");
++  const block = command().parentElement!;
++  expect(JSON.parse(block.getAttribute("data-style") ?? "{}")).toMatchObject({
++    maxHeight: 180,
++    overflow: "hidden",
++  });
++  const toggle = container.querySelector<HTMLButtonElement>(
++    'button[aria-label="Show full command"]',
++  );
++  expect(toggle).not.toBeNull();
++  expect(toggle!.getAttribute("aria-expanded")).toBe("false");
++  await act(async () => toggle!.click());
++  expect(command().getAttribute("data-lines")).toBeNull();
++  expect(JSON.parse(block.getAttribute("data-style") ?? "{}").maxHeight).toBeUndefined();
++  const collapse = container.querySelector<HTMLButtonElement>('button[aria-label="Show less"]');
++  expect(collapse).not.toBeNull();
++  expect(collapse!.getAttribute("aria-expanded")).toBe("true");
++  await act(async () => collapse!.click());
++  expect(command().getAttribute("data-lines")).toBe("8");
++});
++
++it("shows a short command in full with no expand toggle", async () => {
++  await act(async () =>
++    root.render(
++      <CommandApprovalDetailView
++        detail={{ command: "git status", meta: [{ label: "Cwd", value: "repo" }] }}
++      />,
++    ),
++  );
++  const command = [...container.querySelectorAll("span")].find(
++    (node) => node.textContent === "git status",
++  )!;
++  expect(command.getAttribute("data-lines")).toBeNull();
++  expect(container.querySelectorAll("button")).toHaveLength(0);
++  expect(JSON.parse(command.parentElement!.getAttribute("data-style") ?? "{}").maxHeight).toBe(
++    undefined,
++  );
++});
+diff --git a/apps/mobile/components/cards/command-approval-detail.tsx b/apps/mobile/components/cards/command-approval-detail.tsx
+index 4a5d3663..9bf3d77d 100644
+--- a/apps/mobile/components/cards/command-approval-detail.tsx
++++ b/apps/mobile/components/cards/command-approval-detail.tsx
+@@ -1,11 +1,29 @@
+-import { chatPalette } from "@rakazo/ui-tokens";
+-import { StyleSheet, Text, View } from "react-native";
++import { useLingui } from "@lingui/react/macro";
++import { chatPalette, fontWeight } from "@rakazo/ui-tokens";
++import { useState } from "react";
++import { Pressable, StyleSheet, Text, View } from "react-native";
+ import type { CommandApprovalDetail } from "../../lib/cards/command-approval";
+ import { useMobileTokens } from "../../lib/native/native";
+ 
++/** Lines a long shell command shows before the user expands it. */
++export const COMMAND_PREVIEW_LINES = 8;
++/** Characters a wrapped single line can carry before it also counts as a long command. */
++export const COMMAND_PREVIEW_CHARS = 360;
++
++/** A multi-line or wrapped command collapses so the card's title and buttons stay on one screen. */
++export function isLongCommand(command: string) {
++  return (
++    command.length > COMMAND_PREVIEW_CHARS || command.split(/\r?\n/).length > COMMAND_PREVIEW_LINES
++  );
++}
++
+ /** A quiet meta line above a clean, rounded monospace command block. */
+ export function CommandApprovalDetailView({ detail }: { detail: CommandApprovalDetail }) {
++  const { t } = useLingui();
+   const tokens = chatPalette(useMobileTokens());
++  const long = isLongCommand(detail.command);
++  const [expanded, setExpanded] = useState(false);
++  const collapsed = long && !expanded;
+   return (
+     <View style={styles.wrap}>
+       {detail.meta.length ? (
+@@ -13,11 +31,35 @@ export function CommandApprovalDetailView({ detail }: { detail: CommandApprovalD
+           {detail.meta.map((item) => `${item.label}: ${item.value}`).join(" · ")}
+         </Text>
+       ) : null}
+-      <View style={[styles.block, { backgroundColor: tokens.muted, borderColor: tokens.border }]}>
+-        <Text selectable style={[styles.command, { color: tokens.foreground }]}>
++      <View
++        style={[
++          styles.block,
++          { backgroundColor: tokens.muted, borderColor: tokens.border },
++          collapsed && styles.collapsedBlock,
++        ]}
++      >
++        <Text
++          selectable
++          numberOfLines={collapsed ? COMMAND_PREVIEW_LINES : undefined}
++          style={[styles.command, { color: tokens.foreground }]}
++        >
+           {detail.command}
+         </Text>
+       </View>
++      {long ? (
++        <Pressable
++          accessibilityRole="button"
++          accessibilityLabel={expanded ? t`Show less` : t`Show full command`}
++          accessibilityState={{ expanded }}
++          hitSlop={8}
++          onPress={() => setExpanded((value) => !value)}
++          style={styles.toggle}
++        >
++          <Text style={[styles.toggleLabel, { color: tokens.link }]}>
++            {expanded ? t`Show less` : t`Show full command`}
++          </Text>
++        </Pressable>
++      ) : null}
+     </View>
+   );
+ }
+@@ -32,5 +74,8 @@ const styles = StyleSheet.create({
+     paddingHorizontal: 10,
+     paddingVertical: 8,
+   },
++  collapsedBlock: { maxHeight: 180, overflow: "hidden" },
+   command: { fontFamily: "Menlo", fontSize: 12.5, lineHeight: 18 },
++  toggle: { alignSelf: "flex-start", paddingVertical: 2 },
++  toggleLabel: { fontSize: 12.5, fontWeight: fontWeight.medium },
+ });
+diff --git a/apps/mobile/components/pig-code/code-chrome.test.tsx b/apps/mobile/components/pig-code/code-chrome.test.tsx
+new file mode 100644
+index 00000000..b6d1be14
+--- /dev/null
++++ b/apps/mobile/components/pig-code/code-chrome.test.tsx
+@@ -0,0 +1,151 @@
++// @vitest-environment jsdom
++
++import type { ReactNode } from "react";
++import { act } from "react";
++import type { Root } from "react-dom/client";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++
++vi.mock("react-native", async () => {
++  const { createElement } = await import("react");
++  const flattenStyle = (style: unknown): Record<string, unknown> => {
++    if (!style) return {};
++    if (Array.isArray(style)) return Object.assign({}, ...style.map(flattenStyle));
++    return typeof style === "object" ? (style as Record<string, unknown>) : {};
++  };
++  return {
++    Pressable: ({ children }: { children?: ReactNode }) => createElement("button", null, children),
++    StyleSheet: {
++      create: <T,>(styles: T) => styles,
++      hairlineWidth: 1,
++    },
++    Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
++    View: ({
++      children,
++      style,
++      testID,
++    }: {
++      children?: ReactNode;
++      style?: unknown;
++      testID?: string;
++    }) =>
++      createElement(
++        "div",
++        {
++          "data-testid": testID,
++          "data-style": JSON.stringify(flattenStyle(style)),
++        },
++        children,
++      ),
++  };
++});
++
++vi.mock("react-native-safe-area-context", () => ({
++  useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }),
++}));
++
++vi.mock("react-native-svg", async () => {
++  const { createElement } = await import("react");
++  return {
++    default: ({ children }: { children?: ReactNode }) => createElement("svg", null, children),
++    Defs: ({ children }: { children?: ReactNode }) => createElement("defs", null, children),
++    LinearGradient: ({ children, id }: { children?: ReactNode; id?: string }) =>
++      createElement("linearGradient", { "data-id": id }, children),
++    Rect: () => createElement("rect", null),
++    Stop: ({
++      offset,
++      stopOpacity,
++      stopColor,
++    }: {
++      offset?: number;
++      stopOpacity?: number;
++      stopColor?: string;
++    }) =>
++      createElement("stop", {
++        "data-offset": String(offset),
++        "data-opacity": String(stopOpacity),
++        "data-color": stopColor,
++      }),
++  };
++});
++
++vi.mock("../native/native-symbol", () => ({ NativeSymbol: () => null }));
++
++vi.mock("../../lib/native/native", () => ({
++  useMobileTokens: () => ({
++    background: "#ffffff",
++    border: "#dddddd",
++    foreground: "#111111",
++    mutedForeground: "#666666",
++    card: "#ffffff",
++    muted: "#eeeeee",
++  }),
++}));
++
++import {
++  PIG_CODE_HEADER_HEIGHT,
++  PIG_CODE_TOP_FADE_INSET,
++  PIG_CODE_TOP_FADE_LENGTH,
++  PigCodeHeader,
++  PigCodeTopFade,
++  pigCodeTopFadeStops,
++} from "./code-chrome";
++
++let root: Root;
++let container: HTMLDivElement;
++
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  container = document.createElement("div");
++  root = createRoot(container);
++});
++
++afterEach(async () => {
++  await act(async () => root.unmount());
++  vi.unstubAllGlobals();
++});
++
++const styleOf = (node: Element | null) =>
++  JSON.parse(node?.getAttribute("data-style") ?? "{}") as Record<string, unknown>;
++
++it("keeps the top fade solid past the header bottom, then fades over 32pt", () => {
++  const solid = 59 + PIG_CODE_TOP_FADE_INSET;
++  const fade = PIG_CODE_TOP_FADE_LENGTH;
++  expect(fade).toBeGreaterThanOrEqual(28);
++  expect(fade).toBeLessThanOrEqual(36);
++  // Solid band reaches at least the bottom of the 44pt header controls (59 + 54).
++  expect(solid).toBeGreaterThanOrEqual(59 + PIG_CODE_HEADER_HEIGHT);
++  const stops = pigCodeTopFadeStops(solid, fade);
++  expect(stops[0]).toEqual({ offset: 0, opacity: 1 });
++  expect(stops[1]).toEqual({ offset: solid / (solid + fade), opacity: 1 });
++  expect(stops.at(-1)).toEqual({ offset: 1, opacity: 0 });
++  for (let index = 1; index < stops.length; index += 1) {
++    expect(stops[index]!.offset).toBeGreaterThanOrEqual(stops[index - 1]!.offset);
++    expect(stops[index]!.opacity).toBeLessThanOrEqual(stops[index - 1]!.opacity);
++  }
++});
++
++it("paints the fade above scroll content and below the header", async () => {
++  await act(async () => root.render(<PigCodeTopFade id="test-fade" />));
++  const fade = container.querySelector('[data-testid="pig-code-top-fade"]')!;
++  const fadeStyle = styleOf(fade);
++  expect(fadeStyle.position).toBe("absolute");
++  expect(fadeStyle.top).toBe(0);
++  expect(fadeStyle.zIndex).toBeGreaterThan(0);
++  expect(fadeStyle.height).toBe(59 + PIG_CODE_TOP_FADE_INSET + PIG_CODE_TOP_FADE_LENGTH);
++  const stops = [...container.querySelectorAll("stop")];
++  expect(stops.length).toBeGreaterThanOrEqual(4);
++  expect(stops[0]!.getAttribute("data-color")).toBe("#ffffff");
++  expect(stops[0]!.getAttribute("data-opacity")).toBe("1");
++  expect(stops[1]!.getAttribute("data-opacity")).toBe("1");
++  expect(stops.at(-1)!.getAttribute("data-opacity")).toBe("0");
++
++  await act(async () => root.render(<PigCodeHeader title="Build notes" />));
++  const header = container.querySelector('[data-testid="pig-code-header"]')!;
++  const headerStyle = styleOf(header);
++  expect(headerStyle.zIndex).toBeGreaterThan(Number(fadeStyle.zIndex));
++  expect(headerStyle.paddingTop).toBe(63);
++  // Header row bottom sits inside the solid part of the fade.
++  const headerBottom = 63 + 44 + 6;
++  expect(headerBottom).toBeLessThanOrEqual(Number(fadeStyle.height));
++});
+diff --git a/apps/mobile/components/pig-code/code-chrome.tsx b/apps/mobile/components/pig-code/code-chrome.tsx
+index e031052d..eb6aa83d 100644
+--- a/apps/mobile/components/pig-code/code-chrome.tsx
++++ b/apps/mobile/components/pig-code/code-chrome.tsx
+@@ -7,26 +7,61 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+ import { useMobileTokens } from "../../lib/native/native";
+ import { NativeSymbol } from "../native/native-symbol";
+ 
+-/** Page colour dissolving under a floating Pig Code header so scrolled text never meets a hard edge. */
++/** Space the floating header rows take below the status bar (4 + 44 + 6). */
++export const PIG_CODE_HEADER_HEIGHT = 54;
++/** Fully opaque band below the status bar: the whole header plus 2pt of slack. */
++export const PIG_CODE_TOP_FADE_INSET = 56;
++/** How far the solid band fades out below the header. */
++export const PIG_CODE_TOP_FADE_LENGTH = 32;
++
++export type PigCodeTopFadeStop = { offset: number; opacity: number };
++
++/** Solid through the header, then a smooth fade to transparent. Pure so tests can check it. */
++export function pigCodeTopFadeStops(solid: number, fade: number): PigCodeTopFadeStop[] {
++  const total = Math.max(solid + fade, 1);
++  const ratio = (fraction: number) => Math.min(1, Math.max(0, (solid + fade * fraction) / total));
++  return [
++    { offset: 0, opacity: 1 },
++    { offset: Math.min(1, solid / total), opacity: 1 },
++    { offset: ratio(0.35), opacity: 0.68 },
++    { offset: ratio(0.7), opacity: 0.24 },
++    { offset: 1, opacity: 0 },
++  ];
++}
++
++/**
++ * Page colour dissolving under a floating Pig Code header so scrolled text never meets a hard edge.
++ * It sits above the scroll content (zIndex 4, below the header's 5) and stays fully opaque down to
++ * the bottom of the header controls before fading out over 32pt.
++ */
+ export function PigCodeTopFade({
+-  height = 132,
+   id = "pig-code-top-fade",
+   color,
++  top,
+ }: {
+-  height?: number;
+   id?: string;
+   color?: string;
++  /** Status-bar inset; defaults to the live safe-area inset. */
++  top?: number;
+ }) {
+   const tokens = chatPalette(useMobileTokens());
++  const insets = useSafeAreaInsets();
+   const fill = color ?? String(tokens.background);
++  const solid = (top ?? insets.top) + PIG_CODE_TOP_FADE_INSET;
++  const fade = PIG_CODE_TOP_FADE_LENGTH;
++  const stops = pigCodeTopFadeStops(solid, fade);
+   return (
+-    <View pointerEvents="none" style={[styles.fade, { height }]}>
++    <View
++      pointerEvents="none"
++      testID="pig-code-top-fade"
++      style={[styles.fade, { height: solid + fade }]}
++    >
+       <Svg width="100%" height="100%">
+         <Defs>
+           <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+-            <Stop offset="0" stopColor={fill} stopOpacity={1} />
+-            <Stop offset="0.55" stopColor={fill} stopOpacity={0.95} />
+-            <Stop offset="1" stopColor={fill} stopOpacity={0} />
++            {stops.map((stop, index) => (
++              <Stop key={index} offset={stop.offset} stopColor={fill} stopOpacity={stop.opacity} />
++            ))}
+           </LinearGradient>
+         </Defs>
+         <Rect width="100%" height="100%" fill={`url(#${id})`} />
+@@ -130,7 +165,11 @@ export function PigCodeHeader({
+     </View>
+   );
+   return (
+-    <View pointerEvents="box-none" style={[styles.header, { paddingTop: insets.top + 4 }]}>
++    <View
++      pointerEvents="box-none"
++      testID="pig-code-header"
++      style={[styles.header, { paddingTop: insets.top + 4 }]}
++    >
+       <View style={styles.headerRow}>
+         {onBack ? (
+           <Pressable
+@@ -211,7 +250,7 @@ export function PigCodeNotice({ notice, top }: { notice: string | null; top: num
+ 
+ const styles = StyleSheet.create({
+   flex: { flex: 1, minWidth: 0 },
+-  fade: { position: "absolute", left: 0, right: 0, top: 0 },
++  fade: { position: "absolute", left: 0, right: 0, top: 0, zIndex: 4 },
+   header: { position: "absolute", left: 0, right: 0, top: 0, zIndex: 5 },
+   headerRow: {
+     flexDirection: "row",
+diff --git a/apps/mobile/components/pig-code/code-composer.tsx b/apps/mobile/components/pig-code/code-composer.tsx
+index f63441a7..0297dd26 100644
+--- a/apps/mobile/components/pig-code/code-composer.tsx
++++ b/apps/mobile/components/pig-code/code-composer.tsx
+@@ -3,7 +3,7 @@ import type { PigCodeAttachment, PigCodeWorkspace } from "@rakazo/contracts";
+ import { newClientId } from "@rakazo/core";
+ import { chatPalette, fontWeight, typeScale } from "@rakazo/ui-tokens";
+ import type { Ref } from "react";
+-import { useRef, useState } from "react";
++import { useEffect, useRef, useState } from "react";
+ import type { TextInputInstance } from "react-native";
+ import {
+   ActivityIndicator,
+@@ -88,14 +88,52 @@ export function CodeComposer({
+   const agents = CODE_AGENTS.filter((key) => status?.agents.includes(key));
+   const effectiveCatalog =
+     catalog ?? modelCatalog(null, status?.agents ?? ([] as CodeStatus["agents"]));
+-  const [agent, setAgent] = useState<CodeAgent>(() => agents[0] ?? "codex");
+-  const activeAgent =
+-    CODE_AGENTS.includes(agent) && agents.includes(agent) ? agent : (agents[0] ?? agent);
++  // Build 78: a follow-up belongs to the thread's own agent, and a new task starts on the first
++  // agent the bridge lists (Codex) rather than the rail's display order (antigravity first).
++  const preferredAgent: CodeAgent = (() => {
++    const fromThread =
++      thread?.agent && agents.includes(thread.agent as CodeAgent)
++        ? (thread.agent as CodeAgent)
++        : undefined;
++    const fromStatus = status?.agents?.find((key): key is CodeAgent =>
++      agents.includes(key as CodeAgent),
++    );
++    return fromThread ?? fromStatus ?? agents[0] ?? "codex";
++  })();
++  const [agent, setAgent] = useState<CodeAgent>(preferredAgent);
++  const activeAgent = agents.includes(agent) ? agent : preferredAgent;
+   const entry = agentCatalog(effectiveCatalog, activeAgent);
+   const [selection, setSelection] = useState<CodeSelection>(() =>
+-    defaultSelection(agentCatalog(effectiveCatalog, agents[0])),
++    defaultSelection(agentCatalog(effectiveCatalog, preferredAgent)),
+   );
+   const [customProviderId, setCustomProviderId] = useState<string | undefined>(undefined);
++  // Keep the chosen model/options valid when the real catalog arrives after the fallback one.
++  useEffect(() => {
++    if (customProviderId) return;
++    const current = agentCatalog(effectiveCatalog, activeAgent);
++    if (!current) return;
++    if (!current.models.some((model) => model.id === selection.model)) {
++      setSelection(defaultSelection(current));
++      return;
++    }
++    const groups = optionGroupsFor(current, selection.model);
++    const values: Record<string, string> = {};
++    let changed = false;
++    for (const group of groups) {
++      const raw = selection.values[group.id];
++      const valid = raw && group.choices.some((choice) => choice.id === raw && !choice.disabled);
++      const next =
++        (valid ? raw : "") ||
++        group.defaultValue ||
++        group.choices.find((choice) => !choice.disabled)?.id ||
++        "";
++      values[group.id] = next;
++      if (next !== raw) changed = true;
++    }
++    if (changed || Object.keys(values).length !== Object.keys(selection.values).length) {
++      setSelection({ model: selection.model, values });
++    }
++  }, [activeAgent, customProviderId, effectiveCatalog, selection.model, selection.values]);
+   const [favoriteOverrides, setFavoriteOverrides] = useState<Record<string, boolean>>({});
+   const [prompt, setPrompt] = useState("");
+   const [plusOpen, setPlusOpen] = useState(false);
+diff --git a/apps/mobile/components/pig-code/model-options-sheet.tsx b/apps/mobile/components/pig-code/model-options-sheet.tsx
+index 5ed7a301..37907e89 100644
+--- a/apps/mobile/components/pig-code/model-options-sheet.tsx
++++ b/apps/mobile/components/pig-code/model-options-sheet.tsx
+@@ -195,6 +195,7 @@ export function ModelOptionsSheet({
+   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+   const [openGroup, setOpenGroup] = useState<string | null>(null);
+   const [search, setSearch] = useState("");
++  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+   const source = sources.find((item) => item.key === sourceKey) ?? sources[1] ?? sources[0]!;
+   const query = search.trim().toLowerCase();
+   const sourceRows = rowsForSource(source, catalog, customProviders, agents);
+@@ -218,14 +219,33 @@ export function ModelOptionsSheet({
+     source.kind === "favorites" ? visible.filter((row) => row.favorite) : visible;
+   const shown = query || expanded[source.key] ? favoritesOnly : favoritesOnly.slice(0, 4);
+   const hidden = favoritesOnly.length - shown.length;
+-  const selectedEntry = allRows.find(
++  const selectionRow = withFavorite.find(
+     (row) =>
+       row.id === selection.model &&
+       (row.customProviderId ?? "") === (selection.customProviderId ?? ""),
+   );
+-  const targetAgent = (selectedEntry?.agent ?? selection.agent ?? agents[0]) as CodeAgent;
+-  const selectedCatalog = agentCatalog(catalog, targetAgent);
+-  const groups = selectedEntry?.custom ? [] : optionGroupsFor(selectedCatalog, selection.model);
++  // Build 78: the option list always comes from the model actually focused in this sheet, using
++  // that model's own `options` array. A thread panel stays on its own agent's model instead of
++  // showing another agent's (stale) selection values next to a different model list.
++  const focusedRow =
++    favoritesOnly.find((row) => row.key === focusedKey) ??
++    favoritesOnly.find((row) => row.key === selectionRow?.key) ??
++    favoritesOnly.find((row) => row.isDefault) ??
++    favoritesOnly[0];
++  const editable = mode !== "thread" && !!selectionRow && focusedRow?.key === selectionRow.key;
++  const groups = focusedRow?.custom ? [] : (focusedRow?.optionGroups ?? []);
++  const valueFor = (group: CodeOptionGroup) => {
++    const raw =
++      selectionRow && focusedRow?.key === selectionRow.key ? selection.values[group.id] : undefined;
++    const valid = raw ? group.choices.find((choice) => choice.id === raw) : undefined;
++    if (valid) return valid.id;
++    return (
++      group.defaultValue ||
++      group.choices.find((choice) => !choice.disabled)?.id ||
++      group.choices[0]?.id ||
++      ""
++    );
++  };
+   const sourceLabel = source.kind === "favorites" ? t`Favorites` : source.label;
+ 
+   return (
+@@ -261,6 +281,7 @@ export function ModelOptionsSheet({
+                     onPress={() => {
+                       hapticSelection();
+                       setSourceKey(item.key);
++                      setFocusedKey(null);
+                       setOpenGroup(null);
+                       setSearch("");
+                     }}
+@@ -297,21 +318,25 @@ export function ModelOptionsSheet({
+                 keyboardShouldPersistTaps="handled"
+               >
+                 {shown.map((row) => {
+-                  const active =
+-                    row.id === selection.model &&
+-                    (row.customProviderId ?? "") === (selection.customProviderId ?? "");
++                  const active = mode !== "thread" && row.key === selectionRow?.key;
++                  const focused = row.key === focusedRow?.key;
+                   return (
+                     <View
+                       key={row.key}
+-                      style={[styles.modelRow, active && { backgroundColor: tokens.muted }]}
++                      style={[styles.modelRow, focused && { backgroundColor: tokens.muted }]}
+                     >
+                       <Pressable
+                         accessibilityRole="button"
+                         accessibilityLabel={row.label}
+-                        accessibilityState={{ selected: active, disabled: mode === "thread" }}
+-                        disabled={mode === "thread"}
++                        accessibilityState={{ selected: active }}
+                         onPress={() => {
+                           hapticSelection();
++                          if (mode === "thread") {
++                            // Read-only thread panel: browse each model's own options without
++                            // pretending the follow-up can switch models.
++                            setFocusedKey(row.key);
++                            return;
++                          }
+                           onSelectModel({
+                             agent: row.agent,
+                             model: row.id,
+@@ -388,9 +413,9 @@ export function ModelOptionsSheet({
+               </ScrollView>
+               <View style={styles.options}>
+                 <Text style={[styles.section, { color: tokens.mutedForeground }]}>
+-                  {selectedEntry ? `${t`Options`} · ${selectedEntry.label}` : t`Options`}
++                  {focusedRow ? `${t`Options`} · ${focusedRow.label}` : t`Options`}
+                 </Text>
+-                {selectedEntry?.custom ? (
++                {focusedRow?.custom ? (
+                   <Text
+                     testID="new-task-custom-note"
+                     style={[typeScale.caption, { color: tokens.mutedForeground }]}
+@@ -405,16 +430,16 @@ export function ModelOptionsSheet({
+                     ]}
+                   >
+                     {groups.map((group, index) => {
+-                      const current = selection.values[group.id] ?? group.defaultValue;
++                      const current = valueFor(group);
+                       const choice = group.choices.find((item) => item.id === current);
+-                      const open = openGroup === group.id;
++                      const open = editable && openGroup === group.id;
+                       return (
+                         <View key={group.id}>
+                           <Pressable
+                             accessibilityRole="button"
+                             accessibilityLabel={`${group.label}: ${choice?.label ?? current}`}
+-                            accessibilityState={{ expanded: open }}
+-                            disabled={mode === "thread"}
++                            accessibilityState={{ expanded: open, disabled: !editable }}
++                            disabled={!editable}
+                             onPress={() => {
+                               hapticSelection();
+                               setOpenGroup(open ? null : group.id);
+@@ -436,12 +461,14 @@ export function ModelOptionsSheet({
+                             >
+                               {choice?.label ?? current}
+                             </Text>
+-                            <NativeSymbol
+-                              ios="chevron.up.chevron.down"
+-                              android="chevron-expand"
+-                              size={12}
+-                              color={tokens.mutedForeground}
+-                            />
++                            {editable ? (
++                              <NativeSymbol
++                                ios="chevron.up.chevron.down"
++                                android="chevron-expand"
++                                size={12}
++                                color={tokens.mutedForeground}
++                              />
++                            ) : null}
+                           </Pressable>
+                           {open
+                             ? group.choices.map((item) => (
+@@ -482,28 +509,28 @@ export function ModelOptionsSheet({
+                     })}
+                     {groups.length === 0 ? (
+                       <Text
++                        testID="pig-code-model-no-options"
+                         style={[
+                           typeScale.footnote,
+                           styles.noOptions,
+                           { color: tokens.mutedForeground },
+                         ]}
+                       >
+-                        {mode === "thread"
+-                          ? t`Model choices for follow-ups need the server bridge upgrade.`
+-                          : t`Options need the server upgrade (up108).`}
++                        {t`This model has no configurable options.`}
+                       </Text>
+                     ) : null}
+                   </View>
+                 )}
+                 {mode === "thread" ? (
+                   <Text
++                    testID="pig-code-thread-model-note"
+                     style={[
+                       typeScale.caption,
+                       styles.threadNote,
+                       { color: tokens.mutedForeground },
+                     ]}
+                   >
+-                    {t`Model choices for follow-ups need the server bridge upgrade.`}
++                    {t`Follow-ups keep this session's settings. Start a new session to change models.`}
+                   </Text>
+                 ) : null}
+               </View>
+diff --git a/apps/mobile/components/pig-code/new-task-sheet.test.tsx b/apps/mobile/components/pig-code/new-task-sheet.test.tsx
+index 2864bc77..83bd0713 100644
+--- a/apps/mobile/components/pig-code/new-task-sheet.test.tsx
++++ b/apps/mobile/components/pig-code/new-task-sheet.test.tsx
+@@ -453,6 +453,65 @@ describe("NewTaskSheet (Build 77 full-screen new session)", () => {
+     await press("Reasoning effort: Ultra");
+   });
+ 
++  it("keeps all four Codex option groups with real default/priority/persistent values", async () => {
++    const realCatalog = modelCatalog(
++      {
++        runtimeMode: "full-access",
++        allowedRuntimeModes: [...allModes],
++        agents: [
++          {
++            agent: "codex",
++            providerInstanceId: "codex",
++            displayName: "Codex",
++            defaultModel: "gpt-6.3-astra",
++            omittedModels: 5,
++            runtimeModes: null,
++            allowedRuntimeModes: [...allModes],
++            models: [
++              {
++                id: "gpt-6.3-astra",
++                label: null,
++                favorite: false,
++                options: [
++                  {
++                    id: "reasoningEffort",
++                    values: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
++                    default: "medium",
++                  },
++                  { id: "serviceTier", values: ["default", "priority"], default: "default" },
++                  { id: "cyberAccessProgram", values: ["standard"], default: "standard" },
++                ],
++              },
++            ],
++          },
++        ],
++      },
++      ["codex"],
++    );
++    await render({ catalog: realCatalog });
++    await press("Model and options");
++    expect(container.textContent).toContain("Options · gpt-6.3-astra");
++    expect(buttons("Reasoning effort: Medium")).toHaveLength(1);
++    expect(buttons("Service Tier: Default")).toHaveLength(1);
++    expect(buttons("Cyber Access: Standard")).toHaveLength(1);
++    expect(buttons("Runtime: Full access")).toHaveLength(1);
++    await press("Reasoning effort: Medium");
++    expect(buttons("Reasoning effort · Persistent")).toHaveLength(1);
++    await press("Reasoning effort · Persistent");
++    await press("Close");
++    typeInto("Deep dive");
++    await press("Send");
++    const start = rpc.mock.calls.find(([path]) => path === "pigCode/threadStart")?.[1] as Record<
++      string,
++      unknown
++    >;
++    expect(start.options).toMatchObject({
++      reasoningEffort: "persistent",
++      serviceTier: "default",
++      cyberAccessProgram: "standard",
++    });
++  });
++
+   it("picks a custom endpoint model and sends only model + customProviderId", async () => {
+     await render();
+     await press("Model and options");
+diff --git a/apps/mobile/components/pig-code/new-task-sheet.tsx b/apps/mobile/components/pig-code/new-task-sheet.tsx
+index dd5c9f3d..e9ba7219 100644
+--- a/apps/mobile/components/pig-code/new-task-sheet.tsx
++++ b/apps/mobile/components/pig-code/new-task-sheet.tsx
+@@ -28,7 +28,12 @@ import type { CodeStatus } from "../../lib/pig-code/model";
+ import { useSave } from "../../lib/query/query";
+ import { useScreenQuery } from "../../lib/query/screen-query";
+ import { NativeSymbol } from "../native/native-symbol";
+-import { PigCodeHeader, PigCodeNotice, PigCodeTopFade } from "./code-chrome";
++import {
++  PIG_CODE_HEADER_HEIGHT,
++  PigCodeHeader,
++  PigCodeNotice,
++  PigCodeTopFade,
++} from "./code-chrome";
+ import { CodeComposer } from "./code-composer";
+ import { AddProjectPage, ProjectPicker } from "./project-picker";
+ 
+@@ -158,7 +163,7 @@ export function NewTaskSheet({
+               keyboardPad,
+             ]}
+           >
+-            <PigCodeTopFade id="pig-code-new-session-fade" height={insets.top + 124} />
++            <PigCodeTopFade id="pig-code-new-session-fade" />
+             <PigCodeHeader
+               title={t`New session`}
+               onBack={goBack}
+@@ -189,7 +194,9 @@ export function NewTaskSheet({
+                 },
+               ]}
+             />
+-            <View style={[styles.compose, { paddingTop: insets.top + 76 }]}>
++            <View
++              style={[styles.compose, { paddingTop: insets.top + PIG_CODE_HEADER_HEIGHT + 22 }]}
++            >
+               <View style={styles.hero}>
+                 <Text style={[styles.heroLead, { color: tokens.foreground }]}>{t`Build in`}</Text>
+                 <Text style={[styles.heroMain, { color: tokens.foreground }]}>
+diff --git a/apps/mobile/components/pig-code/pig-code-pane.test.tsx b/apps/mobile/components/pig-code/pig-code-pane.test.tsx
+index e3a83e9a..b23f32b1 100644
+--- a/apps/mobile/components/pig-code/pig-code-pane.test.tsx
++++ b/apps/mobile/components/pig-code/pig-code-pane.test.tsx
+@@ -548,6 +548,105 @@ it("filters No project threads with projectId null", async () => {
+   ]);
+ });
+ 
++it("shows the thread agent's full four Codex option groups instead of another agent's stale ones", async () => {
++  const fallback = rpc.getMockImplementation()!;
++  const allModes = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
++  rpc.mockImplementation(async (path: string, input?: Record<string, unknown>) => {
++    if (path === "pigCode/status") {
++      return {
++        configured: true,
++        online: true,
++        t3Online: true,
++        writeEnabled: true,
++        agents: ["codex", "claude-code", "antigravity"],
++        load1m: null,
++        diskFreeBytes: null,
++      };
++    }
++    if (path === "pigCode/models") {
++      return {
++        configured: true,
++        runtimeMode: "full-access",
++        allowedRuntimeModes: [...allModes],
++        agents: [
++          {
++            agent: "codex",
++            providerInstanceId: "codex",
++            displayName: "Codex",
++            defaultModel: "gpt-6.3-astra",
++            omittedModels: 5,
++            runtimeModes: null,
++            allowedRuntimeModes: [...allModes],
++            models: [
++              {
++                id: "gpt-6.3-astra",
++                label: null,
++                favorite: false,
++                options: [
++                  {
++                    id: "reasoningEffort",
++                    values: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
++                    default: "medium",
++                  },
++                  { id: "serviceTier", values: ["default", "priority"], default: "default" },
++                  { id: "cyberAccessProgram", values: ["standard"], default: "standard" },
++                ],
++              },
++              { id: "gpt-6.2-sol", label: "6.2 Sol", favorite: false, options: [] },
++            ],
++          },
++          {
++            agent: "antigravity",
++            providerInstanceId: "antigravity",
++            displayName: "Antigravity",
++            defaultModel: "gemini-helium",
++            omittedModels: 0,
++            runtimeModes: [...allModes],
++            allowedRuntimeModes: [...allModes],
++            models: [
++              {
++                id: "gemini-helium",
++                label: "Gemini Helium",
++                favorite: false,
++                options: [
++                  {
++                    id: "thought_level",
++                    values: ["low", "medium", "high", "xhigh"],
++                    default: "high",
++                  },
++                ],
++              },
++            ],
++          },
++        ],
++      };
++    }
++    return fallback(path, input);
++  });
++  await render();
++  await act(async () => button("Build notes").click());
++  await act(flush);
++  await pressLast("Model and options");
++  // Build 77 defaulted the thread composer to antigravity (first in rail order), so the Codex
++  // tab showed antigravity's 2 groups (High + Full access) and missed Service Tier / Cyber Access.
++  expect(container.textContent).toContain("Options · gpt-6.3-astra");
++  expect(button("Reasoning effort: Medium")).toBeTruthy();
++  expect(button("Service Tier: Default")).toBeTruthy();
++  expect(button("Cyber Access: Standard")).toBeTruthy();
++  expect(button("Runtime: Full access")).toBeTruthy();
++  expect(button("Reasoning effort: High")).toBeUndefined();
++  expect(container.textContent).toContain(
++    "Follow-ups keep this session's settings. Start a new session to change models.",
++  );
++
++  // Browsing the Antigravity rail shows that model's own single effort group + runtime.
++  await pressLast("Antigravity");
++  expect(container.textContent).toContain("Options · Gemini Helium");
++  expect(button("Reasoning effort: High")).toBeTruthy();
++  expect(button("Service Tier: Default")).toBeUndefined();
++  expect(button("Cyber Access: Standard")).toBeUndefined();
++});
++
+ it("targets the previewed thread for follow-ups without launching a new task", async () => {
+   await render();
+   await act(async () => button("Build notes").click());
+diff --git a/apps/mobile/components/pig-code/pig-code-pane.tsx b/apps/mobile/components/pig-code/pig-code-pane.tsx
+index 289c5570..16ab7226 100644
+--- a/apps/mobile/components/pig-code/pig-code-pane.tsx
++++ b/apps/mobile/components/pig-code/pig-code-pane.tsx
+@@ -1,7 +1,7 @@
+ import { ph } from "@lingui/core/macro";
+ import { useLingui } from "@lingui/react/macro";
+ import { chatPalette, fontWeight, typeScale } from "@rakazo/ui-tokens";
+-import { useEffect, useRef, useState } from "react";
++import { useEffect, useMemo, useRef, useState } from "react";
+ import type { TextInputInstance } from "react-native";
+ import {
+   ActivityIndicator,
+@@ -274,9 +274,9 @@ export function PigCodePane({
+         },
+       ]
+     : list;
+-  const catalog = modelCatalog(
+-    online && !models.isError ? models.data : undefined,
+-    host?.agents ?? [],
++  const catalog = useMemo(
++    () => modelCatalog(online && !models.isError ? models.data : undefined, host?.agents ?? []),
++    [online, models.isError, models.data, host?.agents],
+   );
+   const accounts = codeAccounts(
+     online && !accountsQuery.isError ? accountsQuery.data : undefined,
+diff --git a/apps/mobile/components/pig-code/project-picker.tsx b/apps/mobile/components/pig-code/project-picker.tsx
+index a0887d90..54f5a844 100644
+--- a/apps/mobile/components/pig-code/project-picker.tsx
++++ b/apps/mobile/components/pig-code/project-picker.tsx
+@@ -21,7 +21,7 @@ import { projectBadge } from "../../lib/pig-code/palette";
+ import { useSave } from "../../lib/query/query";
+ import { useScreenQuery } from "../../lib/query/screen-query";
+ import { NativeSymbol } from "../native/native-symbol";
+-import { PigCodeHeader, PigCodeTopFade } from "./code-chrome";
++import { PIG_CODE_HEADER_HEIGHT, PigCodeHeader, PigCodeTopFade } from "./code-chrome";
+ 
+ /** T3-style project chooser: `No project` first, then projects with initials badges and search. */
+ export function ProjectPicker({
+@@ -48,7 +48,7 @@ export function ProjectPicker({
+   );
+   return (
+     <View style={[styles.flex, { backgroundColor: tokens.background }]}>
+-      <PigCodeTopFade id="pig-code-projects-fade" height={insets.top + 116} />
++      <PigCodeTopFade id="pig-code-projects-fade" />
+       <PigCodeHeader
+         title={t`Choose project`}
+         onBack={onBack}
+@@ -71,7 +71,10 @@ export function ProjectPicker({
+         keyboardShouldPersistTaps="handled"
+         contentContainerStyle={[
+           styles.content,
+-          { paddingTop: insets.top + 68, paddingBottom: insets.bottom + 104 },
++          {
++            paddingTop: insets.top + PIG_CODE_HEADER_HEIGHT + 14,
++            paddingBottom: insets.bottom + 104,
++          },
+         ]}
+       >
+         <Pressable
+@@ -381,14 +384,17 @@ export function AddProjectPage({
+ 
+   return (
+     <View style={[styles.flex, { backgroundColor: tokens.background }]}>
+-      <PigCodeTopFade id="pig-code-add-project-fade" height={insets.top + 116} />
++      <PigCodeTopFade id="pig-code-add-project-fade" />
+       <PigCodeHeader title={titleMap[mode]} onBack={onHeaderBack} />
+       <ScrollView
+         showsVerticalScrollIndicator={false}
+         keyboardShouldPersistTaps="handled"
+         contentContainerStyle={[
+           styles.content,
+-          { paddingTop: insets.top + 68, paddingBottom: insets.bottom + 24 },
++          {
++            paddingTop: insets.top + PIG_CODE_HEADER_HEIGHT + 14,
++            paddingBottom: insets.bottom + 24,
++          },
+         ]}
+       >
+         {mode === "menu" ? (
+diff --git a/apps/mobile/components/pig-code/thread-sheet.test.tsx b/apps/mobile/components/pig-code/thread-sheet.test.tsx
+new file mode 100644
+index 00000000..584da3b0
+--- /dev/null
++++ b/apps/mobile/components/pig-code/thread-sheet.test.tsx
+@@ -0,0 +1,288 @@
++// @vitest-environment jsdom
++
++import type { ReactNode } from "react";
++import { act } from "react";
++import type { Root } from "react-dom/client";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++
++const keyboard = vi.hoisted(() => ({ height: 0, progress: 0 }));
++const dismiss = vi.hoisted(() => vi.fn());
++
++const flattenStyle = (style: unknown): Record<string, unknown> => {
++  if (!style) return {};
++  if (Array.isArray(style)) return Object.assign({}, ...style.map(flattenStyle));
++  return typeof style === "object" ? (style as Record<string, unknown>) : {};
++};
++
++vi.mock("react-native", async () => {
++  const { createElement } = await import("react");
++  const flatten = (style: unknown): Record<string, unknown> => {
++    if (!style) return {};
++    if (Array.isArray(style)) return Object.assign({}, ...style.map(flatten));
++    if (typeof style === "function")
++      return flatten((style as (state: { pressed: boolean }) => unknown)({ pressed: false }));
++    return typeof style === "object" ? (style as Record<string, unknown>) : {};
++  };
++  const host =
++    (tag: string) =>
++    ({
++      children,
++      style,
++      contentContainerStyle,
++      testID,
++      accessibilityLabel,
++      onPress,
++      disabled,
++    }: {
++      children?: ReactNode;
++      style?: unknown;
++      contentContainerStyle?: unknown;
++      testID?: string;
++      accessibilityLabel?: string;
++      onPress?: () => void;
++      disabled?: boolean;
++    }) =>
++      createElement(
++        tag,
++        {
++          "data-testid": testID,
++          "data-style": JSON.stringify(flatten(style)),
++          ...(contentContainerStyle
++            ? { "data-content-style": JSON.stringify(flatten(contentContainerStyle)) }
++            : {}),
++          ...(accessibilityLabel ? { "aria-label": accessibilityLabel } : {}),
++          ...(tag === "button" ? { type: "button", onClick: onPress, disabled } : {}),
++        },
++        children,
++      );
++  return {
++    ActivityIndicator: () => createElement("span", null, "loading"),
++    Image: host("img"),
++    Keyboard: { dismiss },
++    Modal: host("div"),
++    Pressable: host("button"),
++    ScrollView: host("div"),
++    Share: { share: vi.fn(async () => undefined) },
++    StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
++    Text: host("span"),
++    View: host("div"),
++  };
++});
++
++vi.mock("react-native-safe-area-context", () => ({
++  useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }),
++}));
++
++vi.mock("react-native-keyboard-controller", () => ({
++  useReanimatedKeyboardAnimation: () => ({
++    height: {
++      get value() {
++        return keyboard.height;
++      },
++    },
++    progress: {
++      get value() {
++        return keyboard.progress;
++      },
++    },
++  }),
++}));
++
++vi.mock("react-native-reanimated", async () => {
++  const { createElement } = await import("react");
++  return {
++    default: {
++      View: ({
++        children,
++        style,
++        testID,
++      }: {
++        children?: ReactNode;
++        style?: unknown;
++        testID?: string;
++      }) =>
++        createElement(
++          "div",
++          {
++            "data-testid": testID,
++            "data-style": JSON.stringify(flattenStyle(style)),
++          },
++          children,
++        ),
++    },
++    useAnimatedStyle: (updater: () => Record<string, unknown>) => updater(),
++  };
++});
++
++vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => true) }));
++vi.mock("../../lib/inbox/activity", () => ({ formatActivityRelativeTime: () => "now" }));
++vi.mock("../../lib/native/haptics", () => ({ hapticSelection: vi.fn() }));
++vi.mock("../../lib/native/native", () => ({
++  useMobileTokens: () => ({
++    background: "#ffffff",
++    card: "#ffffff",
++    border: "#dddddd",
++    foreground: "#111111",
++    muted: "#eeeeee",
++    mutedForeground: "#666666",
++    primary: "#111111",
++    primaryForeground: "#ffffff",
++    destructive: "#cc0000",
++  }),
++  useDuetTokens: () => ({
++    statusWorkingInk: "#111111",
++    statusWorkingFill: "#eeeeee",
++    starterCardSurface: "#ffffff",
++    starterCardBorder: "#dddddd",
++    workspaceInactiveInk: "#666666",
++  }),
++}));
++vi.mock("../../lib/pig-code/client", () => {
++  const request = (key: string) => ({ queryKey: [key], queryFn: async () => ({}) });
++  return {
++    pigCodeApi: {
++      threadPreview: () => request("threadPreview"),
++      projects: () => request("projects"),
++      threads: () => request("threads"),
++      attachmentBytes: () => request("attachmentBytes"),
++      interruptThread: vi.fn(),
++      archiveThread: vi.fn(),
++    },
++  };
++});
++vi.mock("../../lib/query/query", () => ({
++  useSave: () => ({
++    pending: false,
++    error: null,
++    input: null,
++    reset: vi.fn(),
++    run: vi.fn(),
++  }),
++}));
++vi.mock("../../lib/query/screen-query", () => ({
++  useScreenQuery: () => ({
++    isPending: false,
++    isError: false,
++    data: {
++      messages: [
++        { role: "user", text: "Check the build", updatedAt: "2026-02-01T00:00:00Z" },
++        { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++      ],
++    },
++  }),
++}));
++vi.mock("../bottom-fade", () => ({ BottomFade: () => null }));
++vi.mock("../native/native-symbol", () => ({ NativeSymbol: () => null }));
++vi.mock("./code-composer", async () => {
++  const { createElement } = await import("react");
++  return {
++    CodeComposer: () => createElement("div", { "data-testid": "code-composer" }, "composer"),
++  };
++});
++vi.mock("./code-markdown", async () => {
++  const { createElement } = await import("react");
++  return {
++    CodeMarkdown: ({ text }: { text: string }) => createElement("span", null, text),
++  };
++});
++
++import { CodeThreadSheet } from "./thread-sheet";
++
++let root: Root;
++let container: HTMLDivElement;
++
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  container = document.createElement("div");
++  root = createRoot(container);
++  keyboard.height = 0;
++  keyboard.progress = 0;
++  dismiss.mockReset();
++});
++
++afterEach(async () => {
++  await act(async () => root.unmount());
++  vi.unstubAllGlobals();
++});
++
++const thread = {
++  threadId: "thread:a",
++  projectId: "project:a",
++  title: "Build notes",
++  agent: "codex",
++  status: "completed",
++  updatedAt: "2026-02-01T00:00:00Z",
++  canSend: true,
++  summary: null,
++  branch: null,
++};
++
++const status = {
++  online: true,
++  t3Online: true,
++  writeEnabled: true,
++  agents: ["codex"],
++  load1m: null,
++  diskFreeBytes: null,
++};
++
++async function renderSheet() {
++  await act(async () =>
++    root.render(
++      <CodeThreadSheet
++        target={{ thread: thread as never }}
++        status={status as never}
++        onClose={vi.fn()}
++      />,
++    ),
++  );
++}
++
++const styleOf = (node: Element | null) =>
++  JSON.parse(node?.getAttribute("data-style") ?? "{}") as Record<string, unknown>;
++
++it("keeps the message list clear of the floating header", async () => {
++  await renderSheet();
++  expect(container.querySelector('[data-testid="pig-code-top-fade"]')).not.toBeNull();
++  const scroll = [...container.querySelectorAll("[data-content-style]")].find((node) =>
++    (node.textContent ?? "").includes("Ready for review"),
++  )!;
++  const contentStyle = JSON.parse(scroll.getAttribute("data-content-style") ?? "{}") as Record<
++    string,
++    unknown
++  >;
++  // Safe area (59) + floating header (54) + breathing room.
++  expect(Number(contentStyle.paddingTop)).toBeGreaterThanOrEqual(59 + 54);
++});
++
++it("lifts the composer dock exactly above the keyboard and drops it back to the safe area", async () => {
++  await renderSheet();
++  const dock = () => container.querySelector('[data-testid="pig-code-composer-dock"]')!;
++  const spacer = () => container.querySelector('[data-testid="pig-code-keyboard-spacer"]')!;
++  expect(dock()).not.toBeNull();
++  expect(styleOf(spacer()).height).toBe(0);
++
++  const restStyle = styleOf(dock());
++  expect(restStyle.paddingBottom).toBe(40);
++  expect(restStyle.transform).toEqual([{ translateY: 0 }]);
++
++  // Sogou keyboard: 336pt tall including its toolbar row.
++  keyboard.height = -336;
++  keyboard.progress = 1;
++  await renderSheet();
++  const upStyle = styleOf(dock());
++  expect(upStyle.paddingBottom).toBe(6);
++  expect(upStyle.transform).toEqual([{ translateY: -330 }]);
++  // Composer bottom (padding + lift) sits exactly at the keyboard's top edge.
++  expect(Number(upStyle.paddingBottom) + 330).toBe(336);
++  expect(styleOf(spacer()).height).toBe(336);
++
++  keyboard.height = 0;
++  keyboard.progress = 0;
++  await renderSheet();
++  expect(styleOf(dock()).paddingBottom).toBe(40);
++  expect(styleOf(spacer()).height).toBe(0);
++  // No Keyboard.dismiss churn from re-rendering while the keyboard moves.
++  expect(dismiss).not.toHaveBeenCalled();
++});
+diff --git a/apps/mobile/components/pig-code/thread-sheet.tsx b/apps/mobile/components/pig-code/thread-sheet.tsx
+index 4e2ddb8b..9c7c33ec 100644
+--- a/apps/mobile/components/pig-code/thread-sheet.tsx
++++ b/apps/mobile/components/pig-code/thread-sheet.tsx
+@@ -14,6 +14,8 @@ import {
+   Text,
+   View,
+ } from "react-native";
++import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
++import Animated, { useAnimatedStyle } from "react-native-reanimated";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { formatActivityRelativeTime } from "../../lib/inbox/activity";
+ import { hapticSelection } from "../../lib/native/haptics";
+@@ -29,7 +31,12 @@ import { useSave } from "../../lib/query/query";
+ import { useScreenQuery } from "../../lib/query/screen-query";
+ import { BottomFade } from "../bottom-fade";
+ import { NativeSymbol } from "../native/native-symbol";
+-import { PigCodeHeader, PigCodeNotice, PigCodeTopFade } from "./code-chrome";
++import {
++  PIG_CODE_HEADER_HEIGHT,
++  PigCodeHeader,
++  PigCodeNotice,
++  PigCodeTopFade,
++} from "./code-chrome";
+ import { CodeComposer } from "./code-composer";
+ import { CodeMarkdown } from "./code-markdown";
+ 
+@@ -238,6 +245,28 @@ export function CodeThreadSheet({
+   const tokens = chatPalette(useMobileTokens());
+   const insets = useSafeAreaInsets();
+   const project = "project" in target ? target.project : undefined;
++  // Build 78: the floating composer follows the system keyboard's own frames (including the Sogou
++  // toolbar row) on the UI thread, so it stays glued above the keyboard and drops back to the
++  // safe area when the keyboard closes. The spacer lets the last message scroll above it.
++  const keyboard = useReanimatedKeyboardAnimation();
++  const dockRest = Math.max(insets.bottom, 8) + 6;
++  const dockStyle = useAnimatedStyle(() => {
++    const raw = keyboard.height.value;
++    const kb = Number.isFinite(raw) ? Math.max(-raw, 0) : 0;
++    const rawProgress = keyboard.progress.value;
++    const progress = Number.isFinite(rawProgress)
++      ? Math.min(1, Math.max(0, rawProgress))
++      : kb > 0
++        ? 1
++        : 0;
++    const paddingBottom = dockRest - (dockRest - 6) * progress;
++    const lift = Math.max(kb - paddingBottom, 0);
++    return { paddingBottom, transform: [{ translateY: -lift }] };
++  });
++  const keyboardSpacerStyle = useAnimatedStyle(() => {
++    const raw = keyboard.height.value;
++    return { height: Number.isFinite(raw) ? Math.max(-raw, 0) : 0 };
++  });
+   const [thread, setThread] = useState("thread" in target ? target.thread : undefined);
+   const [showProject, setShowProject] = useState(false);
+   const [menuOpen, setMenuOpen] = useState(false);
+@@ -333,7 +362,7 @@ export function CodeThreadSheet({
+         }}
+       >
+         <View style={[styles.flex, { backgroundColor: tokens.background }]}>
+-          <PigCodeTopFade id="pig-code-project-threads-fade" height={insets.top + 124} />
++          <PigCodeTopFade id="pig-code-project-threads-fade" />
+           <PigCodeHeader
+             title={shownProject?.title || t`Untitled`}
+             onBack={() => {
+@@ -344,7 +373,10 @@ export function CodeThreadSheet({
+           <ScrollView
+             contentContainerStyle={[
+               styles.list,
+-              { paddingTop: insets.top + 70, paddingBottom: insets.bottom + 24 },
++              {
++                paddingTop: insets.top + PIG_CODE_HEADER_HEIGHT + 16,
++                paddingBottom: insets.bottom + 24,
++              },
+             ]}
+           >
+             {shownProject ? (
+@@ -368,7 +400,7 @@ export function CodeThreadSheet({
+   return (
+     <Modal visible presentationStyle="fullScreen" animationType="slide" onRequestClose={onClose}>
+       <View style={[styles.flex, { backgroundColor: tokens.background }]}>
+-        <PigCodeTopFade id="pig-code-session-top-fade" height={insets.top + 124} />
++        <PigCodeTopFade id="pig-code-session-top-fade" />
+         <PigCodeHeader
+           title={thread.title || t`Untitled`}
+           subtitle={subtitle}
+@@ -460,7 +492,7 @@ export function CodeThreadSheet({
+           contentContainerStyle={[
+             styles.session,
+             {
+-              paddingTop: insets.top + 82,
++              paddingTop: insets.top + PIG_CODE_HEADER_HEIGHT + 28,
+               paddingBottom: insets.bottom + composerHeight + 34,
+             },
+           ]}
+@@ -549,10 +581,16 @@ export function CodeThreadSheet({
+               ),
+             )
+           )}
++          <Animated.View
++            testID="pig-code-keyboard-spacer"
++            pointerEvents="none"
++            style={keyboardSpacerStyle}
++          />
+         </ScrollView>
+-        <View
++        <Animated.View
++          testID="pig-code-composer-dock"
+           pointerEvents="box-none"
+-          style={[styles.dock, { paddingBottom: Math.max(insets.bottom, 8) + 6 }]}
++          style={[styles.dock, dockStyle]}
+         >
+           <BottomFade
+             height={composerHeight + 28}
+@@ -570,7 +608,7 @@ export function CodeThreadSheet({
+               onNotice={setNotice}
+             />
+           </View>
+-        </View>
++        </Animated.View>
+         <PigCodeNotice notice={notice ?? archiveNotice} top={insets.top + 68} />
+         {confirming ? (
+           <View style={styles.confirmScrim}>
+diff --git a/apps/mobile/lib/cards/ask-card.test.tsx b/apps/mobile/lib/cards/ask-card.test.tsx
+index bcc4a426..0ec31a55 100644
+--- a/apps/mobile/lib/cards/ask-card.test.tsx
++++ b/apps/mobile/lib/cards/ask-card.test.tsx
+@@ -683,24 +683,34 @@ it.each([
+   },
+ );
+ 
+-it("stacks option rows and approvals in a non-wrapping full-width column", async () => {
++it("stacks option rows in a column and approval capsules in one safe equal-width row", async () => {
+   const actions = [
+     { id: "choice-1", label: "Plan a trip" },
+     { id: "choice-2", label: "Write something" },
+   ];
+-  for (const approval of [false, true]) {
+-    await act(async () =>
+-      root.render(
+-        <AskActions actions={actions} approval={approval} onAnswer={async () => undefined} />,
+-      ),
+-    );
+-    const buttons = [...container.querySelectorAll("button")];
+-    const row = buttons[0]!.parentElement!;
+-    expect(buttons.map((b) => b.getAttribute(approval ? "data-fill" : "data-row"))).toEqual(
+-      approval ? ["true", "true"] : ["true", "true", "true"],
+-    );
+-    expect(row.style.flexDirection).toBe(approval ? "row-reverse" : "column");
+-    expect(row.style.flexWrap).toBe(approval ? "wrap" : "nowrap");
++  await act(async () =>
++    root.render(<AskActions actions={actions} approval={false} onAnswer={async () => undefined} />),
++  );
++  let buttons = [...container.querySelectorAll("button")];
++  expect(buttons.map((b) => b.getAttribute("data-row"))).toEqual(["true", "true", "true"]);
++  let row = buttons[0]!.parentElement!;
++  expect(row.style.flexDirection).toBe("column");
++  expect(row.style.flexWrap).toBe("nowrap");
++
++  await act(async () =>
++    root.render(<AskActions actions={actions} approval onAnswer={async () => undefined} />),
++  );
++  buttons = [...container.querySelectorAll("button")];
++  expect(buttons).toHaveLength(2);
++  // Each capsule sits in its own flex: 1 / minWidth: 0 cell inside a non-wrapping row.
++  const cells = buttons.map((button) => button.parentElement!);
++  row = cells[0]!.parentElement!;
++  expect(row.style.flexDirection).toBe("row");
++  expect(row.style.flexWrap).not.toBe("wrap");
++  expect(row.style.gap).toBe("8px");
++  for (const cell of cells) {
++    expect(cell.style.flex).toContain("1");
++    expect(cell.style.minWidth).toBe("0px");
+   }
+ });
+ 
+@@ -750,7 +760,7 @@ it("gives a message that carries a file the width a long line of text takes", ()
+   expect(withAvatar.menuMaxWidth).toBe(368 - 36);
+ });
+ 
+-it("keeps Allow once the one primary approval, without adding a selection state", async () => {
++it("orders approval capsules Deny first and Allow once last, without adding a selection state", async () => {
+   await act(async () =>
+     root.render(
+       <AskActions
+@@ -764,13 +774,13 @@ it("keeps Allow once the one primary approval, without adding a selection state"
+       />,
+     ),
+   );
+-  const actions = [...container.querySelectorAll("button")];
+-  expect(actions.map((button) => button.getAttribute("data-prominence"))).toEqual([
+-    "primary",
+-    "secondary",
+-    "secondary",
++  const buttons = [...container.querySelectorAll("button")];
++  expect(buttons.map((button) => button.textContent)).toEqual([
++    "Deny",
++    "Always allow this tool",
++    "Allow once",
+   ]);
+-  expect(actions.map((button) => button.getAttribute("data-selected"))).toEqual([null, null, null]);
++  expect(buttons.map((button) => button.getAttribute("data-selected"))).toEqual([null, null, null]);
+ });
+ 
+ it("only marks question options selected after an answer exists, and keeps just the chosen one", async () => {
+diff --git a/apps/mobile/lib/pig-code/catalog.test.ts b/apps/mobile/lib/pig-code/catalog.test.ts
+index 2bd209f3..4ed82597 100644
+--- a/apps/mobile/lib/pig-code/catalog.test.ts
++++ b/apps/mobile/lib/pig-code/catalog.test.ts
+@@ -154,6 +154,76 @@ it("aligns with up108 bridge models: real option ids, booleans and top-level run
+   });
+ });
+ 
++it("keeps every real Codex gpt-6.3-astra option group and localizes its values", () => {
++  const catalog = modelCatalog(
++    {
++      runtimeMode: "full-access",
++      allowedRuntimeModes: [...allModes],
++      agents: [
++        {
++          agent: "codex",
++          providerInstanceId: "codex",
++          displayName: "Codex",
++          defaultModel: "gpt-6.3-astra",
++          omittedModels: 5,
++          runtimeModes: null,
++          allowedRuntimeModes: [...allModes],
++          models: [
++            {
++              id: "gpt-6.3-astra",
++              label: null,
++              favorite: false,
++              options: [
++                {
++                  id: "reasoningEffort",
++                  values: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
++                  default: "medium",
++                },
++                { id: "serviceTier", values: ["default", "priority"], default: "default" },
++                { id: "cyberAccessProgram", values: ["standard"], default: "standard" },
++              ],
++            },
++          ],
++        },
++      ],
++    },
++    ["codex"],
++  );
++  const codex = agentCatalog(catalog, "codex")!;
++  const model = codex.models[0]!;
++  expect(model.label).toBe("gpt-6.3-astra");
++  const groups = model.optionGroups!;
++  expect(groups.map((group) => group.label)).toEqual([
++    "Reasoning effort",
++    "Service Tier",
++    "Cyber Access",
++    "Runtime",
++  ]);
++  expect(groups[0]!.choices.map((choice) => choice.label)).toEqual([
++    "Low",
++    "Medium",
++    "High",
++    "XHigh",
++    "Max",
++    "Ultra",
++    "Persistent",
++  ]);
++  expect(groups[1]!.choices.map((choice) => choice.label)).toEqual(["Default", "Priority"]);
++  expect(groups[2]!.choices.map((choice) => choice.label)).toEqual(["Standard"]);
++  expect(
++    groups[3]!.choices.filter((choice) => !choice.disabled).map((choice) => choice.label),
++  ).toEqual(["Need approval", "Auto-accept edits", "Auto", "Full access"]);
++  expect(defaultSelection(codex)).toEqual({
++    model: "gpt-6.3-astra",
++    values: {
++      reasoningEffort: "medium",
++      serviceTier: "default",
++      cyberAccessProgram: "standard",
++      runtimeMode: "full-access",
++    },
++  });
++});
++
+ it("disables runtime modes the bridge does not allow and labels them", () => {
+   const catalog = modelCatalog(
+     {
+diff --git a/apps/mobile/lib/pig-code/catalog.ts b/apps/mobile/lib/pig-code/catalog.ts
+index 0e8bdfd7..ea596b20 100644
+--- a/apps/mobile/lib/pig-code/catalog.ts
++++ b/apps/mobile/lib/pig-code/catalog.ts
+@@ -127,6 +127,10 @@ function effortLabel(id: string) {
+       return t`Max`;
+     case "ultra":
+       return t`Ultra`;
++    case "persistent":
++      return t`Persistent`;
++    case "ultrathink":
++      return t`Ultrathink`;
+     default:
+       return id;
+   }
+@@ -157,12 +161,23 @@ const RUNTIME_MODES: { id: string; label: () => string }[] = [
+   { id: "full-access", label: () => t`Full access` },
+ ];
+ 
+-const EFFORT_IDS = new Set(["low", "medium", "high", "xhigh", "x-high", "max", "ultra"]);
+-
+-/** Maps raw bridge choice ids (low/high/standard…) to the catalog's localized labels. */
++const EFFORT_IDS = new Set([
++  "low",
++  "medium",
++  "high",
++  "xhigh",
++  "x-high",
++  "max",
++  "ultra",
++  "persistent",
++  "ultrathink",
++]);
++
++/** Maps raw bridge choice ids (low/high/default/standard…) to the catalog's localized labels. */
+ function localizedChoiceLabel(id: string, fallback: string) {
+   const key = id.trim().toLowerCase();
+   if (EFFORT_IDS.has(key)) return effortLabel(key);
++  if (key === "default") return t`Default`;
+   if (key === "standard") return t`Standard`;
+   if (key === "priority") return t`Priority`;
+   const runtime = RUNTIME_MODES.find((mode) => mode.id === key);
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index d60387d8..50c395b5 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.3");
+-    expect(app.ios.buildNumber).toBe("77");
++    expect(app.version).toBe("1.1.4");
++    expect(app.ios.buildNumber).toBe("78");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(
+diff --git a/packages/i18n/locales/ar/messages.po b/packages/i18n/locales/ar/messages.po
+index 33674ecf..f2a1dc91 100644
+--- a/packages/i18n/locales/ar/messages.po
++++ b/packages/i18n/locales/ar/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "خارج المنزل"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "يتبع البوت"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "خيارات {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "أو اربط مفتاح API"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr ""
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "إظهار المفتاح"
+ msgid "Show keyboard"
+ msgstr "إظهار لوحة المفاتيح"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "إظهار القائمة"
+@@ -23346,6 +23353,10 @@ msgstr "لا يستطيع هذا النموذج قراءة الصور. اختر
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "لا يستطيع هذا النموذج قراءة الصور. اختر نموذجًا يدعم الصور."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/de/messages.po b/packages/i18n/locales/de/messages.po
+index 2af67bb3..690ad4ff 100644
+--- a/packages/i18n/locales/de/messages.po
++++ b/packages/i18n/locales/de/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "Unterwegs"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "Folgt dem Bot"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "Optionen für {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "Oder einen API-Schlüssel verbinden"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "Ausdauernd"
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "Schlüssel anzeigen"
+ msgid "Show keyboard"
+ msgstr "Tastatur anzeigen"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "Liste anzeigen"
+@@ -23346,6 +23353,10 @@ msgstr "Dieses Modell kann keine Bilder lesen. Wähle ein Modell, das Bilder unt
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "Dieses Modell kann keine Bilder lesen. Wähle ein Modell, das Bilder unterstützt."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "Ultra"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/en/messages.po b/packages/i18n/locales/en/messages.po
+index d86502ec..31e8a9cb 100644
+--- a/packages/i18n/locales/en/messages.po
++++ b/packages/i18n/locales/en/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "Away from home"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr "Deep thinking"
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr "Follow-up"
+ msgid "Follow-ups"
+ msgstr "Follow-ups"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr "Follow-ups keep this session's settings. Start a new session to change models."
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "Follows bot"
+@@ -14205,10 +14211,6 @@ msgstr "Model & thinking"
+ msgid "Model and options"
+ msgstr "Model and options"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr "Model choices for follow-ups need the server bridge upgrade."
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr "Options"
+ msgid "Options for {app}"
+ msgstr "Options for {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr "Options need the server upgrade (up108)."
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "Or connect an API key"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr "Permissions needed"
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "Persistent"
+ 
+@@ -20980,6 +20979,10 @@ msgstr "Show Desktop"
+ msgid "Show details"
+ msgstr "Show details"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr "Show full command"
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr "Show full text"
+@@ -21004,6 +21007,10 @@ msgstr "Show key"
+ msgid "Show keyboard"
+ msgstr "Show keyboard"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr "Show less"
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "Show list"
+@@ -23354,6 +23361,10 @@ msgstr "This model cannot read images. Choose a model that supports images."
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "This model cannot read images. Choose a model that supports images."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr "This model has no configurable options."
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24190,6 +24201,10 @@ msgstr "Typing"
+ msgid "Ultra"
+ msgstr "Ultra"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr "Ultrathink"
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr "Unable to load subtask details"
+diff --git a/packages/i18n/locales/es/messages.po b/packages/i18n/locales/es/messages.po
+index 12f25d6d..eaaa6fdf 100644
+--- a/packages/i18n/locales/es/messages.po
++++ b/packages/i18n/locales/es/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "Fuera de casa"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "Sigue al bot"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "Opciones de {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "O conecta una clave de API"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "Persistente"
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "Mostrar clave"
+ msgid "Show keyboard"
+ msgstr "Mostrar teclado"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "Mostrar lista"
+@@ -23346,6 +23353,10 @@ msgstr "Este modelo no puede leer imágenes. Elige un modelo que admita imágene
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "Este modelo no puede leer imágenes. Elige un modelo que admita imágenes."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "Ultra"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/fr/messages.po b/packages/i18n/locales/fr/messages.po
+index c79015e4..f1e82aa4 100644
+--- a/packages/i18n/locales/fr/messages.po
++++ b/packages/i18n/locales/fr/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "Hors de chez vous"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "Suit le bot"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "Options pour {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "Ou connectez une clé API"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "Persistant"
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "Afficher la clé"
+ msgid "Show keyboard"
+ msgstr "Afficher le clavier"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "Afficher la liste"
+@@ -23346,6 +23353,10 @@ msgstr "Ce modèle ne peut pas lire les images. Choisissez un modèle qui les pr
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "Ce modèle ne peut pas lire les images. Choisissez un modèle qui les prend en charge."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "Ultra"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/he/messages.po b/packages/i18n/locales/he/messages.po
+index 351786c3..003cbfc7 100644
+--- a/packages/i18n/locales/he/messages.po
++++ b/packages/i18n/locales/he/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "מחוץ לבית"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "עוקב אחר הבוט"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "אפשרויות עבור {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "או חיבור מפתח API"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "מתמשך"
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "הצגת המפתח"
+ msgid "Show keyboard"
+ msgstr "הצגת המקלדת"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "הצגת רשימה"
+@@ -23346,6 +23353,10 @@ msgstr "המודל הזה לא יכול לקרוא תמונות. בחרו מוד
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "המודל הזה לא יכול לקרוא תמונות. בחרו מודל שתומך בתמונות."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "אולטרה"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/hi/messages.po b/packages/i18n/locales/hi/messages.po
+index 98fcec22..95fdda51 100644
+--- a/packages/i18n/locales/hi/messages.po
++++ b/packages/i18n/locales/hi/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "घर से बाहर"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "बॉट का अनुसरण करता है"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "{app} के विकल्प"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "या API कुंजी कनेक्ट करें"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "निरंतर"
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "कुंजी दिखाएँ"
+ msgid "Show keyboard"
+ msgstr "कीबोर्ड दिखाएँ"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "सूची दिखाएँ"
+@@ -23346,6 +23353,10 @@ msgstr "यह मॉडल चित्र नहीं पढ़ सकता
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "यह मॉडल चित्र नहीं पढ़ सकता। चित्रों का समर्थन करने वाला मॉडल चुनें।"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "अल्ट्रा"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/id/messages.po b/packages/i18n/locales/id/messages.po
+index f9100b80..a095c1e2 100644
+--- a/packages/i18n/locales/id/messages.po
++++ b/packages/i18n/locales/id/messages.po
+@@ -3419,6 +3419,7 @@ msgstr "Di luar rumah"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8979,6 +8980,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11141,6 +11143,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "Mengikuti bot"
+@@ -14199,10 +14205,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16325,10 +16327,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "Opsi untuk {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "Atau hubungkan kunci API"
+@@ -16942,6 +16940,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr ""
+ 
+@@ -20974,6 +20973,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -20998,6 +21001,10 @@ msgstr "Tampilkan kunci"
+ msgid "Show keyboard"
+ msgstr "Tampilkan keyboard"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "Tampilkan daftar"
+@@ -23340,6 +23347,10 @@ msgstr "Model ini tidak dapat membaca gambar. Pilih model yang mendukung gambar.
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "Model ini tidak dapat membaca gambar. Pilih model yang mendukung gambar."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24176,6 +24187,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/it/messages.po b/packages/i18n/locales/it/messages.po
+index 1da36ca5..282f9896 100644
+--- a/packages/i18n/locales/it/messages.po
++++ b/packages/i18n/locales/it/messages.po
+@@ -3419,6 +3419,7 @@ msgstr "Fuori casa"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8979,6 +8980,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11141,6 +11143,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "Segue il bot"
+@@ -14199,10 +14205,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16325,10 +16327,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "Opzioni per {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "Oppure collega una chiave API"
+@@ -16942,6 +16940,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr ""
+ 
+@@ -20974,6 +20973,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -20998,6 +21001,10 @@ msgstr "Mostra chiave"
+ msgid "Show keyboard"
+ msgstr "Mostra tastiera"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "Mostra elenco"
+@@ -23340,6 +23347,10 @@ msgstr "Questo modello non può leggere immagini. Scegli un modello che supporta
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "Questo modello non può leggere immagini. Scegli un modello che supporta le immagini."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24176,6 +24187,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/ja/messages.po b/packages/i18n/locales/ja/messages.po
+index 31394b26..9216a999 100644
+--- a/packages/i18n/locales/ja/messages.po
++++ b/packages/i18n/locales/ja/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "外出先"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "ボットに従う"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "{app}のオプション"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "またはAPIキーを接続"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "持続（Persistent）"
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "キーを表示"
+ msgid "Show keyboard"
+ msgstr "キーボードを表示"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "一覧を表示"
+@@ -23346,6 +23353,10 @@ msgstr "このモデルは画像を読み取れません。画像に対応した
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "このモデルは画像を読み取れません。画像に対応したモデルを選択してください。"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "超高（Ultra）"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/ko/messages.po b/packages/i18n/locales/ko/messages.po
+index b7b83780..acacdcc7 100644
+--- a/packages/i18n/locales/ko/messages.po
++++ b/packages/i18n/locales/ko/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "외부에서 접속"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "봇 설정을 따름"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "{app} 옵션"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "또는 API 키 연결"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "지속"
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "키 표시"
+ msgid "Show keyboard"
+ msgstr "키보드 보기"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "목록 표시"
+@@ -23346,6 +23353,10 @@ msgstr "이 모델은 이미지를 읽을 수 없습니다. 이미지를 지원
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "이 모델은 이미지를 읽을 수 없습니다. 이미지를 지원하는 모델을 선택하세요."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "울트라"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/nl/messages.po b/packages/i18n/locales/nl/messages.po
+index 5f976458..0db8bc0c 100644
+--- a/packages/i18n/locales/nl/messages.po
++++ b/packages/i18n/locales/nl/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "Buitenshuis"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "Volgt bot"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "Opties voor {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "Of koppel een API-sleutel"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "Aanhoudend"
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "Sleutel tonen"
+ msgid "Show keyboard"
+ msgstr "Toetsenbord tonen"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "Lijst tonen"
+@@ -23346,6 +23353,10 @@ msgstr "Dit model kan geen afbeeldingen lezen. Kies een model dat afbeeldingen o
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "Dit model kan geen afbeeldingen lezen. Kies een model dat afbeeldingen ondersteunt."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "Ultra"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/pl/messages.po b/packages/i18n/locales/pl/messages.po
+index de3ae921..5f60aabe 100644
+--- a/packages/i18n/locales/pl/messages.po
++++ b/packages/i18n/locales/pl/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "Poza domem"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "Używa modelu bota"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "Opcje dla {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "Lub połącz klucz API"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "Wytrwały"
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "Pokaż klucz"
+ msgid "Show keyboard"
+ msgstr "Pokaż klawiaturę"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "Pokaż listę"
+@@ -23346,6 +23353,10 @@ msgstr "Ten model nie odczytuje obrazów. Wybierz model obsługujący obrazy."
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "Ten model nie odczytuje obrazów. Wybierz model obsługujący obrazy."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "Ultra"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/pt-BR/messages.po b/packages/i18n/locales/pt-BR/messages.po
+index 33ab4fd8..2638a00e 100644
+--- a/packages/i18n/locales/pt-BR/messages.po
++++ b/packages/i18n/locales/pt-BR/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "Fora de casa"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "Segue o bot"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "Opções do {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "Ou conecte uma chave de API"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "Persistente"
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "Mostrar chave"
+ msgid "Show keyboard"
+ msgstr "Mostrar teclado"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "Mostrar lista"
+@@ -23346,6 +23353,10 @@ msgstr "Este modelo não consegue ler imagens. Escolha um modelo que aceite imag
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "Este modelo não consegue ler imagens. Escolha um modelo que aceite imagens."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "Ultra"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/ru/messages.po b/packages/i18n/locales/ru/messages.po
+index 95fbaa06..23951e1f 100644
+--- a/packages/i18n/locales/ru/messages.po
++++ b/packages/i18n/locales/ru/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "Вне дома"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "Использует модель бота"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "Параметры {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "Или подключите API-ключ"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "Настойчивый"
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "Показать ключ"
+ msgid "Show keyboard"
+ msgstr "Показать клавиатуру"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "Показать список"
+@@ -23346,6 +23353,10 @@ msgstr "Эта модель не может читать изображения.
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "Эта модель не может читать изображения. Выберите модель с поддержкой изображений."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "Ультра"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/th/messages.po b/packages/i18n/locales/th/messages.po
+index da4973f5..b85f4084 100644
+--- a/packages/i18n/locales/th/messages.po
++++ b/packages/i18n/locales/th/messages.po
+@@ -3419,6 +3419,7 @@ msgstr "นอกบ้าน"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8979,6 +8980,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11141,6 +11143,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "ใช้ตามบอท"
+@@ -14199,10 +14205,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16325,10 +16327,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "ตัวเลือกสำหรับ {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "หรือเชื่อมต่อ API key"
+@@ -16942,6 +16940,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "ต่อเนื่อง"
+ 
+@@ -20974,6 +20973,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -20998,6 +21001,10 @@ msgstr "แสดงคีย์"
+ msgid "Show keyboard"
+ msgstr "แสดงคีย์บอร์ด"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "แสดงรายการ"
+@@ -23340,6 +23347,10 @@ msgstr "โมเดลนี้อ่านรูปภาพไม่ได้
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "โมเดลนี้อ่านรูปภาพไม่ได้ เลือกโมเดลที่รองรับรูปภาพ"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24176,6 +24187,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "สูงพิเศษ"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/tr/messages.po b/packages/i18n/locales/tr/messages.po
+index 660af33a..a1098734 100644
+--- a/packages/i18n/locales/tr/messages.po
++++ b/packages/i18n/locales/tr/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "Ev dışından"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "Botu takip ediyor"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "{app} seçenekleri"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "Veya bir API anahtarı bağla"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "Israrlı"
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "Anahtarı göster"
+ msgid "Show keyboard"
+ msgstr "Klavyeyi göster"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "Listeyi göster"
+@@ -23346,6 +23353,10 @@ msgstr "Bu model görüntüleri okuyamıyor. Görüntüleri destekleyen bir mode
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "Bu model görüntüleri okuyamıyor. Görüntüleri destekleyen bir model seçin."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "Ultra"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/uk/messages.po b/packages/i18n/locales/uk/messages.po
+index ed52ce51..17b04d2e 100644
+--- a/packages/i18n/locales/uk/messages.po
++++ b/packages/i18n/locales/uk/messages.po
+@@ -3420,6 +3420,7 @@ msgstr "Поза домом"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8980,6 +8981,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11142,6 +11144,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "Слідує за ботом"
+@@ -14200,10 +14206,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16326,10 +16328,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "Параметри для {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "Або під'єднайте ключ API"
+@@ -16943,6 +16941,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr ""
+ 
+@@ -20975,6 +20974,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -20999,6 +21002,10 @@ msgstr "Показати ключ"
+ msgid "Show keyboard"
+ msgstr "Показати клавіатуру"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "Показати список"
+@@ -23341,6 +23348,10 @@ msgstr "Ця модель не читає зображення. Виберіть
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "Ця модель не читає зображення. Виберіть модель, яка підтримує зображення."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24177,6 +24188,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/vi/messages.po b/packages/i18n/locales/vi/messages.po
+index 72aed0c4..14730006 100644
+--- a/packages/i18n/locales/vi/messages.po
++++ b/packages/i18n/locales/vi/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "Khi ở xa nhà"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr ""
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr ""
+ msgid "Follow-ups"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "Đang theo trợ lý"
+@@ -14205,10 +14211,6 @@ msgstr ""
+ msgid "Model and options"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr ""
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr ""
+ msgid "Options for {app}"
+ msgstr "Tuỳ chọn cho {app}"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr ""
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "Hoặc kết nối bằng API key"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr ""
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "Kiên trì"
+ 
+@@ -20980,6 +20979,10 @@ msgstr ""
+ msgid "Show details"
+ msgstr ""
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr ""
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr ""
+@@ -21004,6 +21007,10 @@ msgstr "Hiện key"
+ msgid "Show keyboard"
+ msgstr "Hiện bàn phím"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr ""
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "Hiện danh sách"
+@@ -23346,6 +23353,10 @@ msgstr "Mô hình này không đọc được ảnh. Hãy chọn mô hình hỗ
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "Mô hình này không đọc được ảnh. Hãy chọn mô hình hỗ trợ ảnh."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr ""
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24182,6 +24193,10 @@ msgstr ""
+ msgid "Ultra"
+ msgstr "Siêu cao"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr ""
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr ""
+diff --git a/packages/i18n/locales/zh-CN/messages.po b/packages/i18n/locales/zh-CN/messages.po
+index c580b718..8544490b 100644
+--- a/packages/i18n/locales/zh-CN/messages.po
++++ b/packages/i18n/locales/zh-CN/messages.po
+@@ -3425,6 +3425,7 @@ msgstr "不在家"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8985,6 +8986,7 @@ msgstr "深度思考中"
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11147,6 +11149,10 @@ msgstr "追问"
+ msgid "Follow-ups"
+ msgstr "待跟进"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr "追问沿用本会话的模型与设置；如需切换模型请新建会话。"
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "已跟随 Bot"
+@@ -14205,10 +14211,6 @@ msgstr "模型与思考深度"
+ msgid "Model and options"
+ msgstr "模型与选项"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr "会话追问的模型切换需服务端桥接升级。"
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16331,10 +16333,6 @@ msgstr "选项"
+ msgid "Options for {app}"
+ msgstr "{app} 选项"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr "选项需服务端升级（up108）。"
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "或连接 API 密钥"
+@@ -16948,6 +16946,7 @@ msgid "Permissions needed"
+ msgstr "需授予系统权限"
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "持久（Persistent）"
+ 
+@@ -20980,6 +20979,10 @@ msgstr "显示桌面"
+ msgid "Show details"
+ msgstr "查看详情"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr "展开全文"
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr "展开全文"
+@@ -21004,6 +21007,10 @@ msgstr "显示密钥"
+ msgid "Show keyboard"
+ msgstr "显示键盘"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr "收起"
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "显示列表"
+@@ -23354,6 +23361,10 @@ msgstr "此模型不支持读取图片，请选择支持图片的模型。"
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "此模型无法读取图片。请选择支持图片的模型。"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr "此模型没有可配置的选项。"
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24190,6 +24201,10 @@ msgstr "正在输入"
+ msgid "Ultra"
+ msgstr "超高（Ultra）"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr "深度思考"
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr "无法加载子任务详情"
+diff --git a/packages/i18n/locales/zh-TW/messages.po b/packages/i18n/locales/zh-TW/messages.po
+index 2c1722b9..546d47fe 100644
+--- a/packages/i18n/locales/zh-TW/messages.po
++++ b/packages/i18n/locales/zh-TW/messages.po
+@@ -3426,6 +3426,7 @@ msgstr "不在家"
+ #: apps/mobile/components/integrations/add-custom-integration.tsx
+ #: apps/mobile/components/integrations/integration-detail.tsx
+ #: apps/mobile/components/messages/message-action-menu.tsx
++#: apps/mobile/components/pig-code/code-chrome.tsx
+ #: apps/mobile/components/pig-code/project-picker.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8986,6 +8987,7 @@ msgstr "深度思考中"
+ #: apps/mobile/components/models/scenario-model-slots.tsx
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+ #: apps/mobile/components/pig-code/new-task-sheet.tsx
++#: apps/mobile/lib/pig-code/catalog.ts
+ #: apps/web/src/components/computers/ComputerProviderSettings.tsx
+ #: apps/web/src/pages/model-settings/deployment-model-settings.tsx
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+@@ -11148,6 +11150,10 @@ msgstr "追問"
+ msgid "Follow-ups"
+ msgstr "待跟進"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Follow-ups keep this session's settings. Start a new session to change models."
++msgstr "追問沿用本會話的模型與設定；如需切換模型請新增會話。"
++
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+ msgstr "已跟隨機器人"
+@@ -14206,10 +14212,6 @@ msgstr "模型與思考深度"
+ msgid "Model and options"
+ msgstr "模型與選項"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Model choices for follow-ups need the server bridge upgrade."
+-msgstr "會話追問的模型切換需伺服器橋接升級。"
+-
+ #: apps/mobile/components/models/compatible-endpoint-form.tsx
+ #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
+ #: apps/web/src/pages/onboarding/model-step.tsx
+@@ -16332,10 +16334,6 @@ msgstr "選項"
+ msgid "Options for {app}"
+ msgstr "{app} 選項"
+ 
+-#: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Options need the server upgrade (up108)."
+-msgstr "選項需伺服器升級（up108）。"
+-
+ #: apps/mobile/app/(settings)/model-connection.tsx
+ msgid "Or connect an API key"
+ msgstr "或連線 API 金鑰"
+@@ -16949,6 +16947,7 @@ msgid "Permissions needed"
+ msgstr "需授予系統權限"
+ 
+ #: apps/mobile/lib/models/chat-runtime.ts
++#: apps/mobile/lib/pig-code/catalog.ts
+ msgid "Persistent"
+ msgstr "持續（Persistent）"
+ 
+@@ -20981,6 +20980,10 @@ msgstr "顯示桌面"
+ msgid "Show details"
+ msgstr "檢視詳情"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show full command"
++msgstr "展開全文"
++
+ #: apps/mobile/components/thread/reply-line.tsx
+ msgid "Show full text"
+ msgstr "展開全文"
+@@ -21005,6 +21008,10 @@ msgstr "顯示金鑰"
+ msgid "Show keyboard"
+ msgstr "顯示鍵盤"
+ 
++#: apps/mobile/components/cards/command-approval-detail.tsx
++msgid "Show less"
++msgstr "收起"
++
+ #: apps/web/src/pages/space/Artifacts.tsx
+ msgid "Show list"
+ msgstr "顯示清單"
+@@ -23355,6 +23362,10 @@ msgstr "此模型無法讀取圖片，請選擇支援圖片的模型。"
+ msgid "This model cannot read images. Choose a model that supports images."
+ msgstr "此模型無法讀取圖片。請選擇支援圖片的模型。"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "This model has no configurable options."
++msgstr "此模型沒有可設定的選項。"
++
+ #. js-lingui-explicit-id
+ #: packages/i18n/src/run-error.ts
+ msgid "This model's context window is too small. Choose another model."
+@@ -24191,6 +24202,10 @@ msgstr "輸入中"
+ msgid "Ultra"
+ msgstr "超高（Ultra）"
+ 
++#: apps/mobile/lib/pig-code/catalog.ts
++msgid "Ultrathink"
++msgstr "深度思考"
++
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ msgid "Unable to load subtask details"
+ msgstr "無法載入子任務詳情"

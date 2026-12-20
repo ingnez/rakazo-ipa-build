@@ -1,0 +1,5056 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index fd4f6c5b..37c634f1 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.4",
++    "version": "1.1.5",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "78",
++      "buildNumber": "79",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/pig-code/accounts-sheet.tsx b/apps/mobile/components/pig-code/accounts-sheet.tsx
+index 61b22c61..29a54886 100644
+--- a/apps/mobile/components/pig-code/accounts-sheet.tsx
++++ b/apps/mobile/components/pig-code/accounts-sheet.tsx
+@@ -24,6 +24,7 @@ import { codeAgentLabel } from "../../lib/pig-code/model";
+ import { useSave } from "../../lib/query/query";
+ import { GlassIconButton } from "../native/glass-icon-button";
+ import { CustomProvidersSection } from "./custom-providers-section";
++import { PigCodeProviderIcon } from "./provider-icon";
+ 
+ type LoginOutcome =
+   | { agent: CodeAgent; kind: "ok"; login: CodeLogin }
+@@ -119,6 +120,11 @@ export function AccountsView({ status, accounts }: { status: CodeStatus; account
+             ]}
+           >
+             <View style={styles.row}>
++              <PigCodeProviderIcon
++                agent={entry.agent}
++                size={26}
++                testID={`account-icon-${entry.agent}`}
++              />
+               <View style={styles.flex}>
+                 <Text style={[typeScale.cardTitle, { color: tokens.foreground }]}>
+                   {codeAgentLabel(entry.agent)}
+diff --git a/apps/mobile/components/pig-code/code-composer.tsx b/apps/mobile/components/pig-code/code-composer.tsx
+index 0297dd26..ccdf30c4 100644
+--- a/apps/mobile/components/pig-code/code-composer.tsx
++++ b/apps/mobile/components/pig-code/code-composer.tsx
+@@ -36,12 +36,7 @@ import * as dictation from "../../lib/voice/dictation";
+ import { NativeSymbol } from "../native/native-symbol";
+ import type { ModelSheetTarget } from "./model-options-sheet";
+ import { ModelOptionsSheet } from "./model-options-sheet";
+-
+-function agentIcon(agent: CodeAgent | string | null | undefined) {
+-  if (agent === "antigravity") return { ios: "sparkles", android: "sparkles-outline" as const };
+-  if (agent === "claude-code") return { ios: "asterisk", android: "sunny-outline" as const };
+-  return { ios: "circle.hexagongrid", android: "aperture-outline" as const };
+-}
++import { PigCodeProviderIcon, providerBadgeText } from "./provider-icon";
+ 
+ function dictationLanguage() {
+   try {
+@@ -346,7 +341,14 @@ export function CodeComposer({
+     }
+   }
+ 
+-  const icon = agentIcon(activeAgent);
++  const activeCustom = customProviderId
++    ? customProviders?.find((provider) => provider.id === customProviderId)
++    : undefined;
++  const iconAgent = activeCustom
++    ? providerBadgeText(activeCustom.engine, activeCustom.label)
++      ? activeCustom.engine
++      : "custom"
++    : activeAgent;
+   const running = !!state;
+ 
+   return (
+@@ -497,12 +499,14 @@ export function CodeComposer({
+             setPlusOpen(false);
+             setModelOpen(true);
+           }}
+-          style={({ pressed }) => [
+-            styles.modelButton,
+-            { backgroundColor: tokens.muted, opacity: pressed ? 0.55 : 1 },
+-          ]}
++          style={({ pressed }) => [styles.modelButton, { opacity: pressed ? 0.55 : 1 }]}
+         >
+-          <NativeSymbol ios={icon.ios} android={icon.android} size={17} color={tokens.foreground} />
++          <PigCodeProviderIcon
++            agent={iconAgent}
++            label={activeCustom?.label}
++            size={20}
++            testID="pig-code-composer-provider-icon"
++          />
+           <NativeSymbol
+             ios="chevron.down"
+             android="chevron-down"
+@@ -651,14 +655,14 @@ const styles = StyleSheet.create({
+   },
+   modelButton: {
+     height: 34,
+-    minWidth: 46,
++    minWidth: 42,
+     borderRadius: 17,
+-    paddingHorizontal: 8,
++    paddingHorizontal: 4,
+     marginBottom: 2,
+     flexDirection: "row",
+     alignItems: "center",
+     justifyContent: "center",
+-    gap: 3,
++    gap: 2,
+   },
+   send: {
+     width: 36,
+diff --git a/apps/mobile/components/pig-code/code-markdown.test.tsx b/apps/mobile/components/pig-code/code-markdown.test.tsx
+new file mode 100644
+index 00000000..cfcb1e07
+--- /dev/null
++++ b/apps/mobile/components/pig-code/code-markdown.test.tsx
+@@ -0,0 +1,149 @@
++// @vitest-environment jsdom
++
++import type { ReactNode } from "react";
++import { act } from "react";
++import type { Root } from "react-dom/client";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++
++const nativeState = vi.hoisted(() => ({ appearance: "dark" as "light" | "dark" }));
++
++function flatten(style: unknown): Record<string, unknown> {
++  if (!style) return {};
++  if (Array.isArray(style)) return Object.assign({}, ...style.map(flatten));
++  return typeof style === "object" ? (style as Record<string, unknown>) : {};
++}
++
++vi.mock("react-native", async () => {
++  const { createElement } = await import("react");
++  const host =
++    (tag: string) =>
++    ({
++      children,
++      style,
++      contentContainerStyle,
++      testID,
++      ...rest
++    }: {
++      children?: ReactNode;
++      style?: unknown;
++      contentContainerStyle?: unknown;
++      testID?: string;
++      [key: string]: unknown;
++    }) =>
++      createElement(
++        tag,
++        {
++          ...rest,
++          ...(rest.accessibilityRole ? { role: rest.accessibilityRole } : {}),
++          "data-testid": testID,
++          "data-style": JSON.stringify(flatten(style)),
++          ...(contentContainerStyle
++            ? { "data-content-style": JSON.stringify(flatten(contentContainerStyle)) }
++            : {}),
++        },
++        children,
++      );
++  return {
++    Platform: { select: (values: Record<string, unknown>) => values.ios ?? values.default },
++    ScrollView: host("div"),
++    StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
++    Text: host("span"),
++    View: host("div"),
++  };
++});
++
++vi.mock("../../lib/native/native", () => ({
++  useResolvedAppearance: () => nativeState.appearance,
++  useMobileTokens: () => ({
++    background: "#141414",
++    foreground: "#ffffff",
++    muted: "#232323",
++    mutedForeground: "#999999",
++    border: "#333333",
++  }),
++}));
++
++import { CodeMarkdown } from "./code-markdown";
++
++let root: Root;
++let container: HTMLDivElement;
++
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  nativeState.appearance = "dark";
++  container = document.createElement("div");
++  root = createRoot(container);
++});
++
++afterEach(async () => {
++  await act(async () => root.unmount());
++  vi.unstubAllGlobals();
++});
++
++const sample = [
++  "## 二、上游精选审测",
++  "",
++  "[audit.md](audit.md)",
++  "",
++  "| 提交 | 决定 | 主要风险 |",
++  "| --- | --- | --- |",
++  "| 523fe40d9 | 跳过 | 关键工具原文可能被截断 |",
++  "| fc466d5e7 | 跳过 | 换模绑定冲突，反复限额续接缺少限 |",
++  "",
++  "up105 保持在 `e30d9d431`，此前的深度优化保留。",
++].join("\n");
++
++it("renders T3 file link chips, horizontal tables and quiet mono hash columns", async () => {
++  await act(async () => root.render(<CodeMarkdown text={sample} />));
++  expect(container.textContent).toContain("M↓");
++  expect(container.textContent).toContain("audit.md");
++  const link = [...container.querySelectorAll('[role="link"]')].find((node) =>
++    node.textContent?.includes("audit.md"),
++  );
++  expect(link).toBeTruthy();
++  expect(JSON.stringify(container.innerHTML)).toContain("#4393AC");
++  expect(iconColor(container)).toBe("rgb(94, 204, 113)");
++
++  const scroll = container.querySelector('[data-testid="pig-code-markdown-table-scroll"]');
++  expect(scroll).not.toBeNull();
++  expect(JSON.stringify(scroll?.getAttribute("data-content-style"))).not.toContain("undefined");
++
++  // Hash column uses the muted Menlo/monospace ink (#A6A6AB in dark mode).
++  const hashCell = [...container.querySelectorAll("span")].find((node) =>
++    node.textContent?.includes("523fe40d9"),
++  );
++  const hashStyle = flatten(JSON.parse(hashCell?.getAttribute("data-style") ?? "{}"));
++  expect(hashStyle.color).toBe("#A6A6AB");
++  expect(hashStyle.fontFamily).toBe("Menlo");
++
++  // Inline code is low-saturation mono gray, not bright body ink.
++  const inline = [...container.querySelectorAll("span")].find(
++    (node) => node.textContent === " e30d9d431 ",
++  );
++  const inlineStyle = flatten(JSON.parse(inline?.getAttribute("data-style") ?? "{}"));
++  expect(inlineStyle.color).toBe("#A6A6AB");
++  expect(inlineStyle.fontFamily).toBe("Menlo");
++});
++
++it("deepens the file chip inks in light mode for the warm paper background", async () => {
++  nativeState.appearance = "light";
++  await act(async () => root.render(<CodeMarkdown text={sample} />));
++  expect(container.innerHTML).toContain("#1B7286");
++  expect(container.innerHTML).toContain("#137A33");
++  const hashCell = [...container.querySelectorAll("span")].find((node) =>
++    node.textContent?.includes("523fe40d9"),
++  );
++  const hashStyle = flatten(JSON.parse(hashCell?.getAttribute("data-style") ?? "{}"));
++  expect(hashStyle.color).toBe("#6B6B70");
++});
++
++function iconColor(node: HTMLElement) {
++  const badge = [...node.querySelectorAll("span")].find((span) => span.textContent === "M↓");
++  if (!badge) return null;
++  const style = flatten(JSON.parse(badge.getAttribute("data-style") ?? "{}"));
++  const hex = String(style.color ?? "");
++  if (!hex.startsWith("#")) return null;
++  const value = hex.slice(1);
++  return `rgb(${parseInt(value.slice(0, 2), 16)}, ${parseInt(value.slice(2, 4), 16)}, ${parseInt(value.slice(4, 6), 16)})`;
++}
+diff --git a/apps/mobile/components/pig-code/code-markdown.tsx b/apps/mobile/components/pig-code/code-markdown.tsx
+index b96f8ba1..219e5c49 100644
+--- a/apps/mobile/components/pig-code/code-markdown.tsx
++++ b/apps/mobile/components/pig-code/code-markdown.tsx
+@@ -1,32 +1,48 @@
+ import { chatPalette, fontWeight, typeScale } from "@rakazo/ui-tokens";
+-import { Platform, StyleSheet, Text, View } from "react-native";
+-import { useMobileTokens } from "../../lib/native/native";
++import { useState } from "react";
++import { Platform, ScrollView, StyleSheet, Text, View } from "react-native";
++import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+ import type { CodeInline, CodeMarkdownBlock } from "../../lib/pig-code/markdown";
+ import { parseMarkdown } from "../../lib/pig-code/markdown";
++import { codeMarkdownColors, fileLinkBadge } from "../../lib/pig-code/palette";
+ 
+ const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" });
+ 
+ function InlineRuns({
+   inlines,
+   strong = false,
++  mono = false,
++  ink,
+ }: {
+   inlines: readonly CodeInline[];
+   strong?: boolean;
++  /** Hash / code table columns use the quiet monospace gray from T3. */
++  mono?: boolean;
++  ink?: string;
+ }) {
+   const tokens = chatPalette(useMobileTokens());
++  const appearance = useResolvedAppearance();
++  const colors = codeMarkdownColors(appearance);
++  const textColor = ink ?? tokens.foreground;
+   return (
+     <>
+       {inlines.map((run, index) => {
+         if (run.type === "bold") {
+           return (
+-            <Text key={index} style={[styles.bold, { color: tokens.foreground }]}>
++            <Text
++              key={index}
++              style={[styles.bold, mono && styles.monoCellText, { color: textColor }]}
++            >
+               {run.text}
+             </Text>
+           );
+         }
+         if (run.type === "italic") {
+           return (
+-            <Text key={index} style={[styles.italic, { color: tokens.foreground }]}>
++            <Text
++              key={index}
++              style={[styles.italic, mono && styles.monoCellText, { color: textColor }]}
++            >
+               {run.text}
+             </Text>
+           );
+@@ -35,28 +51,38 @@ function InlineRuns({
+           return (
+             <Text
+               key={index}
+-              style={[
+-                styles.inlineCode,
+-                { color: tokens.foreground, backgroundColor: tokens.muted },
+-              ]}
++              style={[styles.inlineCode, { color: colors.codeInk, backgroundColor: tokens.muted }]}
+             >
+               {` ${run.text} `}
+             </Text>
+           );
+         }
+         if (run.type === "link") {
++          if (run.file) {
++            const badge = fileLinkBadge(run.text, run.url);
++            return (
++              <Text key={index} accessibilityRole="link" style={styles.fileLink}>
++                <Text style={[styles.fileBadge, { color: colors.fileIcon }]}>{badge}</Text>
++                <Text> </Text>
++                <Text style={[styles.fileLinkLabel, { color: colors.fileInk }]}>{run.text}</Text>
++              </Text>
++            );
++          }
+           return (
+             <Text
+               key={index}
+-              style={[styles.link, { color: tokens.foreground }]}
+               accessibilityRole="link"
++              style={[styles.link, { color: colors.info }]}
+             >
+               {run.text}
+             </Text>
+           );
+         }
+         return (
+-          <Text key={index} style={[{ color: tokens.foreground }, strong && styles.bold]}>
++          <Text
++            key={index}
++            style={[{ color: textColor }, strong && styles.bold, mono && styles.monoCellText]}
++          >
+             {run.text}
+           </Text>
+         );
+@@ -65,64 +91,140 @@ function InlineRuns({
+   );
+ }
+ 
++function plainInline(inlines: readonly CodeInline[] | undefined) {
++  return (inlines ?? []).map((run) => run.text).join("");
++}
++
++function visualUnits(text: string) {
++  let units = 0;
++  for (const char of text) {
++    const code = char.codePointAt(0) ?? 0;
++    const wide =
++      (code >= 0x1100 && code <= 0x115f) ||
++      (code >= 0x2e80 && code <= 0xa4cf) ||
++      (code >= 0xac00 && code <= 0xd7a3) ||
++      (code >= 0xf900 && code <= 0xfaff) ||
++      (code >= 0xfe30 && code <= 0xfe4f) ||
++      (code >= 0xff00 && code <= 0xff60) ||
++      (code >= 0xffe0 && code <= 0xffe6);
++    units += wide ? 2 : 1;
++  }
++  return units;
++}
++
++function columnWidths(block: Extract<CodeMarkdownBlock, { type: "table" }>) {
++  const columns = block.header.length;
++  return Array.from({ length: columns }, (_, column) => {
++    const texts = [
++      plainInline(block.header[column]),
++      ...block.rows.map((row) => plainInline(row[column])),
++    ];
++    const units = Math.max(4, ...texts.map(visualUnits));
++    return Math.min(280, Math.max(74, Math.round(units * 8.2 + 28)));
++  });
++}
++
++function isCodeColumn(block: Extract<CodeMarkdownBlock, { type: "table" }>, column: number) {
++  const header = plainInline(block.header[column]).trim().toLowerCase();
++  if (/(提交|哈希|hash|commit|sha|\bid\b|代码|code)/.test(header)) return true;
++  const cells = block.rows.map((row) => row[column] ?? []).filter((cell) => cell.length > 0);
++  if (!cells.length) return false;
++  const hexCells = cells.filter((cell) => {
++    const text = plainInline(cell).trim();
++    return /^[0-9a-f]{6,40}$/i.test(text) || /^[0-9a-f]{7,40}(?:-[0-9a-f]{2,})*$/i.test(text);
++  }).length;
++  if (hexCells >= Math.ceil(cells.length * 0.6)) return true;
++  const codeCells = cells.filter((cell) => cell.length === 1 && cell[0]!.type === "code").length;
++  return codeCells >= Math.ceil(cells.length * 0.6);
++}
++
+ function MarkdownTable({ block }: { block: Extract<CodeMarkdownBlock, { type: "table" }> }) {
+   const tokens = chatPalette(useMobileTokens());
+-  const columns = block.header.length;
++  const [viewportWidth, setViewportWidth] = useState(0);
++  const baseWidths = columnWidths(block);
++  const baseTotal = baseWidths.reduce((sum, width) => sum + width, 0);
++  const extra = viewportWidth > baseTotal ? viewportWidth - baseTotal : 0;
++  const widths = extra
++    ? baseWidths.map((width, index) => (index === baseWidths.length - 1 ? width + extra : width))
++    : baseWidths;
++  const tableWidth = Math.max(viewportWidth, baseTotal);
++  const codeColumns = block.header.map((_, column) => isCodeColumn(block, column));
++  const appearance = useResolvedAppearance();
++  const colors = codeMarkdownColors(appearance);
+   return (
+-    <View style={[styles.table, { borderColor: tokens.border }]}>
+-      <View style={[styles.tableRow, styles.tableHeaderRow, { borderBottomColor: tokens.border }]}>
+-        {block.header.map((cell, column) => (
++    <View onLayout={(event) => setViewportWidth(Math.floor(event.nativeEvent.layout.width))}>
++      <ScrollView
++        horizontal
++        showsHorizontalScrollIndicator={false}
++        bounces={false}
++        testID="pig-code-markdown-table-scroll"
++        contentContainerStyle={styles.tableScrollContent}
++      >
++        <View
++          testID="pig-code-markdown-table"
++          style={[styles.table, { width: tableWidth, borderColor: tokens.border }]}
++        >
+           <View
+-            key={`head-${column}`}
+             style={[
+-              styles.tableCell,
+-              column < columns - 1 && {
+-                borderRightWidth: StyleSheet.hairlineWidth,
+-                borderRightColor: tokens.border,
+-              },
++              styles.tableRow,
++              styles.tableHeaderRow,
++              { backgroundColor: tokens.muted, borderBottomColor: tokens.border },
+             ]}
+           >
+-            <Text style={[styles.tableHeader, { color: tokens.foreground }]}>
+-              <InlineRuns inlines={cell} strong />
+-            </Text>
++            {block.header.map((cell, column) => (
++              <View key={`head-${column}`} style={[styles.tableCell, { width: widths[column] }]}>
++                <Text style={[styles.tableHeader, { color: tokens.foreground }]}>
++                  <InlineRuns inlines={cell} strong />
++                </Text>
++              </View>
++            ))}
+           </View>
+-        ))}
+-      </View>
+-      {block.rows.map((row, rowIndex) => (
+-        <View
+-          key={`row-${rowIndex}`}
+-          style={[
+-            styles.tableRow,
+-            rowIndex < block.rows.length - 1 && {
+-              borderBottomWidth: StyleSheet.hairlineWidth,
+-              borderBottomColor: tokens.border,
+-            },
+-          ]}
+-        >
+-          {row.map((cell, column) => (
++          {block.rows.map((row, rowIndex) => (
+             <View
+-              key={`cell-${rowIndex}-${column}`}
++              key={`row-${rowIndex}`}
+               style={[
+-                styles.tableCell,
+-                column < columns - 1 && {
+-                  borderRightWidth: StyleSheet.hairlineWidth,
+-                  borderRightColor: tokens.border,
++                styles.tableRow,
++                rowIndex < block.rows.length - 1 && {
++                  borderBottomWidth: StyleSheet.hairlineWidth,
++                  borderBottomColor: tokens.border,
+                 },
+               ]}
+             >
+-              <Text style={[styles.tableText, { color: tokens.foreground }]}>
+-                <InlineRuns inlines={cell} />
+-              </Text>
++              {row.map((cell, column) => {
++                const mono = codeColumns[column] ?? false;
++                return (
++                  <View
++                    key={`cell-${rowIndex}-${column}`}
++                    style={[styles.tableCell, { width: widths[column] }]}
++                  >
++                    <Text
++                      style={[
++                        styles.tableText,
++                        mono && styles.monoCellText,
++                        { color: mono ? colors.codeInk : tokens.foreground },
++                      ]}
++                    >
++                      <InlineRuns
++                        inlines={cell}
++                        mono={mono}
++                        ink={mono ? colors.codeInk : undefined}
++                      />
++                    </Text>
++                  </View>
++                );
++              })}
+             </View>
+           ))}
+         </View>
+-      ))}
++      </ScrollView>
+     </View>
+   );
+ }
+ 
+ function Block({ block }: { block: CodeMarkdownBlock }) {
+   const tokens = chatPalette(useMobileTokens());
++  const appearance = useResolvedAppearance();
++  const colors = codeMarkdownColors(appearance);
+   if (block.type === "heading") {
+     const size = block.level === 1 ? 22 : block.level === 2 ? 20 : block.level === 3 ? 18 : 16.5;
+     const lineHeight = Math.round(size * 1.3);
+@@ -145,7 +247,7 @@ function Block({ block }: { block: CodeMarkdownBlock }) {
+             {block.language}
+           </Text>
+         ) : null}
+-        <Text selectable style={[styles.codeText, { color: tokens.foreground }]}>
++        <Text selectable style={[styles.codeText, { color: colors.codeInk }]}>
+           {block.text}
+         </Text>
+       </View>
+@@ -172,7 +274,10 @@ function Block({ block }: { block: CodeMarkdownBlock }) {
+             <Text style={[styles.bullet, { color: tokens.mutedForeground }]}>
+               {block.ordered ? `${index + 1}.` : "•"}
+             </Text>
+-            <Text selectable style={[styles.paragraphText, { color: tokens.foreground }]}>
++            <Text
++              selectable
++              style={[styles.paragraphText, styles.listText, { color: tokens.foreground }]}
++            >
+               <InlineRuns inlines={item} />
+             </Text>
+           </View>
+@@ -208,8 +313,17 @@ const styles = StyleSheet.create({
+     fontFamily: MONO,
+     fontSize: 14.5,
+     lineHeight: 21,
++    borderRadius: 4,
++  },
++  link: { textDecorationLine: "none", fontWeight: fontWeight.medium },
++  fileLink: { fontWeight: fontWeight.semibold },
++  fileBadge: {
++    fontFamily: MONO,
++    fontSize: 13,
++    fontWeight: fontWeight.semibold,
++    letterSpacing: -0.4,
+   },
+-  link: { textDecorationLine: "underline" },
++  fileLinkLabel: { fontWeight: fontWeight.semibold },
+   heading: { fontWeight: fontWeight.semibold, letterSpacing: -0.3, marginTop: 6 },
+   codeBlock: {
+     borderRadius: 14,
+@@ -220,6 +334,7 @@ const styles = StyleSheet.create({
+   },
+   codeLanguage: { fontSize: 11.5, fontWeight: fontWeight.medium, letterSpacing: 0.2 },
+   codeText: { fontFamily: MONO, fontSize: 13, lineHeight: 19 },
++  tableScrollContent: { paddingRight: 2 },
+   table: {
+     borderRadius: 12,
+     borderCurve: "continuous",
+@@ -228,13 +343,15 @@ const styles = StyleSheet.create({
+   },
+   tableRow: { flexDirection: "row", alignItems: "stretch" },
+   tableHeaderRow: { borderBottomWidth: StyleSheet.hairlineWidth },
+-  tableCell: { flex: 1, paddingHorizontal: 13, paddingVertical: 11, justifyContent: "center" },
++  tableCell: { paddingHorizontal: 12, paddingVertical: 10, justifyContent: "center" },
+   tableHeader: { fontSize: 15.5, lineHeight: 21, fontWeight: fontWeight.semibold },
+   tableText: { fontSize: 15.5, lineHeight: 22 },
++  monoCellText: { fontFamily: MONO, fontSize: 14, lineHeight: 21 },
+   quote: { borderLeftWidth: 3, paddingLeft: 11, paddingVertical: 2 },
+   quoteText: { fontSize: 15.5, lineHeight: 23 },
+   rule: { height: StyleSheet.hairlineWidth, width: "100%" },
+   list: { gap: 6 },
+   listRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+   bullet: { fontSize: 15.5, lineHeight: 25, minWidth: 16 },
++  listText: { flex: 1, minWidth: 0 },
+ });
+diff --git a/apps/mobile/components/pig-code/custom-providers-section.tsx b/apps/mobile/components/pig-code/custom-providers-section.tsx
+index f918c5c5..ea1437ed 100644
+--- a/apps/mobile/components/pig-code/custom-providers-section.tsx
++++ b/apps/mobile/components/pig-code/custom-providers-section.tsx
+@@ -27,6 +27,7 @@ import { useSave } from "../../lib/query/query";
+ import { useScreenQuery } from "../../lib/query/screen-query";
+ import { DuetSwitch } from "../settings/duet-switch";
+ import { MenuPicker } from "../ui/menu-picker";
++import { PigCodeProviderIcon, providerBadgeText } from "./provider-icon";
+ 
+ type TestOutcome =
+   | { kind: "ok"; message: string | null; latencyMs: number | null }
+@@ -295,6 +296,14 @@ export function CustomProvidersSection({ status }: { status: CodeStatus }) {
+               ]}
+             >
+               <View style={styles.row}>
++                <PigCodeProviderIcon
++                  agent={
++                    providerBadgeText(provider.engine, provider.label) ? provider.engine : "custom"
++                  }
++                  label={provider.label}
++                  size={20}
++                  testID={`custom-provider-icon-${provider.id}`}
++                />
+                 <Text
+                   numberOfLines={1}
+                   style={[styles.flex, typeScale.cardTitle, { color: tokens.foreground }]}
+diff --git a/apps/mobile/components/pig-code/model-options-sheet.tsx b/apps/mobile/components/pig-code/model-options-sheet.tsx
+index 37907e89..8bfb2a5a 100644
+--- a/apps/mobile/components/pig-code/model-options-sheet.tsx
++++ b/apps/mobile/components/pig-code/model-options-sheet.tsx
+@@ -1,6 +1,5 @@
+ import { useLingui } from "@lingui/react/macro";
+ import { chatPalette, fontWeight, typeScale } from "@rakazo/ui-tokens";
+-import type { ComponentProps } from "react";
+ import { useState } from "react";
+ import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+@@ -11,12 +10,13 @@ import type {
+   CodeModelCatalog,
+   CodeOptionGroup,
+ } from "../../lib/pig-code/catalog";
+-import { agentCatalog, optionGroupsFor } from "../../lib/pig-code/catalog";
++import { agentCatalog, formatModelDisplayName, optionGroupsFor } from "../../lib/pig-code/catalog";
+ import type { CustomProvider } from "../../lib/pig-code/custom-providers";
+ import { customProviderModelsForAgent } from "../../lib/pig-code/custom-providers";
+ import type { CodeAgent } from "../../lib/pig-code/model";
+ import { CODE_AGENTS, codeAgentLabel } from "../../lib/pig-code/model";
+ import { NativeSymbol } from "../native/native-symbol";
++import { PigCodeProviderIcon, providerBadgeText } from "./provider-icon";
+ 
+ export type ModelSheetSelection = {
+   agent: string;
+@@ -44,45 +44,53 @@ type ModelRow = {
+ };
+ 
+ type Source =
+-  | { key: "favorites"; kind: "favorites"; label: string; icon: SourceIcon }
+-  | { key: string; kind: "agent"; label: string; icon: SourceIcon; agent: CodeAgent }
++  | { key: "favorites"; kind: "favorites"; label: string }
++  | { key: string; kind: "agent"; label: string; agent: CodeAgent }
+   | {
+       key: string;
+       kind: "custom";
+       label: string;
+-      icon: SourceIcon;
+       agent: CodeAgent;
+       providerId: string;
+     };
+ 
+-type SourceIcon = {
+-  ios: string;
+-  android: ComponentProps<typeof NativeSymbol>["android"];
+-};
+-
+-const AGENT_ICONS: Record<CodeAgent, SourceIcon> = {
+-  codex: { ios: "circle.hexagongrid.fill", android: "aperture-outline" },
+-  "claude-code": { ios: "asterisk", android: "sunny-outline" },
+-  antigravity: { ios: "sparkles", android: "sparkles-outline" },
+-};
+-
+-const CUSTOM_ICON: SourceIcon = { ios: "link", android: "link-outline" };
+-const FAVORITE_ICON: SourceIcon = { ios: "star.fill", android: "star" };
++function ProviderGlyph({
++  source,
++  size,
++  muted = false,
++}: {
++  source: Source;
++  size: number;
++  muted?: boolean;
++}) {
++  if (source.kind === "favorites") return null;
++  if (source.kind === "agent") {
++    return <PigCodeProviderIcon agent={source.agent} size={size} muted={muted} />;
++  }
++  // A relay named after its engine (claude-zzzxin) keeps the engine mark + T3 suffix badge;
++  // any other custom endpoint gets the clean terminal frame.
++  const relay = providerBadgeText(source.agent, source.label) !== null;
++  return (
++    <PigCodeProviderIcon
++      agent={relay ? source.agent : "custom"}
++      label={source.label}
++      size={size}
++      muted={muted}
++    />
++  );
++}
+ 
+ function agentSources(
+   customProviders: readonly CustomProvider[] | null | undefined,
+   agents: readonly CodeAgent[],
+ ): Source[] {
+-  const sources: Source[] = [
+-    { key: "favorites", kind: "favorites", label: "", icon: FAVORITE_ICON },
+-  ];
++  const sources: Source[] = [{ key: "favorites", kind: "favorites", label: "" }];
+   for (const agent of CODE_AGENTS) {
+     if (!agents.includes(agent)) continue;
+     sources.push({
+       key: `agent:${agent}`,
+       kind: "agent",
+       label: codeAgentLabel(agent),
+-      icon: AGENT_ICONS[agent],
+       agent,
+     });
+   }
+@@ -93,7 +101,6 @@ function agentSources(
+       key: `custom:${provider.id}`,
+       kind: "custom",
+       label: provider.label,
+-      icon: CUSTOM_ICON,
+       agent: provider.engine,
+       providerId: provider.id,
+     });
+@@ -124,7 +131,7 @@ function customRows(
+   return customProviderModelsForAgent([provider], provider.engine).map((item) => ({
+     key: `custom:${provider.id}:${item.model}`,
+     id: item.model,
+-    label: item.model,
++    label: formatModelDisplayName(item.model),
+     agent: provider.engine,
+     customProviderId: provider.id,
+     isDefault: provider.defaultModel === item.model,
+@@ -287,24 +294,32 @@ export function ModelOptionsSheet({
+                     }}
+                     style={[styles.railItem, active && { backgroundColor: tokens.muted }]}
+                   >
+-                    <NativeSymbol
+-                      ios={item.icon.ios}
+-                      android={item.icon.android}
+-                      size={20}
+-                      color={active ? tokens.foreground : tokens.mutedForeground}
+-                    />
++                    {item.kind === "favorites" ? (
++                      <NativeSymbol
++                        ios="star.fill"
++                        android="star"
++                        size={20}
++                        color={active ? tokens.foreground : tokens.mutedForeground}
++                      />
++                    ) : (
++                      <ProviderGlyph source={item} size={22} />
++                    )}
+                   </Pressable>
+                 );
+               })}
+             </ScrollView>
+             <View style={styles.main}>
+               <View style={styles.mainHeader}>
+-                <NativeSymbol
+-                  ios={source.icon.ios}
+-                  android={source.icon.android}
+-                  size={18}
+-                  color={tokens.mutedForeground}
+-                />
++                {source.kind === "favorites" ? (
++                  <NativeSymbol
++                    ios="star.fill"
++                    android="star"
++                    size={17}
++                    color={tokens.mutedForeground}
++                  />
++                ) : (
++                  <ProviderGlyph source={source} size={18} muted />
++                )}
+                 <Text
+                   numberOfLines={1}
+                   style={[styles.sourceTitle, { color: tokens.mutedForeground }]}
+diff --git a/apps/mobile/components/pig-code/new-task-sheet.test.tsx b/apps/mobile/components/pig-code/new-task-sheet.test.tsx
+index 83bd0713..cf248629 100644
+--- a/apps/mobile/components/pig-code/new-task-sheet.test.tsx
++++ b/apps/mobile/components/pig-code/new-task-sheet.test.tsx
+@@ -428,7 +428,7 @@ describe("NewTaskSheet (Build 77 full-screen new session)", () => {
+   it("opens the T3 model panel with default badge, localized options, show more and search", async () => {
+     await render();
+     await press("Model and options");
+-    expect(container.textContent).toContain("6.3 Astra");
++    expect(container.textContent).toContain("GPT-6.3-Astra");
+     expect(container.textContent).toContain("Default");
+     expect(container.textContent).toContain("Reasoning effort");
+     expect(container.textContent).toContain("Service Tier");
+@@ -448,8 +448,8 @@ describe("NewTaskSheet (Build 77 full-screen new session)", () => {
+       );
+       search.dispatchEvent(new Event("input", { bubbles: true }));
+     });
+-    expect(container.textContent).toContain("6.2 Sol");
+-    expect(buttons("6.3 Astra")).toHaveLength(0);
++    expect(container.textContent).toContain("GPT-6.2-Sol");
++    expect(buttons("GPT-6.3-Astra")).toHaveLength(0);
+     await press("Reasoning effort: Ultra");
+   });
+ 
+@@ -490,7 +490,7 @@ describe("NewTaskSheet (Build 77 full-screen new session)", () => {
+     );
+     await render({ catalog: realCatalog });
+     await press("Model and options");
+-    expect(container.textContent).toContain("Options · gpt-6.3-astra");
++    expect(container.textContent).toContain("Options · GPT-6.3-Astra");
+     expect(buttons("Reasoning effort: Medium")).toHaveLength(1);
+     expect(buttons("Service Tier: Default")).toHaveLength(1);
+     expect(buttons("Cyber Access: Standard")).toHaveLength(1);
+@@ -516,8 +516,8 @@ describe("NewTaskSheet (Build 77 full-screen new session)", () => {
+     await render();
+     await press("Model and options");
+     await press("OpenRouter");
+-    expect(container.textContent).toContain("gpt-5");
+-    await press("gpt-5");
++    expect(container.textContent).toContain("GPT-5");
++    await press("GPT-5");
+     expect(container.textContent).toContain("Custom endpoints use their model defaults.");
+     typeInto("Fix via relay");
+     await press("Send");
+diff --git a/apps/mobile/components/pig-code/pig-code-pane.test.tsx b/apps/mobile/components/pig-code/pig-code-pane.test.tsx
+index b23f32b1..415ab846 100644
+--- a/apps/mobile/components/pig-code/pig-code-pane.test.tsx
++++ b/apps/mobile/components/pig-code/pig-code-pane.test.tsx
+@@ -367,7 +367,7 @@ it("opens the model panel with plain-language options and no raw lowercase effor
+   await act(async () => button("New task").click());
+   await act(flush);
+   await pressLast("Model and options");
+-  expect(container.textContent).toContain("6.3 Astra");
++  expect(container.textContent).toContain("GPT-6.3-Astra");
+   expect(container.textContent).toContain("Default");
+   expect(container.textContent).toContain("Reasoning effort");
+   expect(container.textContent).toContain("Service Tier");
+@@ -629,7 +629,7 @@ it("shows the thread agent's full four Codex option groups instead of another ag
+   await pressLast("Model and options");
+   // Build 77 defaulted the thread composer to antigravity (first in rail order), so the Codex
+   // tab showed antigravity's 2 groups (High + Full access) and missed Service Tier / Cyber Access.
+-  expect(container.textContent).toContain("Options · gpt-6.3-astra");
++  expect(container.textContent).toContain("Options · GPT-6.3-Astra");
+   expect(button("Reasoning effort: Medium")).toBeTruthy();
+   expect(button("Service Tier: Default")).toBeTruthy();
+   expect(button("Cyber Access: Standard")).toBeTruthy();
+@@ -652,7 +652,7 @@ it("targets the previewed thread for follow-ups without launching a new task", a
+   await act(async () => button("Build notes").click());
+   await act(flush);
+   expect(container.textContent).toContain("Ready for review");
+-  expect(container.textContent).toContain("00:06");
++  expect(container.textContent).toMatch(/2\/1 \d{2}:\d{2}/);
+   expect(container.querySelectorAll('button[aria-label="Copy message"]').length).toBeGreaterThan(0);
+   expect(container.querySelectorAll('button[aria-label="Share message"]').length).toBeGreaterThan(
+     0,
+diff --git a/apps/mobile/components/pig-code/pig-code-pane.tsx b/apps/mobile/components/pig-code/pig-code-pane.tsx
+index 16ab7226..e63508ff 100644
+--- a/apps/mobile/components/pig-code/pig-code-pane.tsx
++++ b/apps/mobile/components/pig-code/pig-code-pane.tsx
+@@ -24,7 +24,6 @@ import { codeAccounts, modelCatalog } from "../../lib/pig-code/catalog";
+ import type { CodeProject, CodeThread } from "../../lib/pig-code/client";
+ import { pigCodeApi } from "../../lib/pig-code/client";
+ import type { CustomProvider } from "../../lib/pig-code/custom-providers";
+-import type { CodeAgent } from "../../lib/pig-code/model";
+ import {
+   CODE_AGENTS,
+   codeAgentLabel,
+@@ -45,6 +44,7 @@ import { ChangesPane } from "./changes-pane";
+ import { CodeComposer } from "./code-composer";
+ import { CustomProvidersSection } from "./custom-providers-section";
+ import { NewTaskSheet } from "./new-task-sheet";
++import { PigCodeProviderIcon } from "./provider-icon";
+ import { QuotaCards } from "./quota-cards";
+ import type { SheetTarget } from "./thread-sheet";
+ import { CodeThreadSheet, StatusPill } from "./thread-sheet";
+@@ -52,12 +52,6 @@ import { UsagePane } from "./usage-pane";
+ 
+ type CodeSection = "threads" | "changes" | "usage" | "settings";
+ 
+-function agentIcon(agent: CodeAgent | null | undefined) {
+-  if (agent === "antigravity") return { ios: "sparkles", android: "sparkles-outline" as const };
+-  if (agent === "claude-code") return { ios: "asterisk", android: "sunny-outline" as const };
+-  return { ios: "circle.hexagongrid", android: "aperture-outline" as const };
+-}
+-
+ function ThreadRow({
+   thread,
+   project,
+@@ -85,7 +79,6 @@ function ThreadRow({
+   const state = threadState(thread);
+   const done = thread.status === "completed";
+   const active = state != null;
+-  const icon = agentIcon(thread.agent);
+   return (
+     <View style={[styles.threadRow, { borderBottomColor: duet.starterCardBorder }]}>
+       <Pressable
+@@ -157,14 +150,7 @@ function ThreadRow({
+             <Text style={[typeScale.caption, { color: tokens.mutedForeground }]}>
+               {formatActivityRelativeTime(thread.updatedAt)}
+             </Text>
+-            {thread.agent ? (
+-              <NativeSymbol
+-                ios={icon.ios}
+-                android={icon.android}
+-                size={13}
+-                color={tokens.mutedForeground}
+-              />
+-            ) : null}
++            {thread.agent ? <PigCodeProviderIcon agent={thread.agent} size={14} muted /> : null}
+           </View>
+         </View>
+       </Pressable>
+@@ -493,7 +479,7 @@ export function PigCodePane({
+           columnPadding,
+           {
+             paddingTop: headerHeight + 4,
+-            paddingBottom: bottomInset + composerHeight + 24,
++            paddingBottom: bottomInset + composerHeight + 40,
+             gap: 12,
+           },
+         ]}
+diff --git a/apps/mobile/components/pig-code/provider-icon.test.tsx b/apps/mobile/components/pig-code/provider-icon.test.tsx
+new file mode 100644
+index 00000000..52b1e1c3
+--- /dev/null
++++ b/apps/mobile/components/pig-code/provider-icon.test.tsx
+@@ -0,0 +1,147 @@
++// @vitest-environment jsdom
++
++import type { ReactNode } from "react";
++import { act } from "react";
++import type { Root } from "react-dom/client";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++
++const nativeState = vi.hoisted(() => ({
++  appearance: "dark" as "light" | "dark",
++}));
++
++function flatten(style: unknown): Record<string, unknown> {
++  if (!style) return {};
++  if (Array.isArray(style)) return Object.assign({}, ...style.map(flatten));
++  return typeof style === "object" ? (style as Record<string, unknown>) : {};
++}
++
++vi.mock("react-native", async () => {
++  const { createElement } = await import("react");
++  return {
++    StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
++    View: ({
++      children,
++      style,
++      testID,
++    }: {
++      children?: ReactNode;
++      style?: unknown;
++      testID?: string;
++    }) =>
++      createElement(
++        "div",
++        {
++          "data-testid": testID,
++          "data-style": JSON.stringify(flatten(style)),
++        },
++        children,
++      ),
++    Text: ({ children, style }: { children?: ReactNode; style?: unknown }) =>
++      createElement("span", { "data-style": JSON.stringify(flatten(style)) }, children),
++  };
++});
++
++vi.mock("react-native-svg", async () => {
++  const { createElement } = await import("react");
++  const host =
++    (tag: string) =>
++    ({ children, ...props }: Record<string, unknown>) =>
++      createElement(tag, { ...props, children });
++  return {
++    default: host("svg"),
++    Defs: host("defs"),
++    LinearGradient: host("linearGradient"),
++    Path: host("path"),
++    Rect: host("rect"),
++    Stop: host("stop"),
++  };
++});
++
++vi.mock("../../lib/native/native", () => ({
++  useResolvedAppearance: () => nativeState.appearance,
++  useMobileTokens: () => ({
++    background: "#141414",
++    border: "#333333",
++    foreground: "#ffffff",
++    mutedForeground: "#999999",
++  }),
++}));
++
++import { normalizeProviderIconKind, PigCodeProviderIcon, providerBadgeText } from "./provider-icon";
++
++let root: Root;
++let container: HTMLDivElement;
++
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  nativeState.appearance = "dark";
++  container = document.createElement("div");
++  root = createRoot(container);
++});
++
++afterEach(async () => {
++  await act(async () => root.unmount());
++  vi.unstubAllGlobals();
++});
++
++async function renderIcon(node: ReactNode) {
++  await act(async () => root.render(node));
++}
++
++it("normalizes provider keys and T3 relay suffix badges", () => {
++  expect(normalizeProviderIconKind("codex")).toBe("codex");
++  expect(normalizeProviderIconKind("openai")).toBe("codex");
++  expect(normalizeProviderIconKind("claude-code")).toBe("claude-code");
++  expect(normalizeProviderIconKind("antigravity")).toBe("antigravity");
++  expect(normalizeProviderIconKind("unknown-provider")).toBe("custom");
++  expect(providerBadgeText("claude-code", "claude-zzzxin")).toBe("zz");
++  expect(providerBadgeText("claude-code", "Claude Code")).toBeNull();
++  expect(providerBadgeText("antigravity", "Antigravity")).toBeNull();
++  expect(providerBadgeText("codex", "Codex (ChatGPT)")).toBe("ch");
++});
++
++it("renders the real T3 marks with light/dark ink and the Antigravity rainbow gradient", async () => {
++  await renderIcon(<PigCodeProviderIcon agent="codex" size={24} testID="codex" />);
++  expect(container.querySelector('[data-testid="codex"] svg path')?.getAttribute("fill")).toBe(
++    "#FFFFFF",
++  );
++  expect(container.querySelector('[data-testid="codex"] svg')?.getAttribute("viewBox")).toBe(
++    "100 100 411 411",
++  );
++
++  nativeState.appearance = "light";
++  await renderIcon(<PigCodeProviderIcon agent="codex" size={24} testID="codex" />);
++  expect(container.querySelector('[data-testid="codex"] svg path')?.getAttribute("fill")).toBe(
++    "#111111",
++  );
++
++  await renderIcon(<PigCodeProviderIcon agent="claude-code" size={24} testID="claude" />);
++  expect(container.querySelector('[data-testid="claude"] svg path')?.getAttribute("fill")).toBe(
++    "#D97757",
++  );
++
++  await renderIcon(<PigCodeProviderIcon agent="antigravity" size={24} testID="antigravity" />);
++  const antigravity = container.querySelector('[data-testid="antigravity"] svg')!;
++  expect(antigravity.querySelector("defs")).not.toBeNull();
++  expect(antigravity.querySelector("path")?.getAttribute("fill")).toMatch(/^url\(#pig-provider-/);
++  const stops = [...antigravity.querySelectorAll("stop")].map((stop) =>
++    stop.getAttribute("stop-color"),
++  );
++  expect(stops).toContain("#6AC26A");
++  expect(stops).toContain("#F05A3C");
++  expect(stops).toContain("#2E86FF");
++
++  await renderIcon(
++    <PigCodeProviderIcon agent="claude-code" label="claude-zzzxin" size={22} testID="relay" />,
++  );
++  const badge = container.querySelector('[data-testid="relay-badge"]');
++  expect(badge?.textContent).toBe("zz");
++  expect(container.querySelector('[data-testid="relay"] svg path')?.getAttribute("fill")).toBe(
++    "#D97757",
++  );
++
++  await renderIcon(<PigCodeProviderIcon agent="custom" size={22} testID="custom" />);
++  expect(container.querySelector('[data-testid="custom"] svg rect')).not.toBeNull();
++  expect(container.querySelector('[data-testid="custom"] svg path')).not.toBeNull();
++});
+diff --git a/apps/mobile/components/pig-code/provider-icon.tsx b/apps/mobile/components/pig-code/provider-icon.tsx
+new file mode 100644
+index 00000000..061f0353
+--- /dev/null
++++ b/apps/mobile/components/pig-code/provider-icon.tsx
+@@ -0,0 +1,327 @@
++import { chatPalette } from "@rakazo/ui-tokens";
++import { useId } from "react";
++import { StyleSheet, Text, View } from "react-native";
++import Svg, { Defs, LinearGradient, Path, Rect, Stop } from "react-native-svg";
++import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
++
++/**
++ * Real T3 0.1.14 provider brand marks. Sources in the bundled 0.1.14 client assets:
++ * issuePresentation-B5GmOMfm.js (ProviderIcon: Ih / Lh / Hh / Bh / Rh / zh),
++ * usageProviders-Vm-Zfycc.js (provider colours), and button-Dbe1jNP_.js (provider package icons).
++ */
++
++export type ProviderIconKind =
++  | "codex"
++  | "claude-code"
++  | "antigravity"
++  | "opencode"
++  | "cursor"
++  | "pi"
++  | "kiro"
++  | "muse"
++  | "anthropic"
++  | "openrouter"
++  | "ollama"
++  | "custom";
++
++const CODEX_PATH =
++  "M252.794 108.802C289.191 99.0484 326.265 110.305 351.148 135.135C385.113 126.072 422.85 134.862 449.492 161.505C476.136 188.149 484.925 225.888 475.862 259.85V259.854C500.696 284.735 511.95 321.81 502.198 358.207C492.447 394.602 464.161 421.084 430.215 430.217C421.083 464.162 394.603 492.448 358.206 502.199C321.812 511.951 284.734 500.693 259.852 475.864C225.887 484.927 188.15 476.137 161.507 449.495C134.864 422.851 126.073 385.111 135.136 351.149C110.304 326.266 99.0496 289.192 108.801 252.795C118.552 216.4 146.84 189.918 180.784 180.785C189.917 146.841 216.396 118.553 252.794 108.802ZM374.292 407.145C374.292 411.271 372.092 415.086 368.517 417.148L283.723 466.102C302.487 480.585 327.555 486.459 352.217 479.852C386.997 470.532 410.068 439.312 410.555 405.006V317.717C410.555 315.08 409.125 312.621 406.843 311.303L374.292 292.509V407.145ZM251.868 415.897C248.296 417.959 243.893 417.959 240.317 415.897L155.526 366.942C152.366 390.436 159.811 415.08 177.866 433.136H177.863C203.325 458.594 241.896 462.962 271.85 446.232L347.449 402.586C349.735 401.268 351.148 398.8 351.148 396.163V358.579L251.868 415.897ZM368.602 220.628C366.319 219.309 363.474 219.318 361.191 220.637L328.641 239.431L427.921 296.749C431.496 298.811 433.697 302.627 433.697 306.752V404.661C455.622 395.654 473.244 376.881 479.851 352.218C489.169 317.442 473.668 281.85 444.201 264.274L368.602 220.628ZM177.303 206.34C155.377 215.348 137.756 234.122 131.148 258.783C121.832 293.561 137.331 329.153 166.799 346.727L242.398 390.373C244.68 391.692 247.525 391.684 249.807 390.366L282.357 371.572L183.078 314.253C179.504 312.189 177.303 308.375 177.303 304.251V206.34ZM259.849 279.145V331.858L305.5 358.213L351.15 331.858V279.145L305.5 252.789L259.849 279.145ZM327.276 144.9C308.512 130.418 283.445 124.543 258.782 131.15C224.002 140.471 200.931 171.691 200.445 205.995V293.286C200.445 295.923 201.875 298.381 204.158 299.7L236.707 318.493V203.856C236.707 199.731 238.909 195.916 242.483 193.853L327.276 144.9ZM433.137 177.867C407.675 152.407 369.103 148.038 339.149 164.769L263.55 208.415C261.265 209.734 259.852 212.202 259.852 214.838V252.423L359.132 195.105C362.703 193.041 367.108 193.041 370.682 195.105L455.473 244.06C458.635 220.567 451.189 195.922 433.135 177.867H433.137Z";
++const CODEX_VIEWBOX = "100 100 411 411";
++const CLAUDE_PATH =
++  "m50.228 170.321 50.357-28.257.843-2.463-.843-1.361h-2.462l-8.426-.518-28.775-.778-24.952-1.037-24.175-1.296-6.092-1.297L0 125.796l.583-3.759 5.12-3.434 7.324.648 16.202 1.101 24.304 1.685 17.629 1.037 26.118 2.722h4.148l.583-1.685-1.426-1.037-1.101-1.037-25.147-17.045-27.22-18.017-14.258-10.37-7.713-5.25-3.888-4.925-1.685-10.758 7-7.713 9.397.649 2.398.648 9.527 7.323 20.35 15.75L94.817 91.9l3.889 3.24 1.555-1.102.195-.777-1.75-2.917-14.453-26.118-15.425-26.572-6.87-11.018-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0 82.05 1.426l4.472 3.888 6.61 15.101 10.694 23.786 16.591 32.34 4.861 9.592 2.592 8.879.973 2.722h1.685v-1.556l1.36-18.211 2.528-22.36 2.463-28.776.843-8.1 4.018-9.722 7.971-5.25 6.222 2.981 5.12 7.324-.713 4.73-3.046 19.768-5.962 30.98-3.889 20.739h2.268l2.593-2.593 10.499-13.934 17.628-22.036 7.778-8.749 9.073-9.657 5.833-4.601h11.018l8.1 12.055-3.628 12.443-11.342 14.388-9.398 12.184-13.48 18.147-8.426 14.518.778 1.166 2.01-.194 30.46-6.481 16.462-2.982 19.637-3.37 8.88 4.148.971 4.213-3.5 8.62-20.998 5.184-24.628 4.926-36.682 8.685-.454.324.519.648 16.526 1.555 7.065.389h17.304l32.21 2.398 8.426 5.574 5.055 6.805-.843 5.184-12.962 6.611-17.498-4.148-40.83-9.721-14-3.5h-1.944v1.167l11.666 11.406 21.387 19.314 26.767 24.887 1.36 6.157-3.434 4.86-3.63-.518-23.526-17.693-9.073-7.972-20.545-17.304h-1.36v1.814l4.73 6.935 25.017 37.59 1.296 11.536-1.814 3.76-6.481 2.268-7.13-1.297-14.647-20.544-15.1-23.138-12.185-20.739-1.49.843-7.194 77.448-3.37 3.953-7.778 2.981-6.48-4.925-3.436-7.972 3.435-15.749 4.148-20.544 3.37-16.333 3.046-20.285 1.815-6.74-.13-.454-1.49.194-15.295 20.999-23.267 31.433-18.406 19.702-4.407 1.75-7.648-3.954.713-7.064 4.277-6.286 25.47-32.405 15.36-20.092 9.917-11.6-.065-1.686h-.583L44.07 198.125l-12.055 1.555-5.185-4.86.648-7.972 2.463-2.593 20.35-13.999-.064.065Z";
++const CLAUDE_VIEWBOX = "0 0 256 257";
++const ANTHROPIC_PATH =
++  "M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z";
++const OPENROUTER_PATH =
++  "M16.778 1.844v1.919q-.569-.026-1.138-.032-.708-.008-1.415.037c-1.93.126-4.023.728-6.149 2.237-2.911 2.066-2.731 1.95-4.14 2.75-.396.223-1.342.574-2.185.798-.841.225-1.753.333-1.751.333v4.229s.768.108 1.61.333c.842.224 1.789.575 2.185.799 1.41.798 1.228.683 4.14 2.75 2.126 1.509 4.22 2.11 6.148 2.236.88.058 1.716.041 2.555.005v1.918l7.222-4.168-7.222-4.17v2.176c-.86.038-1.611.065-2.278.021-1.364-.09-2.417-.357-3.979-1.465-2.244-1.593-2.866-2.027-3.68-2.508.889-.518 1.449-.906 3.822-2.59 1.56-1.109 2.614-1.377 3.978-1.466.667-.044 1.418-.017 2.278.02v2.176L24 6.014Z";
++const OLLAMA_PATH =
++  "M16.361 10.26a.894.894 0 0 0-.558.47l-.072.148.001.207c0 .193.004.217.059.353.076.193.152.312.291.448.24.238.51.3.872.205a.86.86 0 0 0 .517-.436.752.752 0 0 0 .08-.498c-.064-.453-.33-.782-.724-.897a1.06 1.06 0 0 0-.466 0zm-9.203.005c-.305.096-.533.32-.65.639a1.187 1.187 0 0 0-.06.52c.057.309.31.59.598.667.362.095.632.033.872-.205.14-.136.215-.255.291-.448.055-.136.059-.16.059-.353l.001-.207-.072-.148a.894.894 0 0 0-.565-.472 1.02 1.02 0 0 0-.474.007Zm4.184 2c-.131.071-.223.25-.195.383.031.143.157.288.353.407.105.063.112.072.117.136.004.038-.01.146-.029.243-.02.094-.036.194-.036.222.002.074.07.195.143.253.064.052.076.054.255.059.164.005.198.001.264-.03.169-.082.212-.234.15-.525-.052-.243-.042-.28.087-.355.137-.08.281-.219.324-.314a.365.365 0 0 0-.175-.48.394.394 0 0 0-.181-.033c-.126 0-.207.03-.355.124l-.085.053-.053-.032c-.219-.13-.259-.145-.391-.143a.396.396 0 0 0-.193.032zm.39-2.195c-.373.036-.475.05-.654.086-.291.06-.68.195-.951.328-.94.46-1.589 1.226-1.787 2.114-.04.176-.045.234-.045.53 0 .294.005.357.043.524.264 1.16 1.332 2.017 2.714 2.173.3.033 1.596.033 1.896 0 1.11-.125 2.064-.727 2.493-1.571.114-.226.169-.372.22-.602.039-.167.044-.23.044-.523 0-.297-.005-.355-.045-.531-.288-1.29-1.539-2.304-3.072-2.497a6.873 6.873 0 0 0-.855-.031zm.645.937a3.283 3.283 0 0 1 1.44.514c.223.148.537.458.671.662.166.251.26.508.303.82.02.143.01.251-.043.482-.08.345-.332.705-.672.957a3.115 3.115 0 0 1-.689.348c-.382.122-.632.144-1.525.138-.582-.006-.686-.01-.853-.042-.57-.107-1.022-.334-1.35-.68-.264-.28-.385-.535-.45-.946-.03-.192.025-.509.137-.776.136-.326.488-.73.836-.963.403-.269.934-.46 1.422-.512.187-.02.586-.02.773-.002zm-5.503-11a1.653 1.653 0 0 0-.683.298C5.617.74 5.173 1.666 4.985 2.819c-.07.436-.119 1.04-.119 1.503 0 .544.064 1.24.155 1.721.02.107.031.202.023.208a8.12 8.12 0 0 1-.187.152 5.324 5.324 0 0 0-.949 1.02 5.49 5.49 0 0 0-.94 2.339 6.625 6.625 0 0 0-.023 1.357c.091.78.325 1.438.727 2.04l.13.195-.037.064c-.269.452-.498 1.105-.605 1.732-.084.496-.095.629-.095 1.294 0 .67.009.803.088 1.266.095.555.288 1.143.503 1.534.071.128.243.393.264.407.007.003-.014.067-.046.141a7.405 7.405 0 0 0-.548 1.873c-.062.417-.071.552-.071.991 0 .56.031.832.148 1.279L3.42 24h1.478l-.05-.091c-.297-.552-.325-1.575-.068-2.597.117-.472.25-.819.498-1.296l.148-.29v-.177c0-.165-.003-.184-.057-.293a.915.915 0 0 0-.194-.25 1.74 1.74 0 0 1-.385-.543c-.424-.92-.506-2.286-.208-3.451.124-.486.329-.918.544-1.154a.787.787 0 0 0 .223-.531c0-.195-.07-.355-.224-.522a3.136 3.136 0 0 1-.817-1.729c-.14-.96.114-2.005.69-2.834.563-.814 1.353-1.336 2.237-1.475.199-.033.57-.028.776.01.226.04.367.028.512-.041.179-.085.268-.19.374-.431.093-.215.165-.333.36-.576.234-.29.46-.489.822-.729.413-.27.884-.467 1.352-.561.17-.035.25-.04.569-.04.319 0 .398.005.569.04a4.07 4.07 0 0 1 1.914.997c.117.109.398.457.488.602.034.057.095.177.132.267.105.241.195.346.374.43.14.068.286.082.503.045.343-.058.607-.053.943.016 1.144.23 2.14 1.173 2.581 2.437.385 1.108.276 2.267-.296 3.153-.097.15-.193.27-.333.419-.301.322-.301.722-.001 1.053.493.539.801 1.866.708 3.036-.062.772-.26 1.463-.533 1.854a2.096 2.096 0 0 1-.224.258.916.916 0 0 0-.194.25c-.054.109-.057.128-.057.293v.178l.148.29c.248.476.38.823.498 1.295.253 1.008.231 2.01-.059 2.581a.845.845 0 0 0-.044.098c0 .006.329.009.732.009h.73l.02-.074.036-.134c.019-.076.057-.3.088-.516.029-.217.029-1.016 0-1.258-.11-.875-.295-1.57-.597-2.226-.032-.074-.053-.138-.046-.141.008-.005.057-.074.108-.152.376-.569.607-1.284.724-2.228.031-.26.031-1.378 0-1.628-.083-.645-.182-1.082-.348-1.525a6.083 6.083 0 0 0-.329-.7l-.038-.064.131-.194c.402-.604.636-1.262.727-2.04a6.625 6.625 0 0 0-.024-1.358 5.512 5.512 0 0 0-.939-2.339 5.325 5.325 0 0 0-.95-1.02 8.097 8.097 0 0 1-.186-.152.692.692 0 0 1 .023-.208c.208-1.087.201-2.443-.017-3.503-.19-.924-.535-1.658-.98-2.082-.354-.338-.716-.482-1.15-.455-.996.059-1.8 1.205-2.116 3.01a6.805 6.805 0 0 0-.097.726c0 .036-.007.066-.015.066a.96.96 0 0 1-.149-.078A4.857 4.857 0 0 0 12 3.03c-.832 0-1.687.243-2.456.698a.958.958 0 0 1-.148.078c-.008 0-.015-.03-.015-.066a6.71 6.71 0 0 0-.097-.725C8.997 1.392 8.337.319 7.46.048a2.096 2.096 0 0 0-.585-.041Zm.293 1.402c.248.197.523.759.682 1.388.03.113.06.244.069.292.007.047.026.152.041.233.067.365.098.76.102 1.24l.002.475-.12.175-.118.178h-.278c-.324 0-.646.041-.954.124l-.238.06c-.033.007-.038-.003-.057-.144a8.438 8.438 0 0 1 .016-2.323c.124-.788.413-1.501.696-1.711.067-.05.079-.049.157.013zm9.825-.012c.17.126.358.46.498.888.28.854.36 2.028.212 3.145-.019.14-.024.151-.057.144l-.238-.06a3.693 3.693 0 0 0-.954-.124h-.278l-.119-.178-.119-.175.002-.474c.004-.669.066-1.19.214-1.772.157-.623.434-1.185.68-1.382.078-.062.09-.063.159-.012z";
++const OPENCODE_PATHS = ["M24 32H8V16H24V32Z", "M24 8H8V32H24V8ZM32 40H0V0H32V40Z"] as const;
++const CURSOR_PATH =
++  "M457.43,125.94L244.42,2.96c-6.84-3.95-15.28-3.95-22.12,0L9.3,125.94c-5.75,3.32-9.3,9.46-9.3,16.11v247.99c0,6.65,3.55,12.79,9.3,16.11l213.01,122.98c6.84,3.95,15.28,3.95,22.12,0l213.01-122.98c5.75-3.32,9.3-9.46,9.3-16.11v-247.99c0-6.65-3.55-12.79-9.3-16.11h-.01ZM444.05,151.99l-205.63,356.16c-1.39,2.4-5.06,1.42-5.06-1.36v-233.21c0-4.66-2.49-8.97-6.53-11.31L24.87,145.67c-2.4-1.39-1.42-5.06,1.36-5.06h411.26c5.84,0,9.49,6.33,6.57,11.39h-.01Z";
++const PI_PATHS = [
++  "M165.29 165.29H517.36V400H400V517.36H282.65V634.72H165.29ZM282.65 282.65V400H400V282.65Z",
++  "M517.36 400H634.72V634.72H517.36Z",
++] as const;
++const KIRO_PATHS = [
++  "M260 0H940A260 260 0 0 1 1200 260V940A260 260 0 0 1 940 1200H260A260 260 0 0 1 0 940V260A260 260 0 0 1 260 0ZM398.554 818.914C316.315 1001.03 491.477 1046.74 620.672 940.156C658.687 1059.66 801.052 970.473 852.234 877.795C964.787 673.567 919.318 465.357 907.64 422.374C827.637 129.443 427.623 128.946 358.8 423.865C342.651 475.544 342.402 534.18 333.458 595.051C328.986 625.86 325.507 645.488 313.83 677.785C306.873 696.424 297.68 712.819 282.773 740.645C259.915 783.881 269.604 867.113 387.87 823.883L399.051 818.914H398.554ZM636.123 549.353C603.328 549.353 598.359 510.097 598.359 486.742C598.359 465.623 602.086 448.977 609.293 438.293C615.504 428.852 624.697 424.131 636.123 424.131C647.555 424.131 657.492 428.852 664.447 438.541C672.398 449.474 676.623 466.12 676.623 486.742C676.623 525.998 661.471 549.353 636.375 549.353H636.123ZM771.24 549.353C738.445 549.353 733.477 510.097 733.477 486.742C733.477 465.623 737.203 448.977 744.41 438.293C750.621 428.852 759.814 424.131 771.24 424.131C782.672 424.131 792.609 428.852 799.564 438.541C807.516 449.474 811.74 466.12 811.74 486.742C811.74 525.998 796.588 549.353 771.492 549.353H771.24Z",
++  "M398.554 818.914C316.315 1001.03 491.477 1046.74 620.672 940.156C658.687 1059.66 801.052 970.473 852.234 877.795C964.787 673.567 919.318 465.357 907.64 422.374C827.637 129.443 427.623 128.946 358.8 423.865C342.651 475.544 342.402 534.18 333.458 595.051C328.986 625.86 325.507 645.488 313.83 677.785C306.873 696.424 297.68 712.819 282.773 740.645C259.915 783.881 269.604 867.113 387.87 823.883L399.051 818.914H398.554Z",
++  "M636.123 549.353C603.328 549.353 598.359 510.097 598.359 486.742C598.359 465.623 602.086 448.977 609.293 438.293C615.504 428.852 624.697 424.131 636.123 424.131C647.555 424.131 657.492 428.852 664.447 438.541C672.398 449.474 676.623 466.12 676.623 486.742C676.623 525.998 661.471 549.353 636.375 549.353H636.123Z",
++  "M771.24 549.353C738.445 549.353 733.477 510.097 733.477 486.742C733.477 465.623 737.203 448.977 744.41 438.293C750.621 428.852 759.814 424.131 771.24 424.131C782.672 424.131 792.609 428.852 799.564 438.541C807.516 449.474 811.74 466.12 811.74 486.742C811.74 525.998 796.588 549.353 771.492 549.353H771.24Z",
++] as const;
++const MUSE_PATHS = [
++  "m31.06,125.96c0,10.98 2.41,19.41 5.56,24.51 4.13,6.68 10.29,9.51 16.57,9.51 8.1,0 15.51-2.01 29.79-21.76 11.44-15.83 24.92-38.05 33.99-51.98l15.36-23.6c10.67-16.39 23.02-34.61 37.18-46.96 11.56-10.08 24.03-15.68 36.58-15.68 21.07,0 41.14,12.21 56.5,35.11 16.81,25.08 24.97,56.67 24.97,89.27 0,19.38-3.82,33.62-10.32,44.87-6.28,10.88-18.52,21.75-39.11,21.75l0-31.02c17.63,0 22.03-16.2 22.03-34.74 0-26.42-6.16-55.74-19.73-76.69-9.63-14.86-22.11-23.94-35.84-23.94-14.85,0-26.8,11.2-40.23,31.17-7.14,10.61-14.47,23.54-22.7,38.13l-9.06,16.05c-18.2,32.27-22.81,39.62-31.91,51.75-15.95,21.24-29.57,29.29-47.5,29.29-21.27,0-34.72-9.21-43.05-23.09-6.8-11.31-10.14-26.15-10.14-43.06z",
++  "m24.49,37.3c14.24-21.95 34.79-37.3 58.36-37.3 13.65,0 27.22,4.04 41.39,15.61 15.5,12.65 32.02,33.48 52.63,67.81l7.39,12.32c17.84,29.72 27.99,45.01 33.93,52.22 7.64,9.26 12.99,12.02 19.94,12.02 17.63,0 22.03-16.2 22.03-34.74l27.4-.86c0,19.38-3.82,33.62-10.32,44.87-6.28,10.88-18.52,21.75-39.11,21.75-12.8,0-24.14-2.78-36.68-14.61-9.64-9.08-20.91-25.21-29.58-39.71l-25.79-43.08c-12.94-21.62-24.81-37.74-31.68-45.04-7.39-7.85-16.89-17.33-32.05-17.33-12.27,0-22.69,8.61-31.41,21.78z",
++  "m82.35,31.23c-12.27,0-22.69,8.61-31.41,21.78-12.33,18.61-19.88,46.33-19.88,72.95 0,10.98 2.41,19.41 5.56,24.51l-26.48,17.44c-6.8-11.31-10.14-26.15-10.14-43.06 0-30.75 8.44-62.8 24.49-87.55 14.24-21.95 34.79-37.3 58.36-37.3z",
++] as const;
++/** Traced from the embedded 128px Antigravity rainbow arch in T3 0.1.14 (Hh / Vh). */
++const ANTIGRAVITY_PATH =
++  "M55.5 7.0 Q53.0 8.0 49.5 11.0 Q46.0 14.0 42.0 21.0 Q38.0 28.0 30.0 55.0 Q22.0 82.0 18.0 91.0 Q14.0 100.0 10.5 104.5 Q7.0 109.0 7.0 115.0 Q7.0 121.0 11.0 119.0 Q15.0 117.0 20.0 112.0 Q25.0 107.0 33.0 94.0 Q41.0 81.0 44.5 77.0 Q48.0 73.0 52.5 70.5 Q57.0 68.0 60.5 67.5 Q64.0 67.0 69.5 68.5 Q75.0 70.0 79.5 74.0 Q84.0 78.0 91.5 90.5 Q99.0 103.0 105.5 110.0 Q112.0 117.0 115.0 119.0 Q118.0 121.0 122.0 121.0 Q126.0 121.0 126.0 118.5 Q126.0 116.0 121.5 111.0 Q117.0 106.0 113.0 99.0 Q109.0 92.0 97.5 56.5 Q86.0 21.0 84.0 18.0 Q82.0 15.0 77.0 11.0 Q72.0 7.0 65.0 6.5 Q58.0 6.0 55.5 7.0 Z";
++const ANTIGRAVITY_VIEWBOX = "0 0 128 128";
++
++export function normalizeProviderIconKind(
++  agent: string | null | undefined,
++): ProviderIconKind | null {
++  const key = (agent ?? "")
++    .trim()
++    .toLowerCase()
++    .replace(/[\s_]+/g, "-");
++  if (!key) return null;
++  if (key === "codex" || key === "openai" || key === "gpt") return "codex";
++  if (key === "claude-code" || key === "claude" || key === "claudecode" || key === "claude-agent")
++    return "claude-code";
++  if (key === "antigravity" || key === "anti-gravity" || key === "agy") return "antigravity";
++  if (key === "anthropic") return "anthropic";
++  if (key === "openrouter") return "openrouter";
++  if (key === "ollama") return "ollama";
++  if (key === "opencode") return "opencode";
++  if (key === "cursor" || key === "grok" || key === "grok-build") return "cursor";
++  if (key === "pi") return "pi";
++  if (key === "kiro") return "kiro";
++  if (key === "muse" || key === "muse-code") return "muse";
++  return "custom";
++}
++
++const ENGINE_PREFIXES: Record<ProviderIconKind, RegExp> = {
++  codex: /^(?:codex|openai)(?:[\s._:/-]+)?/i,
++  "claude-code": /^(?:claude[\s._-]?code|claude|anthropic)(?:[\s._:/-]+)?/i,
++  antigravity: /^(?:antigravity|anti[\s._-]?gravity|agy)(?:[\s._:/-]+)?/i,
++  opencode: /^opencode(?:[\s._:/-]+)?/i,
++  cursor: /^(?:cursor|grok(?:[\s._-]?build)?)(?:[\s._:/-]+)?/i,
++  pi: /^pi(?:[\s._:/-]+)?/i,
++  kiro: /^kiro(?:[\s._:/-]+)?/i,
++  muse: /^(?:muse[\s._-]?code|muse)(?:[\s._:/-]+)?/i,
++  anthropic: /^anthropic(?:[\s._:/-]+)?/i,
++  openrouter: /^openrouter(?:[\s._:/-]+)?/i,
++  ollama: /^ollama(?:[\s._:/-]+)?/i,
++  custom: /^custom(?:[\s._:/-]+)?/i,
++};
++
++/** T3 shows a small two-letter suffix badge for a relay provider (e.g. claude-zzzxin -> zz). */
++export function providerBadgeText(
++  agent: string | null | undefined,
++  label: string | null | undefined,
++): string | null {
++  const text = (label ?? "").trim();
++  if (!text) return null;
++  const kind = normalizeProviderIconKind(agent) ?? "custom";
++  const prefix = ENGINE_PREFIXES[kind] ?? ENGINE_PREFIXES.custom;
++  if (!prefix.test(text)) return null;
++  const stripped = text.replace(prefix, "").trim();
++  if (!stripped) return null;
++  const letters = stripped.replace(/[^A-Za-z0-9]/g, "");
++  if (!letters) return null;
++  return letters.slice(0, 2).toLowerCase();
++}
++
++function Glyph({
++  kind,
++  size,
++  color,
++  gradientId,
++  appearance,
++}: {
++  kind: ProviderIconKind;
++  size: number;
++  color?: string;
++  gradientId: string;
++  appearance: "light" | "dark";
++}) {
++  const dark = appearance === "dark";
++  switch (kind) {
++    case "codex":
++      return (
++        <Svg width={size} height={size} viewBox={CODEX_VIEWBOX} fill="none">
++          <Path d={CODEX_PATH} fill={color ?? (dark ? "#FFFFFF" : "#111111")} />
++        </Svg>
++      );
++    case "claude-code":
++      return (
++        <Svg width={size} height={size} viewBox={CLAUDE_VIEWBOX} fill="none">
++          <Path d={CLAUDE_PATH} fill={color ?? "#D97757"} />
++        </Svg>
++      );
++    case "anthropic":
++      return (
++        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
++          <Path d={ANTHROPIC_PATH} fill={color ?? (dark ? "#FFFFFF" : "#111111")} />
++        </Svg>
++      );
++    case "openrouter":
++      return (
++        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
++          <Path d={OPENROUTER_PATH} fill={color ?? (dark ? "#FFFFFF" : "#111111")} />
++        </Svg>
++      );
++    case "ollama":
++      return (
++        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
++          <Path d={OLLAMA_PATH} fill={color ?? (dark ? "#FFFFFF" : "#111111")} />
++        </Svg>
++      );
++    case "opencode":
++      return (
++        <Svg width={size} height={size} viewBox="0 0 32 40" fill="none">
++          <Path d={OPENCODE_PATHS[0]} fill={dark ? "#4B4646" : "#CFCECD"} />
++          <Path d={OPENCODE_PATHS[1]} fill={color ?? (dark ? "#F1ECEC" : "#211E1E")} />
++        </Svg>
++      );
++    case "cursor":
++      return (
++        <Svg width={size} height={size} viewBox="0 0 466.73 532.09" fill="none">
++          <Path d={CURSOR_PATH} fill={color ?? (dark ? "#F5F5F5" : "#0F0F0F")} />
++        </Svg>
++      );
++    case "pi":
++      return (
++        <Svg width={size} height={size} viewBox="165.29 165.29 469.43 469.43" fill="none">
++          <Path d={PI_PATHS[0]} fillRule="evenodd" fill={color ?? (dark ? "#F5F5F5" : "#0F0F0F")} />
++          <Path d={PI_PATHS[1]} fill={color ?? (dark ? "#F5F5F5" : "#0F0F0F")} />
++        </Svg>
++      );
++    case "kiro":
++      return (
++        <Svg width={size} height={size} viewBox="0 0 1200 1200" fill="none">
++          <Path d={KIRO_PATHS[0]} fillRule="evenodd" fill={color ?? "#9046FF"} />
++          <Path d={KIRO_PATHS[1]} fill="#FFFFFF" />
++          <Path d={KIRO_PATHS[2]} fill="#000000" />
++          <Path d={KIRO_PATHS[3]} fill="#000000" />
++        </Svg>
++      );
++    case "muse":
++      return (
++        <Svg width={size} height={size} viewBox="0 0 287.56 191" fill="none">
++          <Path d={MUSE_PATHS[0]} fill={color ?? "#0081FB"} />
++          <Path d={MUSE_PATHS[1]} fill={color ?? "#0073EE"} />
++          <Path d={MUSE_PATHS[2]} fill={color ?? "#0082FB"} />
++        </Svg>
++      );
++    case "antigravity":
++      return (
++        <Svg width={size} height={size} viewBox={ANTIGRAVITY_VIEWBOX} fill="none">
++          <Defs>
++            <LinearGradient
++              id={gradientId}
++              x1="22"
++              y1="14"
++              x2="106"
++              y2="116"
++              gradientUnits="userSpaceOnUse"
++            >
++              <Stop offset="0" stopColor="#6AC26A" />
++              <Stop offset="0.24" stopColor="#E7B43B" />
++              <Stop offset="0.44" stopColor="#F05A3C" />
++              <Stop offset="0.62" stopColor="#8C7BD1" />
++              <Stop offset="0.82" stopColor="#3E8BF5" />
++              <Stop offset="1" stopColor="#2E86FF" />
++            </LinearGradient>
++          </Defs>
++          <Path d={ANTIGRAVITY_PATH} fill={`url(#${gradientId})`} />
++        </Svg>
++      );
++    default:
++      return (
++        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
++          <Rect
++            x="3"
++            y="4"
++            width="18"
++            height="16"
++            rx="4"
++            stroke={color ?? (dark ? "#F1F1F3" : "#1A1918")}
++            strokeWidth="1.7"
++          />
++          <Path
++            d="M7 10l3 2-3 2M12.5 14h4"
++            stroke={color ?? (dark ? "#F1F1F3" : "#1A1918")}
++            strokeWidth="1.7"
++            strokeLinecap="round"
++            strokeLinejoin="round"
++          />
++        </Svg>
++      );
++  }
++}
++
++export function PigCodeProviderIcon({
++  agent,
++  label,
++  badge,
++  size = 20,
++  color,
++  muted = false,
++  testID,
++  custom = false,
++}: {
++  agent: string | null | undefined;
++  /** Provider display label; a relay name adds the T3-style two-letter suffix badge. */
++  label?: string | null;
++  badge?: string | null;
++  size?: number;
++  color?: string;
++  /** Quiet header/summary usage: the monochrome marks follow the secondary ink. */
++  muted?: boolean;
++  testID?: string;
++  custom?: boolean;
++}) {
++  const appearance = useResolvedAppearance();
++  const tokens = chatPalette(useMobileTokens());
++  const rawId = useId();
++  const gradientId = `pig-provider-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
++  const kind = custom ? "custom" : (normalizeProviderIconKind(agent) ?? "custom");
++  const badgeText = badge === undefined ? providerBadgeText(agent, label) : badge;
++  const glyphColor =
++    color ??
++    (muted && ["codex", "custom", "anthropic", "openrouter", "ollama"].includes(kind)
++      ? tokens.mutedForeground
++      : undefined);
++  return (
++    <View testID={testID} style={[styles.wrap, { width: size, height: size }]}>
++      <Glyph
++        kind={kind}
++        size={size}
++        color={glyphColor}
++        gradientId={gradientId}
++        appearance={appearance}
++      />
++      {badgeText ? (
++        <View
++          testID={testID ? `${testID}-badge` : "pig-code-provider-badge"}
++          style={[
++            styles.badge,
++            {
++              backgroundColor: tokens.background,
++              borderColor: tokens.border,
++              minWidth: Math.max(14, Math.round(size * 0.62)),
++              height: Math.max(11, Math.round(size * 0.5)),
++            },
++          ]}
++        >
++          <Text
++            numberOfLines={1}
++            style={{
++              fontSize: Math.max(7, Math.round(size * 0.36)),
++              color: tokens.mutedForeground,
++            }}
++          >
++            {badgeText}
++          </Text>
++        </View>
++      ) : null}
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  wrap: { position: "relative", alignItems: "center", justifyContent: "center" },
++  badge: {
++    position: "absolute",
++    right: -3,
++    bottom: -3,
++    borderRadius: 6,
++    borderWidth: StyleSheet.hairlineWidth,
++    paddingHorizontal: 2,
++    alignItems: "center",
++    justifyContent: "center",
++  },
++});
+diff --git a/apps/mobile/components/pig-code/quota-cards.tsx b/apps/mobile/components/pig-code/quota-cards.tsx
+index 87b09f1d..9280cf9a 100644
+--- a/apps/mobile/components/pig-code/quota-cards.tsx
++++ b/apps/mobile/components/pig-code/quota-cards.tsx
+@@ -6,6 +6,7 @@ import { useDateLocale } from "../../lib/i18n/i18n";
+ import { useDuetTokens } from "../../lib/native/native";
+ import type { CodeQuotas, QuotaWindow } from "../../lib/pig-code/model";
+ import { CODE_AGENTS, codeAgentLabel } from "../../lib/pig-code/model";
++import { PigCodeProviderIcon } from "./provider-icon";
+ 
+ function quotaReading(
+   period: "5h" | "7d",
+@@ -75,13 +76,16 @@ export function QuotaCards({
+               },
+             ]}
+           >
+-            <Text
+-              numberOfLines={1}
+-              adjustsFontSizeToFit
+-              style={[styles.name, { color: duet.settingsIconInk }]}
+-            >
+-              {name}
+-            </Text>
++            <View style={styles.nameRow}>
++              <PigCodeProviderIcon agent={agent} size={14} />
++              <Text
++                numberOfLines={1}
++                adjustsFontSizeToFit
++                style={[styles.name, { color: duet.settingsIconInk }]}
++              >
++                {name}
++              </Text>
++            </View>
+             <View style={styles.dial}>
+               <Svg width="100%" height="100%" viewBox="0 0 86 86" style={StyleSheet.absoluteFill}>
+                 {rings.map(({ period, radius, color, percent }) => {
+@@ -154,7 +158,8 @@ const styles = StyleSheet.create({
+     paddingVertical: 12,
+     paddingHorizontal: 4,
+   },
+-  name: { ...typeScale.caption, fontWeight: fontWeight.semibold },
++  nameRow: { flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "100%" },
++  name: { ...typeScale.caption, fontWeight: fontWeight.semibold, flexShrink: 1 },
+   dial: {
+     width: "100%",
+     maxWidth: 86,
+diff --git a/apps/mobile/components/pig-code/thread-sheet.test.tsx b/apps/mobile/components/pig-code/thread-sheet.test.tsx
+index 584da3b0..526525ac 100644
+--- a/apps/mobile/components/pig-code/thread-sheet.test.tsx
++++ b/apps/mobile/components/pig-code/thread-sheet.test.tsx
+@@ -58,6 +58,10 @@ vi.mock("react-native", async () => {
+       );
+   return {
+     ActivityIndicator: () => createElement("span", null, "loading"),
++    AppState: {
++      currentState: "active",
++      addEventListener: () => ({ remove: () => undefined }),
++    },
+     Image: host("img"),
+     Keyboard: { dismiss },
+     Modal: host("div"),
+diff --git a/apps/mobile/components/pig-code/thread-sheet.tsx b/apps/mobile/components/pig-code/thread-sheet.tsx
+index 9c7c33ec..85f3a55d 100644
+--- a/apps/mobile/components/pig-code/thread-sheet.tsx
++++ b/apps/mobile/components/pig-code/thread-sheet.tsx
+@@ -2,7 +2,7 @@ import { useLingui } from "@lingui/react/macro";
+ import type { PigCodeAttachment } from "@rakazo/contracts";
+ import { chatPalette, fontWeight, typeScale } from "@rakazo/ui-tokens";
+ import * as Clipboard from "expo-clipboard";
+-import { useState } from "react";
++import { useEffect, useRef, useState } from "react";
+ import {
+   ActivityIndicator,
+   Image,
+@@ -17,6 +17,7 @@ import {
+ import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+ import Animated, { useAnimatedStyle } from "react-native-reanimated";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
++import { useDateLocale } from "../../lib/i18n/i18n";
+ import { formatActivityRelativeTime } from "../../lib/inbox/activity";
+ import { hapticSelection } from "../../lib/native/haptics";
+ import { useDuetTokens, useMobileTokens } from "../../lib/native/native";
+@@ -24,9 +25,9 @@ import type { CodeModelCatalog } from "../../lib/pig-code/catalog";
+ import type { CodeProject, CodeThread } from "../../lib/pig-code/client";
+ import { pigCodeApi } from "../../lib/pig-code/client";
+ import type { CustomProvider } from "../../lib/pig-code/custom-providers";
+-import { messageElapsed } from "../../lib/pig-code/markdown";
+ import type { CodeStatus } from "../../lib/pig-code/model";
+ import { codeAgentLabel, threadState } from "../../lib/pig-code/model";
++import { subscribeAppState } from "../../lib/platform/app-foreground";
+ import { useSave } from "../../lib/query/query";
+ import { useScreenQuery } from "../../lib/query/screen-query";
+ import { BottomFade } from "../bottom-fade";
+@@ -39,6 +40,28 @@ import {
+ } from "./code-chrome";
+ import { CodeComposer } from "./code-composer";
+ import { CodeMarkdown } from "./code-markdown";
++import { PigCodeProviderIcon } from "./provider-icon";
++
++/** While a thread is running (or a just-sent reply is awaited), poll every 1.8s. */
++export const PIG_CODE_SYNC_INTERVAL_MS = 1800;
++const ACTIVE_THREAD_STATUSES = new Set(["running", "starting", "preparing", "queued", "waiting"]);
++const FINISHED_THREAD_STATUSES = new Set(["idle", "completed", "failed"]);
++const AWAIT_REPLY_TIMEOUT_MS = 20_000;
++
++export function isActiveThreadStatus(status: string | null | undefined) {
++  return !!status && ACTIVE_THREAD_STATUSES.has(status);
++}
++
++function formatMessageTimestamp(updatedAt: string, locale: string) {
++  const date = new Date(updatedAt);
++  if (!Number.isFinite(date.getTime())) return null;
++  const time = date.toLocaleTimeString(locale, {
++    hour: "2-digit",
++    minute: "2-digit",
++    hour12: false,
++  });
++  return `${date.getMonth() + 1}/${date.getDate()} ${time}`;
++}
+ 
+ export function StatusPill({ label }: { label: string }) {
+   const duet = useDuetTokens();
+@@ -111,14 +134,12 @@ export function ThreadCard({
+           </>
+         )}
+         {thread.agent && (
+-          <Text
+-            style={[
+-              styles.pill,
+-              { color: duet.workspaceInactiveInk, backgroundColor: tokens.muted },
+-            ]}
+-          >
+-            {codeAgentLabel(thread.agent)}
+-          </Text>
++          <View style={[styles.agentPill, { backgroundColor: tokens.muted }]}>
++            <PigCodeProviderIcon agent={thread.agent} size={13} />
++            <Text style={[styles.agentPillLabel, { color: duet.workspaceInactiveInk }]}>
++              {codeAgentLabel(thread.agent)}
++            </Text>
++          </View>
+         )}
+         <Text style={[typeScale.footnote, styles.time, { color: tokens.mutedForeground }]}>
+           {formatActivityRelativeTime(thread.updatedAt)}
+@@ -274,18 +295,98 @@ export function CodeThreadSheet({
+   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
+   const [notice, setNotice] = useState<string | null>(null);
+   const [composerHeight, setComposerHeight] = useState(82);
++  const [awaitingReply, setAwaitingReply] = useState(false);
++  const awaitingSinceRef = useRef<number | null>(null);
++  const wasActiveRef = useRef(false);
++  const locale = useDateLocale();
+   const currentProject = project ?? projects.find((item) => item.projectId === thread?.projectId);
++  const activeNow = isActiveThreadStatus(thread?.status);
++  const polling = activeNow || awaitingReply;
++  // Build 79: T3 polls a running thread and a just-sent follow-up instead of leaving the user to pull
++  // to refresh. Both reads keep their last data while refetching, so no loading spinner flashes.
+   const previewQuery = useScreenQuery(pigCodeApi.threadPreview(thread?.threadId ?? ""), {
+     enabled: !!thread,
++    onForeground: false,
++    refetchInterval: polling ? PIG_CODE_SYNC_INTERVAL_MS : false,
+   });
++  const threadsQuery = useScreenQuery(pigCodeApi.threads(thread?.projectId ?? null), {
++    enabled: !!thread,
++    onForeground: false,
++    refetchInterval: polling ? PIG_CODE_SYNC_INTERVAL_MS : false,
++  });
++  const { refetch: refetchPreview } = previewQuery;
++  const { refetch: refetchThreads } = threadsQuery;
+   const messages = previewQuery.data?.messages ?? [];
+-  const elapsed = messageElapsed(messages);
+-  const lastAssistant = (() => {
+-    for (let index = messages.length - 1; index >= 0; index -= 1) {
+-      if (messages[index]!.role === "assistant") return index;
++
++  // Keep the open session in step with the polled thread list (status, title, canSend…).
++  useEffect(() => {
++    if (!thread) return;
++    const latest = threadsQuery.data?.threads?.find((item) => item.threadId === thread.threadId);
++    if (!latest) return;
++    if (
++      latest.status !== thread.status ||
++      latest.updatedAt !== thread.updatedAt ||
++      latest.title !== thread.title ||
++      latest.summary !== thread.summary ||
++      latest.branch !== thread.branch ||
++      latest.canSend !== thread.canSend
++    ) {
++      setThread((previous) =>
++        previous && previous.threadId === latest.threadId ? { ...previous, ...latest } : previous,
++      );
++    }
++  }, [thread, threadsQuery.data]);
++
++  // When a running thread finishes, fetch the final reply and the settled list once, then stop.
++  useEffect(() => {
++    if (activeNow) {
++      wasActiveRef.current = true;
++      return;
+     }
+-    return -1;
+-  })();
++    if (!wasActiveRef.current) return;
++    if (!thread || !FINISHED_THREAD_STATUSES.has(thread.status)) return;
++    wasActiveRef.current = false;
++    if (awaitingReply) setAwaitingReply(false);
++    void refetchPreview();
++    void refetchThreads();
++  }, [activeNow, awaitingReply, refetchPreview, refetchThreads, thread]);
++
++  // A send that never surfaces as running still polls briefly for its reply, then settles.
++  useEffect(() => {
++    if (!awaitingReply) return;
++    if (awaitingSinceRef.current == null) awaitingSinceRef.current = Date.now();
++    const timer = setTimeout(() => {
++      setAwaitingReply(false);
++      void refetchPreview();
++      void refetchThreads();
++    }, AWAIT_REPLY_TIMEOUT_MS);
++    return () => clearTimeout(timer);
++  }, [awaitingReply, refetchPreview, refetchThreads]);
++
++  // If the bridge posts the reply without ever reporting a running status, stop once it arrives.
++  useEffect(() => {
++    if (!awaitingReply) return;
++    const last = messages[messages.length - 1];
++    const sentAt = awaitingSinceRef.current;
++    if (!last || !sentAt || last.role !== "assistant") return;
++    if (Date.parse(last.updatedAt) >= sentAt - 2000) {
++      setAwaitingReply(false);
++      void refetchThreads();
++    }
++  }, [awaitingReply, messages, refetchThreads]);
++
++  // Returning to the foreground refreshes the open session once.
++  useEffect(() => {
++    let previous = "active";
++    return subscribeAppState((next) => {
++      const was = previous;
++      previous = next;
++      if (next === "active" && was !== "active" && thread) {
++        void refetchPreview();
++        void refetchThreads();
++      }
++    });
++  }, [refetchPreview, refetchThreads, thread]);
+   const interrupt = useSave({
+     save: (threadId: string, send) => pigCodeApi.interruptThread(threadId, send),
+     stale: thread ? [pigCodeApi.threadPreview(thread.threadId).queryKey] : [],
+@@ -571,9 +672,9 @@ export function CodeThreadSheet({
+                         color={tokens.mutedForeground}
+                       />
+                     </Pressable>
+-                    {elapsed && index === lastAssistant ? (
++                    {formatMessageTimestamp(message.updatedAt, locale) ? (
+                       <Text style={[styles.elapsed, { color: tokens.mutedForeground }]}>
+-                        {elapsed}
++                        {formatMessageTimestamp(message.updatedAt, locale)}
+                       </Text>
+                     ) : null}
+                   </View>
+@@ -606,6 +707,11 @@ export function CodeThreadSheet({
+               catalog={catalog}
+               customProviders={customProviders}
+               onNotice={setNotice}
++              onSent={() => {
++                awaitingSinceRef.current = Date.now();
++                wasActiveRef.current = false;
++                setAwaitingReply(true);
++              }}
+             />
+           </View>
+         </Animated.View>
+@@ -696,6 +802,15 @@ const styles = StyleSheet.create({
+     paddingVertical: 3,
+     overflow: "hidden",
+   },
++  agentPill: {
++    flexDirection: "row",
++    alignItems: "center",
++    gap: 4,
++    borderRadius: 11,
++    paddingHorizontal: 7,
++    paddingVertical: 3,
++  },
++  agentPillLabel: { ...typeScale.footnote, fontWeight: fontWeight.medium },
+   list: { paddingHorizontal: 16, paddingBottom: 16 },
+   threadRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+   threadArchive: { padding: 8 },
+diff --git a/apps/mobile/components/pig-code/thread-sync.test.tsx b/apps/mobile/components/pig-code/thread-sync.test.tsx
+new file mode 100644
+index 00000000..ae8c05f7
+--- /dev/null
++++ b/apps/mobile/components/pig-code/thread-sync.test.tsx
+@@ -0,0 +1,351 @@
++// @vitest-environment jsdom
++
++import type { ReactNode } from "react";
++import { act } from "react";
++import type { Root } from "react-dom/client";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++
++const sync = vi.hoisted(() => ({
++  calls: [] as { key: string; options?: Record<string, unknown> }[],
++  previewRefetch: vi.fn(async () => ({ data: undefined })),
++  threadsRefetch: vi.fn(async () => ({ data: undefined })),
++  previewData: {
++    messages: [
++      { role: "user", text: "Check the build", updatedAt: "2026-02-01T00:00:00Z" },
++      { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++    ],
++  } as { messages: { role: string; text: string; updatedAt: string }[] },
++  threadsData: {
++    threads: [
++      {
++        threadId: "thread:a",
++        projectId: "project:a",
++        title: "Build notes",
++        agent: "codex",
++        status: "running",
++        updatedAt: "2026-02-01T00:00:00Z",
++        canSend: true,
++        summary: null,
++        branch: null,
++      },
++    ],
++  } as { threads: Record<string, unknown>[] },
++}));
++
++const app = vi.hoisted(() => ({
++  listeners: new Set<(state: string) => void>(),
++  currentState: "active",
++}));
++
++function flatten(style: unknown): Record<string, unknown> {
++  if (!style) return {};
++  if (Array.isArray(style)) return Object.assign({}, ...style.map(flatten));
++  if (typeof style === "function")
++    return flatten((style as (state: { pressed: boolean }) => unknown)({ pressed: false }));
++  return typeof style === "object" ? (style as Record<string, unknown>) : {};
++}
++
++vi.mock("react-native", async () => {
++  const { createElement } = await import("react");
++  const host =
++    (tag: string) =>
++    ({
++      children,
++      style,
++      contentContainerStyle,
++      testID,
++      accessibilityLabel,
++      onPress,
++      disabled,
++    }: {
++      children?: ReactNode;
++      style?: unknown;
++      contentContainerStyle?: unknown;
++      testID?: string;
++      accessibilityLabel?: string;
++      onPress?: () => void;
++      disabled?: boolean;
++    }) =>
++      createElement(
++        tag,
++        {
++          "data-testid": testID,
++          "data-style": JSON.stringify(flatten(style)),
++          ...(contentContainerStyle
++            ? { "data-content-style": JSON.stringify(flatten(contentContainerStyle)) }
++            : {}),
++          ...(accessibilityLabel ? { "aria-label": accessibilityLabel } : {}),
++          ...(tag === "button" ? { type: "button", onClick: onPress, disabled } : {}),
++        },
++        children,
++      );
++  return {
++    ActivityIndicator: () => createElement("span", null, "loading"),
++    AppState: {
++      get currentState() {
++        return app.currentState;
++      },
++      addEventListener: (_event: string, listener: (state: string) => void) => {
++        app.listeners.add(listener);
++        return { remove: () => app.listeners.delete(listener) };
++      },
++    },
++    Image: host("img"),
++    Keyboard: { dismiss: vi.fn() },
++    Modal: host("div"),
++    Pressable: host("button"),
++    ScrollView: host("div"),
++    Share: { share: vi.fn(async () => undefined) },
++    StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
++    Text: host("span"),
++    View: host("div"),
++  };
++});
++
++vi.mock("react-native-safe-area-context", () => ({
++  useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }),
++}));
++
++vi.mock("react-native-keyboard-controller", () => ({
++  useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }),
++}));
++
++vi.mock("react-native-reanimated", async () => {
++  const { createElement } = await import("react");
++  return {
++    default: {
++      View: ({
++        children,
++        style,
++        testID,
++      }: {
++        children?: ReactNode;
++        style?: unknown;
++        testID?: string;
++      }) =>
++        createElement(
++          "div",
++          { "data-testid": testID, "data-style": JSON.stringify(flatten(style)) },
++          children,
++        ),
++    },
++    useAnimatedStyle: (updater: () => Record<string, unknown>) => updater(),
++  };
++});
++
++vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => true) }));
++vi.mock("../../lib/inbox/activity", () => ({ formatActivityRelativeTime: () => "now" }));
++vi.mock("../../lib/i18n/i18n", () => ({ useDateLocale: () => "zh-CN" }));
++vi.mock("../../lib/native/haptics", () => ({ hapticSelection: vi.fn() }));
++vi.mock("../../lib/native/native", () => ({
++  useMobileTokens: () => ({
++    background: "#0B0B0B",
++    card: "#202020",
++    border: "#333333",
++    foreground: "#F0EFEC",
++    muted: "#232323",
++    mutedForeground: "#99978F",
++    primary: "#FFFFFF",
++    primaryForeground: "#000000",
++    destructive: "#FF9592",
++  }),
++  useDuetTokens: () => ({
++    statusWorkingInk: "#F0EFEC",
++    statusWorkingFill: "#232323",
++    starterCardSurface: "#202020",
++    starterCardBorder: "#333333",
++    workspaceInactiveInk: "#99978F",
++    composerSurface: "#202020",
++    primaryActionFill: "#FFFFFF",
++    primaryActionInk: "#000000",
++  }),
++  useResolvedAppearance: () => "dark",
++}));
++
++vi.mock("../../lib/pig-code/client", () => {
++  const request = (key: string) => ({ queryKey: [key], queryFn: async () => ({}) });
++  return {
++    pigCodeApi: {
++      threadPreview: () => request("threadPreview"),
++      threads: () => request("threads"),
++      projects: () => request("projects"),
++      attachmentBytes: () => request("attachmentBytes"),
++      interruptThread: vi.fn(),
++      archiveThread: vi.fn(),
++      submit: vi.fn(),
++    },
++  };
++});
++
++vi.mock("../../lib/query/query", () => ({
++  useSave: () => ({
++    pending: false,
++    error: null,
++    input: null,
++    reset: vi.fn(),
++    run: vi.fn(),
++  }),
++}));
++
++vi.mock("../../lib/query/screen-query", () => ({
++  useScreenQuery: (read: { queryKey: unknown[] }, options?: Record<string, unknown>) => {
++    const key = String(read.queryKey[0]);
++    const isThreads = key === "threads";
++    sync.calls.push({ key, options });
++    return {
++      isPending: false,
++      isError: false,
++      data: isThreads ? sync.threadsData : sync.previewData,
++      refetch: isThreads ? sync.threadsRefetch : sync.previewRefetch,
++    };
++  },
++}));
++
++vi.mock("../bottom-fade", () => ({ BottomFade: () => null }));
++vi.mock("../native/native-symbol", () => ({ NativeSymbol: () => null }));
++vi.mock("./code-composer", async () => {
++  const { createElement } = await import("react");
++  return {
++    CodeComposer: ({ onSent }: { onSent?: () => void }) =>
++      createElement(
++        "button",
++        { type: "button", "data-testid": "mock-composer-sent", onClick: onSent },
++        "composer",
++      ),
++  };
++});
++vi.mock("./code-markdown", async () => {
++  const { createElement } = await import("react");
++  return {
++    CodeMarkdown: ({ text }: { text: string }) => createElement("span", null, text),
++  };
++});
++
++import { CodeThreadSheet, PIG_CODE_SYNC_INTERVAL_MS } from "./thread-sheet";
++
++let root: Root;
++let container: HTMLDivElement;
++
++const status = {
++  online: true,
++  t3Online: true,
++  writeEnabled: true,
++  agents: ["codex"],
++  load1m: null,
++  diskFreeBytes: null,
++};
++
++function baseThread(statusValue: string) {
++  return {
++    threadId: "thread:a",
++    projectId: "project:a",
++    title: "Build notes",
++    agent: "codex",
++    status: statusValue,
++    updatedAt: "2026-02-01T00:00:00Z",
++    canSend: true,
++    summary: null,
++    branch: null,
++  };
++}
++
++async function renderSheet(statusValue: string) {
++  await act(async () => {
++    root.render(
++      <CodeThreadSheet
++        target={{ thread: baseThread(statusValue) as never }}
++        status={status as never}
++        onClose={vi.fn()}
++      />,
++    );
++  });
++  await act(async () => {});
++}
++
++function latestOptions(key: string) {
++  return [...sync.calls].reverse().find((call) => call.key === key)?.options ?? {};
++}
++
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  container = document.createElement("div");
++  root = createRoot(container);
++  sync.calls.length = 0;
++  sync.previewRefetch.mockClear();
++  sync.threadsRefetch.mockClear();
++  sync.threadsData = { threads: [baseThread("running")] };
++  sync.previewData = {
++    messages: [
++      { role: "user", text: "Check the build", updatedAt: "2026-02-01T00:00:00Z" },
++      { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++    ],
++  };
++  app.listeners.clear();
++  app.currentState = "active";
++});
++
++afterEach(async () => {
++  await act(async () => root.unmount());
++  vi.unstubAllGlobals();
++});
++
++it("polls preview and thread status every 1.8s while running, then pulls once and stops on completion", async () => {
++  await renderSheet("running");
++  expect(PIG_CODE_SYNC_INTERVAL_MS).toBeGreaterThanOrEqual(1500);
++  expect(PIG_CODE_SYNC_INTERVAL_MS).toBeLessThanOrEqual(2000);
++  expect(latestOptions("threadPreview").refetchInterval).toBe(PIG_CODE_SYNC_INTERVAL_MS);
++  expect(latestOptions("threads").refetchInterval).toBe(PIG_CODE_SYNC_INTERVAL_MS);
++
++  // The polled thread list reports completion; the sheet must fetch the final reply and stop.
++  sync.threadsData = { threads: [baseThread("completed")] };
++  sync.previewData = {
++    messages: [
++      { role: "user", text: "Check the build", updatedAt: "2026-02-01T00:00:00Z" },
++      { role: "assistant", text: "Final reply", updatedAt: "2026-02-01T00:00:38Z" },
++    ],
++  };
++  await renderSheet("running");
++  expect(sync.previewRefetch).toHaveBeenCalledTimes(1);
++  expect(sync.threadsRefetch).toHaveBeenCalledTimes(1);
++  expect(latestOptions("threadPreview").refetchInterval).toBe(false);
++  expect(latestOptions("threads").refetchInterval).toBe(false);
++});
++
++it("starts polling right after a follow-up is sent and stops when the run completes", async () => {
++  sync.threadsData = { threads: [baseThread("completed")] };
++  await renderSheet("completed");
++  expect(latestOptions("threadPreview").refetchInterval).toBe(false);
++
++  const sent = container.querySelector('[data-testid="mock-composer-sent"]') as HTMLButtonElement;
++  await act(async () => sent.click());
++  expect(latestOptions("threadPreview").refetchInterval).toBe(PIG_CODE_SYNC_INTERVAL_MS);
++  expect(latestOptions("threads").refetchInterval).toBe(PIG_CODE_SYNC_INTERVAL_MS);
++
++  sync.threadsData = { threads: [baseThread("running")] };
++  await renderSheet("completed");
++  sync.previewRefetch.mockClear();
++  sync.threadsRefetch.mockClear();
++  sync.threadsData = { threads: [baseThread("completed")] };
++  await renderSheet("completed");
++  expect(sync.previewRefetch).toHaveBeenCalledTimes(1);
++  expect(sync.threadsRefetch).toHaveBeenCalledTimes(1);
++  expect(latestOptions("threadPreview").refetchInterval).toBe(false);
++});
++
++it("refreshes the open thread once when the app returns to the foreground", async () => {
++  sync.threadsData = { threads: [baseThread("completed")] };
++  await renderSheet("completed");
++  expect(container.textContent).toContain("Ready for review");
++  sync.previewRefetch.mockClear();
++  sync.threadsRefetch.mockClear();
++
++  await act(async () => {
++    app.currentState = "background";
++    for (const listener of app.listeners) listener("background");
++    app.currentState = "active";
++    for (const listener of app.listeners) listener("active");
++  });
++  expect(sync.previewRefetch).toHaveBeenCalledTimes(1);
++  expect(sync.threadsRefetch).toHaveBeenCalledTimes(1);
++});
+diff --git a/apps/mobile/components/pig-code/usage-pane.test.tsx b/apps/mobile/components/pig-code/usage-pane.test.tsx
+index 50ef3393..b2ad1e1d 100644
+--- a/apps/mobile/components/pig-code/usage-pane.test.tsx
++++ b/apps/mobile/components/pig-code/usage-pane.test.tsx
+@@ -182,6 +182,9 @@ describe("UsagePane", () => {
+     expect(container.textContent).toContain("9.8× original cost");
+     expect(container.textContent).toContain("Cached input");
+     expect(container.querySelector('[data-testid="usage-provider-antigravity"]')).toBeTruthy();
++    expect(container.querySelector('[data-testid="usage-provider-icon-antigravity"]')).toBeTruthy();
++    expect(container.querySelector('[data-testid="usage-provider-icon-codex"]')).toBeTruthy();
++    expect(container.querySelector('[data-testid="usage-provider-icon-claude-code"]')).toBeTruthy();
+   });
+ 
+   it("switches to the token view", () => {
+@@ -202,6 +205,9 @@ describe("UsagePane", () => {
+     expect(container.textContent).toContain(
+       "Relay endpoint has no subscription limits (see cost and token tabs).",
+     );
++    expect(container.querySelector('[data-testid="usage-limits-icon-antigravity"]')).toBeTruthy();
++    expect(container.querySelector('[data-testid="usage-limits-icon-codex"]')).toBeTruthy();
++    expect(container.querySelectorAll('[data-testid="usage-limit-bar"]').length).toBeGreaterThan(0);
+   });
+ 
+   it("explains the server upgrade when pigCode/usage is not available yet", () => {
+diff --git a/apps/mobile/components/pig-code/usage-pane.tsx b/apps/mobile/components/pig-code/usage-pane.tsx
+index 8e56b7b7..da7936e6 100644
+--- a/apps/mobile/components/pig-code/usage-pane.tsx
++++ b/apps/mobile/components/pig-code/usage-pane.tsx
+@@ -12,7 +12,9 @@ import {
+   formatUsagePercent,
+   formatUsageTokens,
+   formatUsageUsd,
++  quotaLimitReading,
+   quotaProviderEntries,
++  quotaResetParts,
+   summarizeUsage,
+   USAGE_PROVIDERS,
+   USAGE_WINDOWS,
+@@ -21,6 +23,8 @@ import {
+ } from "../../lib/pig-code/usage";
+ import { useScreenQuery } from "../../lib/query/screen-query";
+ import { GlassIconButton } from "../native/glass-icon-button";
++import { NativeSymbol } from "../native/native-symbol";
++import { PigCodeProviderIcon } from "./provider-icon";
+ 
+ type UsageTab = "cost" | "tokens" | "limits";
+ 
+@@ -121,6 +125,37 @@ function UsageChart({
+   );
+ }
+ 
++const QUOTA_BAR_HEIGHT = 8;
++
++function QuotaBar({
++  remaining,
++  color,
++  tickPercent,
++}: {
++  remaining: number;
++  color: string;
++  tickPercent: number | null;
++}) {
++  const tokens = chatPalette(useMobileTokens());
++  const width = Math.max(0, Math.min(100, remaining));
++  const tick = tickPercent == null ? null : Math.max(3, Math.min(97, tickPercent));
++  return (
++    <View style={styles.quotaBar} testID="usage-limit-bar">
++      <View style={[styles.quotaTrack, { backgroundColor: tokens.muted }]} />
++      {width > 0 ? (
++        <View style={[styles.quotaFill, { width: `${width}%`, backgroundColor: color }]} />
++      ) : null}
++      {tick != null ? (
++        <View
++          pointerEvents="none"
++          testID="usage-limit-tick"
++          style={[styles.quotaTick, { left: `${tick}%`, backgroundColor: tokens.foreground }]}
++        />
++      ) : null}
++    </View>
++  );
++}
++
+ function axisLabel(value: string, locale: string) {
+   const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+   if (day) {
+@@ -159,8 +194,8 @@ export function UsagePane({ status }: { status: CodeStatus }) {
+   function labelForLimit(kind: string, label: string | null) {
+     if (label) return label;
+     if (kind === "session") return t`5 hours`;
+-    if (kind === "weekly") return t`7 days`;
+-    if (kind === "monthly") return t`30 days`;
++    if (kind === "weekly") return "Weekly";
++    if (kind === "monthly") return "Monthly";
+     return t`Other`;
+   }
+ 
+@@ -250,8 +285,12 @@ export function UsagePane({ status }: { status: CodeStatus }) {
+                 ]}
+               >
+                 <View style={styles.limitHeader}>
+-                  <View style={[styles.dot, { backgroundColor: color }]} />
+-                  <Text style={[typeScale.cardTitle, { color: tokens.foreground }]}>
++                  <PigCodeProviderIcon
++                    agent={entry.agent}
++                    size={24}
++                    testID={`usage-limits-icon-${entry.agent}`}
++                  />
++                  <Text style={[styles.limitProvider, { color: tokens.foreground }]}>
+                     {usageProviderLabel(entry.agent)}
+                   </Text>
+                 </View>
+@@ -265,56 +304,103 @@ export function UsagePane({ status }: { status: CodeStatus }) {
+                   </Text>
+                 ) : entry.limits.length ? (
+                   entry.limits.map((limit) => {
+-                    const remaining = Math.max(0, Math.min(100, limit.remainingPercent));
+-                    const reset =
+-                      limit.resetAt != null && limit.resetAt > Date.now()
+-                        ? new Date(limit.resetAt)
++                    const reading = quotaLimitReading(limit, Date.now());
++                    const parts =
++                      reading.resetInMs != null && reading.resetInMs > 0
++                        ? quotaResetParts(reading.resetInMs)
+                         : null;
+-                    const resetText = reset
+-                      ? reset.toDateString() === new Date().toDateString()
+-                        ? reset.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" })
+-                        : reset.toLocaleDateString(locale, { month: "numeric", day: "numeric" })
++                    const duration = !parts
++                      ? null
++                      : parts.days > 0
++                        ? parts.hours > 0
++                          ? t`${ph({ days: parts.days })} days ${ph({ hours: parts.hours })} hours`
++                          : t`${ph({ days: parts.days })} days`
++                        : parts.hours > 0
++                          ? t`${ph({ hours: parts.hours })} hours`
++                          : t`${ph({ minutes: parts.minutes })} minutes`;
++                    const resetLine = duration
++                      ? reading.restoresPercent > 0
++                        ? t`${ph({ duration })} later +${ph({ percent: reading.restoresPercent })}%`
++                        : t`${ph({ duration })} until reset`
+                       : null;
+-                    const percent = Math.round(remaining);
++                    const paceLine =
++                      reading.pace === "ahead"
++                        ? t`Usage consumption is fast`
++                        : reading.pace === "under"
++                          ? t`Usage consumption is slow`
++                          : reading.pace === "on"
++                            ? t`Usage consumption is moderate`
++                            : null;
++                    const percent = reading.remainingPercent;
+                     return (
+                       <View key={limit.key} style={styles.limitRow}>
+                         <View style={styles.limitTitleRow}>
+-                          <Text style={[typeScale.secondary, { color: tokens.foreground }]}>
+-                            {labelForLimit(limit.kind, limit.label)}
+-                          </Text>
+                           <Text
+-                            style={[
+-                              typeScale.secondary,
+-                              {
+-                                color,
+-                                fontVariant: ["tabular-nums"],
+-                                fontWeight: fontWeight.semibold,
+-                              },
+-                            ]}
++                            numberOfLines={1}
++                            style={[styles.limitLabel, { color: tokens.foreground }]}
+                           >
+-                            {t`${ph({ remaining: percent })}% left`}
++                            {labelForLimit(limit.kind, limit.label)}
+                           </Text>
++                          <View style={styles.limitValueRow}>
++                            <Text
++                              style={[
++                                styles.limitValue,
++                                { color: tokens.foreground, fontVariant: ["tabular-nums"] },
++                              ]}
++                            >
++                              {t`${ph({ remaining: percent })}% left`}
++                            </Text>
++                            <NativeSymbol
++                              ios="chevron.right"
++                              android="chevron-forward"
++                              size={12}
++                              weight="semibold"
++                              color={tokens.mutedForeground}
++                            />
++                          </View>
+                         </View>
+-                        <View style={[styles.track, { backgroundColor: tokens.muted }]}>
+-                          <View
+-                            style={[
+-                              styles.trackFill,
+-                              { width: `${remaining}%`, backgroundColor: color },
+-                            ]}
+-                          />
++                        <QuotaBar
++                          remaining={percent}
++                          color={color}
++                          tickPercent={reading.timeLeftPercent}
++                        />
++                        <View style={styles.limitFooter}>
++                          <View style={styles.limitResetRow}>
++                            {resetLine ? (
++                              <>
++                                {reading.restoresPercent > 0 ? (
++                                  <NativeSymbol
++                                    ios="arrow.clockwise"
++                                    android="refresh"
++                                    size={11}
++                                    color={tokens.mutedForeground}
++                                  />
++                                ) : null}
++                                <Text
++                                  numberOfLines={1}
++                                  style={[typeScale.caption, { color: tokens.mutedForeground }]}
++                                >
++                                  {resetLine}
++                                </Text>
++                              </>
++                            ) : null}
++                          </View>
++                          {paceLine ? (
++                            <Text
++                              numberOfLines={1}
++                              style={[typeScale.caption, { color: tokens.mutedForeground }]}
++                            >
++                              {paceLine}
++                            </Text>
++                          ) : null}
+                         </View>
+-                        {resetText ? (
+-                          <Text style={[typeScale.caption, { color: tokens.mutedForeground }]}>
+-                            {t`Resets ${ph({ date: resetText })}`}
+-                          </Text>
+-                        ) : null}
+                       </View>
+                     );
+                   })
+                 ) : (
+-                  <Text
+-                    style={[typeScale.secondary, { color: tokens.mutedForeground }]}
+-                  >{t`Allowance unavailable right now.`}</Text>
++                  <Text style={[typeScale.secondary, { color: tokens.mutedForeground }]}>
++                    {t`Live quota is not available yet`}
++                  </Text>
+                 )}
+                 {entry.resetCredits ? (
+                   <Text style={[typeScale.caption, { color: tokens.mutedForeground }]}>
+@@ -388,23 +474,30 @@ export function UsagePane({ status }: { status: CodeStatus }) {
+                   style={styles.providerRow}
+                 >
+                   <View style={styles.providerLeft}>
+-                    <View
+-                      style={[
+-                        styles.dot,
+-                        { backgroundColor: usageProviderColor(row.provider, appearance) },
+-                      ]}
++                    <PigCodeProviderIcon
++                      agent={row.provider}
++                      size={24}
++                      testID={`usage-provider-icon-${row.provider}`}
+                     />
+                     <View style={styles.flex}>
+-                      <Text style={[typeScale.cardTitle, { color: tokens.foreground }]}>
++                      <Text style={[styles.providerName, { color: tokens.foreground }]}>
+                         {row.label}
+                       </Text>
+-                      <Text
+-                        numberOfLines={1}
+-                        style={[typeScale.footnote, { color: tokens.mutedForeground }]}
+-                      >
+-                        {formatUsagePercent(row.sharePercent)} ·{" "}
+-                        {t`${ph({ sessions: row.sessions })} sessions`}
+-                      </Text>
++                      <View style={styles.providerShareRow}>
++                        <View
++                          style={[
++                            styles.dot,
++                            { backgroundColor: usageProviderColor(row.provider, appearance) },
++                          ]}
++                        />
++                        <Text
++                          numberOfLines={1}
++                          style={[typeScale.footnote, { color: tokens.mutedForeground }]}
++                        >
++                          {formatUsagePercent(row.sharePercent)} ·{" "}
++                          {t`${ph({ sessions: row.sessions })} sessions`}
++                        </Text>
++                      </View>
+                     </View>
+                   </View>
+                   <View style={styles.providerRight}>
+@@ -564,16 +657,18 @@ const styles = StyleSheet.create({
+     marginTop: 12,
+   },
+   axisRow: { flexDirection: "row", justifyContent: "space-between" },
+-  providers: { marginTop: 8, gap: 14 },
++  providers: { marginTop: 8, gap: 16 },
+   providerRow: {
+     flexDirection: "row",
+     alignItems: "center",
+     justifyContent: "space-between",
+     gap: 10,
+   },
+-  providerLeft: { flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 },
++  providerLeft: { flexDirection: "row", alignItems: "center", gap: 11, flex: 1, minWidth: 0 },
+   providerRight: { alignItems: "flex-end" },
+-  dot: { width: 10, height: 10, borderRadius: 5 },
++  providerName: { ...typeScale.cardTitle, fontWeight: fontWeight.semibold },
++  providerShareRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 },
++  dot: { width: 7, height: 7, borderRadius: 3.5 },
+   sectionTitle: {
+     ...typeScale.footnote,
+     fontWeight: fontWeight.medium,
+@@ -606,8 +701,38 @@ const styles = StyleSheet.create({
+     gap: 10,
+   },
+   limitHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
+-  limitRow: { gap: 6 },
+-  limitTitleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+-  track: { height: 8, borderRadius: 4, overflow: "hidden" },
+-  trackFill: { height: 8, borderRadius: 4 },
++  limitProvider: { ...typeScale.cardTitle, fontWeight: fontWeight.semibold },
++  limitRow: { gap: 7 },
++  limitTitleRow: {
++    flexDirection: "row",
++    alignItems: "center",
++    justifyContent: "space-between",
++    gap: 8,
++  },
++  limitLabel: {
++    ...typeScale.cardTitle,
++    fontSize: 16.5,
++    fontWeight: fontWeight.semibold,
++    flexShrink: 1,
++  },
++  limitValueRow: { flexDirection: "row", alignItems: "center", gap: 4 },
++  limitValue: { ...typeScale.cardTitle, fontSize: 16.5, fontWeight: fontWeight.semibold },
++  quotaBar: { height: 14, justifyContent: "center" },
++  quotaTrack: { height: QUOTA_BAR_HEIGHT, borderRadius: 4 },
++  quotaFill: { position: "absolute", left: 0, top: 3, height: QUOTA_BAR_HEIGHT, borderRadius: 4 },
++  quotaTick: {
++    position: "absolute",
++    top: 0,
++    width: 2,
++    height: 14,
++    marginLeft: -1,
++    borderRadius: 1,
++  },
++  limitFooter: {
++    flexDirection: "row",
++    alignItems: "center",
++    justifyContent: "space-between",
++    gap: 8,
++  },
++  limitResetRow: { flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 },
+ });
+diff --git a/apps/mobile/lib/pig-code/catalog.test.ts b/apps/mobile/lib/pig-code/catalog.test.ts
+index 4ed82597..bd6cb962 100644
+--- a/apps/mobile/lib/pig-code/catalog.test.ts
++++ b/apps/mobile/lib/pig-code/catalog.test.ts
+@@ -92,7 +92,7 @@ it("aligns with up108 bridge models: real option ids, booleans and top-level run
+   expect(catalog.remote).toBe(true);
+ 
+   const codex = agentCatalog(catalog, "codex")!;
+-  expect(codex.models.map((model) => model.label)).toEqual(["6.3 Astra", "GPT 5"]);
++  expect(codex.models.map((model) => model.label)).toEqual(["GPT-6.3-Astra", "GPT 5"]);
+   expect(codex.models[0]!.isDefault).toBe(true);
+   const codexSelection = defaultSelection(codex);
+   expect(codexSelection).toEqual({
+@@ -191,7 +191,8 @@ it("keeps every real Codex gpt-6.3-astra option group and localizes its values",
+   );
+   const codex = agentCatalog(catalog, "codex")!;
+   const model = codex.models[0]!;
+-  expect(model.label).toBe("gpt-6.3-astra");
++  expect(model.label).toBe("GPT-6.3-Astra");
++  expect(model.id).toBe("gpt-6.3-astra");
+   const groups = model.optionGroups!;
+   expect(groups.map((group) => group.label)).toEqual([
+     "Reasoning effort",
+diff --git a/apps/mobile/lib/pig-code/catalog.ts b/apps/mobile/lib/pig-code/catalog.ts
+index ea596b20..7f000e2f 100644
+--- a/apps/mobile/lib/pig-code/catalog.ts
++++ b/apps/mobile/lib/pig-code/catalog.ts
+@@ -136,8 +136,51 @@ function effortLabel(id: string) {
+   }
+ }
+ 
++/** Display names only; the raw model slug is always sent back unchanged. */
++const MODEL_DISPLAY_OVERRIDES: Record<string, string> = {
++  "gpt-6.3-astra": "GPT-6.3-Astra",
++  "gpt-6.2-sol": "GPT-6.2-Sol",
++  "gpt-6.1-terra": "GPT-6.1 Terra",
++  "gpt-6-luna": "GPT-6-Luna",
++};
++
++const MODEL_UPPER_TOKENS = new Set([
++  "gpt",
++  "ai",
++  "api",
++  "glm",
++  "llm",
++  "qwq",
++  "vl",
++  "o1",
++  "o3",
++  "o4",
++]);
++
++/**
++ * Turns a raw model slug such as gpt-6.3-astra into its T3 display name GPT-6.3-Astra.
++ * Only the UI label changes; `model.id` stays the exact slug sent to the bridge.
++ */
++export function formatModelDisplayName(id: string, label?: string | null): string {
++  const rawId = id.trim();
++  const given = label?.trim();
++  if (!rawId) return given ?? "";
++  const override = MODEL_DISPLAY_OVERRIDES[rawId.toLowerCase()];
++  if (override) return override;
++  if (given && given !== rawId && !/^[a-z0-9][a-z0-9._-]*$/.test(given)) return given;
++  return rawId
++    .split(/[-_]+/)
++    .filter(Boolean)
++    .map((part) => {
++      const lower = part.toLowerCase();
++      if (MODEL_UPPER_TOKENS.has(lower)) return lower.toUpperCase();
++      return part.charAt(0).toUpperCase() + part.slice(1);
++    })
++    .join("-");
++}
++
+ const DEFAULT_MODELS: Record<CodeAgent, { id: string; label: string }[]> = {
+-  codex: [{ id: "gpt-6.3-astra", label: "6.3 Astra" }],
++  codex: [{ id: "gpt-6.3-astra", label: "GPT-6.3-Astra" }],
+   "claude-code": [{ id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" }],
+   antigravity: [{ id: "gemini-4-neon", label: "Gemini 4 Neon" }],
+ };
+@@ -405,7 +448,7 @@ function parseModel(raw: unknown, agent: CodeAgent, index: number): CodeModelCho
+   if (typeof raw === "string" && raw.trim()) {
+     return {
+       id: raw.trim(),
+-      label: raw.trim(),
++      label: formatModelDisplayName(raw.trim()),
+       agent,
+       isDefault: index === 0,
+     };
+@@ -414,7 +457,10 @@ function parseModel(raw: unknown, agent: CodeAgent, index: number): CodeModelCho
+   if (!rec) return null;
+   const id = pickString(rec, "id", "value", "key", "model", "modelId");
+   if (!id) return null;
+-  const label = pickString(rec, "label", "name", "title", "displayName") ?? id;
++  const label = formatModelDisplayName(
++    id,
++    pickString(rec, "label", "name", "title", "displayName"),
++  );
+   const isDefault =
+     pickBoolean(rec, "default", "isDefault", "selected", "recommended") ??
+     pickString(rec, "default") === id;
+diff --git a/apps/mobile/lib/pig-code/markdown.test.ts b/apps/mobile/lib/pig-code/markdown.test.ts
+index bc857bae..320c2f8d 100644
+--- a/apps/mobile/lib/pig-code/markdown.test.ts
++++ b/apps/mobile/lib/pig-code/markdown.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, it } from "vitest";
+ import type { CodeInline } from "./markdown";
+-import { messageElapsed, parseInline, parseMarkdown } from "./markdown";
++import { isFileReference, messageElapsed, parseInline, parseMarkdown } from "./markdown";
+ 
+ function inlineText(inlines: readonly CodeInline[]) {
+   return inlines.map((run) => run.text).join("");
+@@ -111,3 +111,24 @@ describe("messageElapsed", () => {
+     ).toBeNull();
+   });
+ });
++
++describe("T3 file references", () => {
++  it("marks Markdown links to workspace files for the M↓ / F↓ chip", () => {
++    expect(isFileReference("audit.md", "audit.md")).toBe(true);
++    expect(isFileReference("audit.md", "/root/workspace/audit.md#L12")).toBe(true);
++    expect(isFileReference("health-alert.md", "sandbox:/root/health-alert.md")).toBe(true);
++    expect(isFileReference("README", "docs/README.md")).toBe(true);
++    expect(isFileReference("docs", "https://example.test")).toBe(false);
++    expect(isFileReference("thread", "#thread:123")).toBe(false);
++
++    const [fileLink] = parseInline("[audit.md](audit.md)");
++    expect(fileLink).toEqual({
++      type: "link",
++      text: "audit.md",
++      url: "audit.md",
++      file: true,
++    });
++    const [webLink] = parseInline("[docs](https://example.test)");
++    expect(webLink).toEqual({ type: "link", text: "docs", url: "https://example.test" });
++  });
++});
+diff --git a/apps/mobile/lib/pig-code/markdown.ts b/apps/mobile/lib/pig-code/markdown.ts
+index 965b8a36..61225adc 100644
+--- a/apps/mobile/lib/pig-code/markdown.ts
++++ b/apps/mobile/lib/pig-code/markdown.ts
+@@ -9,7 +9,7 @@ export type CodeInline =
+   | { type: "bold"; text: string }
+   | { type: "italic"; text: string }
+   | { type: "code"; text: string }
+-  | { type: "link"; text: string; url: string };
++  | { type: "link"; text: string; url: string; file?: boolean };
+ 
+ export type CodeMarkdownBlock =
+   | { type: "paragraph"; inlines: CodeInline[] }
+@@ -33,6 +33,23 @@ function pushText(runs: CodeInline[], text: string) {
+   else runs.push({ type: "text", text });
+ }
+ 
++const FILE_REFERENCE =
++  /\.(?:md|mdx|markdown|txt|json|jsonc|ya?ml|toml|ini|cfg|conf|ts|tsx|js|jsx|mjs|cjs|py|rb|go|rs|swift|kt|java|c|h|cpp|hpp|cs|php|sh|bash|zsh|sql|graphql|gql|html?|css|scss|sass|less|vue|svelte|xml|svg|png|jpe?g|gif|webp|pdf|docx?|xlsx?|pptx?|csv|tsv|log|zip|tar|gz|lock|env|diff|patch)(?:[?#].*)?$/i;
++
++/** True when a Markdown link points at a workspace file (T3's M↓ / F↓ file link chip). */
++export function isFileReference(text: string, url: string): boolean {
++  const clean = (value: string) =>
++    value
++      .trim()
++      .replace(/[?#].*$/, "")
++      .replace(/:\d+(?::\d+)?$/, "");
++  const label = clean(text);
++  const target = clean(url);
++  if (FILE_REFERENCE.test(label)) return true;
++  if (!target || /^https?:\/\//i.test(target)) return false;
++  return FILE_REFERENCE.test(target);
++}
++
+ /** Splits one line into text, bold, italic, code and link runs. */
+ export function parseInline(input: string): CodeInline[] {
+   const runs: CodeInline[] = [];
+@@ -68,10 +85,13 @@ export function parseInline(input: string): CodeInline[] {
+       const close = input.indexOf("](", index + 1);
+       const end = close > index ? input.indexOf(")", close + 2) : -1;
+       if (close > index && end > close + 2) {
++        const linkText = input.slice(index + 1, close);
++        const linkUrl = input.slice(close + 2, end);
+         runs.push({
+           type: "link",
+-          text: input.slice(index + 1, close),
+-          url: input.slice(close + 2, end),
++          text: linkText,
++          url: linkUrl,
++          ...(isFileReference(linkText, linkUrl) ? { file: true } : {}),
+         });
+         index = end + 1;
+         continue;
+diff --git a/apps/mobile/lib/pig-code/palette.ts b/apps/mobile/lib/pig-code/palette.ts
+index d8573c0e..d6c5579a 100644
+--- a/apps/mobile/lib/pig-code/palette.ts
++++ b/apps/mobile/lib/pig-code/palette.ts
+@@ -45,3 +45,36 @@ export function diffColors(appearance: "light" | "dark") {
+         delBg: "#FDECEC",
+       };
+ }
++
++/**
++ * T3 0.1.14 palette for Pig Code Markdown, with light-mode inks deepened where needed to keep
++ * WCAG contrast on the warm paper background:
++ *  - file icon token: T3 markdown [light #199f43, dark #5ecc71]
++ *  - file link: sampled from the T3 reply (dark #4393ac) and deepened for light mode
++ *  - info links: T3 --info-foreground [blue-700 #1447e6, blue-400 #51a2ff]
++ *  - hash/inline code: T3 default gray [light #84848a, dark #adadb1] adjusted for text contrast
++ */
++export function codeMarkdownColors(appearance: "light" | "dark") {
++  return appearance === "dark"
++    ? {
++        fileInk: "#4393AC",
++        fileIcon: "#5ECC71",
++        info: "#51A2FF",
++        codeInk: "#A6A6AB",
++      }
++    : {
++        fileInk: "#1B7286",
++        fileIcon: "#137A33",
++        info: "#1447E6",
++        codeInk: "#6B6B70",
++      };
++}
++
++/** The two-letter prefix T3 uses before a file link: M↓ for Markdown, F↓ for other files. */
++export function fileLinkBadge(text: string, url: string) {
++  const name = (text || url)
++    .trim()
++    .replace(/[?#].*$/, "")
++    .replace(/:\d+(?::\d+)?$/, "");
++  return /\.(?:md|mdx|markdown)$/i.test(name) ? "M↓" : "F↓";
++}
+diff --git a/apps/mobile/lib/pig-code/usage.test.ts b/apps/mobile/lib/pig-code/usage.test.ts
+index a993e08b..4df08937 100644
+--- a/apps/mobile/lib/pig-code/usage.test.ts
++++ b/apps/mobile/lib/pig-code/usage.test.ts
+@@ -4,8 +4,11 @@ import {
+   formatUsagePercent,
+   formatUsageTokens,
+   formatUsageUsd,
++  quotaLimitReading,
+   quotaProviderEntries,
++  quotaResetParts,
+   summarizeUsage,
++  usageProviderColor,
+ } from "./usage";
+ 
+ type Bucket = PigCodeOutput["usage"]["buckets"][number];
+@@ -207,3 +210,50 @@ describe("quotaProviderEntries", () => {
+     });
+   });
+ });
++
++describe("T3 0.1.14 usage palette and quota pace", () => {
++  it("keeps the verified T3 provider colours in both appearances", () => {
++    expect(usageProviderColor("antigravity", "dark")).toBe("#8C7BD1");
++    expect(usageProviderColor("antigravity", "light")).toBe("#8C7BD1");
++    expect(usageProviderColor("codex", "dark")).toBe("#E4E4E7");
++    expect(usageProviderColor("codex", "light")).toBe("#3A3A3C");
++    expect(usageProviderColor("claude-code", "dark")).toBe("#D97757");
++    expect(usageProviderColor("claude-code", "light")).toBe("#D97757");
++  });
++
++  it("computes T3 even-pace and the +N% reset refill from real quota data", () => {
++    const now = Date.parse("2026-12-20T03:00:00Z");
++    const weeklyReset = now + (6 * 24 + 13) * 3_600_000;
++    const onPace = quotaLimitReading(
++      { kind: "weekly", remainingPercent: 96, usedPercent: 4, resetAt: weeklyReset },
++      now,
++    );
++    expect(onPace.remainingPercent).toBe(96);
++    expect(onPace.pace).toBe("on");
++    expect(onPace.restoresPercent).toBe(4);
++    expect(onPace.timeLeftPercent).toBe(93);
++
++    const ahead = quotaLimitReading(
++      { kind: "weekly", remainingPercent: 40, usedPercent: 60, resetAt: weeklyReset },
++      now,
++    );
++    expect(ahead.pace).toBe("ahead");
++
++    const under = quotaLimitReading(
++      { kind: "weekly", remainingPercent: 95, usedPercent: 5, resetAt: now + 2 * 3_600_000 },
++      now,
++    );
++    expect(under.pace).toBe("under");
++
++    expect(
++      quotaLimitReading(
++        { kind: "other", remainingPercent: 100, usedPercent: 0, resetAt: weeklyReset },
++        now,
++      ),
++    ).toMatchObject({
++      pace: null,
++      restoresPercent: 0,
++    });
++    expect(quotaResetParts(weeklyReset - now)).toEqual({ days: 6, hours: 13, minutes: 0 });
++  });
++});
+diff --git a/apps/mobile/lib/pig-code/usage.ts b/apps/mobile/lib/pig-code/usage.ts
+index 7be2d23f..f3d88fe1 100644
+--- a/apps/mobile/lib/pig-code/usage.ts
++++ b/apps/mobile/lib/pig-code/usage.ts
+@@ -25,10 +25,15 @@ export function usageProviderLabel(provider: string) {
+   return provider;
+ }
+ 
++/**
++ * Stacked bars, dots and limit bars use the exact T3 0.1.14 palette: usageProviders.js gives
++ * Antigravity #8c7bd1, Claude Code #d97757 and Codex var(--contrast-foreground) (white-ish on
++ * dark, charcoal on light).
++ */
+ export function usageProviderColor(provider: string, appearance: "light" | "dark") {
+-  if (provider === "antigravity") return appearance === "dark" ? "#A79BFF" : "#8B7CF6";
+-  if (provider === "codex") return appearance === "dark" ? "#C9CCD4" : "#34343A";
+-  if (provider === "claude-code") return appearance === "dark" ? "#E9926F" : "#D9774F";
++  if (provider === "antigravity") return "#8C7BD1";
++  if (provider === "codex") return appearance === "dark" ? "#E4E4E7" : "#3A3A3C";
++  if (provider === "claude-code") return "#D97757";
+   return appearance === "dark" ? "#9AA0AA" : "#6B7280";
+ }
+ 
+@@ -259,9 +264,69 @@ export type QuotaLimitEntry = {
+   /** The endpoint's own label for an "other" window, if it supplied one. */
+   label: string | null;
+   remainingPercent: number;
++  /** How much of the window has been consumed (0-100). */
++  usedPercent: number;
+   resetAt: number | null;
+ };
+ 
++export type QuotaPaceKind = "ahead" | "on" | "under";
++
++/** Window lengths T3 uses to place the even-pace tick (session 5h / weekly 7d / monthly 30d). */
++export const QUOTA_WINDOW_MINUTES: Record<QuotaLimitKind, number | null> = {
++  session: 5 * 60,
++  weekly: 7 * 24 * 60,
++  monthly: 30 * 24 * 60,
++  other: null,
++};
++
++export type QuotaLimitReading = {
++  remainingPercent: number;
++  /** T3 pace: >5 points faster than elapsed time is ahead, <-5 is under, else on pace. */
++  pace: QuotaPaceKind | null;
++  /** Percentage of the window still ahead at `now`. */
++  timeLeftPercent: number | null;
++  /** What the next reset restores to the pool (T3 shows “+4%” for 4% consumed). */
++  restoresPercent: number;
++  resetInMs: number | null;
++};
++
++export function quotaLimitReading(
++  limit: Pick<QuotaLimitEntry, "kind" | "remainingPercent" | "usedPercent" | "resetAt">,
++  now: number,
++): QuotaLimitReading {
++  const remainingPercent = Math.round(Math.max(0, Math.min(100, limit.remainingPercent)));
++  const usedPercent = Math.max(0, Math.min(100, limit.usedPercent));
++  const resetInMs =
++    limit.resetAt != null && Number.isFinite(limit.resetAt) ? limit.resetAt - now : null;
++  let timeLeftPercent: number | null = null;
++  let pace: QuotaPaceKind | null = null;
++  const durationMinutes = QUOTA_WINDOW_MINUTES[limit.kind];
++  if (resetInMs != null && resetInMs > 0 && durationMinutes != null) {
++    const total = durationMinutes * 60_000;
++    const elapsed = Math.max(0, Math.min(1, 1 - resetInMs / total));
++    timeLeftPercent = Math.round((1 - elapsed) * 100);
++    const diff = usedPercent - elapsed * 100;
++    pace = diff > 5 ? "ahead" : diff < -5 ? "under" : "on";
++  }
++  return {
++    remainingPercent,
++    pace,
++    timeLeftPercent,
++    restoresPercent: Math.round(usedPercent),
++    resetInMs,
++  };
++}
++
++/** Countdown units for a reset timestamp; the component localizes the words. */
++export function quotaResetParts(ms: number) {
++  const totalMinutes = Math.max(0, Math.ceil(ms / 60_000));
++  return {
++    days: Math.floor(totalMinutes / 1440),
++    hours: Math.floor((totalMinutes % 1440) / 60),
++    minutes: totalMinutes % 60,
++  };
++}
++
+ export type QuotaProviderEntry = {
+   agent: CodeAgent;
+   checkedAt: number | null;
+@@ -292,6 +357,7 @@ export function quotaProviderEntries(
+           kind: entry.kind,
+           label: entry.label ?? null,
+           remainingPercent: Math.max(0, Math.min(100, 100 - entry.usedPercent)),
++          usedPercent: Math.max(0, Math.min(100, entry.usedPercent)),
+           resetAt: entry.resetsAt ? Date.parse(entry.resetsAt) : null,
+         });
+       });
+@@ -302,6 +368,7 @@ export function quotaProviderEntries(
+           kind: "session",
+           label: null,
+           remainingPercent: Math.max(0, Math.min(100, 100 - row.fiveHour.usedPercent)),
++          usedPercent: Math.max(0, Math.min(100, row.fiveHour.usedPercent)),
+           resetAt: row.fiveHour.resetsAt ? Date.parse(row.fiveHour.resetsAt) : null,
+         });
+       }
+@@ -311,6 +378,7 @@ export function quotaProviderEntries(
+           kind: "weekly",
+           label: null,
+           remainingPercent: Math.max(0, Math.min(100, 100 - row.sevenDay.usedPercent)),
++          usedPercent: Math.max(0, Math.min(100, row.sevenDay.usedPercent)),
+           resetAt: row.sevenDay.resetsAt ? Date.parse(row.sevenDay.resetsAt) : null,
+         });
+       }
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 50c395b5..e6fa380d 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.4");
+-    expect(app.ios.buildNumber).toBe("78");
++    expect(app.version).toBe("1.1.5");
++    expect(app.ios.buildNumber).toBe("79");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(
+diff --git a/apps/mobile/lib/query/screen-query.ts b/apps/mobile/lib/query/screen-query.ts
+index 5969d65e..fa5c0374 100644
+--- a/apps/mobile/lib/query/screen-query.ts
++++ b/apps/mobile/lib/query/screen-query.ts
+@@ -18,9 +18,25 @@ export function useScreenQuery<T>(
+     gcTime?: number;
+     meta?: Record<string, unknown>;
+   },
+-  { enabled = true, onFocus = true, onForeground = true } = {},
++  {
++    enabled = true,
++    onFocus = true,
++    onForeground = true,
++    refetchInterval = false,
++    refetchIntervalInBackground = false,
++  }: {
++    enabled?: boolean;
++    onFocus?: boolean;
++    onForeground?: boolean;
++    /** Poll while the read is meant to stay live (e.g. a running Pig Code thread). */
++    refetchInterval?: number | false;
++    refetchIntervalInBackground?: boolean;
++  } = {},
+ ) {
+-  const query = useQuery({ ...read, enabled }, queryClient);
++  const query = useQuery(
++    { ...read, enabled, refetchInterval, refetchIntervalInBackground },
++    queryClient,
++  );
+   const { refetch } = query;
+   const foreground = useAppForeground();
+   const awake = onForeground ? foreground : true;
+diff --git a/biome.jsonc b/biome.jsonc
+index e61a6e1f..532fa78c 100644
+--- a/biome.jsonc
++++ b/biome.jsonc
+@@ -40,6 +40,8 @@
+         "!**/apps/mobile/components/bots/bot-avatar.tsx",
+         "!**/apps/mobile/components/composer/thread-composer.tsx",
+         "!**/apps/mobile/components/integrations/connector-icon.tsx",
++        // T3 0.1.14 provider brand marks use their verified fills (#D97757, #8c7bd1…).
++        "!**/apps/mobile/components/pig-code/provider-icon.tsx",
+         "!**/apps/web/src/components/WindowChrome.tsx"
+       ]
+     },
+diff --git a/packages/i18n/locales/ar/messages.po b/packages/i18n/locales/ar/messages.po
+index f2a1dc91..2d17a65f 100644
+--- a/packages/i18n/locales/ar/messages.po
++++ b/packages/i18n/locales/ar/messages.po
+@@ -620,6 +620,14 @@ msgstr "قبل {count} د"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} يومًا مجانًا"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} على {server}"
+@@ -680,6 +696,10 @@ msgstr "{hours} ساعة من حاسوب البوت شهريًا"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} ساعة من حاسوب البوت شهريًا بالحجم القياسي · حتى {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "السماح بالكتابة"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "حصة الاستخدام غير متاحة الآن."
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "مباشر"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "التحديثات المباشرة للمهام غير متاحة."
+@@ -18998,7 +19025,6 @@ msgstr "يُعاد التعيين {0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "يُعاد التعيين في {date}"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "الاستخدام"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/de/messages.po b/packages/i18n/locales/de/messages.po
+index 690ad4ff..3b8bde2b 100644
+--- a/packages/i18n/locales/de/messages.po
++++ b/packages/i18n/locales/de/messages.po
+@@ -620,6 +620,14 @@ msgstr "vor {count} Min."
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} Tage kostenlos"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} auf {server}"
+@@ -680,6 +696,10 @@ msgstr "{hours} Bot-Computerstunden/Monat"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} Bot-Computerstunden/Monat in Standardgröße · Bis zu {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "Schreiben erlauben"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "Kontingent derzeit nicht verfügbar."
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "Live"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "Live-Aktualisierungen der Aufgaben sind nicht verfügbar."
+@@ -18998,7 +19025,6 @@ msgstr "Wird am {0} zurückgesetzt"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "Wird am {date} zurückgesetzt"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "Nutzung"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/en/messages.po b/packages/i18n/locales/en/messages.po
+index 31e8a9cb..a6e44ad8 100644
+--- a/packages/i18n/locales/en/messages.po
++++ b/packages/i18n/locales/en/messages.po
+@@ -620,6 +620,14 @@ msgstr "{count}m ago"
+ msgid "{date} retrospective"
+ msgstr "{date} retrospective"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr "{days} days"
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr "{days} days {hours} hours"
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} days free"
+@@ -644,6 +652,14 @@ msgstr "{done}/{total} done"
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr "{done}/{total} done · {failed} failed"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr "{duration} later +{percent}%"
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr "{duration} until reset"
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} on {server}"
+@@ -680,6 +696,10 @@ msgstr "{hours} bot computer hours/month"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} bot computer hours/month at Standard size · Up to {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr "{hours} hours"
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr "{hours}h {minutes}m"
+@@ -746,6 +766,10 @@ msgstr "{memberCount, plural, one {# member} other {# members}}"
+ msgid "{millions}M context"
+ msgstr "{millions}M context"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr "{minutes} minutes"
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr "{minutes}m {seconds}s"
+@@ -2559,7 +2583,6 @@ msgstr "Allow writing"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "Allowance unavailable right now."
+@@ -13082,6 +13105,10 @@ msgstr "Listing windows"
+ msgid "Live"
+ msgstr "Live"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr "Live quota is not available yet"
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "Live task updates are unavailable."
+@@ -18998,7 +19025,6 @@ msgstr "Resets {0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "Resets {date}"
+ 
+@@ -24653,6 +24679,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "Usage"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr "Usage consumption is fast"
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr "Usage consumption is moderate"
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr "Usage consumption is slow"
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr "Usage details"
+diff --git a/packages/i18n/locales/es/messages.po b/packages/i18n/locales/es/messages.po
+index eaaa6fdf..c28fe24c 100644
+--- a/packages/i18n/locales/es/messages.po
++++ b/packages/i18n/locales/es/messages.po
+@@ -620,6 +620,14 @@ msgstr "hace {count} min"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} días gratis"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} en {server}"
+@@ -680,6 +696,10 @@ msgstr "{hours} horas/mes de computadora de bot"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} horas/mes de computadora de bot en tamaño Estándar · Hasta {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "Permitir escritura"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "El límite de uso no está disponible en este momento."
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "En directo"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "Las actualizaciones de tareas en tiempo real no están disponibles."
+@@ -18998,7 +19025,6 @@ msgstr "Se reinicia el {0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "Se reinicia el {date}"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "Uso"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/fr/messages.po b/packages/i18n/locales/fr/messages.po
+index f1e82aa4..b4706226 100644
+--- a/packages/i18n/locales/fr/messages.po
++++ b/packages/i18n/locales/fr/messages.po
+@@ -620,6 +620,14 @@ msgstr "il y a {count} min"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} jours gratuits"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} sur {server}"
+@@ -680,6 +696,10 @@ msgstr "{hours} heures d’ordinateur de bot par mois"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} heures d’ordinateur de bot par mois en taille Standard · Jusqu’à {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "Autoriser l'écriture"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "Quota temporairement indisponible."
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "En direct"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "Les mises à jour des tâches en direct sont indisponibles."
+@@ -18998,7 +19025,6 @@ msgstr "Réinitialisation le {0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "Réinitialisation le {date}"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "Utilisation"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/he/messages.po b/packages/i18n/locales/he/messages.po
+index 003cbfc7..86e9db90 100644
+--- a/packages/i18n/locales/he/messages.po
++++ b/packages/i18n/locales/he/messages.po
+@@ -620,6 +620,14 @@ msgstr "לפני {count} דק׳"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} ימים בחינם"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} ב-{server}"
+@@ -680,6 +696,10 @@ msgstr "{hours} שעות מחשב לבוטים בחודש"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} שעות מחשב לבוטים בחודש בגודל רגיל · עד {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "לאפשר כתיבה"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "מכסת השימוש אינה זמינה כרגע."
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "בשידור חי"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "עדכוני משימות בזמן אמת אינם זמינים."
+@@ -18998,7 +19025,6 @@ msgstr "מתאפס ב-{0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "מתאפס ב-{date}"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "שימוש"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/hi/messages.po b/packages/i18n/locales/hi/messages.po
+index 95fdda51..34d4ea10 100644
+--- a/packages/i18n/locales/hi/messages.po
++++ b/packages/i18n/locales/hi/messages.po
+@@ -620,6 +620,14 @@ msgstr "{count} मिनट पहले"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} दिन मुफ़्त"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{server} पर {email}"
+@@ -680,6 +696,10 @@ msgstr "{hours} बॉट कंप्यूटर घंटे/महीना"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "स्टैंडर्ड साइज़ पर {hours} बॉट कंप्यूटर घंटे/महीना · {size} तक"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "लिखने की अनुमति दें"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "उपयोग कोटा अभी उपलब्ध नहीं है।"
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "लाइव"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "लाइव टास्क अपडेट उपलब्ध नहीं हैं।"
+@@ -18998,7 +19025,6 @@ msgstr "{0} को रीसेट"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "{date} को रीसेट"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "उपयोग"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/id/messages.po b/packages/i18n/locales/id/messages.po
+index a095c1e2..d22378bc 100644
+--- a/packages/i18n/locales/id/messages.po
++++ b/packages/i18n/locales/id/messages.po
+@@ -614,6 +614,14 @@ msgstr "{count}m lalu"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} hari gratis"
+@@ -638,6 +646,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} di {server}"
+@@ -674,6 +690,10 @@ msgstr "{hours} jam komputer bot/bulan"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} jam komputer bot/bulan pada ukuran Standar · Hingga {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -740,6 +760,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2553,7 +2577,6 @@ msgstr "Izinkan penulisan"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "Kuota sedang tidak tersedia."
+@@ -13076,6 +13099,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "Langsung"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "Pembaruan tugas langsung tidak tersedia."
+@@ -18992,7 +19019,6 @@ msgstr "Diatur ulang {0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "Direset {date}"
+ 
+@@ -24639,6 +24665,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "Penggunaan"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/it/messages.po b/packages/i18n/locales/it/messages.po
+index 282f9896..3e99f69e 100644
+--- a/packages/i18n/locales/it/messages.po
++++ b/packages/i18n/locales/it/messages.po
+@@ -614,6 +614,14 @@ msgstr "{count}m fa"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} giorni gratis"
+@@ -638,6 +646,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} su {server}"
+@@ -674,6 +690,10 @@ msgstr "{hours} ore di computer bot/mese"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} ore di computer bot/mese con dimensione Standard · Fino a {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -740,6 +760,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2553,7 +2577,6 @@ msgstr "Consenti scrittura"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "Quota al momento non disponibile."
+@@ -13076,6 +13099,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "In diretta"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "Gli aggiornamenti delle attività in tempo reale non sono disponibili."
+@@ -18992,7 +19019,6 @@ msgstr "Si azzera {0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "Si reimposta il {date}"
+ 
+@@ -24639,6 +24665,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "Utilizzo"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/ja/messages.po b/packages/i18n/locales/ja/messages.po
+index 9216a999..c090ffa5 100644
+--- a/packages/i18n/locales/ja/messages.po
++++ b/packages/i18n/locales/ja/messages.po
+@@ -620,6 +620,14 @@ msgstr "{count}分前"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days}日間無料"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{server}の{email}"
+@@ -680,6 +696,10 @@ msgstr "ボットのコンピューター時間 月{hours}時間"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "標準サイズでボットのコンピューター時間 月{hours}時間 · 最大{size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "書き込みを許可"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "現在、利用枠を取得できません。"
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "ライブ"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "タスクのリアルタイム更新は利用できません。"
+@@ -18998,7 +19025,6 @@ msgstr "{0}にリセット"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "{date}にリセット"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "使用量"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/ko/messages.po b/packages/i18n/locales/ko/messages.po
+index acacdcc7..7f3899dc 100644
+--- a/packages/i18n/locales/ko/messages.po
++++ b/packages/i18n/locales/ko/messages.po
+@@ -620,6 +620,14 @@ msgstr "{count}분 전"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days}일 무료"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{server}의 {email}"
+@@ -680,6 +696,10 @@ msgstr "월 {hours}시간 봇 컴퓨터"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "표준 크기 기준 월 {hours}시간 봇 컴퓨터 · 최대 {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "쓰기 허용"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "지금은 사용 한도를 확인할 수 없습니다."
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "실시간"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "실시간 작업 업데이트를 사용할 수 없습니다."
+@@ -18998,7 +19025,6 @@ msgstr "{0}에 초기화"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "{date}에 초기화"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "사용량"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/nl/messages.po b/packages/i18n/locales/nl/messages.po
+index 0db8bc0c..ac0b28ac 100644
+--- a/packages/i18n/locales/nl/messages.po
++++ b/packages/i18n/locales/nl/messages.po
+@@ -620,6 +620,14 @@ msgstr "{count}m geleden"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} dagen gratis"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} op {server}"
+@@ -680,6 +696,10 @@ msgstr "{hours} bot-computeruren/maand"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} bot-computeruren/maand op standaardformaat · Tot {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "Schrijven toestaan"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "Gebruiksquotum momenteel niet beschikbaar."
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "Live"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "Live taakupdates zijn niet beschikbaar."
+@@ -18998,7 +19025,6 @@ msgstr "Wordt gereset op {0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "Wordt gereset op {date}"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "Gebruik"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/pl/messages.po b/packages/i18n/locales/pl/messages.po
+index 5f60aabe..1dba2236 100644
+--- a/packages/i18n/locales/pl/messages.po
++++ b/packages/i18n/locales/pl/messages.po
+@@ -620,6 +620,14 @@ msgstr "{count} min temu"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} dni bezpłatnie"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} na {server}"
+@@ -680,6 +696,10 @@ msgstr "{hours} godz. pracy komputera bota/mies."
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} godz. pracy komputera bota/mies. w rozmiarze standardowym · Maks. rozmiar: {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "Zezwól na zapis"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "Limit użycia jest teraz niedostępny."
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "Na żywo"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "Aktualizacje zadań na żywo są niedostępne."
+@@ -18998,7 +19025,6 @@ msgstr "Limit odnawia się {0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "Odnawia się {date}"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "Użycie"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/pt-BR/messages.po b/packages/i18n/locales/pt-BR/messages.po
+index 2638a00e..147f79ab 100644
+--- a/packages/i18n/locales/pt-BR/messages.po
++++ b/packages/i18n/locales/pt-BR/messages.po
+@@ -620,6 +620,14 @@ msgstr "há {count} min"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} dias grátis"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} em {server}"
+@@ -680,6 +696,10 @@ msgstr "{hours} horas/mês de computador de bot"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} horas/mês de computador de bot no tamanho Padrão · Até {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "Permitir escrita"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "Cota indisponível no momento."
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "Ao vivo"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "As atualizações de tarefas em tempo real não estão disponíveis."
+@@ -18998,7 +19025,6 @@ msgstr "Reinicia em {0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "Reinicia em {date}"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "Uso"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/ru/messages.po b/packages/i18n/locales/ru/messages.po
+index 23951e1f..67edc3a1 100644
+--- a/packages/i18n/locales/ru/messages.po
++++ b/packages/i18n/locales/ru/messages.po
+@@ -620,6 +620,14 @@ msgstr "{count} мин назад"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} дн. бесплатно"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} на {server}"
+@@ -680,6 +696,10 @@ msgstr "{hours} ч компьютера бота в месяц"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} ч компьютера бота в месяц при стандартном размере · Макс. размер: {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "Разрешить запись"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "Данные о лимите пока недоступны."
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "В эфире"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "Обновления заданий в реальном времени недоступны."
+@@ -18998,7 +19025,6 @@ msgstr "Сброс {0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "Обновится {date}"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "Использование"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/th/messages.po b/packages/i18n/locales/th/messages.po
+index b85f4084..8ff30c60 100644
+--- a/packages/i18n/locales/th/messages.po
++++ b/packages/i18n/locales/th/messages.po
+@@ -614,6 +614,14 @@ msgstr "{count} นาทีก่อน"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "ฟรี {days} วัน"
+@@ -638,6 +646,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} บน {server}"
+@@ -674,6 +690,10 @@ msgstr "คอมพิวเตอร์ของบอท {hours} ชั่ว
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "คอมพิวเตอร์ของบอท {hours} ชั่วโมง/เดือน ที่ขนาดมาตรฐาน · สูงสุด {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -740,6 +760,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2553,7 +2577,6 @@ msgstr "อนุญาตการเขียน"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "ดูโควตาการใช้งานไม่ได้ในขณะนี้"
+@@ -13076,6 +13099,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "สด"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "ไม่สามารถอัปเดตงานแบบสดได้"
+@@ -18992,7 +19019,6 @@ msgstr "รีเซ็ตวันที่ {0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "รีเซ็ต {date}"
+ 
+@@ -24639,6 +24665,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "การใช้งาน"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/tr/messages.po b/packages/i18n/locales/tr/messages.po
+index a1098734..d18776bf 100644
+--- a/packages/i18n/locales/tr/messages.po
++++ b/packages/i18n/locales/tr/messages.po
+@@ -620,6 +620,14 @@ msgstr "{count} dk önce"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} gün ücretsiz"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{server} üzerinde {email}"
+@@ -680,6 +696,10 @@ msgstr "Ayda {hours} bot bilgisayar saati"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "Standart boyutta ayda {hours} bot bilgisayar saati · En fazla {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "Yazmaya izin ver"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "Kullanım kotası şu anda gösterilemiyor."
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "Canlı"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "Canlı görev güncellemeleri kullanılamıyor."
+@@ -18998,7 +19025,6 @@ msgstr "{0} tarihinde sıfırlanıyor"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "{date} tarihinde sıfırlanır"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "Kullanım"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/uk/messages.po b/packages/i18n/locales/uk/messages.po
+index 17b04d2e..d343ac5f 100644
+--- a/packages/i18n/locales/uk/messages.po
++++ b/packages/i18n/locales/uk/messages.po
+@@ -615,6 +615,14 @@ msgstr "{count} хв тому"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "{days} днів безплатно"
+@@ -639,6 +647,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} на {server}"
+@@ -675,6 +691,10 @@ msgstr "{hours} год комп'ютера бота на місяць"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} год комп'ютера бота на місяць у розмірі Standard · до {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -741,6 +761,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2554,7 +2578,6 @@ msgstr "Дозволити запис"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "Дані про ліміт наразі недоступні."
+@@ -13077,6 +13100,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "Наживо"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "Оновлення завдань у реальному часі недоступні."
+@@ -18993,7 +19020,6 @@ msgstr "Скидання {0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "Оновиться {date}"
+ 
+@@ -24640,6 +24666,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "Статистика"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/vi/messages.po b/packages/i18n/locales/vi/messages.po
+index 14730006..31927203 100644
+--- a/packages/i18n/locales/vi/messages.po
++++ b/packages/i18n/locales/vi/messages.po
+@@ -620,6 +620,14 @@ msgstr "{count} phút trước"
+ msgid "{date} retrospective"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr ""
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "Miễn phí {days} ngày"
+@@ -644,6 +652,14 @@ msgstr ""
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr ""
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{email} trên {server}"
+@@ -680,6 +696,10 @@ msgstr "{hours} giờ máy tính trợ lý/tháng"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "{hours} giờ máy tính trợ lý/tháng ở cỡ Tiêu chuẩn · Tối đa {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+@@ -746,6 +766,10 @@ msgstr ""
+ msgid "{millions}M context"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr ""
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr ""
+@@ -2559,7 +2583,6 @@ msgstr "Cho phép ghi"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "Hiện không xem được hạn mức."
+@@ -13082,6 +13105,10 @@ msgstr ""
+ msgid "Live"
+ msgstr "Trực tiếp"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "Cập nhật tác vụ trực tiếp hiện không khả dụng."
+@@ -18998,7 +19025,6 @@ msgstr "Đặt lại {0}"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "Đặt lại {date}"
+ 
+@@ -24645,6 +24671,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "Mức sử dụng"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr ""
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr ""
+diff --git a/packages/i18n/locales/zh-CN/messages.po b/packages/i18n/locales/zh-CN/messages.po
+index 8544490b..47b8cd92 100644
+--- a/packages/i18n/locales/zh-CN/messages.po
++++ b/packages/i18n/locales/zh-CN/messages.po
+@@ -620,6 +620,14 @@ msgstr "{count} 分钟前"
+ msgid "{date} retrospective"
+ msgstr "{date} 复盘"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr "{days} 天"
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr "{days} 天 {hours} 小时"
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "免费 {days} 天"
+@@ -644,6 +652,14 @@ msgstr "{done}/{total} 完成"
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr "{done}/{total} 已完成 · {failed} 失败"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr "{duration}后 +{percent}%"
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr "{duration}后重置"
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{server} 上的 {email}"
+@@ -680,6 +696,10 @@ msgstr "频道电脑每月可用 {hours} 小时"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "频道电脑每月可用 {hours} 小时（标准规格）· 最高 {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr "{hours} 小时"
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr "{hours} 小时 {minutes} 分"
+@@ -746,6 +766,10 @@ msgstr "{memberCount, plural, other {# 位成员}}"
+ msgid "{millions}M context"
+ msgstr "{millions}M 上下文"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr "{minutes} 分钟"
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr "{minutes} 分 {seconds} 秒"
+@@ -2559,7 +2583,6 @@ msgstr "允许写入"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "暂时无法获取额度。"
+@@ -13082,6 +13105,10 @@ msgstr "正在列出窗口"
+ msgid "Live"
+ msgstr "实时"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr "暂不支持实时额度"
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "任务实时更新不可用。"
+@@ -18998,7 +19025,6 @@ msgstr "{0} 重置"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "{date} 重置"
+ 
+@@ -24653,6 +24679,18 @@ msgstr "URL"
+ msgid "Usage"
+ msgstr "用量"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr "用量消耗偏快"
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr "用量消耗适中"
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr "用量消耗偏慢"
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr "用量详情"
+diff --git a/packages/i18n/locales/zh-TW/messages.po b/packages/i18n/locales/zh-TW/messages.po
+index 546d47fe..40d4fd92 100644
+--- a/packages/i18n/locales/zh-TW/messages.po
++++ b/packages/i18n/locales/zh-TW/messages.po
+@@ -621,6 +621,14 @@ msgstr "{count} 分鐘前"
+ msgid "{date} retrospective"
+ msgstr "{date} 復盤"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days"
++msgstr "{days} 天"
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{days} days {hours} hours"
++msgstr "{days} 天 {hours} 小時"
++
+ #: apps/mobile/app/paywall.tsx
+ msgid "{days} days free"
+ msgstr "免費 {days} 天"
+@@ -645,6 +653,14 @@ msgstr "{done}/{total} 完成"
+ msgid "{done}/{total} done · {failed} failed"
+ msgstr "{done}/{total} 已完成 · {failed} 失敗"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} later +{percent}%"
++msgstr "{duration}後 +{percent}%"
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{duration} until reset"
++msgstr "{duration}後重置"
++
+ #: apps/mobile/lib/api/server-menu.ts
+ msgid "{email} on {server}"
+ msgstr "{server} 上的 {email}"
+@@ -681,6 +697,10 @@ msgstr "頻道電腦每月可用 {hours} 小時"
+ msgid "{hours} bot computer hours/month at Standard size · Up to {size}"
+ msgstr "頻道電腦每月可用 {hours} 小時（標準規格）· 最高 {size}"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{hours} hours"
++msgstr "{hours} 小時"
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{hours}h {minutes}m"
+ msgstr "{hours} 小時 {minutes} 分"
+@@ -747,6 +767,10 @@ msgstr "{memberCount, plural, other {# 位成員}}"
+ msgid "{millions}M context"
+ msgstr "{millions}M 上下文"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "{minutes} minutes"
++msgstr "{minutes} 分鐘"
++
+ #: apps/mobile/lib/ledger-tasks.ts
+ msgid "{minutes}m {seconds}s"
+ msgstr "{minutes} 分 {seconds} 秒"
+@@ -2560,7 +2584,6 @@ msgstr "允許寫入"
+ 
+ #: apps/mobile/app/(settings)/account.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ #: apps/web/src/components/billing/PlanUsage.tsx
+ msgid "Allowance unavailable right now."
+ msgstr "目前無法取得額度。"
+@@ -13083,6 +13106,10 @@ msgstr "列出視窗"
+ msgid "Live"
+ msgstr "即時"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Live quota is not available yet"
++msgstr "暫不支援即時額度"
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Live task updates are unavailable."
+ msgstr "無法使用任務即時更新。"
+@@ -18999,7 +19026,6 @@ msgstr "{0} 重設"
+ 
+ #: apps/mobile/app/(settings)/billing.tsx
+ #: apps/mobile/components/pig-code/quota-cards.tsx
+-#: apps/mobile/components/pig-code/usage-pane.tsx
+ msgid "Resets {date}"
+ msgstr "{date} 重設"
+ 
+@@ -24654,6 +24680,18 @@ msgstr "網址"
+ msgid "Usage"
+ msgstr "用量"
+ 
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is fast"
++msgstr "用量消耗偏快"
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is moderate"
++msgstr "用量消耗適中"
++
++#: apps/mobile/components/pig-code/usage-pane.tsx
++msgid "Usage consumption is slow"
++msgstr "用量消耗偏慢"
++
+ #: apps/mobile/app/(settings)/_layout.tsx
+ msgid "Usage details"
+ msgstr "用量詳情"

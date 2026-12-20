@@ -856,8 +856,8 @@ grep -Fq 'bot={bot}' apps/mobile/components/tasks/swarm-board-sheet.tsx
 # up108 bridge contract alignment (real option ids in options, connected flag, top-level
 # allowedRuntimeModes). Version goes to 1.1.1 (buildNumber 75).
 git apply -v "$HERE/client-stage79.patch"
-grep -Fq '"version": "1.1.2"' apps/mobile/app.json
-grep -Fq '"buildNumber": "76"' apps/mobile/app.json
+grep -Fq '"version": "1.1.1"' apps/mobile/app.json
+grep -Fq '"buildNumber": "75"' apps/mobile/app.json
 grep -Fq '"CFBundleDisplayName": "Pig Duet"' apps/mobile/app.json
 # Build 75 — progressive translucent header frost (never an opaque wash).
 test -f apps/mobile/components/thread/header/chat-header-frost.tsx

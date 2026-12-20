@@ -1,0 +1,3948 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 37c634f1..9a862f7b 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.5",
++    "version": "1.1.6",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "79",
++      "buildNumber": "80",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/pig-code/code-activity-steps.tsx b/apps/mobile/components/pig-code/code-activity-steps.tsx
+new file mode 100644
+index 00000000..39231e51
+--- /dev/null
++++ b/apps/mobile/components/pig-code/code-activity-steps.tsx
+@@ -0,0 +1,221 @@
++import type { PigCodeStep } from "@rakazo/contracts";
++import { chatPalette, fontWeight, typeScale } from "@rakazo/ui-tokens";
++import { useState } from "react";
++import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
++import { hapticSelection } from "../../lib/native/haptics";
++import { useMobileTokens } from "../../lib/native/native";
++import {
++  buildStepGroups,
++  cleanStepTitle,
++  defaultStepExpanded,
++  formatRanCommands,
++  formatWorkedLabel,
++  stepHasDetail,
++  useElapsedNow,
++  workedElapsedMs,
++} from "../../lib/pig-code/activity";
++import { NativeSymbol } from "../native/native-symbol";
++
++const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" });
++
++/**
++ * Build 80: T3's live work header (`已工作 57 秒` + hairline) and the collapsible thinking /
++ * command rows under it. Runs of 2+ consecutive completed commands fold into `已运行 N 条命令`.
++ * Collapse choices live in state keyed by step id (or the group's first id) so the 1.8s polling
++ * refresh can add or update rows without ever collapsing what the person opened.
++ */
++export function CodeActivitySteps({
++  running,
++  runStartedAt,
++  runElapsedMs,
++  steps,
++  expandedOverrides,
++  onToggleStep,
++}: {
++  running: boolean;
++  runStartedAt?: string | null;
++  runElapsedMs?: number | null;
++  steps?: readonly PigCodeStep[];
++  /** Optional controlled collapse map (the session sheet keeps it across poll refreshes). */
++  expandedOverrides?: Readonly<Record<string, boolean>>;
++  onToggleStep?: (stepId: string, expanded: boolean) => void;
++}) {
++  const tokens = chatPalette(useMobileTokens());
++  const [internalOverrides, setInternalOverrides] = useState<Record<string, boolean>>({});
++  const overrides = expandedOverrides ?? internalOverrides;
++  const now = useElapsedNow(!!running && !!runStartedAt);
++  const elapsed = workedElapsedMs({ running, runStartedAt, runElapsedMs, now });
++  const workedLabel = elapsed == null ? null : formatWorkedLabel(elapsed);
++  const rows = steps ?? [];
++
++  if (!workedLabel && rows.length === 0) return null;
++
++  const toggle = (key: string, next: boolean) => {
++    hapticSelection();
++    if (onToggleStep) onToggleStep(key, next);
++    else setInternalOverrides((current) => ({ ...current, [key]: next }));
++  };
++
++  const renderStepRow = (step: PigCodeStep, expanded: boolean, insideGroup: boolean) => {
++    const title = cleanStepTitle(step.title) || step.title;
++    const detail = stepHasDetail(step) ? step.detail!.trim() : null;
++    const active = step.status === "running";
++    const failed = step.status === "failed";
++    const ink = active ? tokens.foreground : failed ? tokens.destructive : tokens.mutedForeground;
++    const icon =
++      step.kind === "thinking" ? (
++        <NativeSymbol
++          ios="brain.head.profile"
++          android={{ material: "brain" }}
++          size={15}
++          color={ink}
++        />
++      ) : step.kind === "status" ? (
++        <View style={[styles.statusDot, { backgroundColor: ink }]} />
++      ) : (
++        <NativeSymbol ios="terminal" android="terminal-outline" size={14} color={ink} />
++      );
++    const content = (
++      <>
++        <View style={styles.stepIcon}>{icon}</View>
++        <Text
++          numberOfLines={1}
++          style={[
++            styles.stepTitle,
++            {
++              color: ink,
++              fontWeight: active ? fontWeight.semibold : fontWeight.medium,
++            },
++          ]}
++        >
++          {title}
++        </Text>
++        {detail ? (
++          <NativeSymbol
++            ios={expanded ? "chevron.up" : "chevron.down"}
++            android={expanded ? "chevron-up" : "chevron-down"}
++            size={11}
++            weight="semibold"
++            color={tokens.mutedForeground}
++          />
++        ) : null}
++      </>
++    );
++    return (
++      <View key={step.id} style={[styles.step, insideGroup && styles.stepInGroup]}>
++        {detail ? (
++          <Pressable
++            testID={`pig-code-step-${step.id}`}
++            accessibilityRole="button"
++            accessibilityLabel={title}
++            accessibilityState={{ expanded }}
++            onPress={() => toggle(step.id, !expanded)}
++            style={({ pressed }) => [styles.stepRow, { opacity: pressed ? 0.6 : 1 }]}
++          >
++            {content}
++          </Pressable>
++        ) : (
++          <View testID={`pig-code-step-${step.id}`} style={styles.stepRow}>
++            {content}
++          </View>
++        )}
++        {detail && expanded ? (
++          <View
++            testID={`pig-code-step-detail-${step.id}`}
++            style={[
++              styles.detailBox,
++              insideGroup && styles.detailBoxInGroup,
++              { backgroundColor: tokens.muted, borderColor: tokens.border },
++            ]}
++          >
++            <Text selectable style={[styles.detailText, { color: tokens.foreground }]}>
++              {detail}
++            </Text>
++          </View>
++        ) : null}
++      </View>
++    );
++  };
++
++  return (
++    <View testID="pig-code-activity" style={styles.wrap}>
++      {workedLabel ? (
++        <View style={styles.workedBlock}>
++          <Text
++            testID="pig-code-worked"
++            style={[styles.workedLabel, { color: tokens.mutedForeground }]}
++          >
++            {workedLabel}
++          </Text>
++          <View style={[styles.divider, { backgroundColor: tokens.border }]} />
++        </View>
++      ) : null}
++      {buildStepGroups(rows).map((group) => {
++        if (group.kind === "step") {
++          const expanded = defaultStepExpanded(rows, group.index, overrides);
++          return renderStepRow(group.step, expanded, false);
++        }
++        const expanded = overrides[group.key] ?? false;
++        return (
++          <View key={group.key} testID={`pig-code-command-group-${group.key}`} style={styles.step}>
++            <Pressable
++              testID="pig-code-command-group-toggle"
++              accessibilityRole="button"
++              accessibilityLabel={formatRanCommands(group.steps.length)}
++              accessibilityState={{ expanded }}
++              onPress={() => toggle(group.key, !expanded)}
++              style={({ pressed }) => [styles.stepRow, { opacity: pressed ? 0.6 : 1 }]}
++            >
++              <View style={styles.stepIcon}>
++                <NativeSymbol
++                  ios="terminal"
++                  android="terminal-outline"
++                  size={14}
++                  color={tokens.mutedForeground}
++                />
++              </View>
++              <Text numberOfLines={1} style={[styles.stepTitle, { color: tokens.mutedForeground }]}>
++                {formatRanCommands(group.steps.length)}
++              </Text>
++              <NativeSymbol
++                ios={expanded ? "chevron.up" : "chevron.down"}
++                android={expanded ? "chevron-up" : "chevron-down"}
++                size={11}
++                weight="semibold"
++                color={tokens.mutedForeground}
++              />
++            </Pressable>
++            {expanded
++              ? group.steps.map((member) =>
++                  renderStepRow(member.step, overrides[member.step.id] ?? false, true),
++                )
++              : null}
++          </View>
++        );
++      })}
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  wrap: { gap: 9 },
++  workedBlock: { gap: 8 },
++  workedLabel: { fontSize: 13, fontWeight: fontWeight.medium, fontVariant: ["tabular-nums"] },
++  divider: { height: StyleSheet.hairlineWidth, width: "100%" },
++  step: { gap: 6 },
++  stepInGroup: { marginLeft: 12 },
++  stepRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 24 },
++  stepIcon: { width: 18, alignItems: "center", justifyContent: "center" },
++  statusDot: { width: 6, height: 6, borderRadius: 3 },
++  stepTitle: { ...typeScale.body, fontSize: 15, lineHeight: 20, flex: 1 },
++  detailBox: {
++    marginLeft: 26,
++    borderRadius: 10,
++    borderCurve: "continuous",
++    borderWidth: StyleSheet.hairlineWidth,
++    paddingHorizontal: 11,
++    paddingVertical: 8,
++  },
++  detailBoxInGroup: { marginLeft: 14 },
++  detailText: { fontFamily: MONO, fontSize: 12.5, lineHeight: 18 },
++});
+diff --git a/apps/mobile/components/pig-code/code-composer.tsx b/apps/mobile/components/pig-code/code-composer.tsx
+index ccdf30c4..252b8086 100644
+--- a/apps/mobile/components/pig-code/code-composer.tsx
++++ b/apps/mobile/components/pig-code/code-composer.tsx
+@@ -18,12 +18,14 @@ import type { PickedAttachment } from "../../lib/composer/pick-attachments";
+ import { pickDocuments, pickFromLibrary, takePhoto } from "../../lib/composer/pick-attachments";
+ import { hapticSelection } from "../../lib/native/haptics";
+ import { useDuetTokens, useMobileTokens } from "../../lib/native/native";
++import type { CodeThreadSettings } from "../../lib/pig-code/activity";
+ import type { CodeModelCatalog, CodeOptionGroup, CodeSelection } from "../../lib/pig-code/catalog";
+ import {
+   agentCatalog,
+   defaultSelection,
+   modelCatalog,
+   optionGroupsFor,
++  selectionFromThreadSettings,
+   selectionPayload,
+ } from "../../lib/pig-code/catalog";
+ import type { CodeProject, CodeThread } from "../../lib/pig-code/client";
+@@ -60,6 +62,7 @@ export function CodeComposer({
+   workspace,
+   variant = "home",
+   autoFocus = false,
++  threadSettings,
+   onSent,
+   onNotice,
+ }: {
+@@ -74,7 +77,10 @@ export function CodeComposer({
+   workspace?: PigCodeWorkspace;
+   variant?: "home" | "new" | "thread";
+   autoFocus?: boolean;
+-  onSent?: () => void;
++  /** Build 80: the thread's real model/runtime/options from up111, when available. */
++  threadSettings?: CodeThreadSettings | null;
++  /** Build 80: passes the saved receipt (incl. threadId) so a new task can open its session. */
++  onSent?: (result: { threadId?: string } | null) => void;
+   onNotice?: (text: string) => void;
+ }) {
+   const { t } = useLingui();
+@@ -98,9 +104,16 @@ export function CodeComposer({
+   const [agent, setAgent] = useState<CodeAgent>(preferredAgent);
+   const activeAgent = agents.includes(agent) ? agent : preferredAgent;
+   const entry = agentCatalog(effectiveCatalog, activeAgent);
+-  const [selection, setSelection] = useState<CodeSelection>(() =>
+-    defaultSelection(agentCatalog(effectiveCatalog, preferredAgent)),
+-  );
++  const [selection, setSelection] = useState<CodeSelection>(() => {
++    if (thread && variant === "thread") {
++      const resolved = selectionFromThreadSettings(
++        agentCatalog(effectiveCatalog, preferredAgent),
++        threadSettings,
++      );
++      if (resolved.hasAny) return resolved.selection;
++    }
++    return defaultSelection(agentCatalog(effectiveCatalog, preferredAgent));
++  });
+   const [customProviderId, setCustomProviderId] = useState<string | undefined>(undefined);
+   // Keep the chosen model/options valid when the real catalog arrives after the fallback one.
+   useEffect(() => {
+@@ -129,6 +142,21 @@ export function CodeComposer({
+       setSelection({ model: selection.model, values });
+     }
+   }, [activeAgent, customProviderId, effectiveCatalog, selection.model, selection.values]);
++  // Build 80: apply the thread's real settings once up111's preview arrives, unless the catalog
++  // validation above reset it. Choosing a model/option marks the selection as user-edited.
++  const threadSelectionEdited = useRef(false);
++  useEffect(() => {
++    if (!thread || variant !== "thread" || threadSelectionEdited.current) return;
++    const current = agentCatalog(effectiveCatalog, activeAgent);
++    const resolved = selectionFromThreadSettings(current, threadSettings);
++    if (!resolved.hasAny) return;
++    setSelection((previous) =>
++      previous.model === resolved.selection.model &&
++      JSON.stringify(previous.values) === JSON.stringify(resolved.selection.values)
++        ? previous
++        : resolved.selection,
++    );
++  }, [activeAgent, effectiveCatalog, thread, threadSettings, variant]);
+   const [favoriteOverrides, setFavoriteOverrides] = useState<Record<string, boolean>>({});
+   const [prompt, setPrompt] = useState("");
+   const [plusOpen, setPlusOpen] = useState(false);
+@@ -160,11 +188,11 @@ export function CodeComposer({
+           ]
+         : []),
+     ],
+-    onSaved() {
++    onSaved(result) {
+       setPrompt("");
+       setAttachments([]);
+       Keyboard.dismiss();
+-      onSent?.();
++      onSent?.(result ?? null);
+     },
+   });
+   const upload = useSave({
+@@ -206,6 +234,7 @@ export function CodeComposer({
+ 
+   function chooseModel(next: ModelSheetTarget) {
+     save.reset();
++    threadSelectionEdited.current = true;
+     const nextAgent =
+       CODE_AGENTS.includes(next.agent) && agents.includes(next.agent) ? next.agent : activeAgent;
+     const nextEntry = agentCatalog(effectiveCatalog, nextAgent);
+@@ -223,6 +252,7 @@ export function CodeComposer({
+ 
+   function chooseOption(group: CodeOptionGroup, value: string) {
+     save.reset();
++    threadSelectionEdited.current = true;
+     setSelection((current) => ({
+       ...current,
+       values: { ...current.values, [group.id]: value },
+@@ -350,6 +380,10 @@ export function CodeComposer({
+       : "custom"
+     : activeAgent;
+   const running = !!state;
++  const threadSelection =
++    thread && variant === "thread" ? selectionFromThreadSettings(entry, threadSettings) : null;
++  const usingCatalogDefaults =
++    !!thread && variant === "thread" && !(threadSelection?.matched ?? false);
+ 
+   return (
+     <View style={styles.wrap}>
+@@ -615,6 +649,7 @@ export function CodeComposer({
+           onSelectOption={chooseOption}
+           onClose={() => setModelOpen(false)}
+           mode={variant === "thread" ? "thread" : "new"}
++          catalogDefaults={usingCatalogDefaults}
+         />
+       ) : null}
+     </View>
+diff --git a/apps/mobile/components/pig-code/model-options-sheet.tsx b/apps/mobile/components/pig-code/model-options-sheet.tsx
+index 8bfb2a5a..62bdda8e 100644
+--- a/apps/mobile/components/pig-code/model-options-sheet.tsx
++++ b/apps/mobile/components/pig-code/model-options-sheet.tsx
+@@ -178,6 +178,7 @@ export function ModelOptionsSheet({
+   onSelectOption,
+   onClose,
+   mode = "new",
++  catalogDefaults = false,
+ }: {
+   status: { agents: readonly string[] };
+   catalog: CodeModelCatalog;
+@@ -189,6 +190,8 @@ export function ModelOptionsSheet({
+   onSelectOption: (group: CodeOptionGroup, value: string) => void;
+   onClose: () => void;
+   mode?: "new" | "thread";
++  /** Build 80: thread mode fell back to catalog defaults because up111 sent no real settings. */
++  catalogDefaults?: boolean;
+ }) {
+   const { t } = useLingui();
+   const tokens = chatPalette(useMobileTokens());
+@@ -427,9 +430,21 @@ export function ModelOptionsSheet({
+                 ) : null}
+               </ScrollView>
+               <View style={styles.options}>
+-                <Text style={[styles.section, { color: tokens.mutedForeground }]}>
+-                  {focusedRow ? `${t`Options`} · ${focusedRow.label}` : t`Options`}
+-                </Text>
++                <View style={styles.optionsHeader}>
++                  <Text style={[styles.section, { color: tokens.mutedForeground }]}>
++                    {focusedRow ? `${t`Options`} · ${focusedRow.label}` : t`Options`}
++                  </Text>
++                  {mode === "thread" && catalogDefaults ? (
++                    <View
++                      testID="pig-code-thread-model-defaults"
++                      style={[styles.catalogPill, { backgroundColor: tokens.muted }]}
++                    >
++                      <Text style={[styles.catalogPillText, { color: tokens.mutedForeground }]}>
++                        {t`Catalog defaults`}
++                      </Text>
++                    </View>
++                  ) : null}
++                </View>
+                 {focusedRow?.custom ? (
+                   <Text
+                     testID="new-task-custom-note"
+@@ -545,7 +560,9 @@ export function ModelOptionsSheet({
+                       { color: tokens.mutedForeground },
+                     ]}
+                   >
+-                    {t`Follow-ups keep this session's settings. Start a new session to change models.`}
++                    {catalogDefaults
++                      ? t`Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models.`
++                      : t`Follow-ups keep this session's settings. Start a new session to change models.`}
+                   </Text>
+                 ) : null}
+               </View>
+@@ -649,6 +666,18 @@ const styles = StyleSheet.create({
+     paddingRight: 4,
+   },
+   noOptions: { paddingVertical: 10 },
++  optionsHeader: {
++    flexDirection: "row",
++    alignItems: "center",
++    justifyContent: "space-between",
++    gap: 8,
++  },
++  catalogPill: {
++    borderRadius: 8,
++    paddingHorizontal: 7,
++    paddingVertical: 2,
++  },
++  catalogPillText: { fontSize: 11.5, fontWeight: fontWeight.medium },
+   threadNote: { marginTop: -2 },
+   search: {
+     flexDirection: "row",
+diff --git a/apps/mobile/components/pig-code/new-task-sheet.test.tsx b/apps/mobile/components/pig-code/new-task-sheet.test.tsx
+index cf248629..2d64af17 100644
+--- a/apps/mobile/components/pig-code/new-task-sheet.test.tsx
++++ b/apps/mobile/components/pig-code/new-task-sheet.test.tsx
+@@ -293,6 +293,16 @@ describe("NewTaskSheet (Build 77 full-screen new session)", () => {
+     });
+   });
+ 
++  it("opens the new session page with the returned threadId instead of only closing", async () => {
++    const onClose = vi.fn();
++    const onStarted = vi.fn();
++    await render({ onClose, onStarted });
++    typeInto("Fix the build");
++    await press("Send");
++    expect(onStarted).toHaveBeenCalledWith("thread:new", "project:a");
++    expect(onClose).not.toHaveBeenCalled();
++  });
++
+   it("opens the branch picker from the real branches snapshot and switches branch", async () => {
+     await render();
+     await press("Choose branch");
+diff --git a/apps/mobile/components/pig-code/new-task-sheet.tsx b/apps/mobile/components/pig-code/new-task-sheet.tsx
+index e9ba7219..42fd28f3 100644
+--- a/apps/mobile/components/pig-code/new-task-sheet.tsx
++++ b/apps/mobile/components/pig-code/new-task-sheet.tsx
+@@ -56,6 +56,7 @@ export function NewTaskSheet({
+   initialProjectId,
+   refreshProjects,
+   onClose,
++  onStarted,
+ }: {
+   status: CodeStatus;
+   projects: readonly CodeProject[];
+@@ -64,6 +65,8 @@ export function NewTaskSheet({
+   initialProjectId?: string;
+   refreshProjects?: () => Promise<unknown>;
+   onClose: () => void;
++  /** Build 80: receives the new threadId (and its project) so the pane can open its session. */
++  onStarted?: (threadId: string, projectId?: string | null) => void;
+ }) {
+   const { t } = useLingui();
+   const tokens = chatPalette(useMobileTokens());
+@@ -305,7 +308,11 @@ export function NewTaskSheet({
+                   projectId={projectId}
+                   workspace={workspace}
+                   autoFocus
+-                  onSent={onClose}
++                  onSent={(result) => {
++                    const threadId = result?.threadId;
++                    if (threadId && onStarted) onStarted(threadId, projectId);
++                    else onClose();
++                  }}
+                   onNotice={setNotice}
+                 />
+               </View>
+diff --git a/apps/mobile/components/pig-code/pig-code-pane.test.tsx b/apps/mobile/components/pig-code/pig-code-pane.test.tsx
+index 415ab846..69ac2fcf 100644
+--- a/apps/mobile/components/pig-code/pig-code-pane.test.tsx
++++ b/apps/mobile/components/pig-code/pig-code-pane.test.tsx
+@@ -638,6 +638,9 @@ it("shows the thread agent's full four Codex option groups instead of another ag
+   expect(container.textContent).toContain(
+     "Follow-ups keep this session's settings. Start a new session to change models.",
+   );
++  // Build 80: no real thread settings came back, so the panel says 目录默认 honestly.
++  expect(container.querySelector('[data-testid="pig-code-thread-model-defaults"]')).not.toBeNull();
++  expect(container.textContent).toContain("Catalog defaults");
+ 
+   // Browsing the Antigravity rail shows that model's own single effort group + runtime.
+   await pressLast("Antigravity");
+@@ -668,3 +671,135 @@ it("targets the previewed thread for follow-ups without launching a new task", a
+     ],
+   ]);
+ });
++
++it("pins working threads to a 工作中 group with live elapsed and shows the animated pill", async () => {
++  const startedAt = new Date(Date.now() - (4 * 60 + 20) * 1000).toISOString();
++  const working = {
++    ...thread,
++    threadId: "thread:run",
++    title: "全面核查服务端",
++    status: "running",
++    runStartedAt: startedAt,
++    updatedAt: new Date().toISOString(),
++  };
++  const settled = {
++    ...thread,
++    threadId: "thread:old",
++    title: "已完成会话",
++    status: "completed",
++    updatedAt: "2026-02-01T00:00:00Z",
++  };
++  const fallback = rpc.getMockImplementation()!;
++  rpc.mockImplementation(async (path: string, input?: Record<string, unknown>) => {
++    if (path === "pigCode/threads") return { configured: true, threads: [settled, working] };
++    return fallback(path, input);
++  });
++  await render();
++  const header = container.querySelector('[data-testid="pig-code-working-header"]');
++  expect(header).not.toBeNull();
++  expect(
++    container.querySelector('[data-testid="pig-code-working-header-title"]')?.textContent,
++  ).toBe("Working · 1");
++  expect(
++    container.querySelector('[data-testid="pig-code-working-header-elapsed"]')?.textContent,
++  ).toBe("Working 4 minutes");
++  expect(
++    header?.parentElement?.querySelector('[data-testid="pig-code-working-pill"]'),
++  ).not.toBeNull();
++  const rows = Array.from(
++    container.querySelectorAll('[data-testid^="pig-code-thread-thread:"]'),
++  ).map((node) => node.getAttribute("data-testid"));
++  expect(rows).toEqual(["pig-code-thread-thread:run", "pig-code-thread-thread:old"]);
++});
++
++it("opens the new session page and polls the list after creating a thread", async () => {
++  await render();
++  await act(async () => button("New task").click());
++  await act(flush);
++  expect(container.textContent).toContain("Build in");
++  typeMessage("Fix the build");
++  await pressLast("Send");
++  await act(flush);
++  await act(flush);
++  // NewTaskSheet no longer just closes: its returned threadId opens the CodeThreadSheet.
++  expect(container.textContent).not.toContain("Build in");
++  expect(container.textContent).toContain("Ready for review");
++  expect(container.querySelector('[data-testid="pig-code-composer-dock"]')).not.toBeNull();
++  const threadReads = rpc.mock.calls.filter(([path]) => path === "pigCode/threads");
++  expect(threadReads.length).toBeGreaterThanOrEqual(2);
++});
++
++it("prefills the thread model panel from the session's real model, runtime and options", async () => {
++  const fallback = rpc.getMockImplementation()!;
++  rpc.mockImplementation(async (path: string, input?: Record<string, unknown>) => {
++    if (path === "pigCode/models") {
++      return {
++        configured: true,
++        runtimeMode: "full-access",
++        allowedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
++        agents: [
++          {
++            agent: "codex",
++            providerInstanceId: "codex",
++            displayName: "Codex",
++            defaultModel: "gpt-6.3-astra",
++            omittedModels: 0,
++            runtimeModes: null,
++            allowedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
++            models: [
++              {
++                id: "gpt-6.3-astra",
++                label: "6.3 Astra",
++                favorite: true,
++                options: [
++                  {
++                    id: "reasoningEffort",
++                    values: ["low", "medium", "high", "xhigh", "max", "ultra"],
++                    default: "medium",
++                  },
++                  { id: "serviceTier", values: ["default", "priority"], default: "default" },
++                  { id: "cyberAccessProgram", values: ["standard"], default: "standard" },
++                ],
++              },
++            ],
++          },
++        ],
++      };
++    }
++    if (path === "pigCode/threadPreview") {
++      return {
++        configured: true,
++        threadId: thread.threadId,
++        runStartedAt: "2026-02-01T00:00:00Z",
++        runElapsedMs: 57_000,
++        model: "gpt-6.3-astra",
++        runtimeMode: "approval-required",
++        options: {
++          reasoningEffort: "xhigh",
++          serviceTier: "priority",
++          cyberAccessProgram: "standard",
++        },
++        steps: [],
++        messages: [
++          { role: "user", text: "Check it", updatedAt: "2026-02-01T00:00:00Z" },
++          { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++        ],
++      };
++    }
++    return fallback(path, input);
++  });
++  await render();
++  await act(async () => button("Build notes").click());
++  await act(flush);
++  expect(container.querySelector('[data-testid="pig-code-worked"]')?.textContent).toBe(
++    "Worked 57s",
++  );
++  await pressLast("Model and options");
++  expect(button("Reasoning effort: XHigh")).toBeTruthy();
++  expect(button("Service Tier: Priority")).toBeTruthy();
++  expect(button("Runtime: Need approval")).toBeTruthy();
++  expect(container.querySelector('[data-testid="pig-code-thread-model-defaults"]')).toBeNull();
++  expect(container.textContent).toContain(
++    "Follow-ups keep this session's settings. Start a new session to change models.",
++  );
++});
+diff --git a/apps/mobile/components/pig-code/pig-code-pane.tsx b/apps/mobile/components/pig-code/pig-code-pane.tsx
+index e63508ff..0bf075c6 100644
+--- a/apps/mobile/components/pig-code/pig-code-pane.tsx
++++ b/apps/mobile/components/pig-code/pig-code-pane.tsx
+@@ -19,18 +19,25 @@ import Animated, { useAnimatedStyle } from "react-native-reanimated";
+ import { subscribeNetworkPathChange } from "../../lib/api/network-path";
+ import { formatActivityRelativeTime } from "../../lib/inbox/activity";
+ import { hapticSelection } from "../../lib/native/haptics";
+-import { useDuetTokens, useMobileTokens } from "../../lib/native/native";
++import { useDuetTokens, useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
++import {
++  formatWorkingLabel,
++  PIG_CODE_LIST_POLL_INTERVAL_MS,
++  threadElapsedMs,
++  useElapsedNow,
++} from "../../lib/pig-code/activity";
+ import { codeAccounts, modelCatalog } from "../../lib/pig-code/catalog";
+ import type { CodeProject, CodeThread } from "../../lib/pig-code/client";
+ import { pigCodeApi } from "../../lib/pig-code/client";
+ import type { CustomProvider } from "../../lib/pig-code/custom-providers";
+ import {
++  activeThreads,
+   CODE_AGENTS,
+   codeAgentLabel,
+   remainingQuotas,
+   threadState,
+ } from "../../lib/pig-code/model";
+-import { projectBadge } from "../../lib/pig-code/palette";
++import { projectBadge, workingAccent } from "../../lib/pig-code/palette";
+ import { useSave } from "../../lib/query/query";
+ import { useScreenQuery } from "../../lib/query/screen-query";
+ import type { ThreadColumnPadding } from "../../lib/thread/scroll/thread-edges";
+@@ -47,11 +54,43 @@ import { NewTaskSheet } from "./new-task-sheet";
+ import { PigCodeProviderIcon } from "./provider-icon";
+ import { QuotaCards } from "./quota-cards";
+ import type { SheetTarget } from "./thread-sheet";
+-import { CodeThreadSheet, StatusPill } from "./thread-sheet";
++import { CodeThreadSheet } from "./thread-sheet";
+ import { UsagePane } from "./usage-pane";
++import { WorkingPill, WorkingSpinner } from "./working-indicator";
+ 
+ type CodeSection = "threads" | "changes" | "usage" | "settings";
+ 
++/** Build 80: `工作中 · N` on the left, the longest live run's `◌ 工作中 4 分钟` on the right. */
++function WorkingGroupHeader({ threads, now }: { threads: readonly CodeThread[]; now: number }) {
++  const { t } = useLingui();
++  const tokens = chatPalette(useMobileTokens());
++  const accent = workingAccent(useResolvedAppearance());
++  let longest: number | null = null;
++  for (const thread of threads) {
++    const elapsed = threadElapsedMs(thread, now);
++    if (elapsed != null && (longest == null || elapsed > longest)) longest = elapsed;
++  }
++  return (
++    <View testID="pig-code-working-header" style={styles.workingHeader}>
++      <Text
++        testID="pig-code-working-header-title"
++        style={[styles.workingHeaderTitle, { color: tokens.mutedForeground }]}
++      >
++        {t`Working · ${ph({ count: threads.length })}`}
++      </Text>
++      <View style={styles.workingHeaderElapsed}>
++        <WorkingSpinner size={12} color={accent.ink} />
++        <Text
++          testID="pig-code-working-header-elapsed"
++          style={[styles.workingHeaderLabel, { color: accent.ink }]}
++        >
++          {longest != null ? formatWorkingLabel(longest) : t`Working`}
++        </Text>
++      </View>
++    </View>
++  );
++}
++
+ function ThreadRow({
+   thread,
+   project,
+@@ -144,7 +183,7 @@ function ThreadRow({
+               </Text>
+             </View>
+           ) : state ? (
+-            <StatusPill label={state} />
++            <WorkingPill label={t`Working`} />
+           ) : null}
+           <View style={styles.threadSubRow}>
+             <Text style={[typeScale.caption, { color: tokens.mutedForeground }]}>
+@@ -291,10 +330,18 @@ export function PigCodePane({
+       : noProject && projectFilter === noProject.projectId
+         ? null
+         : projectFilter;
++  // Build 80: while any thread is working, refresh the list every 3s so finished rows settle back.
++  const [hasWorkingThreads, setHasWorkingThreads] = useState(false);
+   const threadsQuery = useScreenQuery(pigCodeApi.recentThreads(queryProjectId), {
+     enabled: online,
++    refetchInterval: hasWorkingThreads ? PIG_CODE_LIST_POLL_INTERVAL_MS : false,
+   });
+   const recentThreads = online && !threadsQuery.isError ? (threadsQuery.data?.threads ?? []) : [];
++  const workingThreads = activeThreads(recentThreads);
++  useEffect(() => {
++    setHasWorkingThreads(workingThreads.length > 0);
++  }, [workingThreads.length]);
++  const elapsedNow = useElapsedNow(workingThreads.length > 0);
+ 
+   const archiveMany = useSave({
+     save: async (ids: string[], send) => {
+@@ -466,6 +513,30 @@ export function PigCodePane({
+   });
+   const visibleIds = new Set(filteredThreads.map((thread) => thread.threadId));
+   const selectedCount = [...selected].filter((id) => visibleIds.has(id)).length;
++  // Build 80: working threads pin to a clear top group; everything else keeps its order below.
++  const workingVisible = activeThreads(filteredThreads);
++  const workingVisibleIds = new Set(workingVisible.map((thread) => thread.threadId));
++  const settledVisible = filteredThreads.filter(
++    (thread) => !workingVisibleIds.has(thread.threadId),
++  );
++  const renderThreadRow = (thread: CodeThread) => (
++    <ThreadRow
++      key={thread.threadId}
++      thread={thread}
++      project={allProjects.find((project) => project.projectId === thread.projectId)}
++      selecting={selecting}
++      selected={selected.has(thread.threadId)}
++      onPress={() => open({ thread })}
++      onToggle={() => toggleSelected(thread.threadId)}
++      onStop={() => {
++        if (interrupt.pending) return;
++        hapticSelection();
++        interrupt.reset();
++        interrupt.run(thread.threadId);
++      }}
++      stopping={interrupt.pending && interrupt.input === thread.threadId}
++    />
++  );
+ 
+   const muted = [typeScale.secondary, { color: tokens.mutedForeground }];
+ 
+@@ -657,35 +728,36 @@ export function PigCodePane({
+               ) : threadsQuery.isError ? (
+                 <Text style={muted}>{t`Could not load`}</Text>
+               ) : filteredThreads.length ? (
+-                <View
+-                  style={[
+-                    styles.threadList,
+-                    {
+-                      backgroundColor: duet.starterCardSurface,
+-                      borderColor: duet.starterCardBorder,
+-                    },
+-                  ]}
+-                >
+-                  {filteredThreads.map((thread) => (
+-                    <ThreadRow
+-                      key={thread.threadId}
+-                      thread={thread}
+-                      project={allProjects.find(
+-                        (project) => project.projectId === thread.projectId,
+-                      )}
+-                      selecting={selecting}
+-                      selected={selected.has(thread.threadId)}
+-                      onPress={() => open({ thread })}
+-                      onToggle={() => toggleSelected(thread.threadId)}
+-                      onStop={() => {
+-                        if (interrupt.pending) return;
+-                        hapticSelection();
+-                        interrupt.reset();
+-                        interrupt.run(thread.threadId);
+-                      }}
+-                      stopping={interrupt.pending && interrupt.input === thread.threadId}
+-                    />
+-                  ))}
++                <View testID="pig-code-session-sections" style={styles.threadGroups}>
++                  {workingVisible.length ? (
++                    <View testID="pig-code-working-group" style={styles.workingGroup}>
++                      <WorkingGroupHeader threads={workingVisible} now={elapsedNow} />
++                      <View
++                        style={[
++                          styles.threadList,
++                          {
++                            backgroundColor: duet.starterCardSurface,
++                            borderColor: duet.starterCardBorder,
++                          },
++                        ]}
++                      >
++                        {workingVisible.map(renderThreadRow)}
++                      </View>
++                    </View>
++                  ) : null}
++                  {settledVisible.length ? (
++                    <View
++                      style={[
++                        styles.threadList,
++                        {
++                          backgroundColor: duet.starterCardSurface,
++                          borderColor: duet.starterCardBorder,
++                        },
++                      ]}
++                    >
++                      {settledVisible.map(renderThreadRow)}
++                    </View>
++                  ) : null}
+                 </View>
+               ) : (
+                 <Text style={muted}>
+@@ -754,11 +826,19 @@ export function PigCodePane({
+           )
+         ) : null}
+       </ScrollView>
++      <View
++        pointerEvents="none"
++        testID="pig-code-header-backdrop"
++        style={[
++          styles.headerBackdrop,
++          { height: headerHeight, backgroundColor: tokens.background },
++        ]}
++      />
+       <View
+         pointerEvents="box-none"
+         style={[styles.header, columnPadding, { paddingTop: safeTop + 6 }]}
+       >
+-        <ChatHeaderFrost buttonCenter={safeTop + 29} height={headerHeight} />
++        <ChatHeaderFrost buttonCenter={safeTop + 29} height={headerHeight} solid />
+         <Text
+           numberOfLines={1}
+           adjustsFontSizeToFit
+@@ -885,7 +965,27 @@ export function PigCodePane({
+           refreshProjects={async () => {
+             await refreshProjects();
+           }}
+-          onClose={() => setPanel(null)}
++          onClose={() => {
++            setPanel(null);
++            void refreshThreads();
++          }}
++          onStarted={(threadId, startedProjectId) => {
++            setPanel(null);
++            const placeholder: CodeThread = {
++              threadId,
++              projectId: startedProjectId ?? null,
++              title: "",
++              agent: host?.agents?.[0] ?? "codex",
++              status: "starting",
++              updatedAt: new Date().toISOString(),
++              summary: null,
++              branch: null,
++              canSend: true,
++            };
++            setSheet({ thread: placeholder });
++            void refreshThreads();
++            void refreshProjects();
++          }}
+         />
+       )}
+       {panel === "accounts" && host && (
+@@ -906,6 +1006,7 @@ const styles = StyleSheet.create({
+     alignItems: "center",
+     gap: 10,
+   },
++  headerBackdrop: { position: "absolute", left: 0, right: 0, top: 0, zIndex: 4 },
+   title: { fontSize: 32, letterSpacing: -1, fontWeight: fontWeight.semibold, flexShrink: 1 },
+   status: {
+     flexDirection: "row",
+@@ -971,6 +1072,22 @@ const styles = StyleSheet.create({
+     alignItems: "center",
+     justifyContent: "center",
+   },
++  threadGroups: { gap: 14 },
++  workingGroup: { gap: 8 },
++  workingHeader: {
++    flexDirection: "row",
++    alignItems: "center",
++    justifyContent: "space-between",
++    paddingHorizontal: 4,
++    minHeight: 22,
++  },
++  workingHeaderTitle: { ...typeScale.footnote, fontWeight: fontWeight.semibold },
++  workingHeaderElapsed: { flexDirection: "row", alignItems: "center", gap: 5 },
++  workingHeaderLabel: {
++    ...typeScale.footnote,
++    fontWeight: fontWeight.semibold,
++    fontVariant: ["tabular-nums"],
++  },
+   threadList: {
+     borderRadius: 20,
+     borderCurve: "continuous",
+diff --git a/apps/mobile/components/pig-code/quota-cards.test.tsx b/apps/mobile/components/pig-code/quota-cards.test.tsx
+index 5086b0c5..01f599fc 100644
+--- a/apps/mobile/components/pig-code/quota-cards.test.tsx
++++ b/apps/mobile/components/pig-code/quota-cards.test.tsx
+@@ -21,5 +21,7 @@ it("keeps missing quota distinct from zero and pairs each remaining value with i
+   expect(html.match(/>[^<]*--</g)).toHaveLength(3);
+   expect(html).toMatch(/5h 0% left Resets 11:30.*7d 75% left Resets 6\/13/);
+   expect(html).toContain('7d 100% left"');
+-  expect(html.match(/<circle /g)).toHaveLength(8);
++  // Build 80: the oversized rings are gone — thin bars only, and none for missing data.
++  expect(html).not.toContain("<circle");
++  expect(html.match(/data-testid="quota-bar-/g)).toHaveLength(3);
+ });
+diff --git a/apps/mobile/components/pig-code/quota-cards.tsx b/apps/mobile/components/pig-code/quota-cards.tsx
+index 9280cf9a..cb62d82a 100644
+--- a/apps/mobile/components/pig-code/quota-cards.tsx
++++ b/apps/mobile/components/pig-code/quota-cards.tsx
+@@ -1,7 +1,6 @@
+ import { ph, t } from "@lingui/core/macro";
+ import { fontWeight, typeScale } from "@rakazo/ui-tokens";
+ import { Pressable, StyleSheet, Text, View } from "react-native";
+-import Svg, { Circle } from "react-native-svg";
+ import { useDateLocale } from "../../lib/i18n/i18n";
+ import { useDuetTokens } from "../../lib/native/native";
+ import type { CodeQuotas, QuotaWindow } from "../../lib/pig-code/model";
+@@ -35,6 +34,10 @@ function quotaReading(
+   };
+ }
+ 
++/**
++ * Build 80: the home page's three quota cards are now compact horizontal rows — real brand icon,
++ * short name, `5h xx%` / `7d xx%` and a thin remaining bar, with no oversized empty rings.
++ */
+ export function QuotaCards({
+   quotas,
+   onPress,
+@@ -51,13 +54,9 @@ export function QuotaCards({
+       {CODE_AGENTS.map((agent) => {
+         const name = codeAgentLabel(agent);
+         const quota = quotas[agent];
+-        const rings = [
+-          {
+-            ...quotaReading("5h", quota?.short, locale, now),
+-            radius: 40,
+-            color: duet.settingsIconInk,
+-          },
+-          { ...quotaReading("7d", quota?.week, locale, now), radius: 33, color: duet.unreadWave },
++        const readings = [
++          { ...quotaReading("5h", quota?.short, locale, now), color: duet.settingsIconInk },
++          { ...quotaReading("7d", quota?.week, locale, now), color: duet.unreadWave },
+         ];
+         return (
+           <Pressable
+@@ -66,7 +65,9 @@ export function QuotaCards({
+             accessibilityRole={onPress ? "button" : undefined}
+             disabled={!onPress}
+             onPress={onPress}
+-            accessibilityLabel={[name, ...rings.map((ring) => ring.description)].join(", ")}
++            accessibilityLabel={[name, ...readings.map((reading) => reading.description)].join(
++              ", ",
++            )}
+             style={({ pressed }) => [
+               styles.card,
+               {
+@@ -86,58 +87,38 @@ export function QuotaCards({
+                 {name}
+               </Text>
+             </View>
+-            <View style={styles.dial}>
+-              <Svg width="100%" height="100%" viewBox="0 0 86 86" style={StyleSheet.absoluteFill}>
+-                {rings.map(({ period, radius, color, percent }) => {
+-                  const length = 2 * Math.PI * radius;
+-                  const circle = { cx: 43, cy: 43, r: radius, strokeWidth: 4, fill: "none" };
+-                  return [
+-                    <Circle key={`${period}-track`} {...circle} stroke={duet.starterCardBorder} />,
+-                    percent != null && percent > 0 ? (
+-                      <Circle
+-                        key={period}
+-                        {...circle}
+-                        stroke={color}
+-                        strokeLinecap="round"
+-                        strokeDasharray={length}
+-                        strokeDashoffset={length * (1 - percent / 100)}
+-                        rotation={-90}
+-                        origin="43, 43"
+-                      />
+-                    ) : null,
+-                  ];
+-                })}
+-              </Svg>
+-              {rings.map(({ period, color, value, percent }) => (
++            {readings.map(({ period, percent, value, color }) => (
++              <View key={period} style={styles.metricRow}>
++                <Text style={[styles.period, { color: duet.workspaceInactiveInk }]}>{period}</Text>
++                {percent != null ? (
++                  <View
++                    testID={`quota-bar-${agent}-${period}`}
++                    style={[styles.barTrack, { backgroundColor: duet.starterCardBorder }]}
++                  >
++                    <View
++                      style={[
++                        styles.barFill,
++                        {
++                          width: `${Math.max(0, Math.min(100, percent))}%`,
++                          backgroundColor: color,
++                        },
++                      ]}
++                    />
++                  </View>
++                ) : (
++                  <View style={styles.barSpacer} />
++                )}
+                 <Text
+-                  key={period}
+-                  adjustsFontSizeToFit
+                   numberOfLines={1}
+                   style={[
+-                    styles.reading,
+-                    { color: percent == null ? duet.workspaceInactiveInk : color },
++                    styles.value,
++                    { color: percent == null ? duet.workspaceInactiveInk : duet.settingsIconInk },
+                   ]}
+                 >
+-                  {period} {value}
++                  {value}
+                 </Text>
+-              ))}
+-            </View>
+-            {rings.some((ring) => ring.hint) ? (
+-              <View style={styles.hints}>
+-                {rings.map(({ period, color, hint }) =>
+-                  hint ? (
+-                    <Text
+-                      key={period}
+-                      adjustsFontSizeToFit
+-                      numberOfLines={1}
+-                      style={[styles.reset, { color }]}
+-                    >
+-                      {period} {hint}
+-                    </Text>
+-                  ) : null,
+-                )}
+               </View>
+-            ) : null}
++            ))}
+           </Pressable>
+         );
+       })}
+@@ -150,30 +131,26 @@ const styles = StyleSheet.create({
+   card: {
+     flex: 1,
+     minWidth: 0,
+-    alignItems: "center",
+-    gap: 8,
+-    borderRadius: 20,
++    gap: 5,
++    borderRadius: 16,
+     borderCurve: "continuous",
+     borderWidth: StyleSheet.hairlineWidth,
+-    paddingVertical: 12,
+-    paddingHorizontal: 4,
++    paddingVertical: 9,
++    paddingHorizontal: 10,
+   },
+   nameRow: { flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "100%" },
+   name: { ...typeScale.caption, fontWeight: fontWeight.semibold, flexShrink: 1 },
+-  dial: {
+-    width: "100%",
+-    maxWidth: 86,
+-    aspectRatio: 1,
+-    alignItems: "center",
+-    justifyContent: "center",
+-  },
+-  reading: {
++  metricRow: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 16 },
++  period: { ...typeScale.footnote, fontSize: 11.5, fontVariant: ["tabular-nums"] },
++  barTrack: { flex: 1, height: 3, borderRadius: 1.5, overflow: "hidden" },
++  barFill: { height: 3, borderRadius: 1.5 },
++  barSpacer: { flex: 1 },
++  value: {
+     ...typeScale.footnote,
+-    fontVariant: ["tabular-nums"],
+-    width: "62%",
+-    textAlign: "center",
++    fontSize: 11.5,
+     fontWeight: fontWeight.semibold,
++    fontVariant: ["tabular-nums"],
++    minWidth: 30,
++    textAlign: "right",
+   },
+-  hints: { width: "100%", gap: 2 },
+-  reset: { ...typeScale.footnote, textAlign: "center", fontVariant: ["tabular-nums"] },
+ });
+diff --git a/apps/mobile/components/pig-code/thread-sheet.test.tsx b/apps/mobile/components/pig-code/thread-sheet.test.tsx
+index 526525ac..8017595a 100644
+--- a/apps/mobile/components/pig-code/thread-sheet.test.tsx
++++ b/apps/mobile/components/pig-code/thread-sheet.test.tsx
+@@ -65,6 +65,7 @@ vi.mock("react-native", async () => {
+     Image: host("img"),
+     Keyboard: { dismiss },
+     Modal: host("div"),
++    Platform: { select: (options: Record<string, unknown>) => options.ios ?? options.default },
+     Pressable: host("button"),
+     ScrollView: host("div"),
+     Share: { share: vi.fn(async () => undefined) },
+@@ -115,7 +116,13 @@ vi.mock("react-native-reanimated", async () => {
+           children,
+         ),
+     },
++    cancelAnimation: () => undefined,
++    Easing: { linear: (value: number) => value },
+     useAnimatedStyle: (updater: () => Record<string, unknown>) => updater(),
++    useReducedMotion: () => false,
++    useSharedValue: (value: unknown) => ({ value }),
++    withSpring: (value: unknown) => value,
++    withTiming: (value: unknown) => value,
+   };
+ });
+ 
+@@ -164,16 +171,19 @@ vi.mock("../../lib/query/query", () => ({
+     run: vi.fn(),
+   }),
+ }));
++const preview = vi.hoisted(() => ({
++  data: {
++    messages: [
++      { role: "user", text: "Check the build", updatedAt: "2026-02-01T00:00:00Z" },
++      { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++    ],
++  } as Record<string, unknown>,
++}));
+ vi.mock("../../lib/query/screen-query", () => ({
+   useScreenQuery: () => ({
+     isPending: false,
+     isError: false,
+-    data: {
+-      messages: [
+-        { role: "user", text: "Check the build", updatedAt: "2026-02-01T00:00:00Z" },
+-        { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
+-      ],
+-    },
++    data: preview.data,
+   }),
+ }));
+ vi.mock("../bottom-fade", () => ({ BottomFade: () => null }));
+@@ -203,6 +213,12 @@ beforeEach(() => {
+   keyboard.height = 0;
+   keyboard.progress = 0;
+   dismiss.mockReset();
++  preview.data = {
++    messages: [
++      { role: "user", text: "Check the build", updatedAt: "2026-02-01T00:00:00Z" },
++      { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++    ],
++  };
+ });
+ 
+ afterEach(async () => {
+@@ -231,11 +247,11 @@ const status = {
+   diskFreeBytes: null,
+ };
+ 
+-async function renderSheet() {
++async function renderSheet(customThread: Record<string, unknown> = thread) {
+   await act(async () =>
+     root.render(
+       <CodeThreadSheet
+-        target={{ thread: thread as never }}
++        target={{ thread: customThread as never }}
+         status={status as never}
+         onClose={vi.fn()}
+       />,
+@@ -290,3 +306,140 @@ it("lifts the composer dock exactly above the keyboard and drops it back to the
+   // No Keyboard.dismiss churn from re-rendering while the keyboard moves.
+   expect(dismiss).not.toHaveBeenCalled();
+ });
++
++it("renders worked time, cleans ** titles, toggles a step, and keeps it open across a poll refresh", async () => {
++  preview.data = {
++    runStartedAt: "2026-02-01T00:00:00Z",
++    runElapsedMs: 57_000,
++    steps: [
++      {
++        id: "t1",
++        kind: "thinking",
++        status: "done",
++        title: "**Planning comprehensive server and client audit**",
++        detail: "Inspect the server and the iOS client",
++      },
++      {
++        id: "c1",
++        kind: "command",
++        status: "done",
++        title: "/opt/rakazo/preflight.sh",
++        detail: "/opt/rakazo/preflight.sh --strict",
++      },
++    ],
++    messages: [
++      { role: "user", text: "Check the build", updatedAt: "2026-02-01T00:00:00Z" },
++      { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++    ],
++  };
++  await renderSheet();
++  expect(container.querySelector('[data-testid="pig-code-activity"]')).not.toBeNull();
++  expect(container.querySelector('[data-testid="pig-code-worked"]')?.textContent).toBe(
++    "Worked 57s",
++  );
++  expect(container.textContent).toContain("Planning comprehensive server and client audit");
++  expect(container.textContent).not.toContain("**Planning");
++  expect(container.querySelector('[data-testid="pig-code-step-detail-t1"]')).toBeNull();
++
++  const thinking = container.querySelector('[data-testid="pig-code-step-t1"]') as HTMLButtonElement;
++  await act(async () => thinking.click());
++  expect(container.querySelector('[data-testid="pig-code-step-detail-t1"]')?.textContent).toContain(
++    "Inspect the server and the iOS client",
++  );
++
++  // A poll refresh delivers a new step list: the row the person opened stays open.
++  preview.data = {
++    runStartedAt: "2026-02-01T00:00:00Z",
++    runElapsedMs: 61_000,
++    steps: [
++      {
++        id: "t1",
++        kind: "thinking",
++        status: "done",
++        title: "**Planning comprehensive server and client audit**",
++        detail: "Inspect the server and the iOS client",
++      },
++      {
++        id: "c1",
++        kind: "command",
++        status: "done",
++        title: "/opt/rakazo/preflight.sh",
++        detail: "/opt/rakazo/preflight.sh --strict",
++      },
++      {
++        id: "c2",
++        kind: "command",
++        status: "running",
++        title: "正在运行 find",
++        detail: "find /root -maxdepth 2",
++      },
++    ],
++    messages: [
++      { role: "user", text: "Check the build", updatedAt: "2026-02-01T00:00:00Z" },
++      { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++    ],
++  };
++  await renderSheet();
++  expect(container.querySelector('[data-testid="pig-code-step-detail-t1"]')?.textContent).toContain(
++    "Inspect the server and the iOS client",
++  );
++  expect(container.textContent).toContain("正在运行 find");
++  expect(container.querySelector('[data-testid="pig-code-worked"]')?.textContent).toBe(
++    "Worked 1 minutes",
++  );
++});
++
++it("folds 2+ consecutive finished commands into a command group and expands them on tap", async () => {
++  preview.data = {
++    runStartedAt: "2026-02-01T00:00:00Z",
++    runElapsedMs: 12_000,
++    steps: [
++      { id: "c1", kind: "command", status: "done", title: "ls -la", detail: "ls -la /root" },
++      {
++        id: "c2",
++        kind: "tool",
++        status: "done",
++        title: "find /root",
++        detail: "find /root -name '*.ts'",
++      },
++      {
++        id: "c3",
++        kind: "command",
++        status: "done",
++        title: "cat AGENTS.md",
++        detail: "cat /root/AGENTS.md",
++      },
++    ],
++    messages: [
++      { role: "user", text: "Check the build", updatedAt: "2026-02-01T00:00:00Z" },
++      { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++    ],
++  };
++  await renderSheet();
++  expect(container.textContent).toContain("Ran 3 commands");
++  expect(container.querySelector('[data-testid="pig-code-step-c1"]')).toBeNull();
++  const toggle = container.querySelector(
++    '[data-testid="pig-code-command-group-toggle"]',
++  ) as HTMLButtonElement;
++  await act(async () => toggle.click());
++  expect(container.querySelector('[data-testid="pig-code-step-c1"]')).not.toBeNull();
++  expect(container.querySelector('[data-testid="pig-code-step-c2"]')).not.toBeNull();
++  expect(container.querySelector('[data-testid="pig-code-step-c3"]')).not.toBeNull();
++});
++
++it("keeps the old preview response without steps working unchanged", async () => {
++  await renderSheet();
++  expect(container.textContent).toContain("Ready for review");
++  expect(container.querySelector('[data-testid="pig-code-activity"]')).toBeNull();
++  expect(container.querySelector('[data-testid="pig-code-worked"]')).toBeNull();
++});
++
++it("shows the animated working dots at the end of the messages only while the thread works", async () => {
++  await renderSheet({ ...thread, status: "running" });
++  expect(container.querySelector('[data-testid="pig-code-working-dots"]')).not.toBeNull();
++  await act(async () => root.unmount());
++  container = document.createElement("div");
++  root = createRoot(container);
++  await renderSheet({ ...thread, status: "completed" });
++  expect(container.querySelector('[data-testid="pig-code-working-dots"]')).toBeNull();
++});
+diff --git a/apps/mobile/components/pig-code/thread-sheet.tsx b/apps/mobile/components/pig-code/thread-sheet.tsx
+index 85f3a55d..f3be623f 100644
+--- a/apps/mobile/components/pig-code/thread-sheet.tsx
++++ b/apps/mobile/components/pig-code/thread-sheet.tsx
+@@ -21,6 +21,7 @@ import { useDateLocale } from "../../lib/i18n/i18n";
+ import { formatActivityRelativeTime } from "../../lib/inbox/activity";
+ import { hapticSelection } from "../../lib/native/haptics";
+ import { useDuetTokens, useMobileTokens } from "../../lib/native/native";
++import type { CodeThreadSettings } from "../../lib/pig-code/activity";
+ import type { CodeModelCatalog } from "../../lib/pig-code/catalog";
+ import type { CodeProject, CodeThread } from "../../lib/pig-code/client";
+ import { pigCodeApi } from "../../lib/pig-code/client";
+@@ -30,8 +31,10 @@ import { codeAgentLabel, threadState } from "../../lib/pig-code/model";
+ import { subscribeAppState } from "../../lib/platform/app-foreground";
+ import { useSave } from "../../lib/query/query";
+ import { useScreenQuery } from "../../lib/query/screen-query";
++import { ActivityDots } from "../bots/activity-dots";
+ import { BottomFade } from "../bottom-fade";
+ import { NativeSymbol } from "../native/native-symbol";
++import { CodeActivitySteps } from "./code-activity-steps";
+ import {
+   PIG_CODE_HEADER_HEIGHT,
+   PigCodeHeader,
+@@ -296,6 +299,7 @@ export function CodeThreadSheet({
+   const [notice, setNotice] = useState<string | null>(null);
+   const [composerHeight, setComposerHeight] = useState(82);
+   const [awaitingReply, setAwaitingReply] = useState(false);
++  const [stepOverrides, setStepOverrides] = useState<Record<string, boolean>>({});
+   const awaitingSinceRef = useRef<number | null>(null);
+   const wasActiveRef = useRef(false);
+   const locale = useDateLocale();
+@@ -317,6 +321,28 @@ export function CodeThreadSheet({
+   const { refetch: refetchPreview } = previewQuery;
+   const { refetch: refetchThreads } = threadsQuery;
+   const messages = previewQuery.data?.messages ?? [];
++  const previewSteps = previewQuery.data?.steps ?? [];
++  const previewRunStartedAt = previewQuery.data?.runStartedAt ?? null;
++  const previewRunElapsedMs = previewQuery.data?.runElapsedMs ?? null;
++  const hasActivity =
++    previewSteps.length > 0 || previewRunStartedAt != null || previewRunElapsedMs != null;
++  const lastAssistantIndex = (() => {
++    for (let index = messages.length - 1; index >= 0; index -= 1) {
++      if (messages[index]?.role === "assistant") return index;
++    }
++    return -1;
++  })();
++  // Build 80: collapse state is keyed by step id and survives polling; reset only on a new thread.
++  useEffect(() => {
++    setStepOverrides({});
++  }, [thread?.threadId]);
++  // Build 80: the thread's real model/runtime/options from up111 (preview first, list fallback).
++  const threadModel = previewQuery.data?.model ?? thread?.model ?? null;
++  const threadRuntimeMode = previewQuery.data?.runtimeMode ?? thread?.runtimeMode ?? null;
++  const threadOptions = previewQuery.data?.options ?? thread?.options ?? null;
++  const threadSettings: CodeThreadSettings | null = thread
++    ? { model: threadModel, runtimeMode: threadRuntimeMode, options: threadOptions }
++    : null;
+ 
+   // Keep the open session in step with the polled thread list (status, title, canSend…).
+   useEffect(() => {
+@@ -605,83 +631,121 @@ export function CodeThreadSheet({
+               {previewQuery.isError ? t`Could not load` : t`No messages yet`}
+             </Text>
+           ) : (
+-            messages.map((message, index) =>
+-              message.role === "user" ? (
+-                <View
+-                  key={`${message.updatedAt}:${index}`}
+-                  style={[styles.userBubble, { backgroundColor: tokens.muted }]}
+-                >
+-                  <Text selectable style={[styles.userText, { color: tokens.foreground }]}>
+-                    {message.text}
+-                  </Text>
+-                  <MessageAttachments items={message.attachments} />
+-                </View>
+-              ) : (
+-                <View key={`${message.updatedAt}:${index}`} style={styles.assistant}>
+-                  <CodeMarkdown text={message.text} />
+-                  <MessageAttachments items={message.attachments} />
+-                  <View style={styles.actions}>
+-                    <Pressable
+-                      accessibilityRole="button"
+-                      accessibilityLabel={t`Copy message`}
+-                      hitSlop={8}
+-                      onPress={() => {
+-                        hapticSelection();
+-                        void Clipboard.setStringAsync(message.text);
+-                        setNotice(t`Copied`);
+-                      }}
+-                      style={({ pressed }) => [styles.action, { opacity: pressed ? 0.5 : 1 }]}
+-                    >
+-                      <NativeSymbol
+-                        ios="doc.on.doc"
+-                        android="copy-outline"
+-                        size={15}
+-                        color={tokens.mutedForeground}
+-                      />
+-                    </Pressable>
+-                    <Pressable
+-                      accessibilityRole="button"
+-                      accessibilityLabel={t`Share message`}
+-                      hitSlop={8}
+-                      onPress={() => {
+-                        hapticSelection();
+-                        if (typeof Share?.share === "function") {
+-                          void Share.share({ message: message.text }).catch(() => undefined);
++            <>
++              {messages.map((message, index) =>
++                message.role === "user" ? (
++                  <View
++                    key={`${message.updatedAt}:${index}`}
++                    style={[styles.userBubble, { backgroundColor: tokens.muted }]}
++                  >
++                    <Text selectable style={[styles.userText, { color: tokens.foreground }]}>
++                      {message.text}
++                    </Text>
++                    <MessageAttachments items={message.attachments} />
++                  </View>
++                ) : (
++                  <View key={`${message.updatedAt}:${index}`} style={styles.turn}>
++                    {index === lastAssistantIndex && hasActivity ? (
++                      <CodeActivitySteps
++                        running={activeNow}
++                        runStartedAt={previewRunStartedAt}
++                        runElapsedMs={previewRunElapsedMs}
++                        steps={previewSteps}
++                        expandedOverrides={stepOverrides}
++                        onToggleStep={(stepId, expanded) =>
++                          setStepOverrides((current) => ({ ...current, [stepId]: expanded }))
+                         }
+-                      }}
+-                      style={({ pressed }) => [styles.action, { opacity: pressed ? 0.5 : 1 }]}
+-                    >
+-                      <NativeSymbol
+-                        ios="square.and.arrow.up"
+-                        android="share-outline"
+-                        size={15}
+-                        color={tokens.mutedForeground}
+                       />
+-                    </Pressable>
+-                    <Pressable
+-                      accessibilityRole="button"
+-                      accessibilityLabel={t`View diff`}
+-                      hitSlop={8}
+-                      onPress={viewChanges}
+-                      style={({ pressed }) => [styles.action, { opacity: pressed ? 0.5 : 1 }]}
+-                    >
+-                      <NativeSymbol
+-                        ios="arrow.triangle.branch"
+-                        android="git-branch-outline"
+-                        size={15}
+-                        color={tokens.mutedForeground}
+-                      />
+-                    </Pressable>
+-                    {formatMessageTimestamp(message.updatedAt, locale) ? (
+-                      <Text style={[styles.elapsed, { color: tokens.mutedForeground }]}>
+-                        {formatMessageTimestamp(message.updatedAt, locale)}
+-                      </Text>
+                     ) : null}
++                    <View style={styles.assistant}>
++                      <View
++                        testID="pig-code-assistant-bubble"
++                        style={[styles.assistantBubble, { backgroundColor: tokens.muted }]}
++                      >
++                        <CodeMarkdown text={message.text} />
++                        <MessageAttachments items={message.attachments} />
++                      </View>
++                      <View style={styles.actions}>
++                        <Pressable
++                          accessibilityRole="button"
++                          accessibilityLabel={t`Copy message`}
++                          hitSlop={8}
++                          onPress={() => {
++                            hapticSelection();
++                            void Clipboard.setStringAsync(message.text);
++                            setNotice(t`Copied`);
++                          }}
++                          style={({ pressed }) => [styles.action, { opacity: pressed ? 0.5 : 1 }]}
++                        >
++                          <NativeSymbol
++                            ios="doc.on.doc"
++                            android="copy-outline"
++                            size={15}
++                            color={tokens.mutedForeground}
++                          />
++                        </Pressable>
++                        <Pressable
++                          accessibilityRole="button"
++                          accessibilityLabel={t`Share message`}
++                          hitSlop={8}
++                          onPress={() => {
++                            hapticSelection();
++                            if (typeof Share?.share === "function") {
++                              void Share.share({ message: message.text }).catch(() => undefined);
++                            }
++                          }}
++                          style={({ pressed }) => [styles.action, { opacity: pressed ? 0.5 : 1 }]}
++                        >
++                          <NativeSymbol
++                            ios="square.and.arrow.up"
++                            android="share-outline"
++                            size={15}
++                            color={tokens.mutedForeground}
++                          />
++                        </Pressable>
++                        <Pressable
++                          accessibilityRole="button"
++                          accessibilityLabel={t`View diff`}
++                          hitSlop={8}
++                          onPress={viewChanges}
++                          style={({ pressed }) => [styles.action, { opacity: pressed ? 0.5 : 1 }]}
++                        >
++                          <NativeSymbol
++                            ios="arrow.triangle.branch"
++                            android="git-branch-outline"
++                            size={15}
++                            color={tokens.mutedForeground}
++                          />
++                        </Pressable>
++                        {formatMessageTimestamp(message.updatedAt, locale) ? (
++                          <Text style={[styles.elapsed, { color: tokens.mutedForeground }]}>
++                            {formatMessageTimestamp(message.updatedAt, locale)}
++                          </Text>
++                        ) : null}
++                      </View>
++                    </View>
+                   </View>
+-                </View>
+-              ),
+-            )
++                ),
++              )}
++              {lastAssistantIndex === -1 && hasActivity ? (
++                <CodeActivitySteps
++                  running={activeNow}
++                  runStartedAt={previewRunStartedAt}
++                  runElapsedMs={previewRunElapsedMs}
++                  steps={previewSteps}
++                  expandedOverrides={stepOverrides}
++                  onToggleStep={(stepId, expanded) =>
++                    setStepOverrides((current) => ({ ...current, [stepId]: expanded }))
++                  }
++                />
++              ) : null}
++            </>
+           )}
++          {activeNow || awaitingReply ? (
++            <View testID="pig-code-working-dots" style={styles.workingDotsRow}>
++              <ActivityDots typing size={28} />
++            </View>
++          ) : null}
+           <Animated.View
+             testID="pig-code-keyboard-spacer"
+             pointerEvents="none"
+@@ -706,6 +770,7 @@ export function CodeThreadSheet({
+               projects={projects}
+               catalog={catalog}
+               customProviders={customProviders}
++              threadSettings={threadSettings}
+               onNotice={setNotice}
+               onSent={() => {
+                 awaitingSinceRef.current = Date.now();
+@@ -824,7 +889,22 @@ const styles = StyleSheet.create({
+     paddingVertical: 9,
+   },
+   userText: { ...typeScale.body, fontSize: 16, lineHeight: 23 },
+-  assistant: { gap: 10 },
++  assistant: { gap: 8 },
++  assistantBubble: {
++    borderRadius: 20,
++    borderCurve: "continuous",
++    paddingHorizontal: 14,
++    paddingVertical: 11,
++  },
++  turn: { gap: 12 },
++  workingDotsRow: {
++    flexDirection: "row",
++    alignItems: "center",
++    justifyContent: "flex-start",
++    height: 28,
++    marginTop: -4,
++    paddingLeft: 2,
++  },
+   actions: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 1 },
+   action: { padding: 3 },
+   elapsed: { fontSize: 13, fontWeight: fontWeight.medium, marginLeft: 2 },
+diff --git a/apps/mobile/components/pig-code/thread-sync.test.tsx b/apps/mobile/components/pig-code/thread-sync.test.tsx
+index ae8c05f7..9e37f722 100644
+--- a/apps/mobile/components/pig-code/thread-sync.test.tsx
++++ b/apps/mobile/components/pig-code/thread-sync.test.tsx
+@@ -94,6 +94,7 @@ vi.mock("react-native", async () => {
+     Image: host("img"),
+     Keyboard: { dismiss: vi.fn() },
+     Modal: host("div"),
++    Platform: { select: (options: Record<string, unknown>) => options.ios ?? options.default },
+     Pressable: host("button"),
+     ScrollView: host("div"),
+     Share: { share: vi.fn(async () => undefined) },
+@@ -130,7 +131,13 @@ vi.mock("react-native-reanimated", async () => {
+           children,
+         ),
+     },
++    cancelAnimation: () => undefined,
++    Easing: { linear: (value: number) => value },
+     useAnimatedStyle: (updater: () => Record<string, unknown>) => updater(),
++    useReducedMotion: () => false,
++    useSharedValue: (value: unknown) => ({ value }),
++    withSpring: (value: unknown) => value,
++    withTiming: (value: unknown) => value,
+   };
+ });
+ 
+diff --git a/apps/mobile/components/pig-code/working-indicator.tsx b/apps/mobile/components/pig-code/working-indicator.tsx
+new file mode 100644
+index 00000000..a2f56981
+--- /dev/null
++++ b/apps/mobile/components/pig-code/working-indicator.tsx
+@@ -0,0 +1,73 @@
++import { fontWeight } from "@rakazo/ui-tokens";
++import { useEffect, useRef } from "react";
++import { Animated, Easing, StyleSheet, Text, View } from "react-native";
++import Svg, { Circle } from "react-native-svg";
++import { useResolvedAppearance } from "../../lib/native/native";
++import { workingAccent } from "../../lib/pig-code/palette";
++
++/** Build 80: the dashed teal ring T3 spins beside `工作中` (IMG_3939). */
++export function WorkingSpinner({ size = 12, color }: { size?: number; color: string }) {
++  const spinRef = useRef<Animated.Value | null>(null);
++  if (!spinRef.current) spinRef.current = new Animated.Value(0);
++  const spin = spinRef.current;
++  useEffect(() => {
++    const loop = Animated.loop(
++      Animated.timing(spin, {
++        toValue: 1,
++        duration: 1000,
++        easing: Easing.linear,
++        useNativeDriver: true,
++      }),
++    );
++    loop.start();
++    return () => loop.stop();
++  }, [spin]);
++  const rotate = spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
++  return (
++    <Animated.View
++      testID="pig-code-working-spinner"
++      pointerEvents="none"
++      style={{ width: size, height: size, transform: [{ rotate }] }}
++    >
++      <Svg width={size} height={size} viewBox="0 0 16 16">
++        <Circle
++          cx={8}
++          cy={8}
++          r={5.6}
++          fill="none"
++          stroke={color}
++          strokeWidth={2.2}
++          strokeDasharray="5.5 4.5"
++          strokeLinecap="round"
++        />
++      </Svg>
++    </Animated.View>
++  );
++}
++
++/** Animated ring + `工作中` capsule shown on every working thread row. */
++export function WorkingPill({ label, testID }: { label: string; testID?: string }) {
++  const accent = workingAccent(useResolvedAppearance());
++  return (
++    <View
++      testID={testID ?? "pig-code-working-pill"}
++      style={[styles.pill, { backgroundColor: accent.fill, borderColor: accent.border }]}
++    >
++      <WorkingSpinner size={10} color={accent.ink} />
++      <Text style={[styles.pillLabel, { color: accent.ink }]}>{label}</Text>
++    </View>
++  );
++}
++
++const styles = StyleSheet.create({
++  pill: {
++    flexDirection: "row",
++    alignItems: "center",
++    gap: 4,
++    borderRadius: 11,
++    borderWidth: StyleSheet.hairlineWidth,
++    paddingHorizontal: 7,
++    paddingVertical: 3,
++  },
++  pillLabel: { fontSize: 11.5, lineHeight: 15, fontWeight: fontWeight.semibold },
++});
+diff --git a/apps/mobile/lib/pig-code/activity.test.ts b/apps/mobile/lib/pig-code/activity.test.ts
+new file mode 100644
+index 00000000..d83f19ad
+--- /dev/null
++++ b/apps/mobile/lib/pig-code/activity.test.ts
+@@ -0,0 +1,120 @@
++import { describe, expect, it } from "vitest";
++import {
++  buildStepGroups,
++  cleanStepTitle,
++  defaultStepExpanded,
++  formatDuration,
++  formatRanCommands,
++  formatWorkedLabel,
++  formatWorkingLabel,
++  isWorkingStatus,
++  stepHasDetail,
++  threadElapsedMs,
++  threadRunStartMs,
++  workedElapsedMs,
++} from "./activity";
++
++describe("Build 80 activity helpers", () => {
++  it("cleans Markdown bold markers from thinking titles", () => {
++    expect(cleanStepTitle("**Planning comprehensive server and client audit**")).toBe(
++      "Planning comprehensive server and client audit",
++    );
++    expect(cleanStepTitle("  **Planning audit with temporary git worktree** ")).toBe(
++      "Planning audit with temporary git worktree",
++    );
++    expect(cleanStepTitle("正在运行 find")).toBe("正在运行 find");
++  });
++
++  it("formats worked/working durations with seconds, minutes and hours", () => {
++    expect(formatDuration(52_000)).toBe("52s");
++    expect(formatDuration(57_900)).toBe("57s");
++    expect(formatDuration(60_000)).toBe("1 minutes");
++    expect(formatDuration(4 * 60_000 + 30_000)).toBe("4 minutes");
++    expect(formatDuration(64 * 60_000)).toBe("1h 4m");
++    expect(formatWorkedLabel(57_000)).toBe("Worked 57s");
++    expect(formatWorkingLabel(4 * 60_000)).toBe("Working 4 minutes");
++    expect(formatRanCommands(10)).toBe("Ran 10 commands");
++  });
++
++  it("computes live worked time from runStartedAt and settles on runElapsedMs", () => {
++    const started = "2026-02-01T00:00:00.000Z";
++    expect(
++      workedElapsedMs({ running: true, runStartedAt: started, now: Date.parse(started) + 57_000 }),
++    ).toBe(57_000);
++    expect(
++      workedElapsedMs({
++        running: false,
++        runStartedAt: started,
++        runElapsedMs: 61_000,
++        now: Date.parse(started) + 999_000,
++      }),
++    ).toBe(61_000);
++    // No timing at all -> null, never a made-up zero.
++    expect(workedElapsedMs({ running: true, now: Date.now() })).toBeNull();
++    expect(workedElapsedMs({ running: false, now: Date.now() })).toBeNull();
++  });
++
++  it("uses only runStartedAt/startedAt for list clocks, never updatedAt", () => {
++    const now = Date.parse("2026-02-01T00:05:00.000Z");
++    expect(threadRunStartMs({ runStartedAt: "2026-02-01T00:00:00.000Z" })).toBe(
++      Date.parse("2026-02-01T00:00:00.000Z"),
++    );
++    expect(threadElapsedMs({ runStartedAt: "2026-02-01T00:00:00.000Z" }, now)).toBe(300_000);
++    expect(threadRunStartMs({})).toBeNull();
++    expect(threadElapsedMs({}, now)).toBeNull();
++  });
++
++  it("folds 2+ consecutive completed command/tool rows into one group", () => {
++    const groups = buildStepGroups([
++      { id: "t1", kind: "thinking", status: "done", title: "plan", detail: "why" },
++      { id: "c1", kind: "command", status: "done", title: "ls", detail: "ls" },
++      { id: "c2", kind: "tool", status: "done", title: "find", detail: "find ." },
++      { id: "c3", kind: "command", status: "running", title: "正在运行 node" },
++      { id: "c4", kind: "command", status: "done", title: "cat", detail: "cat a" },
++      { id: "c5", kind: "command", status: "failed", title: "bad", detail: "bad" },
++      { id: "c6", kind: "command", status: "done", title: "echo", detail: "echo" },
++      { id: "c7", kind: "command", status: "done", title: "pwd", detail: "pwd" },
++    ]);
++    expect(groups.map((group) => group.kind)).toEqual([
++      "step",
++      "commands",
++      "step",
++      "step",
++      "step",
++      "commands",
++    ]);
++    const first = groups[1];
++    expect(first?.kind === "commands" && first.steps.map((item) => item.step.id)).toEqual([
++      "c1",
++      "c2",
++    ]);
++    // A single completed command stays on its own.
++    expect(groups[2]?.kind === "step" && groups[2].step.id).toBe("c3");
++    expect(groups[3]?.kind === "step" && groups[3].step.id).toBe("c4");
++    expect(groups[4]?.kind === "step" && groups[4].step.id).toBe("c5");
++  });
++
++  it("keeps collapse state: running/latest open by default, user overrides win", () => {
++    const steps = [
++      { id: "t1", kind: "thinking" as const, status: "done" as const, title: "a", detail: "d1" },
++      { id: "t2", kind: "thinking" as const, status: "done" as const, title: "b", detail: "d2" },
++      { id: "c1", kind: "command" as const, status: "running" as const, title: "c", detail: "d3" },
++    ];
++    expect(defaultStepExpanded(steps, 0)).toBe(false);
++    expect(defaultStepExpanded(steps, 1)).toBe(false);
++    expect(defaultStepExpanded(steps, 2)).toBe(true);
++    expect(defaultStepExpanded(steps, 0, { t1: true })).toBe(true);
++    expect(defaultStepExpanded(steps, 2, { c1: false })).toBe(false);
++    expect(
++      stepHasDetail({ id: "x", kind: "status", status: "done", title: "t", detail: "  " }),
++    ).toBe(false);
++  });
++
++  it("recognises all working statuses", () => {
++    for (const status of ["running", "starting", "preparing", "queued", "waiting"]) {
++      expect(isWorkingStatus(status)).toBe(true);
++    }
++    expect(isWorkingStatus("completed")).toBe(false);
++    expect(isWorkingStatus(null)).toBe(false);
++  });
++});
+diff --git a/apps/mobile/lib/pig-code/activity.ts b/apps/mobile/lib/pig-code/activity.ts
+new file mode 100644
+index 00000000..19c08def
+--- /dev/null
++++ b/apps/mobile/lib/pig-code/activity.ts
+@@ -0,0 +1,179 @@
++import { ph, t } from "@lingui/core/macro";
++import type { PigCodeStep } from "@rakazo/contracts";
++import { useEffect, useState } from "react";
++
++/** Running statuses share one list with the session sheet's poll trigger. */
++export const ACTIVE_THREAD_STATUSES: readonly string[] = [
++  "running",
++  "starting",
++  "preparing",
++  "queued",
++  "waiting",
++];
++
++/** Build 80: the session list refreshes while any thread is working so finished rows drop back. */
++export const PIG_CODE_LIST_POLL_INTERVAL_MS = 3000;
++/** How often the live "已工作 / 工作中" duration text ticks while a run is active. */
++export const PIG_CODE_ELAPSED_TICK_MS = 1000;
++
++export type CodeThreadSettings = {
++  model?: string | null;
++  runtimeMode?: string | null;
++  options?: Record<string, string | boolean> | null;
++};
++
++export type ThreadRunTiming = {
++  runStartedAt?: string | null;
++  startedAt?: string | null;
++};
++
++export function isWorkingStatus(status: string | null | undefined) {
++  return !!status && ACTIVE_THREAD_STATUSES.includes(status);
++}
++
++/** Strips the Markdown bold markers T3 leaves around planning titles (`**Planning …**`). */
++export function cleanStepTitle(raw: string) {
++  return raw
++    .replace(/\*\*(.+?)\*\*/g, "$1")
++    .replace(/\*\*/g, "")
++    .replace(/\s+/g, " ")
++    .trim();
++}
++
++export function stepHasDetail(step: PigCodeStep) {
++  return typeof step.detail === "string" && step.detail.trim().length > 0;
++}
++
++export type PigCodeStepGroup =
++  | { kind: "step"; step: PigCodeStep; index: number }
++  | {
++      kind: "commands";
++      /** Keyed by the first step's id so appended commands keep the user's expand state. */
++      key: string;
++      steps: { step: PigCodeStep; index: number }[];
++    };
++
++/**
++ * Build 80: T3 folds a run of 2+ consecutive completed command/tool rows into
++ * `已运行 N 条命令`; a lone done command or any running/failed row stays on its own.
++ */
++export function buildStepGroups(steps: readonly PigCodeStep[]): PigCodeStepGroup[] {
++  const groups: PigCodeStepGroup[] = [];
++  const isDoneCommand = (step: PigCodeStep | undefined) =>
++    !!step && (step.kind === "command" || step.kind === "tool") && step.status === "done";
++  let index = 0;
++  while (index < steps.length) {
++    if (!isDoneCommand(steps[index])) {
++      groups.push({ kind: "step", step: steps[index]!, index });
++      index += 1;
++      continue;
++    }
++    let end = index;
++    while (end < steps.length && isDoneCommand(steps[end])) end += 1;
++    if (end - index >= 2) {
++      const members: { step: PigCodeStep; index: number }[] = [];
++      for (let cursor = index; cursor < end; cursor += 1) {
++        members.push({ step: steps[cursor]!, index: cursor });
++      }
++      groups.push({ kind: "commands", key: `group:${steps[index]!.id}`, steps: members });
++      index = end;
++      continue;
++    }
++    groups.push({ kind: "step", step: steps[index]!, index });
++    index += 1;
++  }
++  return groups;
++}
++
++/** `已运行 10 条命令`. */
++export function formatRanCommands(count: number) {
++  return t`Ran ${ph({ count })} commands`;
++}
++
++/** Default collapse: the running row (or, when nothing is running, the latest row with detail). */
++export function defaultStepExpanded(
++  steps: readonly PigCodeStep[],
++  index: number,
++  overrides?: Readonly<Record<string, boolean>>,
++) {
++  const step = steps[index];
++  if (!step || !stepHasDetail(step)) return false;
++  const override = overrides?.[step.id];
++  if (override !== undefined) return override;
++  const hasRunningDetail = steps.some((item) => item.status === "running" && stepHasDetail(item));
++  if (hasRunningDetail) return step.status === "running";
++  for (let cursor = steps.length - 1; cursor >= 0; cursor -= 1) {
++    if (stepHasDetail(steps[cursor]!)) return cursor === index;
++  }
++  return false;
++}
++
++/**
++ * Builds the live worked header. Running threads tick from `runStartedAt`; finished threads use
++ * the server's settled `runElapsedMs`. Missing timing returns null instead of inventing a number.
++ */
++export function workedElapsedMs(input: {
++  running: boolean;
++  runStartedAt?: string | null;
++  runElapsedMs?: number | null;
++  now: number;
++}): number | null {
++  const settled =
++    typeof input.runElapsedMs === "number" && Number.isFinite(input.runElapsedMs)
++      ? Math.max(0, input.runElapsedMs)
++      : null;
++  if (!input.running) return settled;
++  const started = input.runStartedAt ? Date.parse(input.runStartedAt) : Number.NaN;
++  if (Number.isFinite(started)) return Math.max(0, input.now - started);
++  return settled;
++}
++
++/**
++ * The list row's start time comes from the bridge's runStartedAt (up111). `updatedAt` moves on
++ * every poll and is never a run start, so a missing timestamp yields null instead of a fake clock.
++ */
++export function threadRunStartMs(thread: ThreadRunTiming): number | null {
++  for (const candidate of [thread.runStartedAt, thread.startedAt]) {
++    if (!candidate) continue;
++    const parsed = Date.parse(candidate);
++    if (Number.isFinite(parsed)) return parsed;
++  }
++  return null;
++}
++
++export function threadElapsedMs(thread: ThreadRunTiming, now: number): number | null {
++  const started = threadRunStartMs(thread);
++  if (started == null) return null;
++  return Math.max(0, now - started);
++}
++
++/** `52s`, `4 minutes`, `1h 4m` — reuses the existing duration catalog entries. */
++export function formatDuration(ms: number) {
++  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
++  if (totalSeconds < 60) return t`${ph({ seconds: totalSeconds })}s`;
++  const totalMinutes = Math.floor(totalSeconds / 60);
++  if (totalMinutes < 60) return t`${ph({ minutes: totalMinutes })} minutes`;
++  return t`${ph({ hours: Math.floor(totalMinutes / 60) })}h ${ph({ minutes: totalMinutes % 60 })}m`;
++}
++
++/** The session page's `已工作 57 秒`. */
++export function formatWorkedLabel(ms: number) {
++  return t`Worked ${ph({ duration: formatDuration(ms) })}`;
++}
++
++/** The session list's `工作中 4 分钟`. */
++export function formatWorkingLabel(ms: number) {
++  return t`Working ${ph({ duration: formatDuration(ms) })}`;
++}
++
++/** Ticks once per second only while `active`; polling updates never reset the clock. */
++export function useElapsedNow(active: boolean, intervalMs = PIG_CODE_ELAPSED_TICK_MS) {
++  const [now, setNow] = useState(() => Date.now());
++  useEffect(() => {
++    if (!active) return;
++    setNow(Date.now());
++    const timer = setInterval(() => setNow(Date.now()), intervalMs);
++    return () => clearInterval(timer);
++  }, [active, intervalMs]);
++  return now;
++}
+diff --git a/apps/mobile/lib/pig-code/catalog.ts b/apps/mobile/lib/pig-code/catalog.ts
+index 7f000e2f..7d2be8b5 100644
+--- a/apps/mobile/lib/pig-code/catalog.ts
++++ b/apps/mobile/lib/pig-code/catalog.ts
+@@ -682,6 +682,60 @@ function optionKey(agent: CodeAgent | undefined, field: CodeOptionField, groupId
+  * Builds the extra fields for threadStart: options carry T3's provider-specific ids (`options`),
+  * and Runtime stays top-level as `runtimeMode`.
+  */
++/**
++ * Build 80: mirrors a thread's real model / runtimeMode / options from up111 into the same
++ * CodeSelection shape the catalog uses, matching provider option keys and `string | boolean`
++ * values exactly. `matched` is false when nothing came back and the panel is showing catalog
++ * defaults instead of the session's real settings.
++ */
++export function selectionFromThreadSettings(
++  catalog: CodeAgentCatalog | undefined,
++  settings:
++    | {
++        model?: string | null;
++        runtimeMode?: string | null;
++        options?: Record<string, string | boolean> | null;
++      }
++    | null
++    | undefined,
++): { selection: CodeSelection; matched: boolean; hasAny: boolean } {
++  const fallback = defaultSelection(catalog);
++  const rawModel = typeof settings?.model === "string" ? settings.model.trim() : "";
++  const modelChoice = rawModel
++    ? (catalog?.models.find((item) => item.id === rawModel) ??
++      catalog?.models.find((item) => item.id.toLowerCase() === rawModel.toLowerCase()))
++    : undefined;
++  const selection: CodeSelection = {
++    model: modelChoice?.id ?? fallback.model,
++    values: { ...fallback.values },
++  };
++  const rawOptions = settings?.options ?? null;
++  const hasAny =
++    !!rawModel || !!settings?.runtimeMode || (!!rawOptions && Object.keys(rawOptions).length > 0);
++  let matched = !!modelChoice;
++  for (const group of optionGroupsFor(catalog, selection.model)) {
++    const raw: string | boolean | null | undefined =
++      group.field === "runtimeMode"
++        ? settings?.runtimeMode
++        : (() => {
++            const key = optionKey(catalog?.agent, group.field, group.id);
++            return key && rawOptions ? rawOptions[key] : undefined;
++          })();
++    if (raw === undefined || raw === null) continue;
++    const choice = group.choices.find(
++      (item) =>
++        !item.disabled &&
++        (item.id === String(raw) ||
++          item.value === raw ||
++          (typeof raw === "boolean" && item.value === raw)),
++    );
++    if (!choice) continue;
++    selection.values[group.id] = choice.id;
++    matched = true;
++  }
++  return { selection, matched, hasAny };
++}
++
+ export function selectionPayload(
+   catalog: CodeAgentCatalog | undefined,
+   selection: CodeSelection,
+diff --git a/apps/mobile/lib/pig-code/palette.ts b/apps/mobile/lib/pig-code/palette.ts
+index d6c5579a..96eff7f0 100644
+--- a/apps/mobile/lib/pig-code/palette.ts
++++ b/apps/mobile/lib/pig-code/palette.ts
+@@ -70,6 +70,16 @@ export function codeMarkdownColors(appearance: "light" | "dark") {
+       };
+ }
+ 
++/**
++ * Build 80: the live "working" accent from T3's session list (IMG_3939), deepened in light mode
++ * for contrast on warm paper and kept soft-bright on dark.
++ */
++export function workingAccent(appearance: "light" | "dark") {
++  return appearance === "dark"
++    ? { ink: "#5FC1EC", fill: "rgba(95,193,236,0.14)", border: "rgba(95,193,236,0.36)" }
++    : { ink: "#0B7FA8", fill: "rgba(11,127,168,0.10)", border: "rgba(11,127,168,0.28)" };
++}
++
+ /** The two-letter prefix T3 uses before a file link: M↓ for Markdown, F↓ for other files. */
+ export function fileLinkBadge(text: string, url: string) {
+   const name = (text || url)
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index e6fa380d..fe93011a 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.5");
+-    expect(app.ios.buildNumber).toBe("79");
++    expect(app.version).toBe("1.1.6");
++    expect(app.ios.buildNumber).toBe("80");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(
+diff --git a/packages/contracts/src/coding/pig-code.ts b/packages/contracts/src/coding/pig-code.ts
+index 81da3253..5d0a9a55 100644
+--- a/packages/contracts/src/coding/pig-code.ts
++++ b/packages/contracts/src/coding/pig-code.ts
+@@ -33,6 +33,22 @@ export const PigCodeUsageWindow = z.enum(["24h", "7d", "30d", "90d"]);
+ export type PigCodeUsageWindow = z.infer<typeof PigCodeUsageWindow>;
+ export const PigCodeProtocol = z.enum(["openai-responses", "openai-chat", "anthropic-messages"]);
+ export type PigCodeProtocol = z.infer<typeof PigCodeProtocol>;
++const time = z.iso.datetime({ offset: true });
++/** Build 80: one live activity row reported by the up111 bridge (thinking, command or tool). */
++export const PigCodeStepKind = z.enum(["thinking", "command", "tool", "status"]);
++export type PigCodeStepKind = z.infer<typeof PigCodeStepKind>;
++export const PigCodeStepStatus = z.enum(["running", "done", "failed"]);
++export type PigCodeStepStatus = z.infer<typeof PigCodeStepStatus>;
++const PigCodeStep = z.object({
++  id: z.string().max(512),
++  kind: PigCodeStepKind,
++  status: PigCodeStepStatus,
++  title: z.string().max(200),
++  detail: z.string().max(1200).nullable().optional(),
++  startedAt: time.nullable().optional(),
++  durationMs: z.int().nonnegative().nullable().optional(),
++});
++export type PigCodeStep = z.infer<typeof PigCodeStep>;
+ const modelOptionValue = z.union([z.string().min(1).max(200), z.boolean()]);
+ const PigCodeAttachmentBase64 = z
+   .string()
+@@ -234,7 +250,6 @@ export const pigCodeInputs = {
+   threadArchive: z.strictObject({ threadId: PigCodeId }),
+ };
+ 
+-const time = z.iso.datetime({ offset: true });
+ const window = z
+   .object({
+     usedPercent: z.number().min(0).max(100),
+@@ -581,6 +596,12 @@ export const pigCodeOutputs = {
+           updatedAt: time,
+           summary: z.string().max(240).nullable(),
+           canSend: z.boolean(),
++          /** Build 80 (up111): run timing so the session list can show a live "working" clock. */
++          runStartedAt: time.nullable().optional(),
++          runElapsedMs: z.number().nonnegative().nullable().optional(),
++          model: z.string().max(200).nullable().optional(),
++          runtimeMode: PigCodeRuntimeMode.nullable().optional(),
++          options: z.record(z.string().min(1).max(64), modelOptionValue).nullable().optional(),
+         }),
+       )
+       .max(20),
+@@ -591,12 +612,20 @@ export const pigCodeOutputs = {
+       .array(
+         z.object({
+           role: z.enum(["user", "assistant"]),
+-          text: z.string().max(1000),
++          text: z.string().max(12000),
+           updatedAt: time,
+           attachments: z.array(PigCodeAttachment).max(20).optional(),
+         }),
+       )
+       .max(20),
++    /** Build 80 (up111): live run header + collapsible thinking/command rows (optional for up110). */
++    runStartedAt: time.nullable().optional(),
++    runElapsedMs: z.number().nonnegative().nullable().optional(),
++    steps: z.array(PigCodeStep).max(80).optional(),
++    /** The session's real model/runtime/options, when the bridge reports them. */
++    model: z.string().max(200).nullable().optional(),
++    runtimeMode: PigCodeRuntimeMode.nullable().optional(),
++    options: z.record(z.string().min(1).max(64), modelOptionValue).nullable().optional(),
+   }),
+   threadStart: receipt,
+   threadSend: receipt,
+diff --git a/packages/i18n/locales/ar/messages.po b/packages/i18n/locales/ar/messages.po
+index 2d17a65f..8342cbbc 100644
+--- a/packages/i18n/locales/ar/messages.po
++++ b/packages/i18n/locales/ar/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {مقعد واحد} two {مقعدان} few {# مقا
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "عرض البطاقات"
+ msgid "Cards"
+ msgstr "البطاقات"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "المعرّف rakazo-shared والمعرّفات التي تبدأ بـ
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "يعمل"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/de/messages.po b/packages/i18n/locales/de/messages.po
+index 3b8bde2b..e49c080e 100644
+--- a/packages/i18n/locales/de/messages.po
++++ b/packages/i18n/locales/de/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {# Platz} other {# Plätze}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "Kartenansicht"
+ msgid "Cards"
+ msgstr "Karten"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared und IDs, die mit bot- beginnen, sind für Pig Bot reservie
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "Arbeitet"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/en/messages.po b/packages/i18n/locales/en/messages.po
+index a6e44ad8..5491dae0 100644
+--- a/packages/i18n/locales/en/messages.po
++++ b/packages/i18n/locales/en/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr "{hours} hours"
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr "{hours}h {minutes}m"
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr "{millions}M context"
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr "{minutes} minutes"
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {# seat} other {# seats}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr "{seconds}s"
+ 
+@@ -4501,6 +4504,14 @@ msgstr "Card view"
+ msgid "Cards"
+ msgstr "Cards"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr "Catalog defaults"
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared and IDs starting with bot- are reserved for Pig Bot."
+ msgid "rakazo://pair?…"
+ msgstr "rakazo://pair?…"
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr "Ran {count} commands"
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr "Random"
+@@ -25704,13 +25719,26 @@ msgstr "Work details"
+ msgid "Work diaries"
+ msgstr "Work diaries"
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr "Worked {duration}"
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "Working"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr "Working · {count}"
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr "Working {duration}"
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr "Working copy"
+diff --git a/packages/i18n/locales/es/messages.po b/packages/i18n/locales/es/messages.po
+index c28fe24c..f6996124 100644
+--- a/packages/i18n/locales/es/messages.po
++++ b/packages/i18n/locales/es/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {# puesto} other {# puestos}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "Vista de tarjetas"
+ msgid "Cards"
+ msgstr "Tarjetas"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared y los ID que empiezan con bot- están reservados para Pig
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "Trabajando"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/fr/messages.po b/packages/i18n/locales/fr/messages.po
+index b4706226..fae7e099 100644
+--- a/packages/i18n/locales/fr/messages.po
++++ b/packages/i18n/locales/fr/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {# siège} other {# sièges}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "Vue en cartes"
+ msgid "Cards"
+ msgstr "Cartes"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared et les ID commençant par bot- sont réservés à Pig Bot.
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "En cours"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/he/messages.po b/packages/i18n/locales/he/messages.po
+index 86e9db90..67beaec9 100644
+--- a/packages/i18n/locales/he/messages.po
++++ b/packages/i18n/locales/he/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {# מושב} other {# מושבים}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "תצוגת כרטיסים"
+ msgid "Cards"
+ msgstr "כרטיסים"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared ומזהים שמתחילים ב-bot- שמורים ל-Pig
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "בעבודה"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/hi/messages.po b/packages/i18n/locales/hi/messages.po
+index 34d4ea10..e23e72b6 100644
+--- a/packages/i18n/locales/hi/messages.po
++++ b/packages/i18n/locales/hi/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {# सीट} other {# सीटें}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "कार्ड व्यू"
+ msgid "Cards"
+ msgstr "कार्ड"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared और bot- से शुरू होने वाली
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "काम जारी"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/id/messages.po b/packages/i18n/locales/id/messages.po
+index d22378bc..7aa6ff56 100644
+--- a/packages/i18n/locales/id/messages.po
++++ b/packages/i18n/locales/id/messages.po
+@@ -695,6 +695,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -761,6 +762,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1168,6 +1170,7 @@ msgstr "{seats, plural, other {# kursi}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4495,6 +4498,14 @@ msgstr "Tampilan kartu"
+ msgid "Cards"
+ msgstr "Kartu"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17790,6 +17801,10 @@ msgstr "rakazo-shared dan ID yang diawali bot- dicadangkan untuk Rakazo."
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25690,13 +25705,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "Sedang bekerja"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/it/messages.po b/packages/i18n/locales/it/messages.po
+index 3e99f69e..f569ec28 100644
+--- a/packages/i18n/locales/it/messages.po
++++ b/packages/i18n/locales/it/messages.po
+@@ -695,6 +695,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -761,6 +762,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1168,6 +1170,7 @@ msgstr "{seats, plural, one {# postazione} other {# postazioni}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4495,6 +4498,14 @@ msgstr "Vista a schede"
+ msgid "Cards"
+ msgstr "Schede"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17790,6 +17801,10 @@ msgstr "rakazo-shared e gli ID che iniziano con bot- sono riservati a Rakazo."
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25690,13 +25705,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "In corso"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/ja/messages.po b/packages/i18n/locales/ja/messages.po
+index c090ffa5..200fc2ba 100644
+--- a/packages/i18n/locales/ja/messages.po
++++ b/packages/i18n/locales/ja/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {#席} other {#席}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "カード表示"
+ msgid "Cards"
+ msgstr "カード"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-sharedおよびbot-で始まるIDはPig Bot用に予約されて
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "作業中"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/ko/messages.po b/packages/i18n/locales/ko/messages.po
+index 7f3899dc..07e274a8 100644
+--- a/packages/i18n/locales/ko/messages.po
++++ b/packages/i18n/locales/ko/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, other {좌석 #개}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "카드 보기"
+ msgid "Cards"
+ msgstr "카드"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared와 bot-으로 시작하는 ID는 Pig Bot용으로 예약
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "작업 중"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/nl/messages.po b/packages/i18n/locales/nl/messages.po
+index ac0b28ac..c59f9c5a 100644
+--- a/packages/i18n/locales/nl/messages.po
++++ b/packages/i18n/locales/nl/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {# plaats} other {# plaatsen}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "Kaartweergave"
+ msgid "Cards"
+ msgstr "Kaarten"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared en ID's die beginnen met bot- zijn gereserveerd voor Pig B
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "Bezig"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/pl/messages.po b/packages/i18n/locales/pl/messages.po
+index 1dba2236..f313de61 100644
+--- a/packages/i18n/locales/pl/messages.po
++++ b/packages/i18n/locales/pl/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {# stanowisko} few {# stanowiska} many {# stanowisk}
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "Widok kart"
+ msgid "Cards"
+ msgstr "Karty"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "Nazwy rakazo-shared i identyfikatory zaczynające się od bot- są zastr
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "Pracuje"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/pt-BR/messages.po b/packages/i18n/locales/pt-BR/messages.po
+index 147f79ab..1edc99fe 100644
+--- a/packages/i18n/locales/pt-BR/messages.po
++++ b/packages/i18n/locales/pt-BR/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {# assento} other {# assentos}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "Visualização em cartões"
+ msgid "Cards"
+ msgstr "Cartões"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared e IDs que começam com bot- são reservados para o Pig Bot
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "Trabalhando"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/ru/messages.po b/packages/i18n/locales/ru/messages.po
+index 67edc3a1..c3b9a8be 100644
+--- a/packages/i18n/locales/ru/messages.po
++++ b/packages/i18n/locales/ru/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {# место} few {# места} many {# мест}
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "Карточки"
+ msgid "Cards"
+ msgstr "Карты"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared и ID, начинающиеся с bot-, зарезерв
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "Выполняется"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/th/messages.po b/packages/i18n/locales/th/messages.po
+index 8ff30c60..119be9a7 100644
+--- a/packages/i18n/locales/th/messages.po
++++ b/packages/i18n/locales/th/messages.po
+@@ -695,6 +695,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -761,6 +762,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1168,6 +1170,7 @@ msgstr "{seats, plural, other {# ที่นั่ง}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4495,6 +4498,14 @@ msgstr "มุมมองการ์ด"
+ msgid "Cards"
+ msgstr "บัตร"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17790,6 +17801,10 @@ msgstr "rakazo-shared และ ID ที่ขึ้นต้นด้วย bo
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25690,13 +25705,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "กำลังทำงาน"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/tr/messages.po b/packages/i18n/locales/tr/messages.po
+index d18776bf..45643ecf 100644
+--- a/packages/i18n/locales/tr/messages.po
++++ b/packages/i18n/locales/tr/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {# koltuk} other {# koltuk}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "Kart görünümü"
+ msgid "Cards"
+ msgstr "Kartlar"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared ve bot- ile başlayan kimlikler Pig Bot için ayrılmışt
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "Çalışıyor"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/uk/messages.po b/packages/i18n/locales/uk/messages.po
+index d343ac5f..910b73b0 100644
+--- a/packages/i18n/locales/uk/messages.po
++++ b/packages/i18n/locales/uk/messages.po
+@@ -696,6 +696,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -762,6 +763,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1169,6 +1171,7 @@ msgstr "{seats, plural, one {# місце} few {# місця} many {# місць
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4496,6 +4499,14 @@ msgstr "Вигляд карток"
+ msgid "Cards"
+ msgstr "Картки"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17791,6 +17802,10 @@ msgstr "rakazo-shared та ідентифікатори, що починають
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25691,13 +25706,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "Працює"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/vi/messages.po b/packages/i18n/locales/vi/messages.po
+index 31927203..b00f0ada 100644
+--- a/packages/i18n/locales/vi/messages.po
++++ b/packages/i18n/locales/vi/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr ""
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr ""
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr ""
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, other {# chỗ}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr ""
+ 
+@@ -4501,6 +4504,14 @@ msgstr "Dạng thẻ"
+ msgid "Cards"
+ msgstr "Thẻ"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr ""
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared và các ID bắt đầu bằng bot- được dành riêng
+ msgid "rakazo://pair?…"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr ""
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr ""
+@@ -25696,13 +25711,26 @@ msgstr ""
+ msgid "Work diaries"
+ msgstr ""
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr ""
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "Đang làm"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr ""
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr ""
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr ""
+diff --git a/packages/i18n/locales/zh-CN/messages.po b/packages/i18n/locales/zh-CN/messages.po
+index 47b8cd92..4e0374c5 100644
+--- a/packages/i18n/locales/zh-CN/messages.po
++++ b/packages/i18n/locales/zh-CN/messages.po
+@@ -701,6 +701,7 @@ msgid "{hours} hours"
+ msgstr "{hours} 小时"
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr "{hours} 小时 {minutes} 分"
+ 
+@@ -767,6 +768,7 @@ msgid "{millions}M context"
+ msgstr "{millions}M 上下文"
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr "{minutes} 分钟"
+ 
+@@ -1174,6 +1176,7 @@ msgstr "{seats, plural, one {# 个席位} other {# 个席位}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr "{seconds} 秒"
+ 
+@@ -4501,6 +4504,14 @@ msgstr "卡片视图"
+ msgid "Cards"
+ msgstr "银行卡"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr "目录默认"
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr "目录默认（未获取到本会话的实际设置）· 追问沿用本会话的模型与设置；如需切换模型请新建会话。"
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared 和以 bot- 开头的 ID 保留给 Pig Bot 使用。"
+ msgid "rakazo://pair?…"
+ msgstr "rakazo://pair?…"
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr "已运行 {count} 条命令"
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr "随机"
+@@ -25704,13 +25719,26 @@ msgstr "工作进度"
+ msgid "Work diaries"
+ msgstr "工作日记"
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr "已工作 {duration}"
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "工作中"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr "工作中 · {count}"
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr "工作中 {duration}"
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr "工作副本"
+@@ -25853,7 +25881,7 @@ msgstr "正在撰写"
+ 
+ #: apps/mobile/lib/pig-code/catalog.ts
+ msgid "XHigh"
+-msgstr "XHigh"
++msgstr "超高"
+ 
+ #: packages/i18n/src/billing.ts
+ msgid "year"
+diff --git a/packages/i18n/locales/zh-TW/messages.po b/packages/i18n/locales/zh-TW/messages.po
+index 40d4fd92..08175c4e 100644
+--- a/packages/i18n/locales/zh-TW/messages.po
++++ b/packages/i18n/locales/zh-TW/messages.po
+@@ -702,6 +702,7 @@ msgid "{hours} hours"
+ msgstr "{hours} 小時"
+ 
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{hours}h {minutes}m"
+ msgstr "{hours} 小時 {minutes} 分"
+ 
+@@ -768,6 +769,7 @@ msgid "{millions}M context"
+ msgstr "{millions}M 上下文"
+ 
+ #: apps/mobile/components/pig-code/usage-pane.tsx
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{minutes} minutes"
+ msgstr "{minutes} 分鐘"
+ 
+@@ -1175,6 +1177,7 @@ msgstr "{seats, plural, one {# 個席位} other {# 個席位}}"
+ 
+ #: apps/mobile/components/thread/reply-wait.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
++#: apps/mobile/lib/pig-code/activity.ts
+ msgid "{seconds}s"
+ msgstr "{seconds} 秒"
+ 
+@@ -4502,6 +4505,14 @@ msgstr "卡片檢視"
+ msgid "Cards"
+ msgstr "卡片"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults"
++msgstr "目錄預設"
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++msgstr "目錄預設（未取得本會話的實際設定）· 追問沿用本會話的模型與設定；如需切換模型請新建會話。"
++
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+ msgid "Catching up…"
+@@ -17797,6 +17808,10 @@ msgstr "rakazo-shared 與以 bot- 開頭的 ID 保留給 Pig Bot 使用。"
+ msgid "rakazo://pair?…"
+ msgstr "rakazo://pair?…"
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Ran {count} commands"
++msgstr "已執行 {count} 條命令"
++
+ #: apps/mobile/app/new-bot.tsx
+ msgid "Random"
+ msgstr "隨機"
+@@ -25705,13 +25720,26 @@ msgstr "工作詳情"
+ msgid "Work diaries"
+ msgstr "工作日記"
+ 
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Worked {duration}"
++msgstr "已工作 {duration}"
++
+ #: apps/mobile/components/bots/bot-avatar.tsx
+ #: apps/mobile/components/home-hero-body.tsx
+ #: apps/mobile/components/inbox/inbox-activity.tsx
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
+ #: apps/web/src/pages/space/ActivityList.tsx
+ msgid "Working"
+ msgstr "工作中"
+ 
++#: apps/mobile/components/pig-code/pig-code-pane.tsx
++msgid "Working · {count}"
++msgstr "工作中 · {count}"
++
++#: apps/mobile/lib/pig-code/activity.ts
++msgid "Working {duration}"
++msgstr "工作中 {duration}"
++
+ #: apps/mobile/app/coding/index.tsx
+ msgid "Working copy"
+ msgstr "工作副本"
+@@ -25854,7 +25882,7 @@ msgstr "正在撰寫"
+ 
+ #: apps/mobile/lib/pig-code/catalog.ts
+ msgid "XHigh"
+-msgstr "XHigh"
++msgstr "超高"
+ 
+ #: packages/i18n/src/billing.ts
+ msgid "year"

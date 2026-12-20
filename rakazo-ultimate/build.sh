@@ -1217,6 +1217,69 @@ if grep -Fq 'formatModelDisplayName' apps/mobile/components/pig-code/code-compos
   echo "::error::composer should only display the normalized catalog label"
   exit 1
 fi
+# Stage 84 (Build 80 / Pig Duet 1.1.6) — T3 live work timeline in Pig Code: `已工作 XX 秒` header
+# with a hairline divider, collapsible thinking (brain) and command (>_) rows whose detail opens in
+# a mono box, 2+ consecutive completed commands folded into `已运行 N 条命令`, collapse choices
+# preserved across the 1.8s poll; up111 contract (PigCodeStep, runStartedAt / runElapsedMs / steps /
+# model / runtimeMode / options, messages text max 12000); new-task send opens the created session
+# straight away; session list `工作中 · N` group with spinning working pill, live elapsed clock and
+# 3s polling; thread model panel prefilled from real model/runtime/options (xhigh → 超高) with an
+# honest `目录默认` fallback; working `•••` dots at the message tail; soft assistant reply bubbles;
+# compact no-ring quota cards; solid Pig Code header backdrop so scrolled segments never collide.
+# Version goes to 1.1.6 (buildNumber 80).
+git apply -v "$HERE/client-stage84.patch"
+grep -Fq '"version": "1.1.6"' apps/mobile/app.json
+grep -Fq '"buildNumber": "80"' apps/mobile/app.json
+grep -Fq '"CFBundleDisplayName": "Pig Duet"' apps/mobile/app.json
+test -f apps/mobile/components/pig-code/code-activity-steps.tsx
+test -f apps/mobile/components/pig-code/working-indicator.tsx
+test -f apps/mobile/lib/pig-code/activity.ts
+test -f apps/mobile/lib/pig-code/activity.test.ts
+grep -Fq 'export const PigCodeStepKind = z.enum(["thinking", "command", "tool", "status"]);' packages/contracts/src/coding/pig-code.ts
+grep -Fq 'export const PigCodeStepStatus = z.enum(["running", "done", "failed"]);' packages/contracts/src/coding/pig-code.ts
+grep -Fq 'detail: z.string().max(1200).nullable().optional(),' packages/contracts/src/coding/pig-code.ts
+grep -Fq 'durationMs: z.int().nonnegative().nullable().optional(),' packages/contracts/src/coding/pig-code.ts
+grep -Fq 'runStartedAt: time.nullable().optional(),' packages/contracts/src/coding/pig-code.ts
+grep -Fq 'runElapsedMs: z.number().nonnegative().nullable().optional(),' packages/contracts/src/coding/pig-code.ts
+grep -Fq 'steps: z.array(PigCodeStep).max(80).optional(),' packages/contracts/src/coding/pig-code.ts
+grep -Fq 'text: z.string().max(12000),' packages/contracts/src/coding/pig-code.ts
+grep -Fq 'export function cleanStepTitle(' apps/mobile/lib/pig-code/activity.ts
+grep -Fq 'export function buildStepGroups(' apps/mobile/lib/pig-code/activity.ts
+grep -Fq 'export function formatWorkedLabel(' apps/mobile/lib/pig-code/activity.ts
+grep -Fq 'export function formatRanCommands(' apps/mobile/lib/pig-code/activity.ts
+grep -Fq 'export const PIG_CODE_LIST_POLL_INTERVAL_MS = 3000;' apps/mobile/lib/pig-code/activity.ts
+grep -Fq 'export function selectionFromThreadSettings(' apps/mobile/lib/pig-code/catalog.ts
+grep -Fq 'export function CodeActivitySteps(' apps/mobile/components/pig-code/code-activity-steps.tsx
+grep -Fq 'pig-code-step-detail-' apps/mobile/components/pig-code/code-activity-steps.tsx
+grep -Fq 'pig-code-command-group-toggle' apps/mobile/components/pig-code/code-activity-steps.tsx
+grep -Fq 'pig-code-worked' apps/mobile/components/pig-code/code-activity-steps.tsx
+grep -Fq 'CodeActivitySteps' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'pig-code-assistant-bubble' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'pig-code-working-dots' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'ActivityDots' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'threadSettings={threadSettings}' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'expandedOverrides={stepOverrides}' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'pig-code-working-header' apps/mobile/components/pig-code/pig-code-pane.tsx
+grep -Fq 'Working ·' apps/mobile/components/pig-code/pig-code-pane.tsx
+grep -Fq 'WorkingPill' apps/mobile/components/pig-code/pig-code-pane.tsx
+grep -Fq 'pig-code-header-backdrop' apps/mobile/components/pig-code/pig-code-pane.tsx
+grep -Fq 'refetchInterval: hasWorkingThreads ? PIG_CODE_LIST_POLL_INTERVAL_MS : false,' apps/mobile/components/pig-code/pig-code-pane.tsx
+grep -Fq 'onStarted={(threadId, startedProjectId) => {' apps/mobile/components/pig-code/pig-code-pane.tsx
+grep -Fq 'onStarted?: (threadId: string, projectId?: string | null) => void;' apps/mobile/components/pig-code/new-task-sheet.tsx
+grep -Fq 'onSent?.(result ?? null);' apps/mobile/components/pig-code/code-composer.tsx
+grep -Fq 'pig-code-thread-model-defaults' apps/mobile/components/pig-code/model-options-sheet.tsx
+grep -Fq 'Catalog defaults' apps/mobile/components/pig-code/model-options-sheet.tsx
+grep -Fq 'export function workingAccent(' apps/mobile/lib/pig-code/palette.ts
+grep -Fq 'quota-bar-' apps/mobile/components/pig-code/quota-cards.tsx
+if grep -Fq '<Circle' apps/mobile/components/pig-code/quota-cards.tsx; then
+  echo "::error::quota-cards should not draw the old rings"
+  exit 1
+fi
+grep -Fq 'msgstr "已工作 {duration}"' packages/i18n/locales/zh-CN/messages.po
+grep -Fq 'msgstr "工作中 · {count}"' packages/i18n/locales/zh-CN/messages.po
+grep -Fq 'msgstr "已运行 {count} 条命令"' packages/i18n/locales/zh-CN/messages.po
+grep -Fq 'msgstr "目录默认"' packages/i18n/locales/zh-CN/messages.po
+grep -Fq 'msgstr "超高"' packages/i18n/locales/zh-CN/messages.po
 # Stage 62 (Build 51) follows public helper steps after the foreground reply.
 grep -Fq 'publicHelperCaption(runningTasks, botId, snap.messages)' apps/mobile/components/thread/thread-screen.tsx
 grep -Fq 'card?.progressState?.currentAction' apps/mobile/lib/thread/duet-status.ts
@@ -1325,7 +1388,7 @@ test -f apps/mobile/assets/fonts/xvf/XVF-Bold.ttf
 node -e '
 const p = require("./apps/mobile/app.json").expo;
 const font = (p.plugins || []).find((x) => Array.isArray(x) && x[0] === "expo-font");
-if (p.version !== "1.1.5") throw new Error("version is not 1.1.1");
+if (p.version !== "1.1.6") throw new Error("version is not 1.1.1");
 if (p.ios.bundleIdentifier !== "com.ingnez.pigduet") throw new Error("ios.bundleIdentifier is not com.ingnez.pigduet");
 const sharing = (p.plugins || []).find((x) => Array.isArray(x) && x[0] === "expo-sharing");
 if (!sharing || sharing[1].ios?.appGroupId !== "group.com.ingnez.pigduet") throw new Error("share app group is not group.com.ingnez.pigduet");
@@ -1891,7 +1954,7 @@ grep -q 'msgstr "等待网络，恢复后自动发送"' packages/i18n/locales/zh
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "79") throw new Error("ios.buildNumber is not 75");
+if (String(appJson.ios?.buildNumber) !== "80") throw new Error("ios.buildNumber is not 75");
 '
 grep -q 'character: pack.character ?? null' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'stageState={props.state}' apps/mobile/components/animated-bot-avatar.tsx
@@ -1988,7 +2051,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "100%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -Fq '"buildNumber": "79"' apps/mobile/app.json
+grep -Fq '"buildNumber": "80"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -2065,7 +2128,7 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'testID="scroll-to-bottom-pill"' apps/mobile/components/thread/scroll-to-bottom-button.tsx
 grep -q 'group.com.ingnez.pigduet' apps/mobile/app.json
-grep -q '"buildNumber": "79"' apps/mobile/app.json
+grep -q '"buildNumber": "80"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -2083,7 +2146,7 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "79"' apps/mobile/app.json
+grep -q '"buildNumber": "80"' apps/mobile/app.json
 
 # Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
 test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
@@ -2111,7 +2174,7 @@ grep -q 'DuetWelcomeCard' apps/mobile/components/thread/thread-screen.tsx
 grep -Fq 'var packet = Data([Opcode.scroll, 0, 0])' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 grep -Fq 'struct RemoteMotionBuffer' apps/mobile/modules/rakazo-remote-screen/ios/RemoteTrackpad.swift
 grep -Fq 'var packet = Data([Opcode.mouseButton, action, button])' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-grep -q '"buildNumber": "79"' apps/mobile/app.json
+grep -q '"buildNumber": "80"' apps/mobile/app.json
 
 # Stage 36 checks: Pig Bot rebrand, borderless /task above bot reply, downward quote stem, natural bubbles, boosted living avatars & swipe-right drawer (Build 23).
 grep -q 'statusLinesBeforeOpening' apps/mobile/lib/thread/thread-transcript.ts
@@ -2120,7 +2183,7 @@ grep -q 'quote-below' apps/mobile/components/thread/reply-line.tsx
 grep -q 'const DRAWER_BRAND = "Pig Duet"' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -Fq '"CFBundleDisplayName": "Pig Duet"' apps/mobile/app.json
 ! grep -q 'github\.com/elie222/rakazo' 'apps/mobile/app/(settings)/account.tsx'
-grep -q '"buildNumber": "79"' apps/mobile/app.json
+grep -q '"buildNumber": "80"' apps/mobile/app.json
 
 # Stage 37 checks: live foreground & background `/task` avatar action switching, non-main drawer autonomousLife, and Cloud Computer / Remote Mac zoom + fit/fill controls (Build 24).
 grep -q 'resolveAvatarToolHint' apps/mobile/lib/activity-label.ts
@@ -2131,7 +2194,7 @@ grep -q 'setFitMode' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSc
 grep -q 'cockpitFitMode' apps/mobile/app/computer.tsx
 grep -q 'Zoom \${ph({ pct })}%' apps/mobile/components/computers/computer-remote-window.tsx
 grep -q 'msgstr "缩放 {pct}%"' packages/i18n/locales/zh-CN/messages.po
-grep -q '"buildNumber": "79"' apps/mobile/app.json
+grep -q '"buildNumber": "80"' apps/mobile/app.json
 
 # Stage 38 checks (Build 25): unified three-tier thread gesture mutex, 16-locale NSAlarmKitUsageDescription, and client test/typecheck hard gates.
 test -f apps/mobile/lib/thread/thread-gesture-mutex.ts
@@ -2150,7 +2213,7 @@ grep -q 'AvatarScreenFocus' apps/mobile/components/thread/header/chat-header-tit
 grep -q 'SHARED_SSE_DECODER' apps/mobile/lib/api/rpc-stream.ts
 grep -q 'export async function subscribeHelperThread' apps/mobile/lib/api/api-live.ts
 grep -q 'from "../../lib/api/api-live"' apps/mobile/components/tasks/task-subthread-screen.tsx
-grep -q '"buildNumber": "79"' apps/mobile/app.json
+grep -q '"buildNumber": "80"' apps/mobile/app.json
 
 # Stage 40 static checks (Build 27): full i18n cleanup, zero linguiZh calls, CallCard descriptors, third-party label, fallbackLocales=en, bot-look testIDs.
 grep -q 'fallbackLocales:' lingui.config.ts
@@ -2173,7 +2236,7 @@ test -f apps/mobile/lib/drawings/duet-original-creatures.ts
 grep -q 'DUET_MONOLINE_STYLE_GUIDE' apps/mobile/lib/drawings/duet-original-creatures.ts
 
 # Stage 42 static checks (Build 29): 20-bee full-client optimization + IMG_3551/IMG_3552 Live Activity rakazobot:// routing, bottom takeover banner, 120Hz thread polish, duetPrismTheme & NativeMarkdownTable.
-grep -q '"buildNumber": "79"' apps/mobile/app.json
+grep -q '"buildNumber": "80"' apps/mobile/app.json
 grep -q 'openNotificationLink' apps/mobile/lib/notifications/open-notification.ts
 grep -q 'rakazobot:' apps/mobile/lib/notifications/notification-open.ts
 grep -q 'thread-takeover-banner' apps/mobile/components/thread/thread-screen.tsx
@@ -2430,8 +2493,8 @@ unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/Info.plist' -d "$IPA_PLIST"
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Medium.ttf'
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Light.ttf'
 /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fx "Pig Duet"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fxq 1.1.5
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 79
+/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fxq 1.1.6
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 80
 /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx com.ingnez.pigduet
 /usr/libexec/PlistBuddy -c 'Print :ExpoShareIntoAppGroupId' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx group.com.ingnez.pigduet
 unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/PlugIns/*/Info.plist' -d "$IPA_PLIST"

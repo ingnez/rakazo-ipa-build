@@ -1503,6 +1503,53 @@ grep -Fq 'keeps only the current channel' apps/mobile/lib/thread/avatar-progress
 grep -Fq 'marks active channel tasks with a running shimmer dot or an amber waiting dot' apps/mobile/components/thread/channel-quick-drawer.test.tsx
 grep -Fq 'fades in newly polled lines and shows the jump pill while scrolled up' apps/mobile/components/pig-code/terminal-sheet.test.tsx
 grep -Fq 'flashes the target header once when a task row lands in this chat' apps/mobile/components/thread/header/chat-header-hero.test.tsx
+# Stage 88 (Build 84 / Pig Duet 1.1.10) — cross-channel/topic-channel motion polish, reply
+# ergonomics and the long-quote jump fix: the topic channel header pill's 28 pt badge gains the
+# same task-status ring as the avatar (rotating arc while running, warm amber breath while
+# waiting_reply/waiting_handoff, short contraction/flash when the last task settles) driven only
+# by the current sub-channel's tasks, with no count capsule and the pill layout unchanged; the
+# main channel drawer button's cross-channel count badge breathes gently on a ~2 s cycle and
+# holds still with reduced motion; QuickReplyPills fade/slide in staggered, spring under the
+# finger and give selection haptics; ScrollToBottomButton floats in/out with a spring and pulses
+# when unread count grows; the composer's Call/Send/Stop glyph switch uses spring scale and the
+# attachment tray glides its height with a fade-out exit; QuotedMessageCard drops the global
+# LayoutAnimation, never clears its measurement during render, and keeps one stable text
+# subtree across collapse/expand so long quoted text no longer jumps; ComposerReplyBar stays one
+# clipped line for long quotes. Version goes to 1.1.10 (buildNumber 84).
+git apply -v "$HERE/client-stage88.patch"
+grep -Fq '"version": "1.1.10"' apps/mobile/app.json
+grep -Fq '"buildNumber": "84"' apps/mobile/app.json
+grep -Fq 'expect(app.version).toBe("1.1.10");' apps/mobile/lib/platform/build-config/app-config.test.ts
+grep -Fq 'expect(app.ios.buildNumber).toBe("84");' apps/mobile/lib/platform/build-config/app-config.test.ts
+grep -Fq 'export const TOPIC_BADGE_RING_SIZE = 40;' apps/mobile/components/thread/header/avatar-progress-ring.tsx
+grep -Fq 'export function TopicChannelProgressRing(' apps/mobile/components/thread/header/avatar-progress-ring.tsx
+grep -Fq 'testID="topic-progress-ring"' apps/mobile/components/thread/header/avatar-progress-ring.tsx
+grep -Fq 'testID="topic-progress-completion"' apps/mobile/components/thread/header/avatar-progress-ring.tsx
+grep -Fq 'TopicChannelProgressRing tasks={inProgressTasks}' apps/mobile/components/thread/header/chat-header-hero.tsx
+grep -Fq 'topicBadgeWrap' apps/mobile/components/thread/header/chat-header-hero.tsx
+grep -Fq 'drawerBadgePulse' apps/mobile/components/thread/header/chat-header-bar.tsx
+grep -Fq 'duration: 1000, easing: Easing.inOut(Easing.ease)' apps/mobile/components/thread/header/chat-header-bar.tsx
+grep -Fq 'QuickReplyPill' apps/mobile/components/thread/quick-reply-pills.tsx
+grep -Fq 'PILL_STAGGER_MS = 45' apps/mobile/components/thread/quick-reply-pills.tsx
+grep -Fq 'hapticSelection();' apps/mobile/components/thread/quick-reply-pills.tsx
+grep -Fq 'FadeInDown.springify()' apps/mobile/components/thread/scroll-to-bottom-button.tsx
+grep -Fq 'withSequence(' apps/mobile/components/thread/scroll-to-bottom-button.tsx
+grep -Fq 'FadeOutDown.duration(160)' apps/mobile/components/composer-attach-tray.tsx
+grep -Fq 'LinearTransition.duration(220)' apps/mobile/components/composer-attach-tray.tsx
+grep -Fq 'damping: 13, stiffness: 320, mass: 0.55' apps/mobile/components/composer/thread-composer.tsx
+grep -Fq 'type QuoteMeasurement' apps/mobile/components/thread/reply-line.tsx
+grep -Fq 'QuoteTextContainer' apps/mobile/components/thread/reply-line.tsx
+if grep -Fq 'LayoutAnimation' apps/mobile/components/thread/reply-line.tsx; then
+  echo "::error::quoted messages must not use global LayoutAnimation"
+  exit 1
+fi
+grep -Fq 'maxHeight: collapsedHeight' apps/mobile/components/thread/reply-line.tsx
+grep -Fq 'drives the badge ring only from the current sub-channel' apps/mobile/components/thread/header/chat-header-hero.test.tsx
+grep -Fq 'breathes the drawer count badge on a gentle ~2 s cycle' apps/mobile/components/thread/header/chat-header-bar.test.tsx
+grep -Fq 'contracts and fades the topic ring out after the last task settles' apps/mobile/components/thread/header/avatar-progress-ring.test.tsx
+grep -Fq 'pulses the scroll-to-bottom pill when a new unread message arrives' apps/mobile/components/thread/thread-list-controls.test.tsx
+grep -Fq "keeps a long collapsed quote's height and text node stable" apps/mobile/components/thread/thread-card-width.test.tsx
+grep -Fq 'springs the trailing Call/Send glyph switch' apps/mobile/components/composer/thread-composer.test.tsx
 grep -Fq 'draws the synced-peer thread with its channel theme accent bar on the left' apps/mobile/components/thread/peer-receipt-line.test.tsx
 grep -Fq 'shows the other-channel active task count badge on the drawer button' apps/mobile/components/thread/header/chat-header-bar.test.tsx
 # Stage 62 (Build 51) follows public helper steps after the foreground reply.
@@ -1613,7 +1660,7 @@ test -f apps/mobile/assets/fonts/xvf/XVF-Bold.ttf
 node -e '
 const p = require("./apps/mobile/app.json").expo;
 const font = (p.plugins || []).find((x) => Array.isArray(x) && x[0] === "expo-font");
-if (p.version !== "1.1.9") throw new Error("version is not 1.1.9");
+if (p.version !== "1.1.10") throw new Error("version is not 1.1.10");
 if (p.ios.bundleIdentifier !== "com.ingnez.pigduet") throw new Error("ios.bundleIdentifier is not com.ingnez.pigduet");
 const sharing = (p.plugins || []).find((x) => Array.isArray(x) && x[0] === "expo-sharing");
 if (!sharing || sharing[1].ios?.appGroupId !== "group.com.ingnez.pigduet") throw new Error("share app group is not group.com.ingnez.pigduet");
@@ -2179,7 +2226,7 @@ grep -q 'msgstr "等待网络，恢复后自动发送"' packages/i18n/locales/zh
 node -e '
 const fs = require("fs");
 const appJson = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8")).expo;
-if (String(appJson.ios?.buildNumber) !== "83") throw new Error("ios.buildNumber is not 83");
+if (String(appJson.ios?.buildNumber) !== "84") throw new Error("ios.buildNumber is not 84");
 '
 grep -q 'character: pack.character ?? null' apps/mobile/lib/bots/avatar-packs.ts
 grep -q 'stageState={props.state}' apps/mobile/components/animated-bot-avatar.tsx
@@ -2276,7 +2323,7 @@ grep -q 'resolveVoiceButton' apps/mobile/components/composer/thread-composer.tsx
 grep -q 'ChatProseMetricsContext' apps/mobile/app/_layout.tsx
 grep -q 'export const MESSAGE_COLUMN_SHARE = "100%"' apps/mobile/lib/messages/message-row-layout.ts
 grep -q 'controlsPx' apps/mobile/components/thread/thread-composer-dock.tsx
-grep -Fq '"buildNumber": "83"' apps/mobile/app.json
+grep -Fq '"buildNumber": "84"' apps/mobile/app.json
 if grep -q 'chatUserBubbleColors\|avatarPackUserBubble' apps/mobile/components/thread/thread-screen.tsx; then
   echo "::error::the thread still tints the user's bubble by bot"
   exit 1
@@ -2353,7 +2400,7 @@ grep -q 'onSetSwarmMode' apps/mobile/components/thread/thread-screen.tsx
 grep -q 'onHeaderInfoPress' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q 'testID="scroll-to-bottom-pill"' apps/mobile/components/thread/scroll-to-bottom-button.tsx
 grep -q 'group.com.ingnez.pigduet' apps/mobile/app.json
-grep -q '"buildNumber": "83"' apps/mobile/app.json
+grep -q '"buildNumber": "84"' apps/mobile/app.json
 
 # Stage 33 checks: 1:1 Claude Duet direct-to-main-bot launch, 78% tree drawer, [⊞° | I] & Duet settings,
 # 5x8x6 manual avatar studio, 80 animated inline drawings & 21 Duet icons/push medallions (Build 20).
@@ -2371,7 +2418,7 @@ grep -q 'duetFallbackAvatarImage' apps/mobile/native/notifications/NotificationS
 grep -q 'syncBotsNotificationAvatars' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -q '/integrations' apps/mobile/components/thread/header/chat-header-bar.tsx
 grep -q '/account' apps/mobile/components/thread/header/chat-header-bar.tsx
-grep -q '"buildNumber": "83"' apps/mobile/app.json
+grep -q '"buildNumber": "84"' apps/mobile/app.json
 
 # Stage 34 checks: native 60fps H.264 screen + 120Hz trackpad + persistent root PiP + My Computer cockpit + macOS companion agent (Build 21).
 test -f apps/mobile/modules/rakazo-remote-screen/expo-module.config.json
@@ -2399,7 +2446,7 @@ grep -q 'DuetWelcomeCard' apps/mobile/components/thread/thread-screen.tsx
 grep -Fq 'var packet = Data([Opcode.scroll, 0, 0])' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
 grep -Fq 'struct RemoteMotionBuffer' apps/mobile/modules/rakazo-remote-screen/ios/RemoteTrackpad.swift
 grep -Fq 'var packet = Data([Opcode.mouseButton, action, button])' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSessionManager.swift
-grep -q '"buildNumber": "83"' apps/mobile/app.json
+grep -q '"buildNumber": "84"' apps/mobile/app.json
 
 # Stage 36 checks: Pig Bot rebrand, borderless /task above bot reply, downward quote stem, natural bubbles, boosted living avatars & swipe-right drawer (Build 23).
 grep -q 'statusLinesBeforeOpening' apps/mobile/lib/thread/thread-transcript.ts
@@ -2408,7 +2455,7 @@ grep -q 'quote-below' apps/mobile/components/thread/reply-line.tsx
 grep -q 'const DRAWER_BRAND = "Pig Duet"' apps/mobile/components/thread/channel-quick-drawer.tsx
 grep -Fq '"CFBundleDisplayName": "Pig Duet"' apps/mobile/app.json
 ! grep -q 'github\.com/elie222/rakazo' 'apps/mobile/app/(settings)/account.tsx'
-grep -q '"buildNumber": "83"' apps/mobile/app.json
+grep -q '"buildNumber": "84"' apps/mobile/app.json
 
 # Stage 37 checks: live foreground & background `/task` avatar action switching, non-main drawer autonomousLife, and Cloud Computer / Remote Mac zoom + fit/fill controls (Build 24).
 grep -q 'resolveAvatarToolHint' apps/mobile/lib/activity-label.ts
@@ -2419,7 +2466,7 @@ grep -q 'setFitMode' apps/mobile/modules/rakazo-remote-screen/ios/RakazoRemoteSc
 grep -q 'cockpitFitMode' apps/mobile/app/computer.tsx
 grep -q 'Zoom \${ph({ pct })}%' apps/mobile/components/computers/computer-remote-window.tsx
 grep -q 'msgstr "缩放 {pct}%"' packages/i18n/locales/zh-CN/messages.po
-grep -q '"buildNumber": "83"' apps/mobile/app.json
+grep -q '"buildNumber": "84"' apps/mobile/app.json
 
 # Stage 38 checks (Build 25): unified three-tier thread gesture mutex, 16-locale NSAlarmKitUsageDescription, and client test/typecheck hard gates.
 test -f apps/mobile/lib/thread/thread-gesture-mutex.ts
@@ -2438,7 +2485,7 @@ grep -q 'AvatarScreenFocus' apps/mobile/components/thread/header/chat-header-tit
 grep -q 'SHARED_SSE_DECODER' apps/mobile/lib/api/rpc-stream.ts
 grep -q 'export async function subscribeHelperThread' apps/mobile/lib/api/api-live.ts
 grep -q 'from "../../lib/api/api-live"' apps/mobile/components/tasks/task-subthread-screen.tsx
-grep -q '"buildNumber": "83"' apps/mobile/app.json
+grep -q '"buildNumber": "84"' apps/mobile/app.json
 
 # Stage 40 static checks (Build 27): full i18n cleanup, zero linguiZh calls, CallCard descriptors, third-party label, fallbackLocales=en, bot-look testIDs.
 grep -q 'fallbackLocales:' lingui.config.ts
@@ -2461,7 +2508,7 @@ test -f apps/mobile/lib/drawings/duet-original-creatures.ts
 grep -q 'DUET_MONOLINE_STYLE_GUIDE' apps/mobile/lib/drawings/duet-original-creatures.ts
 
 # Stage 42 static checks (Build 29): 20-bee full-client optimization + IMG_3551/IMG_3552 Live Activity rakazobot:// routing, bottom takeover banner, 120Hz thread polish, duetPrismTheme & NativeMarkdownTable.
-grep -q '"buildNumber": "83"' apps/mobile/app.json
+grep -q '"buildNumber": "84"' apps/mobile/app.json
 grep -q 'openNotificationLink' apps/mobile/lib/notifications/open-notification.ts
 grep -q 'rakazobot:' apps/mobile/lib/notifications/notification-open.ts
 grep -q 'thread-takeover-banner' apps/mobile/components/thread/thread-screen.tsx
@@ -2718,8 +2765,8 @@ unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/Info.plist' -d "$IPA_PLIST"
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Medium.ttf'
 /usr/libexec/PlistBuddy -c 'Print :UIAppFonts' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -q 'XVF-Light.ttf'
 /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fx "Pig Duet"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fxq 1.1.9
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 83
+/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -Fxq 1.1.10
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx 84
 /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx com.ingnez.pigduet
 /usr/libexec/PlistBuddy -c 'Print :ExpoShareIntoAppGroupId' "$IPA_PLIST/Payload/Rakazo.app/Info.plist" | grep -qx group.com.ingnez.pigduet
 unzip -q -o Rakazo-unsigned.ipa 'Payload/Rakazo.app/PlugIns/*/Info.plist' -d "$IPA_PLIST"

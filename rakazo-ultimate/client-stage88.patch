@@ -1,0 +1,1693 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 45a3958ed..c76a15fa0 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.9",
++    "version": "1.1.10",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "83",
++      "buildNumber": "84",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/composer-attach-tray.tsx b/apps/mobile/components/composer-attach-tray.tsx
+index 5396db3a4..7687e1e27 100644
+--- a/apps/mobile/components/composer-attach-tray.tsx
++++ b/apps/mobile/components/composer-attach-tray.tsx
+@@ -12,8 +12,11 @@ import {
+ } from "react-native";
+ import { Gesture, GestureDetector } from "react-native-gesture-handler";
+ import Animated, {
++  FadeOutDown,
++  LinearTransition,
+   runOnJS,
+   useAnimatedStyle,
++  useReducedMotion,
+   useSharedValue,
+   withSpring,
+   withTiming,
+@@ -75,18 +78,24 @@ export function ComposerAttachTray({
+     return subscribeKeepOriginalImages(() => setKeepOriginal(getKeepOriginalImages()));
+   }, []);
+   // Build 63: the attachment tray springs up when the first item arrives, in step with the
+-  // layered Core Haptics trayOpen cue and the Aibo enter sound.
++  // layered Core Haptics trayOpen cue and the Aibo enter sound. Build 84: the row also glides to
++  // its new height as items come and go and fades/slides away when the tray closes.
+   const trayReveal = useSharedValue(1);
++  const reducedMotion = useReducedMotion();
+   const trayCount = useRef(attachments.length);
+   useEffect(() => {
+     const opened = trayCount.current === 0 && attachments.length > 0;
+     trayCount.current = attachments.length;
+     if (!opened) return;
+-    trayReveal.value = 0;
+-    trayReveal.value = withSpring(1, { damping: 18, stiffness: 240, mass: 0.7 });
++    if (reducedMotion) {
++      trayReveal.value = 1;
++    } else {
++      trayReveal.value = 0;
++      trayReveal.value = withSpring(1, { damping: 18, stiffness: 240, mass: 0.7 });
++    }
+     hapticSurface("trayOpen");
+     playSound("open", { volume: 0.28 });
+-  }, [attachments.length, trayReveal]);
++  }, [attachments.length, reducedMotion, trayReveal]);
+   const trayStyle = useAnimatedStyle(() => ({
+     opacity: trayReveal.value,
+     transform: [{ translateY: (1 - trayReveal.value) * 10 }],
+@@ -101,7 +110,12 @@ export function ComposerAttachTray({
+   };
+ 
+   return (
+-    <Animated.View testID="composerAttachTray" style={trayStyle}>
++    <Animated.View
++      testID="composerAttachTray"
++      exiting={reducedMotion ? undefined : FadeOutDown.duration(160)}
++      layout={reducedMotion ? undefined : LinearTransition.duration(220)}
++      style={trayStyle}
++    >
+       <ScrollView
+         horizontal
+         showsHorizontalScrollIndicator={false}
+diff --git a/apps/mobile/components/composer/thread-composer.test.tsx b/apps/mobile/components/composer/thread-composer.test.tsx
+index 57875d404..ee33da83d 100644
+--- a/apps/mobile/components/composer/thread-composer.test.tsx
++++ b/apps/mobile/components/composer/thread-composer.test.tsx
+@@ -18,6 +18,9 @@ import type { ThreadComposerHandle } from "./thread-composer";
+ import { ThreadComposer } from "./thread-composer";
+ 
+ const dimensions = vi.hoisted(() => ({ fontScale: 1 }));
++const motion = vi.hoisted(() => ({
++  springs: [] as Array<{ value: number; config?: Record<string, unknown> }>,
++}));
+ 
+ const input = vi.hoisted(() => ({
+   clear: vi.fn(),
+@@ -100,6 +103,7 @@ function nativeText(node: ReactNode): string {
+ // them with the smallest stand-ins that keep the same tree.
+ vi.mock("react-native-gesture-handler", () => {
+   const gesture = {
++    activateAfterLongPress: () => gesture,
+     activeOffsetX: () => gesture,
+     activeOffsetY: () => gesture,
+     failOffsetX: () => gesture,
+@@ -124,31 +128,60 @@ vi.mock("react-native-worklets", () => ({
+   scheduleOnUI: (callback: () => void) => callback(),
+   scheduleOnRN: (callback: (...args: unknown[]) => void, ...args: unknown[]) => callback(...args),
+ }));
+-vi.mock("react-native-reanimated", () => ({
+-  FadeIn: { delay: () => ({ duration: () => undefined }) },
+-  ZoomIn: { duration: () => undefined },
+-  default: {
+-    View: ({
+-      children,
+-      style,
+-      testID,
+-    }: {
+-      children?: ReactNode;
+-      style?: object;
+-      testID?: string;
+-    }) =>
+-      createElement(
+-        "div",
+-        { "data-testid": testID, "data-style": JSON.stringify(style) },
++vi.mock("react-native-reanimated", () => {
++  const chainable = () => {
++    const builder: Record<string, (...args: unknown[]) => unknown> = {};
++    builder.duration = () => builder;
++    builder.delay = () => builder;
++    builder.springify = () => builder;
++    builder.damping = () => builder;
++    builder.stiffness = () => builder;
++    builder.easing = () => builder;
++    return builder;
++  };
++  return {
++    FadeIn: chainable(),
++    FadeOutDown: chainable(),
++    LinearTransition: chainable(),
++    ZoomIn: { duration: () => undefined },
++    default: {
++      View: ({
+         children,
+-      ),
+-  },
+-  useSharedValue: <T,>(initial: T) => ({ value: initial }),
+-  useAnimatedStyle: (style: () => object) => style(),
+-  useReducedMotion: () => false,
+-  withSpring: (value: number) => value,
+-  withTiming: (value: number) => value,
+-}));
++        style,
++        testID,
++        entering,
++        exiting,
++        layout,
++      }: {
++        children?: ReactNode;
++        style?: object;
++        testID?: string;
++        entering?: unknown;
++        exiting?: unknown;
++        layout?: unknown;
++      }) =>
++        createElement(
++          "div",
++          {
++            "data-testid": testID,
++            "data-style": JSON.stringify(style),
++            "data-entering": entering ? "1" : undefined,
++            "data-exiting": exiting ? "1" : undefined,
++            "data-layout": layout ? "1" : undefined,
++          },
++          children,
++        ),
++    },
++    useSharedValue: <T,>(initial: T) => ({ value: initial }),
++    useAnimatedStyle: (style: () => object) => style(),
++    useReducedMotion: () => false,
++    withSpring: (value: number, config?: Record<string, unknown>) => {
++      motion.springs.push({ value, ...(config ? { config } : {}) });
++      return value;
++    },
++    withTiming: (value: number) => value,
++  };
++});
+ 
+ vi.mock("react-native", () => {
+   const Surface = ({
+@@ -567,6 +600,7 @@ describe("thread composer isolation", () => {
+     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+     vi.clearAllMocks();
+     dimensions.fontScale = 1;
++    motion.springs.length = 0;
+     threadRenders = 0;
+     dictationListeners.clear();
+     files.clear();
+@@ -2195,4 +2229,29 @@ describe("thread composer isolation", () => {
+     expect(JSON.parse(expandedInput.dataset.mentions!)).toEqual(["@Helper"]);
+     expect(composer.current!.snapshot().mentions).toEqual([bot]);
+   });
++
++  it("springs the trailing Call/Send glyph switch and gives the attachment tray a layout + exit transition", () => {
++    // The Call/Send/Stop glyph scale switches with the spring settings instead of a linear timing.
++    expect(
++      motion.springs.some(
++        ({ config }) => config?.stiffness === 320 && config?.damping === 13,
++      ),
++    ).toBe(true);
++
++    // Typing flips the trailing action from Call to Send and springs the glyph scale again.
++    motion.springs.length = 0;
++    type("hello");
++    expect(container.querySelector('[data-testid="composer-send-monochrome-disc"]')).not.toBeNull();
++    expect(motion.springs.some(({ config }) => config?.stiffness === 320)).toBe(true);
++
++    act(() => composer.current!.reset());
++    render({
++      attachmentIds: ["a1"],
++      attachments: [{ id: "a1", name: "report.pdf", mimeType: "application/pdf" }],
++    });
++    const tray = container.querySelector('[data-testid="composerAttachTray"]');
++    expect(tray).not.toBeNull();
++    expect(tray!.getAttribute("data-layout")).toBe("1");
++    expect(tray!.getAttribute("data-exiting")).toBe("1");
++  });
+ });
+diff --git a/apps/mobile/components/composer/thread-composer.tsx b/apps/mobile/components/composer/thread-composer.tsx
+index 75edf3059..eab932800 100644
+--- a/apps/mobile/components/composer/thread-composer.tsx
++++ b/apps/mobile/components/composer/thread-composer.tsx
+@@ -54,6 +54,7 @@ import Animated, {
+   useAnimatedStyle,
+   useReducedMotion,
+   useSharedValue,
++  withSpring,
+   withTiming,
+ } from "react-native-reanimated";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+@@ -168,8 +169,14 @@ const ActionGlyph = memo(function ActionGlyph({
+     const waveOpacity = pulsing ? opacity * (0.78 + wave.value * 0.22) : opacity;
+     return {
+       opacity: reducedMotion ? opacity : withTiming(waveOpacity, ACTION_FADE),
++      // Build 84: switching between the keyboard Send key, the voice key and Stop springs the
++      // glyph in and out instead of snapping on a linear curve.
+       transform: [
+-        { scale: reducedMotion ? scale : withTiming(scale * waveScale, ACTION_FADE) },
++        {
++          scale: reducedMotion
++            ? scale * waveScale
++            : withSpring(scale * waveScale, { damping: 13, stiffness: 320, mass: 0.55 }),
++        },
+       ],
+     };
+   });
+diff --git a/apps/mobile/components/thread/composer-reply-bar.tsx b/apps/mobile/components/thread/composer-reply-bar.tsx
+index 5a3e75f80..d035db1af 100644
+--- a/apps/mobile/components/thread/composer-reply-bar.tsx
++++ b/apps/mobile/components/thread/composer-reply-bar.tsx
+@@ -57,6 +57,8 @@ export function ComposerReplyBar({
+             flexDirection: "row",
+             alignItems: "center",
+             gap: 4,
++            flexShrink: 1,
++            maxWidth: "55%",
+             borderRadius: 8,
+             paddingHorizontal: 6,
+             paddingVertical: 2,
+@@ -66,13 +68,31 @@ export function ComposerReplyBar({
+           {targetBotAvatar}
+           <Text
+             numberOfLines={1}
+-            style={{ color: targetBotColor ?? tokens.primary, fontSize: 12, fontWeight: "600" }}
++            style={{
++              flexShrink: 1,
++              minWidth: 0,
++              color: targetBotColor ?? tokens.primary,
++              fontSize: 12,
++              fontWeight: "600",
++            }}
+           >
+             {t`Wakes @${ph({ name: targetBotName })} only`}
+           </Text>
+         </View>
+       ) : null}
+-      <Text numberOfLines={1} style={{ flex: 1, color: tokens.mutedForeground, fontSize: 14 }}>
++      {/* Build 84: a long quoted message stays one clipped line, so the bar above the composer
++          never grows or shifts the input while the quote text updates. */}
++      <Text
++        numberOfLines={1}
++        style={{
++          flex: 1,
++          flexShrink: 1,
++          minWidth: 0,
++          color: tokens.mutedForeground,
++          fontSize: 14,
++          lineHeight: 19,
++        }}
++      >
+         {line}
+       </Text>
+       {/* A thin cross, as the reference bar carries: the filled one crowds the line of text. */}
+diff --git a/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx b/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx
+index d666a4492..491f1756a 100644
+--- a/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx
++++ b/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx
+@@ -7,7 +7,14 @@ import { createRoot } from "react-dom/client";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import type { AvatarProgressTask } from "../../../lib/thread/avatar-progress";
+ import { avatarRingPalette } from "../../../lib/thread/avatar-progress";
+-import { AVATAR_RING_SIZE, AVATAR_RING_STROKE, AvatarProgressRing } from "./avatar-progress-ring";
++import {
++  AVATAR_RING_SIZE,
++  AVATAR_RING_STROKE,
++  AvatarProgressRing,
++  TOPIC_BADGE_RING_SIZE,
++  TOPIC_BADGE_RING_STROKE,
++  TopicChannelProgressRing,
++} from "./avatar-progress-ring";
+ 
+ const appearance = vi.hoisted(() => ({ mode: "light" as "light" | "dark" }));
+ 
+@@ -75,6 +82,8 @@ vi.mock("../../../lib/native/native", () => ({
+ 
+ const RADIUS = (AVATAR_RING_SIZE - AVATAR_RING_STROKE - 4) / 2;
+ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
++const TOPIC_RADIUS = (TOPIC_BADGE_RING_SIZE - TOPIC_BADGE_RING_STROKE - 4) / 2;
++const TOPIC_CIRCUMFERENCE = 2 * Math.PI * TOPIC_RADIUS;
+ 
+ function task(overrides: Partial<AvatarProgressTask> = {}): AvatarProgressTask {
+   return {
+@@ -195,3 +204,58 @@ describe("AvatarProgressRing", () => {
+     expect(badge.getAttribute("data-style")).toContain(avatarRingPalette("dark").badgeBg);
+   });
+ });
++
++describe("TopicChannelProgressRing", () => {
++  function renderTopic(tasks: readonly AvatarProgressTask[]) {
++    act(() => root.render(<TopicChannelProgressRing tasks={tasks} />));
++    return container;
++  }
++
++  it("draws nothing when the sub-channel has no task in progress", () => {
++    const view = renderTopic([]);
++    expect(view.querySelector('[data-testid="topic-progress-ring"]')).toBeNull();
++  });
++
++  it("draws the same rotating gradient arc around the small badge for running work, without a count capsule", () => {
++    const view = renderTopic([task({ id: "a" }), task({ id: "b" })]);
++    expect(view.querySelector('[data-testid="topic-progress-ring"]')).not.toBeNull();
++    expect(view.querySelector('[data-testid="topic-progress-track"]')).not.toBeNull();
++    expect(view.querySelector('[data-testid="avatar-progress-badge"]')).toBeNull();
++    const arc = view.querySelector('[data-testid="topic-progress-arc"]')!;
++    expect(arc.getAttribute("data-stroke")).toContain("topic-ring-gradient");
++    expect(arc.getAttribute("data-strokedashoffset")).toBeNull();
++    expect(arc.getAttribute("data-strokedasharray")).toContain(" ");
++  });
++
++  it("fills the small arc and breathes warm amber while the sub-channel's tasks wait", () => {
++    const view = renderTopic([task({ id: "w", statusKey: "waiting_input", completedCount: 1, totalCount: 4 })]);
++    const waiting = avatarRingPalette("light", "waiting");
++    const stops = [...view.querySelectorAll("svg-stop")];
++    expect(stops.map((stop) => stop.getAttribute("data-stopcolor"))).toEqual([
++      waiting.arcStart,
++      waiting.arcEnd,
++    ]);
++    const arc = view.querySelector('[data-testid="topic-progress-arc"]')!;
++    expect(Number(arc.getAttribute("data-strokedashoffset"))).toBeCloseTo(
++      TOPIC_CIRCUMFERENCE * (1 - 0.25),
++      3,
++    );
++  });
++
++  it("contracts and fades the topic ring out after the last task settles", () => {
++    vi.useFakeTimers();
++    try {
++      const view = renderTopic([task({ id: "a" })]);
++      expect(view.querySelector('[data-testid="topic-progress-ring"]')).not.toBeNull();
++      act(() => root.render(<TopicChannelProgressRing tasks={[]} />));
++      expect(view.querySelector('[data-testid="topic-progress-ring"]')).not.toBeNull();
++      expect(view.querySelector('[data-testid="topic-progress-completion"]')).not.toBeNull();
++      act(() => {
++        vi.advanceTimersByTime(400);
++      });
++      expect(view.querySelector('[data-testid="topic-progress-ring"]')).toBeNull();
++    } finally {
++      vi.useRealTimers();
++    }
++  });
++});
+diff --git a/apps/mobile/components/thread/header/avatar-progress-ring.tsx b/apps/mobile/components/thread/header/avatar-progress-ring.tsx
+index e2c079093..bb08f57cc 100644
+--- a/apps/mobile/components/thread/header/avatar-progress-ring.tsx
++++ b/apps/mobile/components/thread/header/avatar-progress-ring.tsx
+@@ -32,30 +32,30 @@ const MIN_VISIBLE_ARC = CIRCUMFERENCE * 0.035;
+ /** Build 83: how long the completion contraction/flash stays on screen after the last task ends. */
+ export const AVATAR_RING_COMPLETION_MS = 340;
+ 
++/**
++ * Build 84: the same ring language around the topic channel header's 28 pt round badge. The
++ * 40 pt ring leaves a 2 pt gap outside the plate, the way the 78 pt ring frames the 64 pt avatar,
++ * and still fits inside the 48 pt channel capsule without touching the channel name.
++ */
++export const TOPIC_BADGE_RING_SIZE = 40;
++export const TOPIC_BADGE_RING_STROKE = 2;
++const TOPIC_CENTER = TOPIC_BADGE_RING_SIZE / 2;
++const TOPIC_RADIUS = (TOPIC_BADGE_RING_SIZE - TOPIC_BADGE_RING_STROKE - 4) / 2;
++const TOPIC_CIRCUMFERENCE = 2 * Math.PI * TOPIC_RADIUS;
++const TOPIC_INDETERMINATE_ARC = TOPIC_CIRCUMFERENCE * 0.28;
++const TOPIC_MIN_VISIBLE_ARC = TOPIC_CIRCUMFERENCE * 0.035;
++
+ type RingSnapshot = {
+   tasks: readonly AvatarProgressTask[];
+   totalCount?: number;
+ };
+ 
+ /**
+- * Build 81: the main chat's top-centre avatar progress ring. It draws only while at least one task
+- * belongs to the current channel: a hairline arc around the avatar plus a small count capsule on
+- * the bottom edge.
+- *
+- * Build 83 splits the ring by channel and status: background tasks in other channels never spin
+- * the current chat's avatar (they show a count badge on the drawer button instead); running/queued
+- * work keeps the rotating gradient arc, while waiting_reply / waiting_handoff breathes in warm
+- * amber without spinning. When the last task settles, the ring briefly contracts and flashes out
+- * instead of snapping away.
++ * Shared state and motion clock for both progress rings: keeps a snapshot while work is active,
++ * holds the last one briefly for the completion contraction (`AVATAR_RING_COMPLETION_MS`), and
++ * drives the spin (running, indeterminate), breath (always) and completion values.
+  */
+-export function AvatarProgressRing({
+-  tasks,
+-  totalCount,
+-}: {
+-  tasks: readonly AvatarProgressTask[];
+-  /** Optional count for a capped page; the current-channel ring normally uses the list length. */
+-  totalCount?: number;
+-}) {
++function useAvatarRingState(tasks: readonly AvatarProgressTask[], totalCount?: number) {
+   const appearance = useResolvedAppearance();
+   const reducedMotion = useReducedMotion();
+   const incomingCount = avatarRingBadgeCount(tasks, totalCount);
+@@ -151,6 +151,24 @@ export function AvatarProgressRing({
+     return () => cancelAnimation(completion);
+   }, [completing, completion, reducedMotion]);
+ 
++  return {
++    reducedMotion,
++    shown,
++    completing,
++    count,
++    motion,
++    colors,
++    fraction,
++    determinate,
++    spin,
++    breathe,
++    completion,
++  };
++}
++
++/** The pulse, spin and completion styles shared by the avatar ring and the topic badge ring. */
++function useAvatarRingMotionStyles(state: ReturnType<typeof useAvatarRingState>) {
++  const { reducedMotion, motion, spin, breathe, completion } = state;
+   const spinStyle = useAnimatedStyle(() => ({
+     transform: [{ rotate: `${spin.value}deg` }],
+   }));
+@@ -175,16 +193,44 @@ export function AvatarProgressRing({
+     opacity: reducedMotion ? 0 : completion.value * 0.75,
+     transform: [{ scale: reducedMotion ? 1 : 1 + completion.value * 0.14 }],
+   }));
++  return { spinStyle, pulseStyle, completionStyle, flashStyle };
++}
++
++/**
++ * Build 81: the main chat's top-centre avatar progress ring. It draws only while at least one task
++ * belongs to the current channel: a hairline arc around the avatar plus a small count capsule on
++ * the bottom edge.
++ *
++ * Build 83 splits the ring by channel and status: background tasks in other channels never spin
++ * the current chat's avatar (they show a count badge on the drawer button instead); running/queued
++ * work keeps the rotating gradient arc, while waiting_reply / waiting_handoff breathes in warm
++ * amber without spinning. When the last task settles, the ring briefly contracts and flashes out
++ * instead of snapping away.
++ */
++export function AvatarProgressRing({
++  tasks,
++  totalCount,
++}: {
++  tasks: readonly AvatarProgressTask[];
++  /** Optional count for a capped page; the current-channel ring normally uses the list length. */
++  totalCount?: number;
++}) {
++  const state = useAvatarRingState(tasks, totalCount);
++  const { spinStyle, pulseStyle, completionStyle, flashStyle } = useAvatarRingMotionStyles(state);
++  const { reducedMotion, shown, completing, count, motion, colors, fraction } = state;
++  const determinate = fraction !== null;
+ 
+   if (!shown || count <= 0) return null;
+ 
+-  const arcLength = determinate
+-    ? Math.max(CIRCUMFERENCE * fraction, MIN_VISIBLE_ARC)
+-    : INDETERMINATE_ARC;
++  const arcLength =
++    fraction === null
++      ? INDETERMINATE_ARC
++      : Math.max(CIRCUMFERENCE * fraction, MIN_VISIBLE_ARC);
+   const dashOffset = CIRCUMFERENCE - arcLength;
+-  const arcDash = determinate
+-    ? { strokeDasharray: CIRCUMFERENCE, strokeDashoffset: dashOffset }
+-    : { strokeDasharray: `${arcLength} ${CIRCUMFERENCE - arcLength}` };
++  const arcDash =
++    fraction === null
++      ? { strokeDasharray: `${arcLength} ${CIRCUMFERENCE - arcLength}` }
++      : { strokeDasharray: CIRCUMFERENCE, strokeDashoffset: dashOffset };
+ 
+   return (
+     <Animated.View
+@@ -271,6 +317,105 @@ export function AvatarProgressRing({
+   );
+ }
+ 
++/**
++ * Build 84: the task-status ring around a topic channel header's small round badge. It reuses the
++ * avatar ring's palette and motion language — a rotating gradient arc while work runs, a warm
++ * amber breath while a task waits for the person, and the same short contraction/flash when the
++ * last task settles — without a count capsule, so the pill's channel name never moves.
++ */
++export function TopicChannelProgressRing({
++  tasks,
++}: {
++  tasks: readonly AvatarProgressTask[];
++}) {
++  const state = useAvatarRingState(tasks);
++  const { spinStyle, pulseStyle, completionStyle, flashStyle } = useAvatarRingMotionStyles(state);
++  const { reducedMotion, shown, completing, motion, colors, fraction } = state;
++  const determinate = fraction !== null;
++
++  if (!shown) return null;
++
++  const arcLength =
++    fraction === null
++      ? TOPIC_INDETERMINATE_ARC
++      : Math.max(TOPIC_CIRCUMFERENCE * fraction, TOPIC_MIN_VISIBLE_ARC);
++  const dashOffset = TOPIC_CIRCUMFERENCE - arcLength;
++  const arcDash =
++    fraction === null
++      ? { strokeDasharray: `${arcLength} ${TOPIC_CIRCUMFERENCE - arcLength}` }
++      : { strokeDasharray: TOPIC_CIRCUMFERENCE, strokeDashoffset: dashOffset };
++
++  return (
++    <Animated.View
++      testID="topic-progress-ring"
++      pointerEvents="none"
++      entering={reducedMotion ? undefined : FadeIn.duration(220)}
++      style={[topicStyles.wrap, completionStyle]}
++    >
++      {completing && !reducedMotion ? (
++        <Animated.View
++          testID="topic-progress-completion"
++          pointerEvents="none"
++          style={[topicStyles.completionFlash, { borderColor: colors.arcStart }, flashStyle]}
++        />
++      ) : null}
++      <Animated.View style={[StyleSheet.absoluteFill, pulseStyle]}>
++        <Animated.View
++          style={[StyleSheet.absoluteFill, motion === "waiting" || determinate ? null : spinStyle]}
++        >
++          <Svg
++            width={TOPIC_BADGE_RING_SIZE}
++            height={TOPIC_BADGE_RING_SIZE}
++            viewBox={`0 0 ${TOPIC_BADGE_RING_SIZE} ${TOPIC_BADGE_RING_SIZE}`}
++          >
++            <Defs>
++              <LinearGradient id="topic-ring-gradient" x1="0" y1="0" x2="1" y2="1">
++                <Stop offset="0" stopColor={colors.arcStart} />
++                <Stop offset="1" stopColor={colors.arcEnd} />
++              </LinearGradient>
++            </Defs>
++            <Circle
++              testID="topic-progress-track"
++              cx={TOPIC_CENTER}
++              cy={TOPIC_CENTER}
++              r={TOPIC_RADIUS}
++              stroke={colors.track}
++              strokeWidth={TOPIC_BADGE_RING_STROKE}
++              fill="none"
++            />
++            <Circle
++              testID="topic-progress-glow"
++              cx={TOPIC_CENTER}
++              cy={TOPIC_CENTER}
++              r={TOPIC_RADIUS}
++              stroke={colors.glow}
++              strokeWidth={TOPIC_BADGE_RING_STROKE + 3}
++              strokeLinecap="round"
++              fill="none"
++              {...arcDash}
++              rotation={-90}
++              origin={`${TOPIC_CENTER}, ${TOPIC_CENTER}`}
++            />
++            <Circle
++              testID="topic-progress-arc"
++              cx={TOPIC_CENTER}
++              cy={TOPIC_CENTER}
++              r={TOPIC_RADIUS}
++              stroke="url(#topic-ring-gradient)"
++              strokeWidth={TOPIC_BADGE_RING_STROKE}
++              strokeLinecap="round"
++              fill="none"
++              {...arcDash}
++              rotation={-90}
++              origin={`${TOPIC_CENTER}, ${TOPIC_CENTER}`}
++            />
++          </Svg>
++        </Animated.View>
++      </Animated.View>
++    </Animated.View>
++  );
++}
++
+ const styles = StyleSheet.create({
+   wrap: {
+     position: "absolute",
+@@ -310,3 +455,22 @@ const styles = StyleSheet.create({
+     fontVariant: ["tabular-nums"],
+   },
+ });
++
++const topicStyles = StyleSheet.create({
++  wrap: {
++    position: "absolute",
++    width: TOPIC_BADGE_RING_SIZE,
++    height: TOPIC_BADGE_RING_SIZE,
++    top: -(TOPIC_BADGE_RING_SIZE - 28) / 2,
++    left: -(TOPIC_BADGE_RING_SIZE - 28) / 2,
++  },
++  completionFlash: {
++    position: "absolute",
++    top: 1.5,
++    left: 1.5,
++    right: 1.5,
++    bottom: 1.5,
++    borderRadius: TOPIC_BADGE_RING_SIZE / 2,
++    borderWidth: 1.5,
++  },
++});
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.test.tsx b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+index c59179081..86abf8d7c 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+@@ -20,6 +20,51 @@ const mocks = vi.hoisted(() => ({
+   titleBot: undefined as undefined | { id: string; name: string; color: string; isMain?: boolean },
+ }));
+ 
++const reanimated = vi.hoisted(() => ({
++  reducedMotion: false,
++  timings: [] as Array<{ toValue: unknown; duration?: number }>,
++  repeats: [] as Array<{ reps?: number; reverse?: boolean }>,
++}));
++
++vi.mock("react-native-reanimated", () => ({
++  default: {
++    View: ({
++      children,
++      testID,
++      style,
++    }: {
++      children?: ReactNode;
++      testID?: string;
++      style?: unknown;
++    }) =>
++      createElement(
++        "div",
++        {
++          "data-testid": testID,
++          "data-style": style === undefined ? undefined : JSON.stringify(style),
++        },
++        children,
++      ),
++  },
++  cancelAnimation: vi.fn(),
++  Easing: {
++    ease: (value: number) => value,
++    inOut: (easing: (value: number) => number) => easing,
++    linear: (value: number) => value,
++  },
++  useAnimatedStyle: (updater: () => Record<string, unknown>) => updater(),
++  useReducedMotion: () => reanimated.reducedMotion,
++  useSharedValue: <T,>(value: T) => ({ value }),
++  withRepeat: <T,>(animation: T, reps?: number, reverse?: boolean) => {
++    reanimated.repeats.push({ reps, reverse });
++    return animation;
++  },
++  withTiming: <T,>(toValue: T, config?: { duration?: number }) => {
++    reanimated.timings.push({ toValue, duration: config?.duration });
++    return toValue;
++  },
++}));
++
+ vi.mock("react-native", () => ({
+   Alert: { alert: vi.fn() },
+   Platform: { OS: "ios" },
+@@ -50,8 +95,15 @@ vi.mock("react-native", () => ({
+   AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+   StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
+   Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
+-  View: ({ children, testID }: { children?: ReactNode; testID?: string }) =>
+-    createElement("div", { "data-testid": testID }, children),
++  View: ({ children, testID, style }: { children?: ReactNode; testID?: string; style?: unknown }) =>
++    createElement(
++      "div",
++      {
++        "data-testid": testID,
++        "data-style": style === undefined ? undefined : JSON.stringify(style),
++      },
++      children,
++    ),
+ }));
+ 
+ vi.mock("react-native-svg", () => {
+@@ -191,6 +243,9 @@ describe("ChatHeaderBar Duet shell", () => {
+     mocks.activeTasks = { tasks: [], totalCount: 0, available: false };
+     mocks.titleBot = undefined;
+     mocks.route.params = { botId: "bot-1", name: "小猪包" };
++    reanimated.reducedMotion = false;
++    reanimated.timings.length = 0;
++    reanimated.repeats.length = 0;
+     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+     container = document.createElement("div");
+     document.body.append(container);
+@@ -309,6 +364,54 @@ describe("ChatHeaderBar Duet shell", () => {
+     ).toContain("In progress (4)");
+   });
+ 
++  it("breathes the drawer count badge on a gentle ~2 s cycle and holds it still for reduced motion", () => {
++    mocks.titleBot = { id: "bot-main", name: "小猪包", color: "#C66A4B", isMain: true };
++    mocks.route.params = { botId: "bot-main", name: "小猪包" };
++    mocks.activeTasks = {
++      tasks: [
++        {
++          id: "other",
++          title: "整理病程",
++          statusKey: "running",
++          milestones: [],
++          channel: { botId: "bot-life", name: "生活助理", isMain: false },
++          source: "cross_channel",
++        },
++      ],
++      totalCount: 1,
++      available: true,
++    };
++    const view = renderBar({ onOpenDrawer: vi.fn() });
++    const badge = view.querySelector('[data-testid="chat-header-drawer-badge"]') as HTMLElement;
++    expect(badge?.textContent).toBe("1");
++    const timing = reanimated.timings.find((entry) => entry.duration === 1000);
++    expect(timing?.toValue).toBe(1);
++    expect(reanimated.repeats).toHaveLength(1);
++    expect(reanimated.repeats[0]?.reps).toBe(-1);
++    expect(reanimated.repeats[0]?.reverse).toBe(true);
++    // 1000 ms each way with reverse gives a 2.0 s breath, inside the 1.8–2.2 s window.
++    const period = (timing?.duration ?? 0) * 2;
++    expect(period).toBeGreaterThanOrEqual(1800);
++    expect(period).toBeLessThanOrEqual(2200);
++    expect(badge.getAttribute("data-style")).toContain('"opacity":0.78');
++
++    reanimated.reducedMotion = true;
++    reanimated.timings.length = 0;
++    reanimated.repeats.length = 0;
++    renderBar({ onOpenDrawer: vi.fn() });
++    expect(reanimated.repeats).toHaveLength(0);
++    const stillBadge = view.querySelector('[data-testid="chat-header-drawer-badge"]') as HTMLElement;
++    expect(stillBadge.getAttribute("data-style")).toContain('"opacity":1');
++    expect(stillBadge.getAttribute("data-style")).toContain('"scale":1');
++
++    reanimated.reducedMotion = false;
++    reanimated.repeats.length = 0;
++    mocks.activeTasks = { tasks: [], totalCount: 0, available: false };
++    renderBar({ onOpenDrawer: vi.fn() });
++    expect(view.querySelector('[data-testid="chat-header-drawer-badge"]')).toBeNull();
++    expect(reanimated.repeats).toHaveLength(0);
++  });
++
+   it("hides the remote-screen PiP entry so the left side is only the clean drawer button in Build 62", () => {
+     mocks.route.params = { botId: "bot-1", name: "Pig" };
+     const view = renderBar();
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.tsx b/apps/mobile/components/thread/header/chat-header-bar.tsx
+index 40d67684e..7b7357f80 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -9,8 +9,17 @@ import {
+ } from "@rakazo/core";
+ import { chatPalette } from "@rakazo/ui-tokens";
+ import { useRoute, useRouter } from "expo-router";
+-import { useMemo } from "react";
++import { useMemo, useEffect } from "react";
+ import { Alert, Platform, Pressable, StyleSheet, Text, View } from "react-native";
++import Animated, {
++  cancelAnimation,
++  Easing,
++  useAnimatedStyle,
++  useReducedMotion,
++  useSharedValue,
++  withRepeat,
++  withTiming,
++} from "react-native-reanimated";
+ import Svg, { Line } from "react-native-svg";
+ import type { MobileMe, MobileSnapshot } from "../../../lib/api/mobile-types";
+ import { translucentColor } from "../../../lib/appearance/color";
+@@ -210,6 +219,29 @@ export function ChatHeaderBar({
+       ),
+     [crossChannel.available, crossChannel.tasks, crossChannel.totalCount, localChannel],
+   );
++  // Build 84: while another channel has work in flight, the drawer count badge breathes gently
++  // (about a two-second cycle) so it reads as live without flashing; reduced motion holds it still.
++  const reducedMotion = useReducedMotion();
++  const showDrawerBadge = otherChannelTaskCount > 0;
++  const drawerBadgePulse = useSharedValue(0);
++  useEffect(() => {
++    cancelAnimation(drawerBadgePulse);
++    drawerBadgePulse.value = 0;
++    if (!showDrawerBadge || reducedMotion) return;
++    drawerBadgePulse.value = withRepeat(
++      withTiming(1, { duration: 1000, easing: Easing.inOut(Easing.ease) }),
++      -1,
++      true,
++    );
++    return () => cancelAnimation(drawerBadgePulse);
++  }, [drawerBadgePulse, reducedMotion, showDrawerBadge]);
++  const drawerBadgePulseStyle = useAnimatedStyle(() => {
++    const p = reducedMotion || !showDrawerBadge ? 0 : drawerBadgePulse.value;
++    return {
++      opacity: reducedMotion ? 1 : 0.78 + p * 0.22,
++      transform: [{ scale: reducedMotion ? 1 : 1 + p * 0.06 }],
++    };
++  });
+   const cachedMe = (queryClient.getQueryData(rpcQuery("me").queryKey) ??
+     queryClient.getQueryData(accountRpcQuery("me").queryKey)) as Partial<MobileMe> | undefined;
+   const userInitial = accountDisplay(
+@@ -599,12 +631,13 @@ export function ChatHeaderBar({
+                 </Svg>
+               </GlassSurface>
+               {otherChannelTaskCount > 0 ? (
+-                <View
++                <Animated.View
+                   testID="chat-header-drawer-badge"
+                   pointerEvents="none"
+                   style={[
+                     barStyles.drawerBadge,
+                     { backgroundColor: avatarRingPalette(appearance).badgeBg },
++                    drawerBadgePulseStyle,
+                   ]}
+                 >
+                   <Text
+@@ -617,7 +650,7 @@ export function ChatHeaderBar({
+                   >
+                     {otherChannelTaskCount > 99 ? "99+" : String(otherChannelTaskCount)}
+                   </Text>
+-                </View>
++                </Animated.View>
+               ) : null}
+             </Pressable>
+           )}
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.test.tsx b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
+index 7a08fc768..d8fd73cd9 100644
+--- a/apps/mobile/components/thread/header/chat-header-hero.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
+@@ -128,6 +128,19 @@ vi.mock("./avatar-progress-ring", async () => {
+             "data-total": String(totalCount ?? ""),
+           })
+         : null,
++    TopicChannelProgressRing: ({
++      tasks,
++    }: {
++      tasks: Array<{ id: string; statusKey?: string }>;
++    }) =>
++      tasks.length > 0
++        ? createElement("i", {
++            "data-testid": "topic-progress-ring-mock",
++            "data-count": String(tasks.length),
++            "data-ids": tasks.map((task) => task.id).join(","),
++            "data-statuses": tasks.map((task) => task.statusKey ?? "").join(","),
++          })
++        : null,
+   };
+ });
+ vi.mock("../active-tasks-sheet", async () => {
+@@ -570,4 +583,64 @@ describe("topic channel header", () => {
+       params: { botId: "bot-topic" },
+     });
+   });
++  it("drives the badge ring only from the current sub-channel's in-progress tasks", () => {
++    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++    mockTitleState.current = {
++      title: {
++        name: "代码大师",
++        opens: { pathname: "/bot-profile" },
++        bot: { id: "bot-topic", color: "#8B5CF6::shape_2", isMain: false },
++      },
++      members: [],
++      inGroup: false,
++    };
++    container = document.createElement("div");
++    document.body.append(container);
++    root = createRoot(container);
++    const ownTask = {
++      id: "own",
++      title: "子频道任务",
++      statusKey: "waiting_input" as const,
++      milestones: [],
++      channel: { botId: "bot-topic", name: "代码大师", isMain: false },
++      source: "run" as const,
++    };
++    const otherTask = {
++      id: "other",
++      title: "别的频道任务",
++      statusKey: "running" as const,
++      milestones: [],
++      channel: { botId: "bot-life", name: "生活助理", isMain: false },
++      source: "run" as const,
++    };
++    act(() =>
++      root?.render(
++        <ChatHeaderHero
++          routeKey="chat-topic"
++          params={{ botId: "bot-topic" }}
++          layout={LAYOUT}
++          progressTasks={[ownTask, otherTask]}
++        />,
++      ),
++    );
++    const pill = container.querySelector('[data-testid="chat-header-channel-pill"]');
++    const ring = pill?.querySelector('[data-testid="topic-progress-ring-mock"]');
++    expect(ring?.getAttribute("data-count")).toBe("1");
++    expect(ring?.getAttribute("data-ids")).toBe("own");
++    expect(ring?.getAttribute("data-statuses")).toBe("waiting_input");
++    expect(container.querySelector('[data-testid="avatar-progress-ring-mock"]')).toBeNull();
++
++    // Work in another channel never rings this pill.
++    act(() =>
++      root?.render(
++        <ChatHeaderHero
++          routeKey="chat-topic"
++          params={{ botId: "bot-topic" }}
++          layout={LAYOUT}
++          progressTasks={[otherTask]}
++        />,
++      ),
++    );
++    expect(container.querySelector('[data-testid="topic-progress-ring-mock"]')).toBeNull();
++  });
+ });
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.tsx b/apps/mobile/components/thread/header/chat-header-hero.tsx
+index e20a761ed..340329eb3 100644
+--- a/apps/mobile/components/thread/header/chat-header-hero.tsx
++++ b/apps/mobile/components/thread/header/chat-header-hero.tsx
+@@ -35,7 +35,7 @@ import { ChannelGlyphBadge } from "../../channels/channel-glyph-badge";
+ import { ChannelGlyphIcon } from "../../channels/channel-glyph-icon";
+ import { GlassSurface } from "../../native/glass-surface";
+ import { ActiveTasksSheet } from "../active-tasks-sheet";
+-import { AvatarProgressRing } from "./avatar-progress-ring";
++import { AvatarProgressRing, TopicChannelProgressRing } from "./avatar-progress-ring";
+ import type { ChatTitleParams } from "./chat-header-title";
+ import { useChatTitle } from "./chat-header-title";
+ import { ChatTitleLabel } from "./chat-title-label";
+@@ -237,7 +237,12 @@ export function ChatHeaderHero({
+                 { backgroundColor: translucentColor(tokens.glassFill, 0.48) },
+               ]}
+             >
+-              <TopicChannelBadge glyph={channel.glyph} theme={channel.theme} />
++              <View style={heroStyles.topicBadgeWrap}>
++                {/* Build 84: the current sub-channel's in-progress tasks drive a status ring around
++                    the small round badge, reusing the avatar ring's running/waiting motion. */}
++                <TopicChannelProgressRing tasks={inProgressTasks} />
++                <TopicChannelBadge glyph={channel.glyph} theme={channel.theme} />
++              </View>
+               <ChatTitleLabel label={label} placeholder={!title.name} style={styles.channelTitle} />
+             </GlassSurface>
+           </Pressable>
+@@ -486,6 +491,14 @@ const heroStyles = StyleSheet.create({
+     height: CHAT_HEADER_AVATAR,
+     borderRadius: CHAT_HEADER_AVATAR / 2,
+   },
++  // Keeps the badge's 28 pt slot in the capsule row; the 40 pt progress ring is drawn around it
++  // from inside this wrapper without changing the pill's width or clipping the channel name.
++  topicBadgeWrap: {
++    width: 28,
++    height: 28,
++    alignItems: "center",
++    justifyContent: "center",
++  },
+   topicBadge: {
+     width: 28,
+     height: 28,
+diff --git a/apps/mobile/components/thread/quick-reply-pills.tsx b/apps/mobile/components/thread/quick-reply-pills.tsx
+index 88d72ade2..577008df0 100644
+--- a/apps/mobile/components/thread/quick-reply-pills.tsx
++++ b/apps/mobile/components/thread/quick-reply-pills.tsx
+@@ -2,10 +2,95 @@ import { useLingui } from "@lingui/react/macro";
+ import { MAX_FONT_SCALE } from "@rakazo/ui-tokens";
+ import { memo } from "react";
+ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
++import Animated, {
++  FadeInDown,
++  FadeOut,
++  LinearTransition,
++  useAnimatedStyle,
++  useReducedMotion,
++  useSharedValue,
++  withSpring,
++  withTiming,
++} from "react-native-reanimated";
++import { hapticSelection } from "../../lib/native/haptics";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+ import { useThreadGestureMutex } from "../../lib/thread/thread-gesture-mutex";
+ import { NativeSymbol } from "../native/native-symbol";
+ 
++const PILL_STAGGER_MS = 45;
++const PILL_MAX_STAGGER_STEPS = 6;
++
++const QuickReplyPill = memo(function QuickReplyPill({
++  reply,
++  index,
++  pillFill,
++  onSelect,
++}: {
++  reply: string;
++  index: number;
++  pillFill: string;
++  onSelect: (reply: string) => void;
++}) {
++  const tokens = useMobileTokens();
++  const reducedMotion = useReducedMotion();
++  const held = useSharedValue(0);
++  const pressStyle = useAnimatedStyle(() => ({
++    transform: [{ scale: 1 - held.value * 0.06 }],
++  }));
++  return (
++    <Animated.View
++      entering={
++        reducedMotion
++          ? undefined
++          : FadeInDown.delay(Math.min(index, PILL_MAX_STAGGER_STEPS) * PILL_STAGGER_MS).duration(
++              220,
++            )
++      }
++      exiting={reducedMotion ? undefined : FadeOut.duration(140)}
++      layout={reducedMotion ? undefined : LinearTransition.duration(180)}
++      style={pressStyle}
++    >
++      <Pressable
++        accessibilityRole="button"
++        accessibilityLabel={reply}
++        hitSlop={4}
++        onPress={() => {
++          hapticSelection();
++          onSelect(reply);
++        }}
++        onPressIn={() => {
++          if (!reducedMotion) held.value = withTiming(1, { duration: 70 });
++        }}
++        onPressOut={() => {
++          held.value = reducedMotion ? 0 : withSpring(0, { mass: 0.4, stiffness: 340, damping: 14 });
++        }}
++        style={({ pressed }) => [
++          styles.pill,
++          {
++            backgroundColor: pressed ? tokens.muted : pillFill,
++            borderColor: tokens.border,
++            opacity: pressed ? 0.85 : 1,
++          },
++        ]}
++      >
++        <NativeSymbol
++          ios="arrow.turn.down.right"
++          android="return-down-forward-outline"
++          size={13}
++          color={tokens.foreground}
++        />
++        <Text
++          numberOfLines={1}
++          maxFontSizeMultiplier={MAX_FONT_SCALE}
++          style={[styles.label, { color: tokens.foreground }]}
++        >
++          {reply}
++        </Text>
++      </Pressable>
++    </Animated.View>
++  );
++});
++
+ /**
+  * Row of one-tap contextual reply chips shown beneath the latest bot prompt, styled after Claude
+  * Duet's `↳ 好的 / ↳ 不用了 / ↳ 暂时不用` chips.
+@@ -43,36 +128,14 @@ export const QuickReplyPills = memo(function QuickReplyPills({
+         keyboardShouldPersistTaps="handled"
+         contentContainerStyle={styles.row}
+       >
+-        {replies.map((reply) => (
+-          <Pressable
++        {replies.map((reply, index) => (
++          <QuickReplyPill
+             key={reply}
+-            accessibilityRole="button"
+-            accessibilityLabel={reply}
+-            hitSlop={4}
+-            onPress={() => onSelect(reply)}
+-            style={({ pressed }) => [
+-              styles.pill,
+-              {
+-                backgroundColor: pressed ? tokens.muted : pillFill,
+-                borderColor: tokens.border,
+-                opacity: pressed ? 0.85 : 1,
+-              },
+-            ]}
+-          >
+-            <NativeSymbol
+-              ios="arrow.turn.down.right"
+-              android="return-down-forward-outline"
+-              size={13}
+-              color={tokens.foreground}
+-            />
+-            <Text
+-              numberOfLines={1}
+-              maxFontSizeMultiplier={MAX_FONT_SCALE}
+-              style={[styles.label, { color: tokens.foreground }]}
+-            >
+-              {reply}
+-            </Text>
+-          </Pressable>
++            reply={reply}
++            index={index}
++            pillFill={pillFill}
++            onSelect={onSelect}
++          />
+         ))}
+       </ScrollView>
+     </View>
+diff --git a/apps/mobile/components/thread/reply-line.tsx b/apps/mobile/components/thread/reply-line.tsx
+index fda2f7adf..133f70b58 100644
+--- a/apps/mobile/components/thread/reply-line.tsx
++++ b/apps/mobile/components/thread/reply-line.tsx
+@@ -11,7 +11,7 @@ import {
+ import { duetWorkspaceTokens, fontWeight, typeScale } from "@rakazo/ui-tokens";
+ import type { ReactNode } from "react";
+ import { createContext, useContext, useEffect, useRef, useState } from "react";
+-import type { GestureResponderEvent } from "react-native";
++import type { GestureResponderEvent, ViewStyle } from "react-native";
+ import * as ReactNative from "react-native";
+ import { Animated, Pressable, Text, View } from "react-native";
+ import type { MobileArtifactTarget } from "../../lib/artifacts/artifact-open";
+@@ -33,6 +33,13 @@ export type ExpandedQuotesStore = {
+ /** Hoists quote expand/collapse state across FlatList virtualization boundaries. */
+ export const ExpandedQuotesContext = createContext<ExpandedQuotesStore | null>(null);
+ 
++/** Build 84: a native line measurement stays attached to the exact quote it was taken for. */
++type QuoteMeasurement = {
++  identity: string;
++  maxCollapsedLines: number;
++  layout: ReturnType<typeof measureQuoteLayout>;
++};
++
+ /** Conservative line estimate so long quotes offer smooth expand/collapse even before native layout. */
+ export function estimateQuoteLineCount(text: string): number {
+   if (!text) return 0;
+@@ -103,22 +110,21 @@ export function QuotedMessageCard({
+   const [expanded, setExpandedState] = useState(() =>
+     collapsible && quoteKey && expandedStore ? expandedStore.isExpanded(quoteKey) : false,
+   );
+-  const [measured, setMeasured] = useState<ReturnType<typeof measureQuoteLayout>>();
++  // Build 84: never clear the measurement during render. Clearing it on every text / row recycle
++  // made collapsedHeight bounce between `maxCollapsedLines * 18` and the measured height and
++  // reflow the quote text (the long-quote text jumping). The previous layout stays as a stable
++  // height hint until the new text reports its own lines.
++  const [measurement, setMeasurement] = useState<QuoteMeasurement>();
+   const [reduceMotion, setReduceMotion] = useState(false);
+ 
+   const trackedKeyRef = useRef(quoteKey);
+   const trackedIdentity = `${quoteKey ?? ""}\0${maxCollapsedLines}\0${safeText}`;
+-  const trackedIdentityRef = useRef(trackedIdentity);
+   if (trackedKeyRef.current !== quoteKey) {
+     trackedKeyRef.current = quoteKey;
+     const restored =
+       collapsible && quoteKey && expandedStore ? expandedStore.isExpanded(quoteKey) : false;
+     if (restored !== expanded) setExpandedState(restored);
+   }
+-  if (trackedIdentityRef.current !== trackedIdentity) {
+-    trackedIdentityRef.current = trackedIdentity;
+-    if (measured) setMeasured(undefined);
+-  }
+ 
+   useEffect(() => {
+     let active = true;
+@@ -135,7 +141,13 @@ export function QuotedMessageCard({
+     };
+   }, []);
+ 
+-  const collapsedHeight = measured?.collapsedHeight ?? maxCollapsedLines * QUOTE_LINE_HEIGHT;
++  const measured = measurement?.identity === trackedIdentity ? measurement.layout : undefined;
++  const lastCollapsedHeight =
++    measurement && measurement.maxCollapsedLines === maxCollapsedLines
++      ? measurement.layout.collapsedHeight
++      : undefined;
++  const collapsedHeight =
++    measured?.collapsedHeight ?? lastCollapsedHeight ?? maxCollapsedLines * QUOTE_LINE_HEIGHT;
+   const lineCount = measured?.count ?? estimateQuoteLineCount(safeText);
+   const exceedsLines = lineCount > maxCollapsedLines;
+ 
+@@ -150,12 +162,10 @@ export function QuotedMessageCard({
+   const handleToggleExpand = () => {
+     const next = !expanded;
+     if (quoteKey) expandedStore?.setExpanded(quoteKey, next);
+-    if (!reduceMotion) {
+-      const layoutAnim = "LayoutAnimation" in ReactNative ? ReactNative.LayoutAnimation : undefined;
+-      layoutAnim?.configureNext?.(layoutAnim.Presets?.easeInEaseOut);
+-    }
+     const targetFullHeight = measured?.fullHeight ?? lineCount * QUOTE_LINE_HEIGHT;
+     if (canAnimate && animHeightRef.current) {
++      // Build 84: only the local quote height animates — no global list reflow animation, which
++      // fought the list layout and made neighbouring quote text jump while a quote opened.
+       animHeightRef.current.setValue(next ? collapsedHeight : targetFullHeight);
+       setAnimating(true);
+       setExpandedState(next);
+@@ -171,6 +181,44 @@ export function QuotedMessageCard({
+     setExpandedState(next);
+   };
+ 
++  // One stable text subtree for collapsed, animating and expanded states: switching between two
++  // different containers remounted the Text and re-laid-out the quote on every toggle.
++  const QuoteTextContainer: typeof View =
++    typeof Animated?.View === "function" ? (Animated.View as unknown as typeof View) : View;
++  const textContainerStyle: ViewStyle | undefined =
++    animating && animHeightRef.current
++      ? { maxHeight: animHeightRef.current as unknown as number, overflow: "hidden" }
++      : collapsible && exceedsLines && !expanded
++        ? { maxHeight: collapsedHeight, overflow: "hidden" }
++        : undefined;
++  const handleTextLayout = (event: {
++    nativeEvent: { lines: readonly { y: number; height: number }[] };
++  }) => {
++    const lines = event.nativeEvent.lines;
++    if (!lines.length) return;
++    const next = measureQuoteLayout(lines, maxCollapsedLines);
++    setMeasurement((current) => {
++      if (
++        current &&
++        current.identity === trackedIdentity &&
++        current.maxCollapsedLines === maxCollapsedLines &&
++        current.layout.count === next.count &&
++        current.layout.fullHeight === next.fullHeight &&
++        current.layout.collapsedHeight === next.collapsedHeight
++      ) {
++        return current;
++      }
++      return { identity: trackedIdentity, maxCollapsedLines, layout: next };
++    });
++  };
++
++  useEffect(
++    () => () => {
++      animHeightRef.current?.stopAnimation?.();
++    },
++    [],
++  );
++
+   const showHeader = !unavailable && Boolean(thumbnail || authorAvatar);
+   const headerAndText = (
+     <>
+@@ -201,54 +249,20 @@ export function QuotedMessageCard({
+           ) : null}
+         </View>
+       ) : null}
+-      {animating && animHeightRef.current ? (
+-        <Animated.View style={{ maxHeight: animHeightRef.current, overflow: "hidden" }}>
+-          <Text
+-            selectable={false}
+-            style={{
+-              color: unavailable ? tokens.mutedForeground : duet.quoteCardInk,
+-              fontSize: QUOTE_FONT_SIZE,
+-              lineHeight: QUOTE_LINE_HEIGHT,
+-            }}
+-          >
+-            {safeText}
+-          </Text>
+-        </Animated.View>
+-      ) : (
+-        <View
+-          style={
+-            collapsible && exceedsLines && !expanded
+-              ? { maxHeight: collapsedHeight, overflow: "hidden" }
+-              : undefined
+-          }
++      <QuoteTextContainer style={textContainerStyle}>
++        <Text
++          numberOfLines={!collapsible ? maxCollapsedLines : undefined}
++          selectable={false}
++          onTextLayout={collapsible ? handleTextLayout : undefined}
++          style={{
++            color: unavailable ? tokens.mutedForeground : duet.quoteCardInk,
++            fontSize: QUOTE_FONT_SIZE,
++            lineHeight: QUOTE_LINE_HEIGHT,
++          }}
+         >
+-          <Text
+-            numberOfLines={!collapsible ? maxCollapsedLines : undefined}
+-            selectable={false}
+-            onTextLayout={
+-              collapsible
+-                ? ({ nativeEvent: { lines } }) => {
+-                    if (!lines.length) return;
+-                    const next = measureQuoteLayout(lines, maxCollapsedLines);
+-                    if (
+-                      next.count !== measured?.count ||
+-                      next.fullHeight !== measured.fullHeight ||
+-                      next.collapsedHeight !== measured.collapsedHeight
+-                    )
+-                      setMeasured(next);
+-                  }
+-                : undefined
+-            }
+-            style={{
+-              color: unavailable ? tokens.mutedForeground : duet.quoteCardInk,
+-              fontSize: QUOTE_FONT_SIZE,
+-              lineHeight: QUOTE_LINE_HEIGHT,
+-            }}
+-          >
+-            {safeText}
+-          </Text>
+-        </View>
+-      )}
++          {safeText}
++        </Text>
++      </QuoteTextContainer>
+     </>
+   );
+ 
+diff --git a/apps/mobile/components/thread/scroll-to-bottom-button.tsx b/apps/mobile/components/thread/scroll-to-bottom-button.tsx
+index dea84d37d..99b76c62f 100644
+--- a/apps/mobile/components/thread/scroll-to-bottom-button.tsx
++++ b/apps/mobile/components/thread/scroll-to-bottom-button.tsx
+@@ -1,8 +1,19 @@
+ import { plural } from "@lingui/core/macro";
+ import { useLingui } from "@lingui/react/macro";
+ import { duetWorkspaceTokens, fontWeight, MAX_FONT_SCALE, typeScale } from "@rakazo/ui-tokens";
++import { useEffect, useRef } from "react";
+ import { Pressable, StyleSheet, Text } from "react-native";
+-import Animated, { LinearTransition, useReducedMotion } from "react-native-reanimated";
++import Animated, {
++  Easing,
++  FadeInDown,
++  FadeOutDown,
++  LinearTransition,
++  useAnimatedStyle,
++  useReducedMotion,
++  useSharedValue,
++  withSequence,
++  withTiming,
++} from "react-native-reanimated";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+ import { ChatGlyph } from "../native/chat-glyph";
+ import { GlassSurface } from "../native/glass-surface";
+@@ -21,38 +32,60 @@ export function ScrollToBottomButton({
+   const tokens = useMobileTokens();
+   const duet = duetWorkspaceTokens(useResolvedAppearance());
+   const reducedMotion = useReducedMotion();
++  // Build 84: each fresh unread arrival gives the pill a short scale reminder pulse while the
++  // pill itself floats up with a soft spring when it appears (and settles away on dismiss).
++  const previousCount = useRef(count);
++  const pulse = useSharedValue(0);
++  useEffect(() => {
++    const previous = previousCount.current;
++    previousCount.current = count;
++    if (reducedMotion || count <= previous) return;
++    pulse.value = withSequence(
++      withTiming(1, { duration: 140, easing: Easing.out(Easing.cubic) }),
++      withTiming(0, { duration: 260, easing: Easing.inOut(Easing.ease) }),
++    );
++  }, [count, pulse, reducedMotion]);
++  const pulseStyle = useAnimatedStyle(() => ({
++    transform: [{ scale: 1 + pulse.value * 0.1 }],
++  }));
+   return (
+-    <Animated.View layout={reducedMotion ? undefined : LinearTransition.duration(180)}>
+-      <Pressable
+-        testID="scroll-to-bottom-pill"
+-        accessibilityRole="button"
+-        accessibilityLabel={accessibilityLabel}
+-        onPress={onPress}
+-        style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
+-      >
+-        <GlassSurface
+-          shape="capsule"
+-          style={styles.pill}
+-          fallbackStyle={{
+-            backgroundColor: tokens.glassFill,
+-            borderColor: tokens.glassStroke,
+-            borderWidth: StyleSheet.hairlineWidth,
+-          }}
++    <Animated.View
++      entering={reducedMotion ? undefined : FadeInDown.springify().damping(16).stiffness(200)}
++      exiting={reducedMotion ? undefined : FadeOutDown.duration(150)}
++      layout={reducedMotion ? undefined : LinearTransition.duration(180)}
++    >
++      <Animated.View style={pulseStyle}>
++        <Pressable
++          testID="scroll-to-bottom-pill"
++          accessibilityRole="button"
++          accessibilityLabel={accessibilityLabel}
++          onPress={onPress}
++          style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
+         >
+-          <ChatGlyph name="down" size={20} color={count ? duet.unreadWave : tokens.foreground} />
+-          {count > 0 ? (
+-            <Text
+-              numberOfLines={1}
+-              maxFontSizeMultiplier={MAX_FONT_SCALE}
+-              style={[styles.count, { color: tokens.foreground }]}
+-            >
+-              {count > 99
+-                ? "99+"
+-                : t`${plural(count, { one: "# new message", other: "# new messages" })}`}
+-            </Text>
+-          ) : null}
+-        </GlassSurface>
+-      </Pressable>
++          <GlassSurface
++            shape="capsule"
++            style={styles.pill}
++            fallbackStyle={{
++              backgroundColor: tokens.glassFill,
++              borderColor: tokens.glassStroke,
++              borderWidth: StyleSheet.hairlineWidth,
++            }}
++          >
++            <ChatGlyph name="down" size={20} color={count ? duet.unreadWave : tokens.foreground} />
++            {count > 0 ? (
++              <Text
++                numberOfLines={1}
++                maxFontSizeMultiplier={MAX_FONT_SCALE}
++                style={[styles.count, { color: tokens.foreground }]}
++              >
++                {count > 99
++                  ? "99+"
++                  : t`${plural(count, { one: "# new message", other: "# new messages" })}`}
++              </Text>
++            ) : null}
++          </GlassSurface>
++        </Pressable>
++      </Animated.View>
+     </Animated.View>
+   );
+ }
+diff --git a/apps/mobile/components/thread/thread-card-width.test.tsx b/apps/mobile/components/thread/thread-card-width.test.tsx
+index 6ffa8899c..984ab8b42 100644
+--- a/apps/mobile/components/thread/thread-card-width.test.tsx
++++ b/apps/mobile/components/thread/thread-card-width.test.tsx
+@@ -19,6 +19,7 @@ const rnTestState = vi.hoisted(() => ({
+   reducedMotion: true,
+   enableAnimated: false,
+   textLayoutLines: undefined as number | undefined,
++  textLayoutHeight: 18,
+   capturedMessageRows: [] as Record<string, unknown>[],
+   animatedInitialOpacities: [] as number[],
+ }));
+@@ -92,8 +93,8 @@ vi.mock("react-native", async () => {
+                     nativeEvent: {
+                       lines: Array.from({ length: rnTestState.textLayoutLines! }, (_, idx) => ({
+                         text: `line ${idx + 1}`,
+-                        y: idx * 18,
+-                        height: 18,
++                        y: idx * rnTestState.textLayoutHeight,
++                        height: rnTestState.textLayoutHeight,
+                       })),
+                     },
+                   })
+@@ -488,6 +489,7 @@ describe("thread cards", () => {
+     rnTestState.reducedMotion = true;
+     rnTestState.enableAnimated = false;
+     rnTestState.textLayoutLines = undefined;
++    rnTestState.textLayoutHeight = 18;
+     rnTestState.capturedMessageRows = [];
+     rnTestState.animatedInitialOpacities = [];
+     linkConfirm.mockClear();
+@@ -2519,4 +2521,69 @@ describe("thread cards", () => {
+     expect(subRowProps?.groupDurableSpeaker).toBe(false);
+     expect(subRowProps?.showBotSenderName).toBe(false);
+   });
++
++  it("keeps a long collapsed quote's height and text node stable across measurement, streaming and expand/collapse", async () => {
++    i18n.load("zh-CN", {});
++    i18n.activate("zh-CN");
++    const mobile = (await import("react-native")) as unknown as {
++      LayoutAnimation: { configureNext: ReturnType<typeof vi.fn> };
++    };
++    mobile.LayoutAnimation.configureNext.mockClear();
++    const longQuote = Array.from({ length: 15 }, (_, i) => `Line ${i + 1} quote body`).join("\n");
++    // Native layout reports taller mixed-size lines than the 18 pt estimate.
++    rnTestState.textLayoutLines = 15;
++    rnTestState.textLayoutHeight = 22.5;
++    act(() =>
++      root.render(
++        <ReplyLine quoteId="stable-1" targetId="p1" quote={longQuote} author="Ada" onJump={vi.fn()} />,
++      ),
++    );
++    const spanWith = (text: string) =>
++      [...container.querySelectorAll("span")].find((span) => span.textContent?.includes(text))!;
++    const collapsedStyle = (span: Element) => {
++      const holder = span.parentElement!;
++      return JSON.parse(holder.getAttribute("data-style") ?? "{}") as {
++        maxHeight?: number;
++        overflow?: string;
++      };
++    };
++    const quoteSpan = spanWith("Line 1 quote body");
++    act(() => {
++      quoteSpan.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
++    });
++    // Measured bottom of line 12 at 22.5 pt is 270 — not the 12 * 18 = 216 estimate.
++    expect(collapsedStyle(quoteSpan).maxHeight).toBe(270);
++    expect(collapsedStyle(quoteSpan).overflow).toBe("hidden");
++
++    // A streamed text update keeps the previous measured height while the new lines arrive.
++    act(() =>
++      root.render(
++        <ReplyLine
++          quoteId="stable-1"
++          targetId="p1"
++          quote={`${longQuote}\nLine 16 quote body`}
++          author="Ada"
++          onJump={vi.fn()}
++        />,
++      ),
++    );
++    const updatedSpan = spanWith("Line 16 quote body");
++    expect(collapsedStyle(updatedSpan).maxHeight).toBe(270);
++    act(() => {
++      updatedSpan.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
++    });
++
++    // Expand and collapse without a global LayoutAnimation or remounting the Text node.
++    const toggle = () => container.querySelector("[data-testid='quote-expand-toggle']") as HTMLElement;
++    expect(mobile.LayoutAnimation.configureNext).not.toHaveBeenCalled();
++    act(() => toggle().click());
++    expect(toggle().textContent).toContain("Collapse");
++    expect(mobile.LayoutAnimation.configureNext).not.toHaveBeenCalled();
++    expect(spanWith("Line 16 quote body")).toBe(updatedSpan);
++    expect(collapsedStyle(updatedSpan).maxHeight).toBeUndefined();
++    act(() => toggle().click());
++    expect(toggle().textContent).toContain("Show full text");
++    expect(collapsedStyle(updatedSpan).maxHeight).toBe(270);
++    expect(spanWith("Line 16 quote body")).toBe(updatedSpan);
++  });
+ });
+diff --git a/apps/mobile/components/thread/thread-list-controls.test.tsx b/apps/mobile/components/thread/thread-list-controls.test.tsx
+index d01fee1b0..840adad99 100644
+--- a/apps/mobile/components/thread/thread-list-controls.test.tsx
++++ b/apps/mobile/components/thread/thread-list-controls.test.tsx
+@@ -16,9 +16,11 @@ import * as sounds from "../../lib/ui-sounds";
+ import { DuetReplyCell } from "./duet-status-line";
+ import { QuickReplyPills } from "./quick-reply-pills";
+ import { replyWaitTarget } from "./reply-wait";
++import { ScrollToBottomButton } from "./scroll-to-bottom-button";
+ import { JumpToLatestButton, LoadEarlierButton, ThreadWorkingFooter } from "./thread-list-controls";
+ 
+ const hapticSelectionMock = vi.hoisted(() => vi.fn());
++const motionCalls = vi.hoisted(() => ({ sequence: 0 }));
+ 
+ vi.mock("@lingui/core/macro", () => ({
+   t: (strings: TemplateStringsArray, ...values: unknown[]) =>
+@@ -58,22 +60,48 @@ vi.mock("../../lib/appearance/appearance", () => ({
+ }));
+ vi.mock("../bots/activity-mark", () => ({ ActivityMark: () => null }));
+ vi.mock("./reply-motion", () => ({ ReplyDots: () => <span data-testid="reply-typing" /> }));
+-vi.mock("react-native-reanimated", () => ({
+-  default: {
+-    View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+-  },
+-  Easing: { cubic: "cubic", linear: (value: number) => value, out: (fn: unknown) => fn },
+-  FadeIn: { duration: () => undefined, delay: () => ({ duration: () => undefined }) },
+-  FadeOut: { duration: () => ({}) },
+-  LinearTransition: { duration: () => ({}) },
+-  cancelAnimation: () => undefined,
+-  useAnimatedStyle: (style: () => unknown) => style(),
+-  useReducedMotion: () => false,
+-  useSharedValue: (value: number) => ({ value }),
+-  withRepeat: (value: number) => value,
+-  withTiming: (value: number) => value,
+-  withSpring: (value: number) => value,
+-}));
++vi.mock("react-native-reanimated", () => {
++  const chainable = () => {
++    const builder: Record<string, (...args: unknown[]) => unknown> = {};
++    builder.duration = () => builder;
++    builder.delay = () => builder;
++    builder.springify = () => builder;
++    builder.damping = () => builder;
++    builder.stiffness = () => builder;
++    builder.easing = () => builder;
++    return builder;
++  };
++  return {
++    default: {
++      View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
++    },
++    Easing: {
++      cubic: (value: number) => value,
++      ease: (value: number) => value,
++      inOut: (easing: (value: number) => number) => easing,
++      linear: (value: number) => value,
++      out: (easing: (value: number) => number) => easing,
++      quad: (value: number) => value,
++    },
++    FadeIn: chainable(),
++    FadeInDown: chainable(),
++    FadeInUp: chainable(),
++    FadeOut: chainable(),
++    FadeOutDown: chainable(),
++    LinearTransition: chainable(),
++    cancelAnimation: () => undefined,
++    useAnimatedStyle: (style: () => unknown) => style(),
++    useReducedMotion: () => false,
++    useSharedValue: (value: number) => ({ value }),
++    withRepeat: (value: number) => value,
++    withSequence: (...animations: number[]) => {
++      motionCalls.sequence += 1;
++      return animations[animations.length - 1];
++    },
++    withTiming: (value: number) => value,
++    withSpring: (value: number) => value,
++  };
++});
+ vi.mock("react-native", () => ({
+   Modal: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+   ScrollView: ({ children, horizontal }: { children: ReactNode; horizontal?: boolean }) => (
+@@ -129,6 +157,7 @@ vi.mock("react-native", () => ({
+ 
+ it("reserves horizontal quick reply touches from the drawer and only selects on press", async () => {
+   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  hapticSelectionMock.mockReset();
+   const host = document.body.appendChild(document.createElement("div"));
+   const root = createRoot(host);
+   const markBubbleTouchStart = vi.fn();
+@@ -158,6 +187,36 @@ it("reserves horizontal quick reply touches from the drawer and only selects on
+     expect(onSelect).not.toHaveBeenCalled();
+     await act(async () => last.click());
+     expect(onSelect).toHaveBeenCalledExactlyOnceWith(replies.at(-1));
++    // Build 84: selecting a pill gives the light selection haptic.
++    expect(hapticSelectionMock).toHaveBeenCalledOnce();
++  } finally {
++    await act(async () => root.unmount());
++    host.remove();
++    vi.unstubAllGlobals();
++  }
++});
++
++it("pulses the scroll-to-bottom pill when a new unread message arrives", async () => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  motionCalls.sequence = 0;
++  const host = document.body.appendChild(document.createElement("div"));
++  const root = createRoot(host);
++  const render = async (count: number) => {
++    await act(async () =>
++      root.render(
++        <ScrollToBottomButton accessibilityLabel="Jump to latest" count={count} onPress={() => {}} />,
++      ),
++    );
++  };
++  try {
++    await render(1);
++    expect(motionCalls.sequence).toBe(0);
++    await render(2);
++    expect(motionCalls.sequence).toBe(1);
++    await render(2);
++    expect(motionCalls.sequence).toBe(1);
++    await render(1);
++    expect(motionCalls.sequence).toBe(1);
+   } finally {
+     await act(async () => root.unmount());
+     host.remove();
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 09d2d5bd3..d23f9af6c 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.9");
+-    expect(app.ios.buildNumber).toBe("83");
++    expect(app.version).toBe("1.1.10");
++    expect(app.ios.buildNumber).toBe("84");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(

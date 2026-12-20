@@ -1,0 +1,2530 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 1366fece5..45a3958ed 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.8",
++    "version": "1.1.9",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "82",
++      "buildNumber": "83",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/cards/AskActions.tsx b/apps/mobile/components/cards/AskActions.tsx
+index 41894df85..3c832194c 100644
+--- a/apps/mobile/components/cards/AskActions.tsx
++++ b/apps/mobile/components/cards/AskActions.tsx
+@@ -9,6 +9,7 @@ import {
+ } from "@rakazo/core";
+ import { routineApprovalActionLabel } from "@rakazo/i18n/routine-approval";
+ import { fontWeight, typeScale } from "@rakazo/ui-tokens";
++import type { ComponentType } from "react";
+ import { useState } from "react";
+ import type { ViewProps } from "react-native";
+ import {
+@@ -20,9 +21,17 @@ import {
+   TextInput,
+   View,
+ } from "react-native";
++import Animated, {
++  useAnimatedStyle,
++  useReducedMotion,
++  useSharedValue,
++  withSpring,
++  withTiming,
++} from "react-native-reanimated";
+ import { errorText } from "../../lib/api/user-error";
+ import type { AskAction } from "../../lib/cards/ask-action-label";
+ import { askActionLabel } from "../../lib/cards/ask-action-label";
++import { hapticSelection, hapticSuccess } from "../../lib/native/haptics";
+ import { native, useMobileTokens } from "../../lib/native/native";
+ import { isApprovalRevisionConflict } from "../../lib/thread/send/approval-conflict";
+ import { NativeActionButton } from "../native/native-action-button";
+@@ -33,6 +42,12 @@ import { PendingAskWizardHeader, usePendingWizardSlot } from "./ask-wizard-conte
+ 
+ export { PendingAskWizardHeader };
+ 
++const AnimatedPressable = (
++  typeof Animated.createAnimatedComponent === "function"
++    ? Animated.createAnimatedComponent(Pressable)
++    : Pressable
++) as ComponentType<any>;
++
+ const styles = StyleSheet.create({
+   optionLabel: { ...typeScale.body, flex: 1 },
+   // Build 78: approval actions sit in one non-wrapping row, each cell flex: 1 / minWidth: 0 so the
+@@ -113,10 +128,15 @@ function ApprovalRowButton({
+   onPress: () => void;
+ }) {
+   const tokens = useMobileTokens();
++  const reducedMotion = useReducedMotion();
++  const held = useSharedValue(0);
++  const bounceStyle = useAnimatedStyle(() => ({
++    transform: [{ scale: 1 - held.value * 0.055 }],
++  }));
+   const inactive = Boolean(disabled || busy);
+   const ink = primary ? tokens.primaryForeground : tokens.foreground;
+   return (
+-    <Pressable
++    <AnimatedPressable
+       accessibilityRole="button"
+       accessibilityLabel={label}
+       accessibilityState={{ disabled: inactive }}
+@@ -124,13 +144,24 @@ function ApprovalRowButton({
+       onAccessibilityAction={onAccessibilityAction}
+       disabled={inactive}
+       onPress={onPress}
+-      style={({ pressed }) => [
++      onPressIn={() => {
++        if (!reducedMotion && !inactive) {
++          held.value = withTiming(1, { duration: 75 });
++        }
++      }}
++      onPressOut={() => {
++        held.value = reducedMotion
++          ? 0
++          : withSpring(0, { mass: 0.4, stiffness: 340, damping: 16 });
++      }}
++      style={({ pressed }: { pressed: boolean }) => [
+         styles.approvalButton,
+         {
+           backgroundColor: primary ? tokens.primary : tokens.muted,
+           borderColor: primary ? tokens.primary : tokens.border,
+           opacity: inactive ? 0.55 : pressed ? 0.78 : 1,
+         },
++        bounceStyle,
+       ]}
+     >
+       {busy ? (
+@@ -145,7 +176,7 @@ function ApprovalRowButton({
+           {label}
+         </Text>
+       )}
+-    </Pressable>
++    </AnimatedPressable>
+   );
+ }
+ 
+@@ -241,10 +272,12 @@ export function AskActions({
+ 
+   async function submit(answer: string) {
+     if (disabled || submitting) return;
++    hapticSelection();
+     setRevisionNotice(null);
+     setPendingAction(answer);
+     try {
+       await onAnswer(answer);
++      hapticSuccess();
+     } catch (error) {
+       if (isApprovalRevisionConflict(error)) {
+         setRevisionNotice(t`Updated by a newer message. Refreshed.`);
+diff --git a/apps/mobile/components/cards/AskOptionRow.tsx b/apps/mobile/components/cards/AskOptionRow.tsx
+index 1f7771710..6405911dd 100644
+--- a/apps/mobile/components/cards/AskOptionRow.tsx
++++ b/apps/mobile/components/cards/AskOptionRow.tsx
+@@ -1,8 +1,16 @@
+ import { fontWeight, mobileRadius, typeScale } from "@rakazo/ui-tokens";
++import { useEffect } from "react";
+ import type { ReactNode } from "react";
+ import type { PressableProps } from "react-native";
+ import { Pressable, StyleSheet, Text, View } from "react-native";
++import Animated, {
++  useAnimatedStyle,
++  useReducedMotion,
++  useSharedValue,
++  withSpring,
++} from "react-native-reanimated";
+ import { native, useMobileTokens } from "../../lib/native/native";
++import { NativeSymbol } from "../native/native-symbol";
+ 
+ const styles = StyleSheet.create({
+   row: {
+@@ -64,25 +72,50 @@ export function AskOptionRow({
+   children,
+ }: AskOptionRowProps) {
+   const tokens = useMobileTokens();
++  const reducedMotion = useReducedMotion();
++  const badgeScale = useSharedValue(1);
++  useEffect(() => {
++    if (reducedMotion) {
++      badgeScale.value = 1;
++      return;
++    }
++    if (selected) {
++      // A small check pop when this option becomes the chosen answer.
++      badgeScale.value = 0.82;
++      badgeScale.value = withSpring(1, { mass: 0.35, stiffness: 420, damping: 14 });
++    } else {
++      badgeScale.value = withSpring(1, { mass: 0.3, stiffness: 340, damping: 18 });
++    }
++  }, [badgeScale, reducedMotion, selected]);
++  const badgeStyle = useAnimatedStyle(() => ({
++    transform: [{ scale: badgeScale.value }],
++  }));
+   const content = (
+     <>
+-      <View
++      <Animated.View
++        testID="ask-option-badge"
+         style={[
+           styles.badge,
+           selected
+             ? { backgroundColor: tokens.foreground }
+             : { borderWidth: 1, borderColor: tokens.border },
++          badgeStyle,
+         ]}
+       >
+-        <Text
+-          style={[
+-            styles.badgeText,
+-            { color: selected ? tokens.background : tokens.mutedForeground },
+-          ]}
+-        >
+-          {letter}
+-        </Text>
+-      </View>
++        {selected ? (
++          <View testID="ask-option-check">
++            <NativeSymbol
++              ios="checkmark"
++              android="checkmark"
++              size={14}
++              weight="semibold"
++              color={tokens.background}
++            />
++          </View>
++        ) : (
++          <Text style={[styles.badgeText, { color: tokens.mutedForeground }]}>{letter}</Text>
++        )}
++      </Animated.View>
+       {children ?? (
+         <Text style={[styles.label, { color: muted ? tokens.mutedForeground : tokens.foreground }]}>
+           {label}
+diff --git a/apps/mobile/components/cards/ask-actions.test.tsx b/apps/mobile/components/cards/ask-actions.test.tsx
+index a2c6a71c9..e443b248e 100644
+--- a/apps/mobile/components/cards/ask-actions.test.tsx
++++ b/apps/mobile/components/cards/ask-actions.test.tsx
+@@ -18,6 +18,9 @@ vi.mock("react-native", () => {
+     ActivityIndicator: () => null,
+     Alert: { alert: vi.fn() },
+     Appearance: { getColorScheme: () => "light", addChangeListener: () => ({ remove() {} }) },
++    FlatList: () => null,
++    Image: () => null,
++    ScrollView: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+     Pressable: ({
+       children,
+       accessibilityLabel,
+@@ -72,6 +75,10 @@ vi.mock("react-native", () => {
+   };
+ });
+ vi.mock("../../lib/appearance/appearance", () => ({ mobileTokens: () => ({}) }));
++vi.mock("../../lib/native/haptics", () => ({
++  hapticSelection: vi.fn(),
++  hapticSuccess: vi.fn(),
++}));
+ vi.mock("../../lib/native/native", () => ({ native: {}, useMobileTokens: () => ({}) }));
+ vi.mock("../native/native-symbol", () => ({ NativeSymbol: () => null }));
+ vi.mock("../native/native-action-button", () => ({
+diff --git a/apps/mobile/components/cards/choice-card.test.tsx b/apps/mobile/components/cards/choice-card.test.tsx
+index d52d58f96..d96b36661 100644
+--- a/apps/mobile/components/cards/choice-card.test.tsx
++++ b/apps/mobile/components/cards/choice-card.test.tsx
+@@ -58,6 +58,9 @@ vi.mock("react-native", async () => {
+   return {
+     ActivityIndicator: () => null,
+     Alert: { alert },
++    FlatList: () => null,
++    Image: () => null,
++    ScrollView: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+     Pressable: MockPressable,
+     StyleSheet: { create: <T,>(styles: T) => styles },
+     Text: MockText,
+diff --git a/apps/mobile/components/cards/command-approval-detail.test.tsx b/apps/mobile/components/cards/command-approval-detail.test.tsx
+index ad019d5bb..54fa0aeae 100644
+--- a/apps/mobile/components/cards/command-approval-detail.test.tsx
++++ b/apps/mobile/components/cards/command-approval-detail.test.tsx
+@@ -14,6 +14,9 @@ vi.mock("react-native", async () => {
+     return typeof style === "object" ? (style as Record<string, unknown>) : {};
+   };
+   return {
++    FlatList: () => null,
++    Image: () => null,
++    ScrollView: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+     Pressable: ({
+       children,
+       accessibilityLabel,
+@@ -61,6 +64,7 @@ vi.mock("react-native", async () => {
+   };
+ });
+ 
++vi.mock("../../lib/native/haptics", () => ({ hapticSelection: vi.fn() }));
+ vi.mock("../../lib/native/native", () => ({
+   useMobileTokens: () => ({
+     foreground: "#111111",
+diff --git a/apps/mobile/components/cards/command-approval-detail.tsx b/apps/mobile/components/cards/command-approval-detail.tsx
+index 9bf3d77d1..97db278a0 100644
+--- a/apps/mobile/components/cards/command-approval-detail.tsx
++++ b/apps/mobile/components/cards/command-approval-detail.tsx
+@@ -1,9 +1,11 @@
+ import { useLingui } from "@lingui/react/macro";
+ import { chatPalette, fontWeight } from "@rakazo/ui-tokens";
+ import { useState } from "react";
+-import { Pressable, StyleSheet, Text, View } from "react-native";
++import { StyleSheet, Text, View } from "react-native";
+ import type { CommandApprovalDetail } from "../../lib/cards/command-approval";
++import { hapticSelection } from "../../lib/native/haptics";
+ import { useMobileTokens } from "../../lib/native/native";
++import { PressScale } from "../press-scale";
+ 
+ /** Lines a long shell command shows before the user expands it. */
+ export const COMMAND_PREVIEW_LINES = 8;
+@@ -47,18 +49,23 @@ export function CommandApprovalDetailView({ detail }: { detail: CommandApprovalD
+         </Text>
+       </View>
+       {long ? (
+-        <Pressable
++        <PressScale
++          containerStyle={styles.toggleSlot}
++          scaleTo={0.94}
+           accessibilityRole="button"
+           accessibilityLabel={expanded ? t`Show less` : t`Show full command`}
+           accessibilityState={{ expanded }}
+           hitSlop={8}
+-          onPress={() => setExpanded((value) => !value)}
++          onPress={() => {
++            hapticSelection();
++            setExpanded((value) => !value);
++          }}
+           style={styles.toggle}
+         >
+           <Text style={[styles.toggleLabel, { color: tokens.link }]}>
+             {expanded ? t`Show less` : t`Show full command`}
+           </Text>
+-        </Pressable>
++        </PressScale>
+       ) : null}
+     </View>
+   );
+@@ -76,6 +83,7 @@ const styles = StyleSheet.create({
+   },
+   collapsedBlock: { maxHeight: 180, overflow: "hidden" },
+   command: { fontFamily: "Menlo", fontSize: 12.5, lineHeight: 18 },
++  toggleSlot: { alignSelf: "flex-start" },
+   toggle: { alignSelf: "flex-start", paddingVertical: 2 },
+   toggleLabel: { fontSize: 12.5, fontWeight: fontWeight.medium },
+ });
+diff --git a/apps/mobile/components/composer/thread-composer.tsx b/apps/mobile/components/composer/thread-composer.tsx
+index dcb1b9c59..75edf3059 100644
+--- a/apps/mobile/components/composer/thread-composer.tsx
++++ b/apps/mobile/components/composer/thread-composer.tsx
+@@ -53,6 +53,7 @@ import Animated, {
+   FadeIn,
+   useAnimatedStyle,
+   useReducedMotion,
++  useSharedValue,
+   withTiming,
+ } from "react-native-reanimated";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+@@ -145,16 +146,40 @@ const ActionGlyph = memo(function ActionGlyph({
+   color: string;
+ }) {
+   const reducedMotion = useReducedMotion();
++  const wave = useSharedValue(0);
++  const pulsing = action === "call" && active && !disabled && !reducedMotion;
++  useEffect(() => {
++    if (!pulsing) {
++      wave.value = 0;
++      return;
++    }
++    // Gentle idle/active wave pulse on the orange voice/waveform button.
++    let high = false;
++    const timer = setInterval(() => {
++      high = !high;
++      wave.value = withTiming(high ? 1 : 0, { duration: 900 });
++    }, 900);
++    return () => clearInterval(timer);
++  }, [pulsing, wave]);
+   const style = useAnimatedStyle(() => {
+     const opacity = active ? (disabled ? 0.55 : 1) : 0;
+     const scale = active ? 1 : 0.72;
++    const waveScale = pulsing ? 0.965 + wave.value * 0.07 : 1;
++    const waveOpacity = pulsing ? opacity * (0.78 + wave.value * 0.22) : opacity;
+     return {
+-      opacity: reducedMotion ? opacity : withTiming(opacity, ACTION_FADE),
+-      transform: [{ scale: reducedMotion ? scale : withTiming(scale, ACTION_FADE) }],
++      opacity: reducedMotion ? opacity : withTiming(waveOpacity, ACTION_FADE),
++      transform: [
++        { scale: reducedMotion ? scale : withTiming(scale * waveScale, ACTION_FADE) },
++      ],
+     };
+   });
+   return (
+-    <Animated.View aria-hidden pointerEvents="none" style={[{ position: "absolute" }, style]}>
++    <Animated.View
++      testID={pulsing ? "composer-voice-wave-pulse" : undefined}
++      aria-hidden
++      pointerEvents="none"
++      style={[{ position: "absolute" }, style]}
++    >
+       <NativeSymbol {...TRAILING_SYMBOLS[action]} color={color} />
+     </Animated.View>
+   );
+@@ -1638,7 +1663,9 @@ export const ThreadComposer = memo(function ThreadComposer({
+             </View>
+             {groupModeChip && dictation.status === "idle" ? groupModeChip : null}
+             {onCall || voiceOnly || dictation.pendingClip ? null : (
+-              <Pressable
++              <PressScale
++                containerStyle={{ alignSelf: "center" }}
++                scaleTo={0.9}
+                 accessibilityRole="button"
+                 accessibilityLabel={
+                   dictation.status === "idle"
+@@ -1674,7 +1701,7 @@ export const ThreadComposer = memo(function ThreadComposer({
+                     />
+                   )}
+                 </GlassSurface>
+-              </Pressable>
++              </PressScale>
+             )}
+             {canSend && keepStopWhileTyping ? stopButton : null}
+             {onCall && !canSend ? (
+diff --git a/apps/mobile/components/pig-code/code-activity-steps.tsx b/apps/mobile/components/pig-code/code-activity-steps.tsx
+index 39231e513..48ac41d03 100644
+--- a/apps/mobile/components/pig-code/code-activity-steps.tsx
++++ b/apps/mobile/components/pig-code/code-activity-steps.tsx
+@@ -2,6 +2,7 @@ import type { PigCodeStep } from "@rakazo/contracts";
+ import { chatPalette, fontWeight, typeScale } from "@rakazo/ui-tokens";
+ import { useState } from "react";
+ import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
++import Animated, { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
+ import { hapticSelection } from "../../lib/native/haptics";
+ import { useMobileTokens } from "../../lib/native/native";
+ import {
+@@ -120,8 +121,11 @@ export function CodeActivitySteps({
+           </View>
+         )}
+         {detail && expanded ? (
+-          <View
++          <Animated.View
+             testID={`pig-code-step-detail-${step.id}`}
++            layout={LinearTransition.duration(200)}
++            entering={FadeIn.duration(180)}
++            exiting={FadeOut.duration(140)}
+             style={[
+               styles.detailBox,
+               insideGroup && styles.detailBoxInGroup,
+@@ -131,7 +135,7 @@ export function CodeActivitySteps({
+             <Text selectable style={[styles.detailText, { color: tokens.foreground }]}>
+               {detail}
+             </Text>
+-          </View>
++          </Animated.View>
+         ) : null}
+       </View>
+     );
+@@ -185,11 +189,17 @@ export function CodeActivitySteps({
+                 color={tokens.mutedForeground}
+               />
+             </Pressable>
+-            {expanded
+-              ? group.steps.map((member) =>
++            {expanded ? (
++              <Animated.View
++                layout={LinearTransition.duration(200)}
++                entering={FadeIn.duration(180)}
++                exiting={FadeOut.duration(140)}
++              >
++                {group.steps.map((member) =>
+                   renderStepRow(member.step, overrides[member.step.id] ?? false, true),
+-                )
+-              : null}
++                )}
++              </Animated.View>
++            ) : null}
+           </View>
+         );
+       })}
+diff --git a/apps/mobile/components/pig-code/terminal-sheet.test.tsx b/apps/mobile/components/pig-code/terminal-sheet.test.tsx
+index 037c8f068..bb15b168b 100644
+--- a/apps/mobile/components/pig-code/terminal-sheet.test.tsx
++++ b/apps/mobile/components/pig-code/terminal-sheet.test.tsx
+@@ -73,6 +73,9 @@ const state = vi.hoisted(() => ({
+ }));
+ 
+ const refetch = vi.hoisted(() => vi.fn(async () => ({ data: undefined })));
++const scrollEvents = vi.hoisted(() => ({
++  handlers: [] as Array<(event: unknown) => void>,
++}));
+ const clipboard = vi.hoisted(() => vi.fn(async () => true));
+ const terminalCalls = vi.hoisted(() => [] as Array<{ threadId: string; terminalId?: string }>);
+ const queryKeys = vi.hoisted(() => [] as unknown[][]);
+@@ -112,13 +115,26 @@ vi.mock("react-native", async () => {
+       );
+   return {
+     ActivityIndicator: () => createElement("span", { "data-testid": "loading" }, "loading"),
++    FlatList: () => null,
++    Image: () => null,
+     Modal: node("div"),
+     Platform: {
+       OS: "ios",
+       select: (options: Record<string, unknown>) => options.ios ?? options.default,
+     },
+     Pressable: node("button"),
+-    ScrollView: node("div"),
++    ScrollView: ({
++      children,
++      testID,
++      onScroll,
++    }: {
++      children?: ReactNode;
++      testID?: string;
++      onScroll?: (event: unknown) => void;
++    }) => {
++      if (onScroll) scrollEvents.handlers.push(onScroll);
++      return createElement("div", { "data-testid": testID }, children);
++    },
+     StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
+     Text: node("span"),
+     View: node("div"),
+@@ -191,6 +207,7 @@ beforeEach(() => {
+   clipboard.mockClear();
+   terminalCalls.length = 0;
+   queryKeys.length = 0;
++  scrollEvents.handlers.length = 0;
+   container = document.createElement("div");
+   document.body.append(container);
+   root = createRoot(container);
+@@ -273,6 +290,32 @@ describe("TerminalSheet", () => {
+     expect(view.querySelector('[data-testid="terminal-notice"]')?.textContent).toBe("Copied");
+   });
+ 
++  it("fades in newly polled lines and shows the jump pill while scrolled up", () => {
++    const view = renderSheet();
++    const onScroll = scrollEvents.handlers.at(-1);
++    expect(onScroll).toBeTypeOf("function");
++    act(() => {
++      onScroll?.({ nativeEvent: { contentOffset: { y: 0 }, contentSize: { height: 400 }, layoutMeasurement: { height: 100 } } });
++    });
++    state.data = {
++      ...mocks.data1,
++      output: { ...mocks.output1, history: `${mocks.output1.history}new build line\n` },
++    };
++    act(() =>
++      root.render(
++        <TerminalSheet threadId="thread:a" title="全面核查服务端跟客户端" onClose={vi.fn()} />,
++      ),
++    );
++    expect(view.querySelector('[data-testid="terminal-history"]')?.textContent).toContain(
++      "new build line",
++    );
++    expect(view.querySelector('[data-testid^="terminal-history-new-"]')).not.toBeNull();
++    const jump = view.querySelector('[data-testid="terminal-jump-bottom"]') as HTMLButtonElement;
++    expect(jump).not.toBeNull();
++    act(() => jump.click());
++    expect(view.querySelector('[data-testid="terminal-jump-bottom"]')).toBeNull();
++  });
++
+   it("shows the honest empty state and the read-only mark when no terminal is open", () => {
+     state.data = { configured: true, threadId: "thread:a", terminals: [], output: null };
+     const view = renderSheet();
+diff --git a/apps/mobile/components/pig-code/terminal-sheet.tsx b/apps/mobile/components/pig-code/terminal-sheet.tsx
+index 3173a3648..edb4a2c5f 100644
+--- a/apps/mobile/components/pig-code/terminal-sheet.tsx
++++ b/apps/mobile/components/pig-code/terminal-sheet.tsx
+@@ -4,6 +4,7 @@ import type { PigCodeOutput } from "@rakazo/contracts";
+ import { chatPalette, fontWeight, typeScale } from "@rakazo/ui-tokens";
+ import * as Clipboard from "expo-clipboard";
+ import { useEffect, useRef, useState } from "react";
++import type { NativeScrollEvent, NativeSyntheticEvent, ScrollViewInstance } from "react-native";
+ import {
+   ActivityIndicator,
+   Modal,
+@@ -14,6 +15,7 @@ import {
+   Text,
+   View,
+ } from "react-native";
++import Animated, { FadeIn } from "react-native-reanimated";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { errorText } from "../../lib/api/user-error";
+ import { hapticSelection } from "../../lib/native/haptics";
+@@ -38,6 +40,36 @@ function statusLabelKey(status: string) {
+   return "error" as const;
+ }
+ 
++type TerminalLine = { key: string; text: string; isNew: boolean };
++
++/** Splits terminal history into lines and marks only the freshly polled suffix as new. */
++function terminalHistoryLines(
++  history: string,
++  previous: { terminalId: string; history: string },
++  terminalId: string,
++): TerminalLine[] {
++  if (!history) return [];
++  const extended =
++    previous.terminalId === terminalId &&
++    previous.history.length > 0 &&
++    history.length > previous.history.length &&
++    history.startsWith(previous.history);
++  const lines = history.split("\n");
++  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
++  let offset = 0;
++  const result: TerminalLine[] = [];
++  lines.forEach((raw, index) => {
++    const start = offset;
++    offset += raw.length + 1;
++    result.push({
++      key: `${terminalId}:${index}:${start}`,
++      text: raw.replace(/\r$/, ""),
++      isNew: extended && start >= previous.history.length,
++    });
++  });
++  return result;
++}
++
+ /**
+  * Build 81: the read-only Pig Code terminal viewer. It calls `pigCode/terminal` on the chat's own
+  * thread and draws what the server returned — terminal pills when there are several, the status
+@@ -58,7 +90,15 @@ export function TerminalSheet({
+   const insets = useSafeAreaInsets();
+   const [selectedId, setSelectedId] = useState<string | null>(null);
+   const [notice, setNotice] = useState<string | null>(null);
++  const [historyLines, setHistoryLines] = useState<TerminalLine[]>([]);
++  const [jumpVisible, setJumpVisible] = useState(false);
++  const atBottomRef = useRef(true);
+   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
++  const outputScrollRef = useRef<ScrollViewInstance>(null);
++  const previousHistoryRef = useRef<{ terminalId: string; history: string }>({
++    terminalId: "",
++    history: "",
++  });
+   const query = useScreenQuery(pigCodeApi.terminal(threadId, selectedId ?? undefined), {
+     enabled: !!threadId,
+     refetchInterval: TERMINAL_POLL_MS,
+@@ -70,6 +110,36 @@ export function TerminalSheet({
+   const terminals = available?.terminals ?? [];
+   const output = available?.output ?? null;
+   const activeTerminalId = selectedId ?? output?.terminalId ?? terminals[0]?.terminalId ?? null;
++  const outputTerminalId = output?.terminalId ?? activeTerminalId ?? "";
++
++  useEffect(() => {
++    if (!output) {
++      setHistoryLines([]);
++      previousHistoryRef.current = { terminalId: "", history: "" };
++      return;
++    }
++    const previous = previousHistoryRef.current;
++    if (previous.terminalId === outputTerminalId && previous.history === output.history) {
++      return;
++    }
++    const extended =
++      previous.terminalId === outputTerminalId &&
++      previous.history.length > 0 &&
++      output.history.length > previous.history.length &&
++      output.history.startsWith(previous.history);
++    setHistoryLines(terminalHistoryLines(output.history, previous, outputTerminalId));
++    if (extended && !atBottomRef.current) setJumpVisible(true);
++    previousHistoryRef.current = { terminalId: outputTerminalId, history: output.history };
++  }, [output, outputTerminalId]);
++
++  const handleOutputScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
++    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
++    const distanceFromBottom =
++      contentSize.height - (contentOffset.y + layoutMeasurement.height);
++    const bottom = distanceFromBottom <= 28;
++    atBottomRef.current = bottom;
++    if (bottom) setJumpVisible(false);
++  };
+ 
+   // If the selected terminal vanished from the session, fall back to the server's first one.
+   useEffect(() => {
+@@ -423,31 +493,91 @@ export function TerminalSheet({
+                       <Text style={styles.copyLabel}>{t`Copy all`}</Text>
+                     </Pressable>
+                   </View>
+-                  <ScrollView
+-                    style={styles.outputVertical}
+-                    contentContainerStyle={styles.outputVerticalContent}
+-                    showsVerticalScrollIndicator
+-                  >
+-                    <ScrollView horizontal showsHorizontalScrollIndicator>
++                  <View style={styles.outputBody}>
++                    <ScrollView
++                      ref={outputScrollRef}
++                      testID="terminal-output-scroll"
++                      style={styles.outputVertical}
++                      contentContainerStyle={styles.outputVerticalContent}
++                      showsVerticalScrollIndicator
++                      onScroll={handleOutputScroll}
++                      scrollEventThrottle={32}
++                    >
++                      <ScrollView horizontal showsHorizontalScrollIndicator>
++                        <Pressable
++                          accessibilityRole="text"
++                          accessibilityLabel={t`Terminal output`}
++                          delayLongPress={250}
++                          onLongPress={() => copyAll(output.history)}
++                        >
++                          {output.history ? (
++                            <View testID="terminal-history" style={styles.historyColumn}>
++                              {historyLines.map((line) =>
++                                line.isNew ? (
++                                  <Animated.View
++                                    key={line.key}
++                                    testID={`terminal-history-new-${line.key}`}
++                                    entering={FadeIn.duration(240)}
++                                  >
++                                    <Text
++                                      selectable
++                                      style={[styles.historyText, { color: TERMINAL.ink }]}
++                                    >
++                                      {line.text || " "}
++                                    </Text>
++                                  </Animated.View>
++                                ) : (
++                                  <Text
++                                    key={line.key}
++                                    selectable
++                                    style={[styles.historyText, { color: TERMINAL.ink }]}
++                                  >
++                                    {line.text || " "}
++                                  </Text>
++                                ),
++                              )}
++                            </View>
++                          ) : (
++                            <Text
++                              testID="terminal-history"
++                              selectable
++                              style={[styles.historyText, { color: TERMINAL.dim }]}
++                            >
++                              {t`No output yet`}
++                            </Text>
++                          )}
++                        </Pressable>
++                      </ScrollView>
++                    </ScrollView>
++                    {jumpVisible ? (
+                       <Pressable
+-                        accessibilityRole="text"
+-                        accessibilityLabel={t`Terminal output`}
+-                        delayLongPress={250}
+-                        onLongPress={() => copyAll(output.history)}
++                        testID="terminal-jump-bottom"
++                        accessibilityRole="button"
++                        accessibilityLabel={t`Jump to latest`}
++                        onPress={() => {
++                          hapticSelection();
++                          outputScrollRef.current?.scrollToEnd?.({ animated: true });
++                          setJumpVisible(false);
++                          atBottomRef.current = true;
++                        }}
++                        style={({ pressed }) => [
++                          styles.jumpBottom,
++                          { backgroundColor: TERMINAL.bar, borderColor: TERMINAL.border },
++                          pressed ? { opacity: 0.72 } : null,
++                        ]}
+                       >
+-                        <Text
+-                          testID="terminal-history"
+-                          selectable
+-                          style={[
+-                            styles.historyText,
+-                            !output.history ? { color: TERMINAL.dim } : null,
+-                          ]}
+-                        >
+-                          {output.history || t`No output yet`}
++                        <NativeSymbol
++                          ios="arrow.down"
++                          android="arrow-down"
++                          size={12}
++                          color={TERMINAL.ink}
++                        />
++                        <Text style={[styles.jumpBottomLabel, { color: TERMINAL.ink }]}>
++                          {t`Jump to latest`}
+                         </Text>
+                       </Pressable>
+-                    </ScrollView>
+-                  </ScrollView>
++                    ) : null}
++                  </View>
+                 </View>
+               </>
+             ) : (
+@@ -587,14 +717,29 @@ const styles = StyleSheet.create({
+   outputLabel: { flex: 1, minWidth: 0, color: TERMINAL.dim, fontSize: 12, fontFamily: MONO },
+   copyButton: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4 },
+   copyLabel: { color: TERMINAL.ink, fontSize: 12, fontWeight: fontWeight.medium },
++  outputBody: { flex: 1, position: "relative" },
+   outputVertical: { flex: 1 },
+   outputVerticalContent: { padding: 12 },
++  historyColumn: { flexDirection: "column" },
+   historyText: {
+     color: TERMINAL.ink,
+     fontFamily: MONO,
+     fontSize: 12,
+     lineHeight: 18,
+   },
++  jumpBottom: {
++    position: "absolute",
++    right: 12,
++    bottom: 12,
++    flexDirection: "row",
++    alignItems: "center",
++    gap: 4,
++    borderRadius: 16,
++    borderWidth: StyleSheet.hairlineWidth,
++    paddingHorizontal: 10,
++    paddingVertical: 6,
++  },
++  jumpBottomLabel: { fontSize: 11.5, fontWeight: fontWeight.medium },
+   notice: {
+     position: "absolute",
+     alignSelf: "center",
+diff --git a/apps/mobile/components/pig-code/thread-sheet.test.tsx b/apps/mobile/components/pig-code/thread-sheet.test.tsx
+index a864efd7b..335a00439 100644
+--- a/apps/mobile/components/pig-code/thread-sheet.test.tsx
++++ b/apps/mobile/components/pig-code/thread-sheet.test.tsx
+@@ -128,6 +128,9 @@ vi.mock("react-native-reanimated", async () => {
+     },
+     cancelAnimation: () => undefined,
+     Easing: { linear: (value: number) => value },
++    FadeIn: { duration: () => ({}) },
++    FadeOut: { duration: () => ({}) },
++    LinearTransition: { duration: () => ({}) },
+     useAnimatedStyle: (updater: () => Record<string, unknown>) => updater(),
+     useReducedMotion: () => false,
+     useSharedValue: (value: unknown) => ({ value }),
+diff --git a/apps/mobile/components/tasks/task-subthread-screen.test.tsx b/apps/mobile/components/tasks/task-subthread-screen.test.tsx
+index bdf734347..6543f554d 100644
+--- a/apps/mobile/components/tasks/task-subthread-screen.test.tsx
++++ b/apps/mobile/components/tasks/task-subthread-screen.test.tsx
+@@ -41,6 +41,7 @@ vi.mock("react-native", async () => {
+       addEventListener: () => ({ remove: vi.fn() }),
+     },
+     Easing: { linear: (v: number) => v },
++    FlatList: () => null,
+     Image: () => null,
+     Keyboard: { addListener: () => ({ remove: vi.fn() }) },
+     KeyboardAvoidingView: (props: { children?: ReactNode; enabled?: boolean }) => {
+diff --git a/apps/mobile/components/thread/active-tasks-sheet.test.tsx b/apps/mobile/components/thread/active-tasks-sheet.test.tsx
+index e379fea4d..664933884 100644
+--- a/apps/mobile/components/thread/active-tasks-sheet.test.tsx
++++ b/apps/mobile/components/thread/active-tasks-sheet.test.tsx
+@@ -38,6 +38,8 @@ vi.mock("react-native", async () => {
+         children,
+       );
+   return {
++    FlatList: () => null,
++    Image: () => null,
+     Modal: node("div"),
+     Platform: { OS: "ios" },
+     Pressable: node("button"),
+diff --git a/apps/mobile/components/thread/active-tasks-sheet.tsx b/apps/mobile/components/thread/active-tasks-sheet.tsx
+index 0a2648b34..a9292cad8 100644
+--- a/apps/mobile/components/thread/active-tasks-sheet.tsx
++++ b/apps/mobile/components/thread/active-tasks-sheet.tsx
+@@ -2,6 +2,7 @@ import { ph } from "@lingui/core/macro";
+ import { useLingui } from "@lingui/react/macro";
+ import { useEffect, useState } from "react";
+ import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
++import Animated, { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { defaultChannelGlyph } from "../../lib/channels/channel-glyphs";
+ import { ledgerElapsed, ledgerSummary } from "../../lib/ledger-tasks";
+@@ -164,9 +165,12 @@ export function ActiveTasksSheet({
+                 onOpenTask && task.threadId && task.threadId !== currentThreadId,
+               );
+               return (
+-                <View
++                <Animated.View
+                   key={task.id}
+                   testID={`active-task-${index}`}
++                  layout={LinearTransition.duration(220)}
++                  entering={FadeIn.duration(190)}
++                  exiting={FadeOut.duration(150)}
+                   style={[
+                     styles.card,
+                     { backgroundColor: tokens.card, borderColor: tokens.border },
+@@ -401,7 +405,7 @@ export function ActiveTasksSheet({
+                       </Pressable>
+                     </View>
+                   ) : null}
+-                </View>
++                </Animated.View>
+               );
+             })
+           )}
+diff --git a/apps/mobile/components/thread/channel-quick-drawer.test.tsx b/apps/mobile/components/thread/channel-quick-drawer.test.tsx
+index 90a4921bf..bdb6f85d3 100644
+--- a/apps/mobile/components/thread/channel-quick-drawer.test.tsx
++++ b/apps/mobile/components/thread/channel-quick-drawer.test.tsx
+@@ -11,6 +11,9 @@ import { publishLedgerTasks } from "../../lib/ledger-store";
+ (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+ 
+ const writeFastMainBot = vi.hoisted(() => vi.fn());
++const activeTasks = vi.hoisted(() => ({
++  current: { tasks: [] as Array<Record<string, unknown>>, totalCount: 0, available: false },
++}));
+ const rpc = vi.hoisted(() =>
+   vi.fn(
+     async (): Promise<unknown> => ({
+@@ -52,6 +55,9 @@ vi.mock("../../lib/bots/logo-avatar-activity", () => ({
+   },
+ }));
+ vi.mock("../../lib/chat-rpc", () => ({ chatRpc: vi.fn(async () => undefined) }));
++vi.mock("../../lib/thread/use-active-tasks", () => ({
++  useActiveTasks: () => activeTasks.current,
++}));
+ vi.mock("../../lib/composer/share-suggestions", () => ({ syncBotsNotificationAvatars }));
+ vi.mock("../../lib/inbox/saved-chats", () => ({ loadSavedInbox: vi.fn(async () => null) }));
+ vi.mock("../../lib/launch-warmup", () => ({ writeFastMainBot }));
+@@ -156,6 +162,7 @@ describe("ChannelQuickDrawer", () => {
+ 
+   beforeEach(() => {
+     container = document.createElement("div");
++    activeTasks.current = { tasks: [], totalCount: 0, available: false };
+     writeFastMainBot.mockReset();
+     rpc.mockReset();
+     rpc.mockResolvedValue({
+@@ -253,4 +260,39 @@ describe("ChannelQuickDrawer", () => {
+     expect(router.push).toHaveBeenLastCalledWith("/new-group");
+     expect(router.push).toHaveBeenCalledTimes(2);
+   });
++
++  it("marks active channel tasks with a running shimmer dot or an amber waiting dot", async () => {
++    activeTasks.current = {
++      tasks: [
++        {
++          id: "run-1",
++          title: "整理病程",
++          statusKey: "running",
++          milestones: [],
++          channel: { botId: "bot-idle", name: "IdleBot", isMain: false },
++          source: "cross_channel",
++        },
++        {
++          id: "wait-1",
++          title: "等你确认",
++          statusKey: "waiting_input",
++          milestones: [],
++          channel: { botId: "bot-pinned", name: "PinnedBot", isMain: false },
++          source: "cross_channel",
++        },
++      ],
++      totalCount: 2,
++      available: true,
++    };
++    root = createRoot(container);
++    await act(async () => {
++      root?.render(<ChannelQuickDrawer visible onClose={vi.fn()} currentBotId="bot-main" routeKey="chat" />);
++    });
++    expect(
++      button("channel-bot-idle").querySelector('[data-testid="drawer-task-dot-running"]'),
++    ).not.toBeNull();
++    const pinned = button("channel-bot-pinned");
++    expect(pinned.querySelector('[data-testid="drawer-task-dot-waiting"]')).not.toBeNull();
++    expect(pinned.getAttribute("aria-label")).toContain("Needs your input");
++  });
+ });
+diff --git a/apps/mobile/components/thread/channel-quick-drawer.tsx b/apps/mobile/components/thread/channel-quick-drawer.tsx
+index 7fc2bc99f..241222e07 100644
+--- a/apps/mobile/components/thread/channel-quick-drawer.tsx
++++ b/apps/mobile/components/thread/channel-quick-drawer.tsx
+@@ -7,6 +7,15 @@ import { duetWorkspaceTokens } from "@rakazo/ui-tokens";
+ import { useRouter } from "expo-router";
+ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+ import { Alert, I18nManager, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
++import Animated, {
++  Easing,
++  cancelAnimation,
++  useAnimatedStyle,
++  useReducedMotion,
++  useSharedValue,
++  withRepeat,
++  withTiming,
++} from "react-native-reanimated";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import Svg, { Circle, Path } from "react-native-svg";
+ import { currentApiBase, rpc, selectedSpaceId } from "../../lib/api/api";
+@@ -30,6 +39,9 @@ import { getMainBotId, resolveMainBot, setMainBot, subscribeMainBot } from "../.
+ import { hapticImpact, hapticSelection } from "../../lib/native/haptics";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+ import { accountRpcQuery, queryClient, rpcQuery } from "../../lib/query/query";
++import type { AvatarRingMotion } from "../../lib/thread/avatar-progress";
++import { avatarRingMotion, avatarRingPalette } from "../../lib/thread/avatar-progress";
++import { useActiveTasks } from "../../lib/thread/use-active-tasks";
+ import {
+   getSearchInbox,
+   isSearchInboxSession,
+@@ -122,6 +134,65 @@ function botActivity(bot: DrawerBotRow, taskCount: number) {
+   return { waiting, working: waiting || isWorkingActivity(activity) || taskCount > 0 };
+ }
+ 
++/** Build 83: the pulsing running dot or warm amber breathing waiting dot for an active task row. */
++function DrawerActivityDot({
++  motion,
++  waiting,
++  working,
++  unread,
++  waitingColor,
++  workingColor,
++  unreadColor,
++}: {
++  motion?: AvatarRingMotion;
++  waiting: boolean;
++  working: boolean;
++  unread?: boolean;
++  waitingColor: string;
++  workingColor: string;
++  unreadColor: string;
++}) {
++  const reducedMotion = useReducedMotion();
++  const pulse = useSharedValue(0);
++  useEffect(() => {
++    if (!motion || reducedMotion) {
++      pulse.value = 0;
++      return;
++    }
++    pulse.value = withRepeat(
++      withTiming(1, {
++        duration: motion === "waiting" ? 1900 : 1150,
++        easing: Easing.inOut(Easing.ease),
++      }),
++      -1,
++      true,
++    );
++    return () => cancelAnimation(pulse);
++  }, [motion, pulse, reducedMotion]);
++  const pulseStyle = useAnimatedStyle(() => {
++    if (!motion || reducedMotion) return {};
++    return motion === "waiting"
++      ? { opacity: 0.55 + pulse.value * 0.45, transform: [{ scale: 0.92 + pulse.value * 0.14 }] }
++      : { opacity: 0.45 + pulse.value * 0.55, transform: [{ scale: 0.86 + pulse.value * 0.24 }] };
++  });
++  const color = motion
++    ? motion === "waiting"
++      ? waitingColor
++      : workingColor
++    : waiting
++      ? waitingColor
++      : working
++        ? workingColor
++        : unreadColor;
++  return (
++    <Animated.View
++      testID={motion ? `drawer-task-dot-${motion}` : "drawer-status-dot"}
++      pointerEvents="none"
++      style={[styles.dot, { backgroundColor: color }, pulseStyle]}
++    />
++  );
++}
++
+ export function ChannelQuickDrawer({
+   visible,
+   onClose,
+@@ -144,6 +215,8 @@ export function ChannelQuickDrawer({
+   const spaces = useSyncExternalStore(subscribeSearchInbox, getSearchInbox, getSearchInbox);
+   const mainBotId = useSyncExternalStore(subscribeMainBot, getMainBotId, getMainBotId);
+   const tasks = useLedgerTasks(routeKey);
++  const activeTasks = useActiveTasks({ enabled: visible });
++  const waitingRingColor = avatarRingPalette(appearance, "waiting").badgeBg;
+   const [activityTick, setActivityTick] = useState(0);
+   const [savedFallback, setSavedFallback] = useState<{
+     bots: DrawerBotRow[];
+@@ -301,8 +374,17 @@ export function ChannelQuickDrawer({
+     const base = mainBot ? bots.filter((bot) => bot.id !== mainBot.id) : bots;
+     return base
+       .map((bot, rosterIndex) => {
+-        const taskCount = activeTaskCountsByBot.get(bot.id) ?? 0;
+-        const { waiting, working } = botActivity(bot, taskCount);
++        const active = activeTasks.tasks.filter(
++          (task) =>
++            task.channel &&
++            (task.channel.botId === bot.id || (bot.isMain === true && task.channel.isMain)),
++        );
++        const ledgerCount = activeTaskCountsByBot.get(bot.id) ?? 0;
++        const taskCount = Math.max(ledgerCount, active.length);
++        const taskMotion = active.length > 0 ? avatarRingMotion(active) : undefined;
++        const activity = botActivity(bot, taskCount);
++        const waiting = activity.waiting || taskMotion === "waiting";
++        const working = activity.working || Boolean(taskMotion);
+         const rank = drawerSortRank({
+           selected: !currentGroupId && bot.id === currentBotId,
+           waiting,
+@@ -310,33 +392,50 @@ export function ChannelQuickDrawer({
+           unread: Boolean(bot.unread),
+           pinned: Boolean(bot.pinned),
+         });
+-        return { bot, rank, rosterIndex, working, waiting, taskCount };
++        return { bot, rank, rosterIndex, working, waiting, taskCount, taskMotion };
+       })
+       .sort((a, b) => a.rank - b.rank || a.rosterIndex - b.rosterIndex);
+-  }, [activityTick, activeTaskCountsByBot, bots, currentBotId, currentGroupId, mainBot]);
++  }, [
++    activityTick,
++    activeTaskCountsByBot,
++    activeTasks.tasks,
++    bots,
++    currentBotId,
++    currentGroupId,
++    mainBot,
++  ]);
+ 
+   const sortedGroups = useMemo(() => {
+     return groups
+       .map((group, rosterIndex) => {
+-        const taskCount = activeTaskCountsByGroup.get(group.id) ?? 0;
++        const ledgerCount = activeTaskCountsByGroup.get(group.id) ?? 0;
++        const memberBotIds = new Set(
++          (group.members ?? []).map((member) => member.botId).filter(Boolean) as string[],
++        );
++        const active = activeTasks.tasks.filter(
++          (task) => task.channel && memberBotIds.has(task.channel.botId),
++        );
++        const taskCount = Math.max(ledgerCount, active.length);
++        const taskMotion = active.length > 0 ? avatarRingMotion(active) : undefined;
+         const memberWorking = (group.members ?? []).some((member) => {
+           const activity = member.botId
+             ? mobileLogoAvatarActivity.getActivity(member.botId, member.status)
+             : undefined;
+           return isWorkingActivity(activity, member.status);
+         });
+-        const working = memberWorking || taskCount > 0;
++        const waiting = taskMotion === "waiting";
++        const working = memberWorking || taskCount > 0 || Boolean(taskMotion);
+         const rank = drawerSortRank({
+           selected: group.id === currentGroupId,
+-          waiting: false,
++          waiting,
+           working,
+           unread: Boolean(group.unread),
+           pinned: Boolean(group.pinned),
+         });
+-        return { group, rank, rosterIndex, working, taskCount };
++        return { group, rank, rosterIndex, working, waiting, taskCount, taskMotion };
+       })
+       .sort((a, b) => a.rank - b.rank || a.rosterIndex - b.rosterIndex);
+-  }, [activityTick, activeTaskCountsByGroup, currentGroupId, groups]);
++  }, [activityTick, activeTaskCountsByGroup, activeTasks.tasks, currentGroupId, groups]);
+ 
+   function switchToBot(bot: DrawerBotRow) {
+     hapticSelection();
+@@ -444,6 +543,7 @@ export function ChannelQuickDrawer({
+     waiting = false,
+     working,
+     taskCount,
++    taskMotion,
+     unread,
+     onPress,
+     actions,
+@@ -459,6 +559,7 @@ export function ChannelQuickDrawer({
+     waiting?: boolean;
+     working: boolean;
+     taskCount: number;
++    taskMotion?: AvatarRingMotion;
+     unread?: boolean;
+     onPress: () => void;
+     actions: MenuAction[];
+@@ -515,18 +616,15 @@ export function ChannelQuickDrawer({
+                   </Text>
+                 ) : null}
+               </View>
+-              {working || unread ? (
+-                <View
+-                  style={[
+-                    styles.dot,
+-                    {
+-                      backgroundColor: waiting
+-                        ? duet.statusNeedsInputInk
+-                        : working
+-                          ? duet.statusWorkingInk
+-                          : duet.unreadWave,
+-                    },
+-                  ]}
++              {working || unread || taskMotion ? (
++                <DrawerActivityDot
++                  motion={taskMotion}
++                  waiting={waiting}
++                  working={working}
++                  unread={unread}
++                  waitingColor={waitingRingColor}
++                  workingColor={duet.statusWorkingInk}
++                  unreadColor={duet.unreadWave}
+                 />
+               ) : null}
+             </Pressable>
+@@ -536,7 +634,19 @@ export function ChannelQuickDrawer({
+     );
+   }
+ 
+-  const mainTaskCount = mainBot ? (activeTaskCountsByBot.get(mainBot.id) ?? 0) : 0;
++  const mainActive = mainBot
++    ? activeTasks.tasks.filter(
++        (task) =>
++          task.channel &&
++          (task.channel.botId === mainBot.id || task.channel.isMain),
++      )
++    : [];
++  const mainLedgerCount = mainBot ? (activeTaskCountsByBot.get(mainBot.id) ?? 0) : 0;
++  const mainTaskCount = Math.max(mainLedgerCount, mainActive.length);
++  const mainTaskMotion = mainActive.length > 0 ? avatarRingMotion(mainActive) : undefined;
++  const mainActivity = mainBot ? botActivity(mainBot, mainTaskCount) : { waiting: false, working: false };
++  const mainWaiting = mainActivity.waiting || mainTaskMotion === "waiting";
++  const mainWorking = mainActivity.working || Boolean(mainTaskMotion);
+   function createRow(id: string, title: string, onPress: () => void) {
+     return (
+       <Pressable
+@@ -596,15 +706,17 @@ export function ChannelQuickDrawer({
+               theme: "clay",
+               main: true,
+               selected: !currentGroupId && mainBot.id === currentBotId,
+-              ...botActivity(mainBot, mainTaskCount),
++              waiting: mainWaiting,
++              working: mainWorking,
+               taskCount: mainTaskCount,
++              taskMotion: mainTaskMotion,
+               unread: mainBot.unread,
+               onPress: () => switchToBot(mainBot),
+               actions: settingsActions,
+               onAction: () => openBotSettings(mainBot),
+             })
+           : null}
+-        {sortedOtherBots.map(({ bot, waiting, working, taskCount }) => {
++        {sortedOtherBots.map(({ bot, waiting, working, taskCount, taskMotion }) => {
+           const channel = channelFromBot(bot, channelPrefs[bot.id]);
+           return channelRow({
+             testID: `drawer-channel-${bot.id}`,
+@@ -616,6 +728,7 @@ export function ChannelQuickDrawer({
+             waiting,
+             working,
+             taskCount,
++            taskMotion,
+             unread: bot.unread,
+             onPress: () => switchToBot(bot),
+             actions: channelActions,
+@@ -626,7 +739,7 @@ export function ChannelQuickDrawer({
+             },
+           });
+         })}
+-        {sortedGroups.map(({ group, working, taskCount }) => {
++        {sortedGroups.map(({ group, working, waiting, taskCount, taskMotion }) => {
+           const memberCount = group.members?.length ?? 0;
+           return channelRow({
+             testID: `drawer-group-${group.id}`,
+@@ -637,8 +750,10 @@ export function ChannelQuickDrawer({
+             glyph: "people",
+             theme: "slate",
+             selected: group.id === currentGroupId,
++            waiting,
+             working,
+             taskCount,
++            taskMotion,
+             unread: group.unread,
+             onPress: () => switchToGroup(group),
+             actions: settingsActions,
+diff --git a/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx b/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx
+index 37bfecd4a..d666a4492 100644
+--- a/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx
++++ b/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx
+@@ -150,12 +150,35 @@ describe("AvatarProgressRing", () => {
+   });
+ 
+   it("counts the cross-channel total on the capsule, capping the label at 99+", () => {
+-    const view = render([task({ id: "a" })], 7);
+-    expect(view.querySelector('[data-testid="avatar-progress-badge"]')?.textContent).toBe("7");
+-    act(() => root.render(<AvatarProgressRing tasks={[task({ id: "a" })]} totalCount={120} />));
+-    expect(view.querySelector('[data-testid="avatar-progress-badge"]')?.textContent).toBe("99+");
+-    act(() => root.render(<AvatarProgressRing tasks={[]} totalCount={0} />));
+-    expect(view.querySelector('[data-testid="avatar-progress-ring"]')).toBeNull();
++    vi.useFakeTimers();
++    try {
++      const view = render([task({ id: "a" })], 7);
++      expect(view.querySelector('[data-testid="avatar-progress-badge"]')?.textContent).toBe("7");
++      act(() => root.render(<AvatarProgressRing tasks={[task({ id: "a" })]} totalCount={120} />));
++      expect(view.querySelector('[data-testid="avatar-progress-badge"]')?.textContent).toBe("99+");
++      act(() => root.render(<AvatarProgressRing tasks={[]} totalCount={0} />));
++      // Build 83: the last task flashes/contracts out briefly before the ring unmounts.
++      expect(view.querySelector('[data-testid="avatar-progress-ring"]')).not.toBeNull();
++      expect(view.querySelector('[data-testid="avatar-progress-completion"]')).not.toBeNull();
++      act(() => {
++        vi.advanceTimersByTime(400);
++      });
++      expect(view.querySelector('[data-testid="avatar-progress-ring"]')).toBeNull();
++    } finally {
++      vi.useRealTimers();
++    }
++  });
++
++  it("breathes in evergreen amber without spinning while all tasks wait for the person", () => {
++    const view = render([task({ id: "w", statusKey: "waiting_input" })]);
++    const waiting = avatarRingPalette("light", "waiting");
++    const stops = [...view.querySelectorAll("svg-stop")];
++    expect(stops.map((stop) => stop.getAttribute("data-stopcolor"))).toEqual([
++      waiting.arcStart,
++      waiting.arcEnd,
++    ]);
++    const badge = view.querySelector('[data-testid="avatar-progress-badge"]') as HTMLElement;
++    expect(badge.getAttribute("data-style")).toContain(waiting.badgeBg);
+   });
+ 
+   it("keeps a small visible arc when completed is still zero, and follows dark mode tones", () => {
+diff --git a/apps/mobile/components/thread/header/avatar-progress-ring.tsx b/apps/mobile/components/thread/header/avatar-progress-ring.tsx
+index abac64a63..e2c079093 100644
+--- a/apps/mobile/components/thread/header/avatar-progress-ring.tsx
++++ b/apps/mobile/components/thread/header/avatar-progress-ring.tsx
+@@ -1,11 +1,10 @@
+ import { CHAT_HEADER_AVATAR } from "@rakazo/core";
+-import { useEffect } from "react";
++import { useEffect, useRef, useState } from "react";
+ import { StyleSheet, Text, View } from "react-native";
+ import Animated, {
+   cancelAnimation,
+   Easing,
+   FadeIn,
+-  FadeOut,
+   useAnimatedStyle,
+   useReducedMotion,
+   useSharedValue,
+@@ -17,6 +16,7 @@ import { useResolvedAppearance } from "../../../lib/native/native";
+ import type { AvatarProgressTask } from "../../../lib/thread/avatar-progress";
+ import {
+   avatarRingBadgeCount,
++  avatarRingMotion,
+   avatarRingPalette,
+   avatarRingProgress,
+ } from "../../../lib/thread/avatar-progress";
+@@ -29,69 +29,154 @@ const RADIUS = (AVATAR_RING_SIZE - AVATAR_RING_STROKE - 4) / 2;
+ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+ const INDETERMINATE_ARC = CIRCUMFERENCE * 0.28;
+ const MIN_VISIBLE_ARC = CIRCUMFERENCE * 0.035;
++/** Build 83: how long the completion contraction/flash stays on screen after the last task ends. */
++export const AVATAR_RING_COMPLETION_MS = 340;
++
++type RingSnapshot = {
++  tasks: readonly AvatarProgressTask[];
++  totalCount?: number;
++};
+ 
+ /**
+  * Build 81: the main chat's top-centre avatar progress ring. It draws only while at least one task
+- * is in progress: a hairline coral arc around the avatar plus a small count capsule on the bottom
+- * edge. Build 82 aggregates every channel's tasks: the capsule counts the cross-channel summary's
+- * `totalCount` (or the list length), one task with `completedCount / totalCount` fills the arc by
+- * that ratio, and several tasks (or none with counts) draw the slow rotating arc without claiming
+- * a percentage. Once the last task settles the ring fades away and the avatar returns to plain.
++ * belongs to the current channel: a hairline arc around the avatar plus a small count capsule on
++ * the bottom edge.
++ *
++ * Build 83 splits the ring by channel and status: background tasks in other channels never spin
++ * the current chat's avatar (they show a count badge on the drawer button instead); running/queued
++ * work keeps the rotating gradient arc, while waiting_reply / waiting_handoff breathes in warm
++ * amber without spinning. When the last task settles, the ring briefly contracts and flashes out
++ * instead of snapping away.
+  */
+ export function AvatarProgressRing({
+   tasks,
+   totalCount,
+ }: {
+   tasks: readonly AvatarProgressTask[];
+-  /** Build 82: cross-channel total when the summary is available (may exceed `tasks.length`). */
++  /** Optional count for a capped page; the current-channel ring normally uses the list length. */
+   totalCount?: number;
+ }) {
+   const appearance = useResolvedAppearance();
+-  const colors = avatarRingPalette(appearance);
+   const reducedMotion = useReducedMotion();
+-  const count = avatarRingBadgeCount(tasks, totalCount);
+-  const fraction = avatarRingProgress(tasks);
++  const incomingCount = avatarRingBadgeCount(tasks, totalCount);
++  const lastActiveRef = useRef<RingSnapshot | null>(
++    incomingCount > 0 ? { tasks, totalCount } : null,
++  );
++  const [shown, setShown] = useState<RingSnapshot | null>(
++    incomingCount > 0 ? { tasks, totalCount } : null,
++  );
++  const [completing, setCompleting] = useState(false);
++
++  useEffect(() => {
++    if (incomingCount > 0) {
++      const snapshot: RingSnapshot = { tasks, totalCount };
++      lastActiveRef.current = snapshot;
++      setShown(snapshot);
++      setCompleting(false);
++      return;
++    }
++    const last = lastActiveRef.current;
++    if (!last) {
++      setShown(null);
++      setCompleting(false);
++      return;
++    }
++    if (reducedMotion) {
++      lastActiveRef.current = null;
++      setShown(null);
++      setCompleting(false);
++      return;
++    }
++    // Keep the last ring on screen for a short contraction/flash after the final task completes.
++    setShown(last);
++    setCompleting(true);
++    const timer = setTimeout(() => {
++      lastActiveRef.current = null;
++      setCompleting(false);
++      setShown(null);
++    }, AVATAR_RING_COMPLETION_MS);
++    return () => clearTimeout(timer);
++  }, [incomingCount, reducedMotion, tasks, totalCount]);
++
++  const displayTasks = shown?.tasks ?? [];
++  const count = shown ? avatarRingBadgeCount(shown.tasks, shown.totalCount) : 0;
++  const motion = avatarRingMotion(displayTasks);
++  const colors = avatarRingPalette(appearance, motion);
++  const fraction = avatarRingProgress(displayTasks);
+   const determinate = fraction !== null;
+   const spin = useSharedValue(0);
+   const breathe = useSharedValue(0);
++  const completion = useSharedValue(0);
+ 
+   useEffect(() => {
+-    if (reducedMotion) {
++    if (reducedMotion || !shown) {
+       cancelAnimation(spin);
+       cancelAnimation(breathe);
+       spin.value = 0;
+       breathe.value = 0;
+       return;
+     }
+-    breathe.value = withRepeat(
+-      withTiming(1, { duration: 1500, easing: Easing.inOut(Easing.ease) }),
+-      -1,
+-      true,
+-    );
+     cancelAnimation(spin);
++    cancelAnimation(breathe);
+     spin.value = 0;
+-    if (!determinate) {
++    breathe.value = 0;
++    if (motion === "running" && !determinate) {
+       spin.value = withRepeat(
+         withTiming(360, { duration: 1700, easing: Easing.linear }),
+         -1,
+         false,
+       );
+     }
++    breathe.value = withRepeat(
++      withTiming(1, {
++        duration: motion === "waiting" ? 2000 : 1500,
++        easing: Easing.inOut(Easing.ease),
++      }),
++      -1,
++      true,
++    );
+     return () => {
+       cancelAnimation(spin);
+       cancelAnimation(breathe);
+     };
+-  }, [breathe, determinate, reducedMotion, spin]);
++  }, [breathe, determinate, motion, reducedMotion, shown, spin]);
++
++  useEffect(() => {
++    cancelAnimation(completion);
++    if (!completing || reducedMotion) {
++      completion.value = 0;
++      return;
++    }
++    completion.value = withTiming(1, { duration: 300, easing: Easing.ease });
++    return () => cancelAnimation(completion);
++  }, [completing, completion, reducedMotion]);
+ 
+   const spinStyle = useAnimatedStyle(() => ({
+     transform: [{ rotate: `${spin.value}deg` }],
+   }));
+-  const pulseStyle = useAnimatedStyle(() => ({
+-    opacity: reducedMotion ? 1 : 0.72 + breathe.value * 0.28,
+-    transform: [{ scale: reducedMotion ? 1 : 1 + breathe.value * 0.012 }],
++  const pulseStyle = useAnimatedStyle(() => {
++    const p = reducedMotion ? 0 : breathe.value;
++    if (motion === "waiting") {
++      return {
++        opacity: reducedMotion ? 1 : 0.58 + p * 0.42,
++        transform: [{ scale: reducedMotion ? 1 : 0.985 + p * 0.03 }],
++      };
++    }
++    return {
++      opacity: reducedMotion ? 1 : 0.72 + p * 0.28,
++      transform: [{ scale: reducedMotion ? 1 : 1 + p * 0.012 }],
++    };
++  });
++  const completionStyle = useAnimatedStyle(() => ({
++    opacity: reducedMotion ? 1 : 1 - completion.value,
++    transform: [{ scale: reducedMotion ? 1 : 1 - completion.value * 0.22 }],
++  }));
++  const flashStyle = useAnimatedStyle(() => ({
++    opacity: reducedMotion ? 0 : completion.value * 0.75,
++    transform: [{ scale: reducedMotion ? 1 : 1 + completion.value * 0.14 }],
+   }));
+ 
+-  if (count <= 0) return null;
++  if (!shown || count <= 0) return null;
+ 
+   const arcLength = determinate
+     ? Math.max(CIRCUMFERENCE * fraction, MIN_VISIBLE_ARC)
+@@ -106,11 +191,19 @@ export function AvatarProgressRing({
+       testID="avatar-progress-ring"
+       pointerEvents="none"
+       entering={reducedMotion ? undefined : FadeIn.duration(220)}
+-      exiting={reducedMotion ? undefined : FadeOut.duration(200)}
+-      style={styles.wrap}
++      style={[styles.wrap, completionStyle]}
+     >
++      {completing && !reducedMotion ? (
++        <Animated.View
++          testID="avatar-progress-completion"
++          pointerEvents="none"
++          style={[styles.completionFlash, { borderColor: colors.arcStart }, flashStyle]}
++        />
++      ) : null}
+       <Animated.View style={[StyleSheet.absoluteFill, pulseStyle]}>
+-        <Animated.View style={[StyleSheet.absoluteFill, determinate ? null : spinStyle]}>
++        <Animated.View
++          style={[StyleSheet.absoluteFill, motion === "waiting" || determinate ? null : spinStyle]}
++        >
+           <Svg
+             width={AVATAR_RING_SIZE}
+             height={AVATAR_RING_SIZE}
+@@ -186,6 +279,15 @@ const styles = StyleSheet.create({
+     top: (CHAT_HEADER_AVATAR - AVATAR_RING_SIZE) / 2,
+     left: (CHAT_HEADER_AVATAR - AVATAR_RING_SIZE) / 2,
+   },
++  completionFlash: {
++    position: "absolute",
++    top: 1,
++    left: 1,
++    right: 1,
++    bottom: 1,
++    borderRadius: AVATAR_RING_SIZE / 2,
++    borderWidth: 2,
++  },
+   badgeRow: {
+     position: "absolute",
+     left: 0,
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.test.tsx b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+index 0677b6794..c59179081 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
+   canGoBack: vi.fn(() => true),
+   route: { key: "thread-1", params: { botId: "bot-1", name: "小猪包" } as Record<string, string> },
+   setInboxHidden: vi.fn(),
++  activeTasks: { tasks: [] as Array<Record<string, unknown>>, totalCount: 0, available: false },
++  titleBot: undefined as undefined | { id: string; name: string; color: string; isMain?: boolean },
+ }));
+ 
+ vi.mock("react-native", () => ({
+@@ -166,9 +168,12 @@ vi.mock("../../native/native-symbol", () => ({
+ }));
+ 
+ vi.mock("./chat-header-hero", () => ({ ChatHeaderHero: () => null }));
++vi.mock("../../../lib/thread/use-active-tasks", () => ({
++  useActiveTasks: () => mocks.activeTasks,
++}));
+ vi.mock("./chat-header-title", () => ({
+   useChatTitle: () => ({
+-    title: { name: "小猪包", opens: null },
++    title: { name: "小猪包", opens: null, bot: mocks.titleBot },
+     members: [],
+     inGroup: false,
+   }),
+@@ -183,6 +188,8 @@ describe("ChatHeaderBar Duet shell", () => {
+   beforeEach(() => {
+     vi.clearAllMocks();
+     queryClient.clear();
++    mocks.activeTasks = { tasks: [], totalCount: 0, available: false };
++    mocks.titleBot = undefined;
+     mocks.route.params = { botId: "bot-1", name: "小猪包" };
+     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+     container = document.createElement("div");
+@@ -269,6 +276,39 @@ describe("ChatHeaderBar Duet shell", () => {
+     expect(mocks.push).toHaveBeenCalledWith("/account");
+   });
+ 
++  it("shows the other-channel active task count badge on the drawer button without ring-ifying this chat", () => {
++    mocks.titleBot = { id: "bot-main", name: "小猪包", color: "#C66A4B", isMain: true };
++    mocks.route.params = { botId: "bot-main", name: "小猪包" };
++    mocks.activeTasks = {
++      tasks: [
++        {
++          id: "other",
++          title: "整理病程",
++          statusKey: "running",
++          milestones: [],
++          channel: { botId: "bot-life", name: "生活助理", isMain: false },
++          source: "cross_channel",
++        },
++        {
++          id: "own",
++          title: "当前频道",
++          statusKey: "running",
++          milestones: [],
++          channel: { botId: "bot-main", name: "小猪包", isMain: true },
++          source: "cross_channel",
++        },
++      ],
++      totalCount: 5,
++      available: true,
++    };
++    const view = renderBar({ onOpenDrawer: vi.fn() });
++    const badge = view.querySelector('[data-testid="chat-header-drawer-badge"]');
++    expect(badge?.textContent).toBe("4");
++    expect(
++      view.querySelector('[data-testid="chat-header-drawer"]')?.getAttribute("aria-label"),
++    ).toContain("In progress (4)");
++  });
++
+   it("hides the remote-screen PiP entry so the left side is only the clean drawer button in Build 62", () => {
+     mocks.route.params = { botId: "bot-1", name: "Pig" };
+     const view = renderBar();
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.tsx b/apps/mobile/components/thread/header/chat-header-bar.tsx
+index 1464bff4a..40d67684e 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -26,7 +26,12 @@ import { showIOSActionSheet } from "../../../lib/native/ios-action-sheet";
+ import { useMobileTokens, useResolvedAppearance } from "../../../lib/native/native";
+ import { accountRpcQuery, queryClient, rpcQuery } from "../../../lib/query/query";
+ import type { AvatarTaskChannel } from "../../../lib/thread/avatar-progress";
+-import { collectAvatarTasks, mergeAvatarTasks } from "../../../lib/thread/avatar-progress";
++import {
++  avatarRingPalette,
++  collectAvatarTasks,
++  crossChannelOtherTaskCount,
++  mergeAvatarTasks,
++} from "../../../lib/thread/avatar-progress";
+ import { useActiveTasks } from "../../../lib/thread/use-active-tasks";
+ import { GlassSurface } from "../../native/glass-surface";
+ import { NativeSymbol } from "../../native/native-symbol";
+@@ -193,6 +198,18 @@ export function ChatHeaderBar({
+     [localAvatarTasks, crossChannel.tasks, localChannel, snapshot?.threadId],
+   );
+   const avatarTotalCount = crossChannel.available ? crossChannel.totalCount : undefined;
++  // Build 83: the avatar ring only follows the current channel; other channels are signalled by
++  // a small count badge on the top-left drawer button, keeping their tasks visible without
++  // making this chat's avatar spin.
++  const otherChannelTaskCount = useMemo(
++    () =>
++      crossChannelOtherTaskCount(
++        crossChannel.tasks,
++        localChannel,
++        crossChannel.available ? crossChannel.totalCount : undefined,
++      ),
++    [crossChannel.available, crossChannel.tasks, crossChannel.totalCount, localChannel],
++  );
+   const cachedMe = (queryClient.getQueryData(rpcQuery("me").queryKey) ??
+     queryClient.getQueryData(accountRpcQuery("me").queryKey)) as Partial<MobileMe> | undefined;
+   const userInitial = accountDisplay(
+@@ -532,7 +549,11 @@ export function ChatHeaderBar({
+             <Pressable
+               testID="chat-header-drawer"
+               accessibilityRole="button"
+-              accessibilityLabel={t`Show chats`}
++              accessibilityLabel={
++                otherChannelTaskCount > 0
++                  ? `${t`Show chats`} · ${t`In progress`} (${otherChannelTaskCount})`
++                  : t`Show chats`
++              }
+               hitSlop={6}
+               onPress={onOpenDrawer}
+               style={({ pressed }) => [barStyles.drawerButtonWrap, { opacity: pressed ? 0.68 : 1 }]}
+@@ -577,6 +598,27 @@ export function ChatHeaderBar({
+                   />
+                 </Svg>
+               </GlassSurface>
++              {otherChannelTaskCount > 0 ? (
++                <View
++                  testID="chat-header-drawer-badge"
++                  pointerEvents="none"
++                  style={[
++                    barStyles.drawerBadge,
++                    { backgroundColor: avatarRingPalette(appearance).badgeBg },
++                  ]}
++                >
++                  <Text
++                    numberOfLines={1}
++                    allowFontScaling={false}
++                    style={[
++                      barStyles.drawerBadgeText,
++                      { color: avatarRingPalette(appearance).badgeInk },
++                    ]}
++                  >
++                    {otherChannelTaskCount > 99 ? "99+" : String(otherChannelTaskCount)}
++                  </Text>
++                </View>
++              ) : null}
+             </Pressable>
+           )}
+           {/* Build 62: remote screen / PiP entry hidden (clean Claude-style ≡ only). The route and
+@@ -734,6 +776,23 @@ const barStyles = StyleSheet.create({
+     alignItems: "center",
+     justifyContent: "center",
+   },
++  drawerBadge: {
++    position: "absolute",
++    top: -1,
++    right: -1,
++    minWidth: 18,
++    height: 18,
++    borderRadius: 9,
++    paddingHorizontal: 4,
++    alignItems: "center",
++    justifyContent: "center",
++  },
++  drawerBadgeText: {
++    fontSize: 10.5,
++    fontWeight: "700",
++    includeFontPadding: false,
++    fontVariant: ["tabular-nums"],
++  },
+   rightCapsule: {
+     width: CAPSULE_WIDTH,
+     height: BUTTON,
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.test.tsx b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
+index 93b568072..7a08fc768 100644
+--- a/apps/mobile/components/thread/header/chat-header-hero.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
+@@ -25,6 +25,9 @@ const mockTitleState = vi.hoisted(() => ({
+ const recordedAvatar = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+ 
+ vi.mock("react-native", () => ({
++  FlatList: () => null,
++  Image: () => null,
++  ScrollView: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+   StyleSheet: { create: <T,>(styles: T) => styles },
+   View: ({
+     children,
+@@ -118,11 +121,13 @@ vi.mock("./avatar-progress-ring", async () => {
+       tasks: Array<{ id: string }>;
+       totalCount?: number;
+     }) =>
+-      createElement("i", {
+-        "data-testid": "avatar-progress-ring-mock",
+-        "data-count": String(tasks.length),
+-        "data-total": String(totalCount ?? ""),
+-      }),
++      tasks.length > 0
++        ? createElement("i", {
++            "data-testid": "avatar-progress-ring-mock",
++            "data-count": String(tasks.length),
++            "data-total": String(totalCount ?? ""),
++          })
++        : null,
+   };
+ });
+ vi.mock("../active-tasks-sheet", async () => {
+@@ -386,7 +391,7 @@ describe("the chat header's working status line", () => {
+     });
+   });
+ 
+-  it("passes the cross-channel total to the ring and jumps to another channel's chat from the sheet", () => {
++  it("passes the cross-channel total to the ring and jumps to another channel's chat from the sheet — Build 83 scopes the ring to the current channel", () => {
+     mockTitleState.current = {
+       title: {
+         name: "小猪包",
+@@ -414,27 +419,42 @@ describe("the chat header's working status line", () => {
+       },
+       source: "cross_channel" as const,
+     };
++    const ownTask = {
++      id: "run:own-1",
++      title: "当前频道任务",
++      statusKey: "running" as const,
++      milestones: [],
++      threadId: "thread-main",
++      channel: {
++        botId: "bot-main",
++        name: "小猪包",
++        glyph: "heart" as const,
++        theme: "clay" as const,
++        isMain: true,
++      },
++      source: "run" as const,
++    };
+     act(() =>
+       root?.render(
+         <ChatHeaderHero
+           routeKey="chat-1"
+           params={{ botId: "bot-main" }}
+           layout={LAYOUT}
+-          progressTasks={[remoteTask]}
++          progressTasks={[remoteTask, ownTask]}
+           progressTotalCount={9}
+           currentThreadId="thread-main"
+         />,
+       ),
+     );
+-    expect(
+-      container
+-        .querySelector('[data-testid="avatar-progress-ring-mock"]')
+-        ?.getAttribute("data-total"),
+-    ).toBe("9");
++    // Only the current channel's task drives the ring and its count; the sheet still sees all.
++    const ring = container.querySelector('[data-testid="avatar-progress-ring-mock"]');
++    expect(ring?.getAttribute("data-count")).toBe("1");
++    expect(ring?.getAttribute("data-total")).toBe("");
+     act(() => {
+       (container!.querySelector('[data-testid="avatar-stage"]') as HTMLButtonElement).click();
+     });
+     const sheet = container.querySelector('[data-testid="active-tasks-sheet-mock"]');
++    expect(sheet?.getAttribute("data-count")).toBe("2");
+     expect(sheet?.getAttribute("data-thread")).toBe("thread-main");
+     expect(sheet?.getAttribute("data-total")).toBe("9");
+     act(() => {
+@@ -443,10 +463,40 @@ describe("the chat header's working status line", () => {
+     expect(container.querySelector('[data-testid="active-tasks-sheet-mock"]')).toBeNull();
+     expect(mockRouterPush).toHaveBeenCalledWith({
+       pathname: "/thread",
+-      params: { botId: "bot-life", name: "生活助理", threadId: "thread-life" },
++      params: {
++        botId: "bot-life",
++        name: "生活助理",
++        threadId: "thread-life",
++        landingFlash: "1",
++      },
+     });
+   });
+ 
++  it("flashes the target header once when a task row lands in this chat", () => {
++    mockTitleState.current = {
++      title: {
++        name: "小猪包",
++        opens: { pathname: "/bot-profile", params: { botId: "bot-main" } },
++        bot: { id: "bot-main", color: "#C66A4B::shape_100", isMain: true },
++      },
++      members: [],
++      inGroup: false,
++    };
++    container = document.createElement("div");
++    document.body.append(container);
++    root = createRoot(container);
++    act(() =>
++      root?.render(
++        <ChatHeaderHero
++          routeKey="chat-landing"
++          params={{ botId: "bot-main", landingFlash: "1" }}
++          layout={LAYOUT}
++        />,
++      ),
++    );
++    expect(container.querySelector('[data-testid="chat-header-landing-flash"]')).not.toBeNull();
++  });
++
+   it("forwards rich toolHint silently to AnimatedBotAvatar even when statusLabel is hidden", () => {
+     mockTitleState.current = {
+       title: {
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.tsx b/apps/mobile/components/thread/header/chat-header-hero.tsx
+index 086b368e1..e20a761ed 100644
+--- a/apps/mobile/components/thread/header/chat-header-hero.tsx
++++ b/apps/mobile/components/thread/header/chat-header-hero.tsx
+@@ -7,8 +7,16 @@ import {
+ } from "@rakazo/core";
+ import { chatPalette } from "@rakazo/ui-tokens";
+ import { useRouter } from "expo-router";
+-import { useEffect, useState } from "react";
++import { useEffect, useMemo, useRef, useState } from "react";
+ import { Pressable, StyleSheet, Text, View } from "react-native";
++import Animated, {
++  cancelAnimation,
++  Easing,
++  useAnimatedStyle,
++  useReducedMotion,
++  useSharedValue,
++  withTiming,
++} from "react-native-reanimated";
+ import { formatWorkingStatus, resolveAvatarToolHint } from "../../../lib/activity-label";
+ import { translucentColor } from "../../../lib/appearance/color";
+ import type { DuetAvatarToolHint } from "../../../lib/bots/duet-line-avatar";
+@@ -21,6 +29,7 @@ import { useChannelAppearance } from "../../../lib/channels/use-channel-appearan
+ import { hapticImpact, hapticSelection } from "../../../lib/native/haptics";
+ import { useMobileTokens, useThemedStyles } from "../../../lib/native/native";
+ import type { AvatarProgressTask } from "../../../lib/thread/avatar-progress";
++import { avatarTasksForChannel } from "../../../lib/thread/avatar-progress";
+ import { AnimatedBotAvatar } from "../../animated-bot-avatar";
+ import { ChannelGlyphBadge } from "../../channels/channel-glyph-badge";
+ import { ChannelGlyphIcon } from "../../channels/channel-glyph-icon";
+@@ -35,6 +44,7 @@ import { createThreadHeaderStyles } from "./thread-header-styles";
+ 
+ /** A group's seats stand in the avatar's place, smaller so the row fits the lane beside it. */
+ const GROUP_HEADER_SEAT_SIZE = 44;
++const NO_PROGRESS_TASKS: readonly AvatarProgressTask[] = [];
+ 
+ /**
+  * The chat's header, in the Muse pattern: one small avatar centred at the very top, alive (it
+@@ -105,6 +115,11 @@ export function ChatHeaderHero({
+   const [pokeSignal, setPokeSignal] = useState(0);
+   const [tasksOpen, setTasksOpen] = useState(false);
+   const isChief = (bot as { isMain?: boolean } | undefined)?.isMain === true;
++  const appearance = useChannelAppearance();
++  const reducedMotion = useReducedMotion();
++  const landingFlash = useSharedValue(0);
++  const [flashing, setFlashing] = useState(false);
++  const lastFlashKey = useRef("");
+   // Build 60: the main channel's top-centre avatar is the settings entry — tapping it opens the
+   // pig's profile/settings (the old title capsule's onPress), so no poke intercepts the tap.
+   const canPoke = false;
+@@ -115,15 +130,43 @@ export function ChatHeaderHero({
+           channelPref,
+         )
+       : undefined;
+-  const inProgressTasks = progressTasks ?? [];
++  const allProgressTasks = progressTasks ?? NO_PROGRESS_TASKS;
++  // Build 83: only the current channel's work may drive this avatar's ring and motion. Tasks in
++  // other channels stay visible in the sheet and on the drawer button's count badge instead.
++  const inProgressTasks = useMemo(
++    () =>
++      avatarTasksForChannel(
++        allProgressTasks,
++        bot ? { botId: bot.id, isMain: isChief } : undefined,
++      ),
++    [allProgressTasks, bot, isChief],
++  );
+   const isTopicChannel = !inGroup && Boolean(bot) && !isChief && Boolean(channel);
+   // Build 81: the ring and the task sheet belong to the chat's round centre avatar (not a topic
+-  // channel's pill or a group's seats). With no live task the avatar behaves exactly as before.
++  // channel's pill or a group's seats). With any live task the avatar opens the full task sheet;
++  // the ring itself is drawn only for tasks in the current channel.
+   const hasProgressTasks =
+-    !inGroup && !isTopicChannel && Boolean(bot) && inProgressTasks.length > 0;
++    !inGroup && !isTopicChannel && Boolean(bot) && allProgressTasks.length > 0;
+   useEffect(() => {
+     if (!hasProgressTasks && tasksOpen) setTasksOpen(false);
+   }, [hasProgressTasks, tasksOpen]);
++  useEffect(() => {
++    if (params.landingFlash !== "1") return;
++    const flashKey = `${routeKey}:${params.botId ?? ""}:${params.landingFlash}`;
++    if (lastFlashKey.current === flashKey) return;
++    lastFlashKey.current = flashKey;
++    setFlashing(true);
++    if (reducedMotion) return;
++    cancelAnimation(landingFlash);
++    landingFlash.value = 0;
++    landingFlash.value = withTiming(1, { duration: 700, easing: Easing.out(Easing.ease) });
++    const timer = setTimeout(() => setFlashing(false), 760);
++    return () => clearTimeout(timer);
++  }, [landingFlash, params.botId, params.landingFlash, reducedMotion, routeKey]);
++  const landingFlashStyle = useAnimatedStyle(() => ({
++    opacity: reducedMotion ? 0.45 : 0.75 * (1 - landingFlash.value),
++    transform: [{ scale: reducedMotion ? 1 : 1 + landingFlash.value * 0.12 }],
++  }));
+   const resolvedToolHint: DuetAvatarToolHint = toolHint ?? resolveAvatarToolHint(statusLabel);
+   const activeParallel =
+     parallelCount ?? (statusLabel && (pillBadge ?? 0) >= 2 ? pillBadge : undefined);
+@@ -157,6 +200,7 @@ export function ChatHeaderHero({
+         botId: target.botId,
+         name: target.name,
+         ...(task.threadId ? { threadId: task.threadId } : {}),
++        landingFlash: "1",
+       },
+     });
+   };
+@@ -275,9 +319,7 @@ export function ChatHeaderHero({
+                     testID="chat-header-channel-badge"
+                   />
+                 ) : null}
+-                {hasProgressTasks ? (
+-                  <AvatarProgressRing tasks={inProgressTasks} totalCount={progressTotalCount} />
+-                ) : null}
++                <AvatarProgressRing tasks={inProgressTasks} />
+               </>
+             ) : (
+               <View
+@@ -374,13 +416,32 @@ export function ChatHeaderHero({
+       ) : null}
+       {tasksOpen ? (
+         <ActiveTasksSheet
+-          tasks={inProgressTasks}
++          tasks={allProgressTasks}
+           totalCount={progressTotalCount}
+           currentThreadId={currentThreadId}
+           onOpenTask={openTask}
+           onClose={() => setTasksOpen(false)}
+         />
+       ) : null}
++      {flashing ? (
++        <View
++          pointerEvents="none"
++          style={[heroStyles.landingFlashRow, { top: layout.avatarTop - 8 }]}
++        >
++          <Animated.View
++            testID="chat-header-landing-flash"
++            style={[
++              heroStyles.landingFlash,
++              {
++                borderColor: channel
++                  ? channelThemeColors(channel.theme, appearance).ink
++                  : tokens.foreground,
++              },
++              landingFlashStyle,
++            ]}
++          />
++        </View>
++      ) : null}
+     </View>
+   );
+ }
+@@ -441,4 +502,16 @@ const heroStyles = StyleSheet.create({
+     height: 9,
+     borderRadius: 4.5,
+   },
++  landingFlashRow: {
++    position: "absolute",
++    left: 0,
++    right: 0,
++    alignItems: "center",
++  },
++  landingFlash: {
++    width: CHAT_HEADER_AVATAR + 16,
++    height: CHAT_HEADER_AVATAR + 16,
++    borderRadius: (CHAT_HEADER_AVATAR + 16) / 2,
++    borderWidth: 2,
++  },
+ });
+diff --git a/apps/mobile/components/thread/header/chat-header-title.tsx b/apps/mobile/components/thread/header/chat-header-title.tsx
+index b60ad7f2c..d5d9d2e20 100644
+--- a/apps/mobile/components/thread/header/chat-header-title.tsx
++++ b/apps/mobile/components/thread/header/chat-header-title.tsx
+@@ -46,6 +46,8 @@ export type ChatTitleParams = {
+   groupId?: string;
+   name?: string;
+   readOnly?: string;
++  /** Build 83: set by a task row jump so the target header flashes once as a landing cue. */
++  landingFlash?: string;
+ };
+ 
+ // The open chat screens' titles, by screen (route key): two screens of the same chat, as during
+diff --git a/apps/mobile/components/thread/peer-receipt-line.test.tsx b/apps/mobile/components/thread/peer-receipt-line.test.tsx
+index 014014b3c..a42ac8adc 100644
+--- a/apps/mobile/components/thread/peer-receipt-line.test.tsx
++++ b/apps/mobile/components/thread/peer-receipt-line.test.tsx
+@@ -7,10 +7,21 @@ import {
+   OutgoingReadReceipt,
+   OutgoingReceiptSlot,
+   OutgoingSendingStatus,
++  PeerReceiptLine,
+ } from "./peer-receipt-line";
+ 
+ vi.mock("react-native", () => ({
+-  Pressable: "button",
++  Pressable: ({
++    children,
++    onPress,
++    disabled,
++    testID,
++  }: {
++    children?: ReactNode;
++    onPress?: () => void;
++    disabled?: boolean;
++    testID?: string;
++  }) => createElement("button", { type: "button", onClick: onPress, disabled, "data-testid": testID }, children),
+   StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
+   Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
+   View: ({ children, style, testID }: { children?: ReactNode; style?: unknown; testID?: string }) =>
+@@ -36,6 +47,7 @@ vi.mock("react-native-reanimated", () => ({
+   },
+   FadeIn: { delay: () => ({ duration: () => ({}) }) },
+   useAnimatedStyle: (style: () => unknown) => style(),
++  useReducedMotion: () => false,
+   useSharedValue: (value: number) => ({ value }),
+   withTiming: (value: number) => value,
+ }));
+@@ -56,6 +68,31 @@ function box(html: string) {
+   };
+ }
+ 
++describe("PeerReceiptLine", () => {
++  it("draws the synced-peer thread with its channel theme accent bar on the left", () => {
++    const html = renderToStaticMarkup(
++      createElement(PeerReceiptLine, {
++        peerBotId: "bot-life",
++        peerBotName: "生活助理",
++        bot: {
++          id: "bot-life",
++          name: "生活助理",
++          color: "#D9508A",
++          channelTheme: "rose",
++          channelGlyph: "home",
++        } as never,
++        color: "#D9508A",
++        count: 3,
++        direction: "received",
++        actionProps: {},
++      }),
++    );
++    expect(html).toContain('data-testid="peer-receipt-accent"');
++    expect(html).toContain("#A32E62");
++    expect(html).toContain("data-testid=\"peer-receipt-line\"");
++  });
++});
++
+ describe("OutgoingReceiptSlot", () => {
+   it("holds exactly the receipt's box, so the mark lands without moving the bubble", () => {
+     const slot = renderToStaticMarkup(createElement(OutgoingReceiptSlot));
+diff --git a/apps/mobile/components/thread/peer-receipt-line.tsx b/apps/mobile/components/thread/peer-receipt-line.tsx
+index 5db25ffa4..7e1c04213 100644
+--- a/apps/mobile/components/thread/peer-receipt-line.tsx
++++ b/apps/mobile/components/thread/peer-receipt-line.tsx
+@@ -6,8 +6,17 @@ import type { ReactNode } from "react";
+ import { useEffect } from "react";
+ import type { PressableProps } from "react-native";
+ import { Pressable, StyleSheet, Text, View } from "react-native";
+-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
++import Animated, {
++  useAnimatedStyle,
++  useReducedMotion,
++  useSharedValue,
++  withTiming,
++} from "react-native-reanimated";
+ import type { MobileBot } from "../../lib/api/mobile-types";
++import { channelFromBot } from "../../lib/channels/channel-model";
++import { useChannelPref } from "../../lib/channels/channel-store";
++import { channelThemeColors, nearestChannelTheme } from "../../lib/channels/channel-themes";
++import { useChannelAppearance } from "../../lib/channels/use-channel-appearance";
+ import { messagesWithLabel } from "../../lib/count-label";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+ import { ChannelAvatar } from "../channels/channel-avatar";
+@@ -39,7 +48,29 @@ export function PeerReceiptLine({
+ }) {
+   const { t } = useLingui();
+   const tokens = useMobileTokens();
++  const channelPref = useChannelPref(bot?.id);
++  const appearance = useChannelAppearance();
++  const reducedMotion = useReducedMotion();
+   const peer = peerBotName;
++  const channel = bot ? channelFromBot(bot, channelPref) : undefined;
++  const accentColor = channelThemeColors(
++    channel?.theme ?? nearestChannelTheme(color),
++    appearance,
++  ).ink;
++  const enter = useSharedValue(0);
++  useEffect(() => {
++    if (reducedMotion) {
++      enter.value = 1;
++      return;
++    }
++    // Fade in on arrival and again when another synced message joins this grouped row.
++    enter.value = 0;
++    enter.value = withTiming(1, { duration: 240 });
++  }, [count, direction, enter, peerBotId, reducedMotion]);
++  const enterStyle = useAnimatedStyle(() => ({
++    opacity: enter.value,
++    transform: [{ translateY: reducedMotion ? 0 : (1 - enter.value) * 3 }],
++  }));
+   const label =
+     count > 1
+       ? messagesWithLabel(count, peer)
+@@ -49,34 +80,41 @@ export function PeerReceiptLine({
+   const parts = splitPeerLabel(label, peerBotName);
+   const labelStyle = [styles.label, { color: tokens.mutedForeground }];
+   return (
+-    <Pressable
+-      {...actionProps}
+-      testID="peer-receipt-line"
+-      accessible
+-      accessibilityRole={onPress ? "button" : undefined}
+-      disabled={!onPress}
+-      accessibilityLabel={label}
+-      onPress={onPress}
+-      hitSlop={{ top: 6, bottom: 6 }}
+-      style={({ pressed }) => [styles.line, { opacity: pressed ? 0.6 : 1 }]}
+-    >
+-      {parts.before ? <Text style={labelStyle}>{parts.before}</Text> : null}
+-      <ChannelAvatar
+-        bot={bot}
+-        avatarSet={avatarSet}
+-        color={color}
+-        identity={peerBotId}
+-        name={peerBotName}
+-        size={18}
+-        circular
++    <Animated.View style={[styles.anchor, enterStyle]}>
++      <View
++        testID="peer-receipt-accent"
++        pointerEvents="none"
++        style={[styles.accent, { backgroundColor: accentColor }]}
+       />
+-      {parts.name ? (
+-        <Text numberOfLines={1} style={[...labelStyle, styles.name]}>
+-          {parts.name}
+-        </Text>
+-      ) : null}
+-      {parts.after ? <Text style={labelStyle}>{parts.after}</Text> : null}
+-    </Pressable>
++      <Pressable
++        {...actionProps}
++        testID="peer-receipt-line"
++        accessible
++        accessibilityRole={onPress ? "button" : undefined}
++        disabled={!onPress}
++        accessibilityLabel={label}
++        onPress={onPress}
++        hitSlop={{ top: 6, bottom: 6 }}
++        style={({ pressed }) => [styles.line, { opacity: pressed ? 0.6 : 1 }]}
++      >
++        {parts.before ? <Text style={labelStyle}>{parts.before}</Text> : null}
++        <ChannelAvatar
++          bot={bot}
++          avatarSet={avatarSet}
++          color={color}
++          identity={peerBotId}
++          name={peerBotName}
++          size={18}
++          circular
++        />
++        {parts.name ? (
++          <Text numberOfLines={1} style={[...labelStyle, styles.name]}>
++            {parts.name}
++          </Text>
++        ) : null}
++        {parts.after ? <Text style={labelStyle}>{parts.after}</Text> : null}
++      </Pressable>
++    </Animated.View>
+   );
+ }
+ 
+@@ -190,6 +228,16 @@ export function OutgoingSendingStatus({
+ }
+ 
+ const styles = StyleSheet.create({
++  anchor: { width: "100%", position: "relative", justifyContent: "center" },
++  accent: {
++    position: "absolute",
++    left: 12,
++    top: "50%",
++    marginTop: -10,
++    width: 3,
++    height: 20,
++    borderRadius: 1.5,
++  },
+   line: {
+     width: "100%",
+     paddingVertical: 4,
+diff --git a/apps/mobile/components/thread/thread-workspace-bar.test.tsx b/apps/mobile/components/thread/thread-workspace-bar.test.tsx
+index 1b659f697..9b203ddae 100644
+--- a/apps/mobile/components/thread/thread-workspace-bar.test.tsx
++++ b/apps/mobile/components/thread/thread-workspace-bar.test.tsx
+@@ -51,7 +51,17 @@ vi.mock("../native/glass-surface", () => ({
+ vi.mock("../native/chat-glyph", () => ({
+   ChatGlyph: (props: { name: string }) => createElement("span", { "data-symbol": props.name }),
+ }));
+-vi.mock("react-native-reanimated", () => ({}));
++vi.mock("react-native-reanimated", () => ({
++  default: {
++    View: (props: { children?: ReactNode; style?: unknown; testID?: string }) =>
++      createElement("div", { "data-testid": props.testID }, props.children),
++  },
++  useSharedValue: (value: number) => ({ value }),
++  useReducedMotion: () => false,
++  useAnimatedStyle: (style: () => object) => style(),
++  withTiming: (value: number) => value,
++  withSpring: (value: number) => value,
++}));
+ vi.mock("../native/native-symbol", () => ({
+   NativeSymbol: (props: { ios: string }) => createElement("span", { "data-symbol": props.ios }),
+ }));
+diff --git a/apps/mobile/components/thread/thread-workspace-bar.tsx b/apps/mobile/components/thread/thread-workspace-bar.tsx
+index bc9265146..165097acc 100644
+--- a/apps/mobile/components/thread/thread-workspace-bar.tsx
++++ b/apps/mobile/components/thread/thread-workspace-bar.tsx
+@@ -2,13 +2,14 @@ import { ph } from "@lingui/core/macro";
+ import { useLingui } from "@lingui/react/macro";
+ import { chatPalette, duetWorkspaceTokens } from "@rakazo/ui-tokens";
+ import { memo, useMemo } from "react";
+-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
++import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+ import type { PinnedWorkspacePage } from "../../lib/make/pinned-workspace-pages";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+ import { WORKSPACE_GAP, WORKSPACE_HEIGHT } from "../../lib/thread/scroll/history-bar";
+ import { ChatGlyph } from "../native/chat-glyph";
+ import { GlassSurface } from "../native/glass-surface";
+ import { NativeSymbol } from "../native/native-symbol";
++import { PressScale } from "../press-scale";
+ 
+ export type ThreadWorkspaceTab = "chat" | "tasks" | "code" | "make" | `page:${string}`;
+ 
+@@ -122,8 +123,10 @@ export const ThreadWorkspaceBar = memo(function ThreadWorkspaceBar({
+             const selected = activeTab === tab;
+             const filled = selected && (tab === "chat" || tab === "code");
+             return (
+-              <Pressable
++              <PressScale
+                 key={tab}
++                containerStyle={styles.tabSlot}
++                scaleTo={0.93}
+                 accessibilityRole="button"
+                 accessibilityLabel={label}
+                 accessibilityState={{ selected }}
+@@ -145,7 +148,7 @@ export const ThreadWorkspaceBar = memo(function ThreadWorkspaceBar({
+                     <View style={[styles.badgeDot, { backgroundColor: duet.unreadWave }]} />
+                   ) : null}
+                 </View>
+-              </Pressable>
++              </PressScale>
+             );
+           })}
+           {pinnedPages.map((pinned, index) => {
+@@ -153,8 +156,10 @@ export const ThreadWorkspaceBar = memo(function ThreadWorkspaceBar({
+             const palette = duet.makeKinds[pinned.kind];
+             const monogram = monograms[index] ?? String(index + 1);
+             return (
+-              <Pressable
++              <PressScale
+                 key={pinned.id}
++                containerStyle={styles.tabSlot}
++                scaleTo={0.93}
+                 accessibilityRole="button"
+                 accessibilityLabel={t`${ph({ title: pinned.title })} page`}
+                 accessibilityState={{ selected }}
+@@ -198,7 +203,7 @@ export const ThreadWorkspaceBar = memo(function ThreadWorkspaceBar({
+                     {monogram}
+                   </Text>
+                 </View>
+-              </Pressable>
++              </PressScale>
+             );
+           })}
+         </View>
+@@ -215,7 +220,9 @@ export const ThreadWorkspaceBar = memo(function ThreadWorkspaceBar({
+             borderColor: showPip ? duet.unreadWave : duet.starterCardBorder,
+           }}
+         >
+-          <Pressable
++          <PressScale
++            containerStyle={styles.accessorySlot}
++            scaleTo={0.94}
+             accessibilityRole="button"
+             accessibilityLabel={
+               codeCompose
+@@ -258,7 +265,7 @@ export const ThreadWorkspaceBar = memo(function ThreadWorkspaceBar({
+                 <View style={[styles.pipDot, { backgroundColor: duet.unreadWave }]} />
+               ) : null}
+             </View>
+-          </Pressable>
++          </PressScale>
+         </GlassSurface>
+       ) : null}
+     </View>
+@@ -294,9 +301,9 @@ const styles = StyleSheet.create({
+     padding: 3,
+     gap: 1,
+   },
++  tabSlot: { flex: 1, minWidth: 0 },
+   tab: {
+-    flex: 1,
+-    minWidth: 0,
++    width: "100%",
+     height: 50,
+     borderRadius: 25,
+     borderCurve: "continuous",
+@@ -361,6 +368,11 @@ const styles = StyleSheet.create({
+     height: 52,
+     borderRadius: 26,
+   },
++  accessorySlot: {
++    width: WORKSPACE_HEIGHT,
++    height: WORKSPACE_HEIGHT,
++    borderRadius: 30,
++  },
+   accessoryButton: {
+     width: WORKSPACE_HEIGHT,
+     height: WORKSPACE_HEIGHT,
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index ef0034f4d..09d2d5bd3 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.8");
+-    expect(app.ios.buildNumber).toBe("82");
++    expect(app.version).toBe("1.1.9");
++    expect(app.ios.buildNumber).toBe("83");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(
+diff --git a/apps/mobile/lib/thread/avatar-progress.test.ts b/apps/mobile/lib/thread/avatar-progress.test.ts
+index 87c2d3876..c08493e93 100644
+--- a/apps/mobile/lib/thread/avatar-progress.test.ts
++++ b/apps/mobile/lib/thread/avatar-progress.test.ts
+@@ -5,10 +5,13 @@ import type { AvatarProgressTask, AvatarTaskSnapshot } from "./avatar-progress";
+ import {
+   avatarMilestoneTime,
+   avatarRingBadgeCount,
++  avatarRingMotion,
+   avatarRingPalette,
+   avatarRingProgress,
++  avatarTasksForChannel,
+   collectAvatarTasks,
+   crossChannelAvatarTask,
++  crossChannelOtherTaskCount,
+   mergeAvatarTasks,
+ } from "./avatar-progress";
+ 
+@@ -579,3 +582,54 @@ describe("mergeAvatarTasks (Build 82)", () => {
+     expect(fallback[0]?.channel?.isMain).toBe(true);
+   });
+ });
++
++describe("Build 83 channel scoping and ring motion", () => {
++  const channelTask = (
++    id: string,
++    botId: string,
++    isMain: boolean,
++    statusKey: AvatarProgressTask["statusKey"] = "running",
++  ): AvatarProgressTask => ({
++    id,
++    title: id,
++    statusKey,
++    milestones: [],
++    channel: { botId, name: botId, isMain },
++    source: "cross_channel",
++  });
++
++  it("keeps only the current channel's tasks behind the avatar ring", () => {
++    const own = channelTask("own", "bot-main", true);
++    const other = channelTask("other", "bot-life", false);
++    const unstamped: AvatarProgressTask = {
++      id: "local",
++      title: "local",
++      statusKey: "running",
++      milestones: [],
++      source: "run",
++    };
++    expect(avatarTasksForChannel([other, own, unstamped], { botId: "bot-main", isMain: true })).toEqual([
++      own,
++      unstamped,
++    ]);
++    expect(avatarTasksForChannel([other], { botId: "bot-main", isMain: true })).toEqual([]);
++  });
++
++  it("counts only tasks outside the current channel for the drawer badge, using the capped total", () => {
++    const own = channelTask("own", "bot-main", true);
++    const other = channelTask("other", "bot-life", false);
++    expect(crossChannelOtherTaskCount([own, other], { botId: "bot-main", isMain: true })).toBe(1);
++    expect(crossChannelOtherTaskCount([own], { botId: "bot-main", isMain: true }, 9)).toBe(8);
++    expect(crossChannelOtherTaskCount([other], { botId: "bot-main", isMain: true }, 1)).toBe(1);
++  });
++
++  it("uses the warm waiting motion only when every task waits for the person", () => {
++    const waiting = channelTask("w", "bot-main", true, "waiting_input");
++    const takeover = channelTask("t", "bot-main", true, "waiting_takeover");
++    const running = channelTask("r", "bot-main", true, "running");
++    expect(avatarRingMotion([waiting, takeover])).toBe("waiting");
++    expect(avatarRingMotion([waiting, running])).toBe("running");
++    expect(avatarRingPalette("light", "waiting").arcEnd).toBe("#E28A1E");
++    expect(avatarRingPalette("dark", "waiting").arcEnd).toBe("#F2A03D");
++  });
++});
+diff --git a/apps/mobile/lib/thread/avatar-progress.ts b/apps/mobile/lib/thread/avatar-progress.ts
+index 0293fde2c..5952211ab 100644
+--- a/apps/mobile/lib/thread/avatar-progress.ts
++++ b/apps/mobile/lib/thread/avatar-progress.ts
+@@ -22,6 +22,9 @@ import { frontDeskStep, latestHelperRows } from "../ledger-tasks";
+  */
+ export type AvatarTaskStatusKey = "running" | "queued" | "waiting_input" | "waiting_takeover";
+ 
++/** Build 83: the ring's motion language — active work spins/pulses, waiting work breathes warm. */
++export type AvatarRingMotion = "running" | "waiting";
++
+ /** Build 82: the channel a task belongs to, for the source badge on the cross-channel sheet. */
+ export type AvatarTaskChannel = {
+   botId: string;
+@@ -411,6 +414,49 @@ export function collectAvatarTasks(
+   return tasks;
+ }
+ 
++/**
++ * Build 83: all waiting tasks breathe in the warm amber waiting language; any running or queued
++ * task keeps the active language so the ring never tells the person to wait when work is moving.
++ */
++export function avatarRingMotion(tasks: readonly AvatarProgressTask[]): AvatarRingMotion {
++  if (tasks.length === 0) return "running";
++  return tasks.some((task) => task.statusKey === "running" || task.statusKey === "queued")
++    ? "running"
++    : "waiting";
++}
++
++/** Build 83: true when a task belongs to the channel currently on screen. */
++export function avatarTaskInChannel(
++  task: AvatarProgressTask,
++  channel: Pick<AvatarTaskChannel, "botId" | "isMain"> | undefined,
++): boolean {
++  if (!channel || !task.channel) return true;
++  if (task.channel.botId === channel.botId) return true;
++  return Boolean(channel.isMain && task.channel.isMain);
++}
++
++/** Build 83: only the current channel's tasks may drive its avatar ring. */
++export function avatarTasksForChannel(
++  tasks: readonly AvatarProgressTask[],
++  channel: Pick<AvatarTaskChannel, "botId" | "isMain"> | undefined,
++): AvatarProgressTask[] {
++  if (!channel) return [...tasks];
++  return tasks.filter((task) => avatarTaskInChannel(task, channel));
++}
++
++/** Build 83: how many active tasks live outside the current channel, for the drawer badge. */
++export function crossChannelOtherTaskCount(
++  remoteTasks: readonly AvatarProgressTask[],
++  channel: Pick<AvatarTaskChannel, "botId" | "isMain"> | undefined,
++  totalCount?: number,
++): number {
++  if (!channel) return typeof totalCount === "number" ? Math.max(remoteTasks.length, totalCount) : remoteTasks.length;
++  const inside = remoteTasks.filter((task) => avatarTaskInChannel(task, channel)).length;
++  const outside = remoteTasks.length - inside;
++  if (typeof totalCount !== "number") return outside;
++  return Math.max(outside, Math.max(0, totalCount - inside));
++}
++
+ /**
+  * The ring's filled share: only when there is exactly one task in progress and it reports real
+  * `completedCount / totalCount` (Build 82). With several cross-channel tasks running the ring
+@@ -601,7 +647,29 @@ export function mergeAvatarTasks(
+   return merged;
+ }
+ 
+-export function avatarRingPalette(appearance: "light" | "dark") {
++export function avatarRingPalette(
++  appearance: "light" | "dark",
++  motion: AvatarRingMotion = "running",
++) {
++  if (motion === "waiting") {
++    return appearance === "dark"
++      ? {
++          arcStart: "#FFC267",
++          arcEnd: "#F2A03D",
++          track: "rgba(255, 190, 92, 0.22)",
++          glow: "rgba(255, 184, 77, 0.32)",
++          badgeBg: "#F2A94D",
++          badgeInk: "#2A1804",
++        }
++      : {
++          arcStart: "#F7B955",
++          arcEnd: "#E28A1E",
++          track: "rgba(226, 138, 30, 0.18)",
++          glow: "rgba(240, 161, 50, 0.24)",
++          badgeBg: "#E79A2E",
++          badgeInk: "#FFFFFF",
++        };
++  }
+   return appearance === "dark"
+     ? {
+         arcStart: "#FF9B7E",

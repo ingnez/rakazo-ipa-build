@@ -1280,6 +1280,21 @@ grep -Fq 'msgstr "工作中 · {count}"' packages/i18n/locales/zh-CN/messages.po
 grep -Fq 'msgstr "已运行 {count} 条命令"' packages/i18n/locales/zh-CN/messages.po
 grep -Fq 'msgstr "目录默认"' packages/i18n/locales/zh-CN/messages.po
 grep -Fq 'msgstr "超高"' packages/i18n/locales/zh-CN/messages.po
+grep -Fq 'export function threadResumeKind(' apps/mobile/lib/pig-code/activity.ts
+grep -Fq 'threadResumeKind(thread?.status, previewSteps)' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'const CONTINUE_PROMPT = "继续";' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'resume.run(codeTask({ threadId: thread.threadId }, CONTINUE_PROMPT, newClientId()));' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'pig-code-resume-bar' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'pig-code-resume-status' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'pig-code-resume-button' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'ios={resumeKind === "failed" ? "arrow.clockwise" : "play.fill"}' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'android={resumeKind === "failed" ? "refresh" : "play"}' apps/mobile/components/pig-code/thread-sheet.tsx
+grep -Fq 'shows Continue on an interrupted thread' apps/mobile/components/pig-code/thread-sheet.test.tsx
+grep -Fq 'shows Retry on a failed thread' apps/mobile/components/pig-code/thread-sheet.test.tsx
+grep -Fq 'msgstr "已中断"' packages/i18n/locales/zh-CN/messages.po
+grep -Fq 'msgstr "执行失败"' packages/i18n/locales/zh-CN/messages.po
+grep -Fq 'msgstr "已中斷"' packages/i18n/locales/zh-TW/messages.po
+grep -Fq 'msgstr "執行失敗"' packages/i18n/locales/zh-TW/messages.po
 # Stage 62 (Build 51) follows public helper steps after the foreground reply.
 grep -Fq 'publicHelperCaption(runningTasks, botId, snap.messages)' apps/mobile/components/thread/thread-screen.tsx
 grep -Fq 'card?.progressState?.currentAction' apps/mobile/lib/thread/duet-status.ts

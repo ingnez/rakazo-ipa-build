@@ -1135,10 +1135,27 @@ index 9280cf9a..cb62d82a 100644
 -  reset: { ...typeScale.footnote, textAlign: "center", fontVariant: ["tabular-nums"] },
  });
 diff --git a/apps/mobile/components/pig-code/thread-sheet.test.tsx b/apps/mobile/components/pig-code/thread-sheet.test.tsx
-index 526525ac..8017595a 100644
+index 526525ac..70474fb6 100644
 --- a/apps/mobile/components/pig-code/thread-sheet.test.tsx
 +++ b/apps/mobile/components/pig-code/thread-sheet.test.tsx
-@@ -65,6 +65,7 @@ vi.mock("react-native", async () => {
+@@ -8,6 +8,16 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
+ 
+ const keyboard = vi.hoisted(() => ({ height: 0, progress: 0 }));
+ const dismiss = vi.hoisted(() => vi.fn());
++type SubmitTask = { threadId?: string; message?: string; clientRequestId?: string };
++const api = vi.hoisted(() => ({
++  submit: vi.fn<(task: SubmitTask, send?: unknown) => Promise<{ threadId: string }>>(async () => ({
++    threadId: "thread:a",
++  })),
++}));
++const refresh = vi.hoisted(() => ({
++  preview: vi.fn(async () => ({ data: undefined })),
++  threads: vi.fn(async () => ({ data: undefined })),
++}));
+ 
+ const flattenStyle = (style: unknown): Record<string, unknown> => {
+   if (!style) return {};
+@@ -65,6 +75,7 @@ vi.mock("react-native", async () => {
      Image: host("img"),
      Keyboard: { dismiss },
      Modal: host("div"),
@@ -1146,7 +1163,7 @@ index 526525ac..8017595a 100644
      Pressable: host("button"),
      ScrollView: host("div"),
      Share: { share: vi.fn(async () => undefined) },
-@@ -115,7 +116,13 @@ vi.mock("react-native-reanimated", async () => {
+@@ -115,7 +126,13 @@ vi.mock("react-native-reanimated", async () => {
            children,
          ),
      },
@@ -1160,10 +1177,63 @@ index 526525ac..8017595a 100644
    };
  });
  
-@@ -164,16 +171,19 @@ vi.mock("../../lib/query/query", () => ({
-     run: vi.fn(),
+@@ -140,6 +157,9 @@ vi.mock("../../lib/native/native", () => ({
+     starterCardSurface: "#ffffff",
+     starterCardBorder: "#dddddd",
+     workspaceInactiveInk: "#666666",
++    composerSurface: "#ffffff",
++    primaryActionFill: "#1A1918",
++    primaryActionInk: "#ffffff",
    }),
  }));
+ vi.mock("../../lib/pig-code/client", () => {
+@@ -152,28 +172,55 @@ vi.mock("../../lib/pig-code/client", () => {
+       attachmentBytes: () => request("attachmentBytes"),
+       interruptThread: vi.fn(),
+       archiveThread: vi.fn(),
++      submit: api.submit,
+     },
+   };
+ });
+-vi.mock("../../lib/query/query", () => ({
+-  useSave: () => ({
+-    pending: false,
+-    error: null,
+-    input: null,
+-    reset: vi.fn(),
+-    run: vi.fn(),
+-  }),
++vi.mock("../../lib/query/query", async () => {
++  const React = await import("react");
++  type FakeSaveOptions = {
++    save: (input: unknown, send: unknown) => Promise<unknown>;
++    onSaved?: (saved: unknown, input: unknown) => unknown;
++    onFailed?: (error: Error, input: unknown) => unknown;
++  };
++  const useFakeSave = (options: FakeSaveOptions) => {
++    const [pending, setPending] = React.useState(false);
++    const inFlight = React.useRef(false);
++    const run = (input: unknown) => {
++      if (inFlight.current) return;
++      inFlight.current = true;
++      setPending(true);
++      void options.save(input, vi.fn()).then(
++        (saved) => {
++          inFlight.current = false;
++          setPending(false);
++          options.onSaved?.(saved, input);
++        },
++        (error: Error) => {
++          inFlight.current = false;
++          setPending(false);
++          options.onFailed?.(error, input);
++        },
++      );
++    };
++    return { pending, error: null, input: null, reset: vi.fn(), run };
++  };
++  return { useSave: useFakeSave };
++});
 +const preview = vi.hoisted(() => ({
 +  data: {
 +    messages: [
@@ -1171,9 +1241,10 @@ index 526525ac..8017595a 100644
 +      { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
 +    ],
 +  } as Record<string, unknown>,
-+}));
+ }));
  vi.mock("../../lib/query/screen-query", () => ({
-   useScreenQuery: () => ({
+-  useScreenQuery: () => ({
++  useScreenQuery: (read: { queryKey?: unknown[] }) => ({
      isPending: false,
      isError: false,
 -    data: {
@@ -1183,13 +1254,17 @@ index 526525ac..8017595a 100644
 -      ],
 -    },
 +    data: preview.data,
++    refetch: read?.queryKey?.[0] === "threads" ? refresh.threads : refresh.preview,
    }),
  }));
  vi.mock("../bottom-fade", () => ({ BottomFade: () => null }));
-@@ -203,6 +213,12 @@ beforeEach(() => {
+@@ -203,6 +250,15 @@ beforeEach(() => {
    keyboard.height = 0;
    keyboard.progress = 0;
    dismiss.mockReset();
++  api.submit.mockClear();
++  refresh.preview.mockClear();
++  refresh.threads.mockClear();
 +  preview.data = {
 +    messages: [
 +      { role: "user", text: "Check the build", updatedAt: "2026-02-01T00:00:00Z" },
@@ -1199,7 +1274,7 @@ index 526525ac..8017595a 100644
  });
  
  afterEach(async () => {
-@@ -231,11 +247,11 @@ const status = {
+@@ -231,11 +287,11 @@ const status = {
    diskFreeBytes: null,
  };
  
@@ -1213,7 +1288,7 @@ index 526525ac..8017595a 100644
          status={status as never}
          onClose={vi.fn()}
        />,
-@@ -290,3 +306,140 @@ it("lifts the composer dock exactly above the keyboard and drops it back to the
+@@ -290,3 +346,256 @@ it("lifts the composer dock exactly above the keyboard and drops it back to the
    // No Keyboard.dismiss churn from re-rendering while the keyboard moves.
    expect(dismiss).not.toHaveBeenCalled();
  });
@@ -1354,19 +1429,146 @@ index 526525ac..8017595a 100644
 +  await renderSheet({ ...thread, status: "completed" });
 +  expect(container.querySelector('[data-testid="pig-code-working-dots"]')).toBeNull();
 +});
++
++function deferred<T>() {
++  let resolve!: (value: T) => void;
++  const promise = new Promise<T>((fulfilled) => {
++    resolve = fulfilled;
++  });
++  return { promise, resolve };
++}
++
++async function renderFreshSheet(customThread: Record<string, unknown> = thread) {
++  await act(async () => root.unmount());
++  container = document.createElement("div");
++  root = createRoot(container);
++  await renderSheet(customThread);
++}
++
++it("shows Continue on an interrupted thread and submits 继续 with a guard against double taps", async () => {
++  const pendingSubmit = deferred<{ threadId: string }>();
++  api.submit.mockImplementationOnce(() => pendingSubmit.promise);
++  await renderSheet({ ...thread, status: "interrupted" });
++  expect(container.querySelector('[data-testid="pig-code-resume-status"]')?.textContent).toBe(
++    "Interrupted",
++  );
++  const button = container.querySelector(
++    '[data-testid="pig-code-resume-button"]',
++  ) as HTMLButtonElement;
++  expect(button).not.toBeNull();
++  expect(button.textContent).toContain("Continue");
++  expect(button.disabled).toBe(false);
++
++  await act(async () => button.click());
++  expect(api.submit).toHaveBeenCalledTimes(1);
++  const task = api.submit.mock.calls[0]![0];
++  expect(task).toMatchObject({ threadId: "thread:a", message: "继续" });
++  expect(task.clientRequestId).toMatch(/\S+/);
++
++  const pendingButton = container.querySelector(
++    '[data-testid="pig-code-resume-button"]',
++  ) as HTMLButtonElement;
++  expect(pendingButton.disabled).toBe(true);
++  await act(async () => pendingButton.click());
++  expect(api.submit).toHaveBeenCalledTimes(1);
++
++  await act(async () => {
++    pendingSubmit.resolve({ threadId: "thread:a" });
++    await pendingSubmit.promise;
++  });
++  await act(async () => {});
++  expect(refresh.preview).toHaveBeenCalled();
++  expect(refresh.threads).toHaveBeenCalled();
++  expect(container.querySelector('[data-testid="pig-code-resume-bar"]')).toBeNull();
++  expect(container.querySelector('[data-testid="pig-code-working-dots"]')).not.toBeNull();
++});
++
++it("shows Retry on a failed thread", async () => {
++  await renderSheet({ ...thread, status: "failed" });
++  expect(container.querySelector('[data-testid="pig-code-resume-status"]')?.textContent).toBe(
++    "Execution failed",
++  );
++  const button = container.querySelector(
++    '[data-testid="pig-code-resume-button"]',
++  ) as HTMLButtonElement;
++  expect(button.textContent).toContain("Retry");
++  await act(async () => button.click());
++  expect(api.submit).toHaveBeenCalledTimes(1);
++  expect(api.submit.mock.calls[0]![0]).toMatchObject({ threadId: "thread:a", message: "继续" });
++});
++
++it("does not show the resume bar while running or after completion", async () => {
++  await renderSheet({ ...thread, status: "running" });
++  expect(container.querySelector('[data-testid="pig-code-resume-bar"]')).toBeNull();
++  await renderFreshSheet({ ...thread, status: "completed" });
++  expect(container.querySelector('[data-testid="pig-code-resume-bar"]')).toBeNull();
++});
++
++it("shows Continue when a terminal failed status step says the run was interrupted", async () => {
++  preview.data = {
++    messages: [
++      { role: "user", text: "Check the build", updatedAt: "2026-02-01T00:00:00Z" },
++      { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++    ],
++    steps: [
++      {
++        id: "s1",
++        kind: "status",
++        status: "failed",
++        title: "Interrupted",
++        detail: "Stopped by user",
++      },
++    ],
++  };
++  await renderSheet({ ...thread, status: "completed" });
++  expect(container.querySelector('[data-testid="pig-code-resume-status"]')?.textContent).toBe(
++    "Interrupted",
++  );
++  expect(container.querySelector('[data-testid="pig-code-resume-button"]')?.textContent).toContain(
++    "Continue",
++  );
++});
++
++it("hides the one-tap action when the thread cannot send and shows the notice on failure", async () => {
++  await renderSheet({ ...thread, status: "interrupted", canSend: false });
++  expect(container.querySelector('[data-testid="pig-code-resume-bar"]')).not.toBeNull();
++  expect(container.querySelector('[data-testid="pig-code-resume-button"]')).toBeNull();
++
++  api.submit.mockImplementationOnce(async () => {
++    throw new Error("offline");
++  });
++  await renderFreshSheet({ ...thread, status: "failed" });
++  const button = container.querySelector(
++    '[data-testid="pig-code-resume-button"]',
++  ) as HTMLButtonElement;
++  await act(async () => button.click());
++  await act(async () => {});
++  expect(container.textContent).toContain("Send unconfirmed. Check the thread or retry.");
++});
 diff --git a/apps/mobile/components/pig-code/thread-sheet.tsx b/apps/mobile/components/pig-code/thread-sheet.tsx
-index 85f3a55d..f3be623f 100644
+index 85f3a55d..8426940e 100644
 --- a/apps/mobile/components/pig-code/thread-sheet.tsx
 +++ b/apps/mobile/components/pig-code/thread-sheet.tsx
-@@ -21,6 +21,7 @@ import { useDateLocale } from "../../lib/i18n/i18n";
+@@ -1,5 +1,6 @@
+ import { useLingui } from "@lingui/react/macro";
+ import type { PigCodeAttachment } from "@rakazo/contracts";
++import { newClientId } from "@rakazo/core";
+ import { chatPalette, fontWeight, typeScale } from "@rakazo/ui-tokens";
+ import * as Clipboard from "expo-clipboard";
+ import { useEffect, useRef, useState } from "react";
+@@ -21,17 +22,21 @@ import { useDateLocale } from "../../lib/i18n/i18n";
  import { formatActivityRelativeTime } from "../../lib/inbox/activity";
  import { hapticSelection } from "../../lib/native/haptics";
  import { useDuetTokens, useMobileTokens } from "../../lib/native/native";
 +import type { CodeThreadSettings } from "../../lib/pig-code/activity";
++import { threadResumeKind } from "../../lib/pig-code/activity";
  import type { CodeModelCatalog } from "../../lib/pig-code/catalog";
  import type { CodeProject, CodeThread } from "../../lib/pig-code/client";
  import { pigCodeApi } from "../../lib/pig-code/client";
-@@ -30,8 +31,10 @@ import { codeAgentLabel, threadState } from "../../lib/pig-code/model";
+ import type { CustomProvider } from "../../lib/pig-code/custom-providers";
+ import type { CodeStatus } from "../../lib/pig-code/model";
+-import { codeAgentLabel, threadState } from "../../lib/pig-code/model";
++import { codeAgentLabel, codeTask, threadState } from "../../lib/pig-code/model";
  import { subscribeAppState } from "../../lib/platform/app-foreground";
  import { useSave } from "../../lib/query/query";
  import { useScreenQuery } from "../../lib/query/screen-query";
@@ -1377,7 +1579,34 @@ index 85f3a55d..f3be623f 100644
  import {
    PIG_CODE_HEADER_HEIGHT,
    PigCodeHeader,
-@@ -296,6 +299,7 @@ export function CodeThreadSheet({
+@@ -45,8 +50,17 @@ import { PigCodeProviderIcon } from "./provider-icon";
+ /** While a thread is running (or a just-sent reply is awaited), poll every 1.8s. */
+ export const PIG_CODE_SYNC_INTERVAL_MS = 1800;
+ const ACTIVE_THREAD_STATUSES = new Set(["running", "starting", "preparing", "queued", "waiting"]);
+-const FINISHED_THREAD_STATUSES = new Set(["idle", "completed", "failed"]);
++const FINISHED_THREAD_STATUSES = new Set([
++  "idle",
++  "completed",
++  "failed",
++  "interrupted",
++  "cancelled",
++  "stopped",
++]);
+ const AWAIT_REPLY_TIMEOUT_MS = 20_000;
++/** The follow-up a one-tap Resume / Retry sends to the same T3 thread. */
++const CONTINUE_PROMPT = "继续";
+ 
+ export function isActiveThreadStatus(status: string | null | undefined) {
+   return !!status && ACTIVE_THREAD_STATUSES.has(status);
+@@ -264,6 +278,7 @@ export function CodeThreadSheet({
+ }) {
+   const { t } = useLingui();
+   const tokens = chatPalette(useMobileTokens());
++  const duet = useDuetTokens();
+   const insets = useSafeAreaInsets();
+   const project = "project" in target ? target.project : undefined;
+   // Build 78: the floating composer follows the system keyboard's own frames (including the Sogou
+@@ -296,6 +311,7 @@ export function CodeThreadSheet({
    const [notice, setNotice] = useState<string | null>(null);
    const [composerHeight, setComposerHeight] = useState(82);
    const [awaitingReply, setAwaitingReply] = useState(false);
@@ -1385,7 +1614,7 @@ index 85f3a55d..f3be623f 100644
    const awaitingSinceRef = useRef<number | null>(null);
    const wasActiveRef = useRef(false);
    const locale = useDateLocale();
-@@ -317,6 +321,28 @@ export function CodeThreadSheet({
+@@ -317,6 +333,32 @@ export function CodeThreadSheet({
    const { refetch: refetchPreview } = previewQuery;
    const { refetch: refetchThreads } = threadsQuery;
    const messages = previewQuery.data?.messages ?? [];
@@ -1394,6 +1623,10 @@ index 85f3a55d..f3be623f 100644
 +  const previewRunElapsedMs = previewQuery.data?.runElapsedMs ?? null;
 +  const hasActivity =
 +    previewSteps.length > 0 || previewRunStartedAt != null || previewRunElapsedMs != null;
++  // Build 80: a stopped or failed run offers a one-tap Resume / Retry at the message tail.
++  const resumeKind = threadResumeKind(thread?.status, previewSteps);
++  const bridgeReady = !!(status?.online && status.t3Online && status.writeEnabled);
++  const canResume = !!thread?.canSend && bridgeReady;
 +  const lastAssistantIndex = (() => {
 +    for (let index = messages.length - 1; index >= 0; index -= 1) {
 +      if (messages[index]?.role === "assistant") return index;
@@ -1414,7 +1647,68 @@ index 85f3a55d..f3be623f 100644
  
    // Keep the open session in step with the polled thread list (status, title, canSend…).
    useEffect(() => {
-@@ -605,83 +631,121 @@ export function CodeThreadSheet({
+@@ -401,6 +443,30 @@ export function CodeThreadSheet({
+       setArchiveNotice(t`Could not stop this thread. Try again.`);
+     },
+   });
++  const resume = useSave({
++    save: pigCodeApi.submit,
++    stale: [
++      pigCodeApi.projects().queryKey,
++      pigCodeApi.threads().queryKey,
++      ...(thread
++        ? [
++            pigCodeApi.threads(thread.projectId).queryKey,
++            pigCodeApi.threadPreview(thread.threadId).queryKey,
++          ]
++        : []),
++    ],
++    onSaved() {
++      setNotice(null);
++      awaitingSinceRef.current = Date.now();
++      wasActiveRef.current = false;
++      setAwaitingReply(true);
++      void refetchPreview();
++      void refetchThreads();
++    },
++    onFailed() {
++      setNotice(t`Send unconfirmed. Check the thread or retry.`);
++    },
++  });
+   const archive = useSave({
+     save: (threadId: string, send) => pigCodeApi.archiveThread(threadId, send),
+     stale: [
+@@ -427,6 +493,12 @@ export function CodeThreadSheet({
+       setArchiveNotice(t`Could not archive this thread. Try again.`);
+     },
+   });
++  const resumeThread = () => {
++    if (!thread || !canResume || resume.pending) return;
++    hapticSelection();
++    resume.reset();
++    resume.run(codeTask({ threadId: thread.threadId }, CONTINUE_PROMPT, newClientId()));
++  };
+   const askArchive = (value: CodeThread) => {
+     setMenuOpen(false);
+     setArchiveNotice(null);
+@@ -498,6 +570,16 @@ export function CodeThreadSheet({
+   }
+ 
+   const state = threadState(thread);
++  const resumeStatusLabel =
++    resumeKind === "interrupted"
++      ? t`Interrupted`
++      : resumeKind === "stopped"
++        ? t`Stopped`
++        : resumeKind === "failed"
++          ? t`Execution failed`
++          : null;
++  const resumeActionLabel = resumeKind === "failed" ? t`Retry` : t`Continue`;
++  const showResumeBar = !!resumeKind && !activeNow && !awaitingReply;
+   return (
+     <Modal visible presentationStyle="fullScreen" animationType="slide" onRequestClose={onClose}>
+       <View style={[styles.flex, { backgroundColor: tokens.background }]}>
+@@ -605,83 +687,169 @@ export function CodeThreadSheet({
                {previewQuery.isError ? t`Could not load` : t`No messages yet`}
              </Text>
            ) : (
@@ -1492,7 +1786,7 @@ index 85f3a55d..f3be623f 100644
 -                        android="share-outline"
 -                        size={15}
 -                        color={tokens.mutedForeground}
-                       />
+-                      />
 -                    </Pressable>
 -                    <Pressable
 -                      accessibilityRole="button"
@@ -1506,7 +1800,7 @@ index 85f3a55d..f3be623f 100644
 -                        android="git-branch-outline"
 -                        size={15}
 -                        color={tokens.mutedForeground}
--                      />
+                       />
 -                    </Pressable>
 -                    {formatMessageTimestamp(message.updatedAt, locale) ? (
 -                      <Text style={[styles.elapsed, { color: tokens.mutedForeground }]}>
@@ -1600,6 +1894,54 @@ index 85f3a55d..f3be623f 100644
 +              ) : null}
 +            </>
            )}
++          {showResumeBar ? (
++            <View testID="pig-code-resume-bar" style={styles.resumeBar}>
++              <Text
++                testID="pig-code-resume-status"
++                style={[
++                  styles.resumeStatus,
++                  { color: resumeKind === "failed" ? tokens.destructive : tokens.mutedForeground },
++                ]}
++              >
++                {resumeStatusLabel}
++              </Text>
++              {canResume ? (
++                <Pressable
++                  testID="pig-code-resume-button"
++                  accessibilityRole="button"
++                  accessibilityLabel={resumeActionLabel}
++                  accessibilityState={{ disabled: resume.pending }}
++                  disabled={resume.pending}
++                  hitSlop={8}
++                  onPress={resumeThread}
++                  style={({ pressed }) => [
++                    styles.resumeButton,
++                    {
++                      backgroundColor: duet.primaryActionFill,
++                      opacity: resume.pending ? 0.6 : pressed ? 0.7 : 1,
++                    },
++                  ]}
++                >
++                  {resume.pending ? (
++                    <ActivityIndicator size="small" color={duet.primaryActionInk} />
++                  ) : (
++                    <>
++                      <NativeSymbol
++                        ios={resumeKind === "failed" ? "arrow.clockwise" : "play.fill"}
++                        android={resumeKind === "failed" ? "refresh" : "play"}
++                        size={12}
++                        weight="semibold"
++                        color={duet.primaryActionInk}
++                      />
++                      <Text style={[styles.resumeButtonLabel, { color: duet.primaryActionInk }]}>
++                        {resumeActionLabel}
++                      </Text>
++                    </>
++                  )}
++                </Pressable>
++              ) : null}
++            </View>
++          ) : null}
 +          {activeNow || awaitingReply ? (
 +            <View testID="pig-code-working-dots" style={styles.workingDotsRow}>
 +              <ActivityDots typing size={28} />
@@ -1608,7 +1950,7 @@ index 85f3a55d..f3be623f 100644
            <Animated.View
              testID="pig-code-keyboard-spacer"
              pointerEvents="none"
-@@ -706,6 +770,7 @@ export function CodeThreadSheet({
+@@ -706,6 +874,7 @@ export function CodeThreadSheet({
                projects={projects}
                catalog={catalog}
                customProviders={customProviders}
@@ -1616,7 +1958,7 @@ index 85f3a55d..f3be623f 100644
                onNotice={setNotice}
                onSent={() => {
                  awaitingSinceRef.current = Date.now();
-@@ -824,7 +889,22 @@ const styles = StyleSheet.create({
+@@ -824,8 +993,44 @@ const styles = StyleSheet.create({
      paddingVertical: 9,
    },
    userText: { ...typeScale.body, fontSize: 16, lineHeight: 23 },
@@ -1638,8 +1980,30 @@ index 85f3a55d..f3be623f 100644
 +    paddingLeft: 2,
 +  },
    actions: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 1 },
++  resumeBar: {
++    flexDirection: "row",
++    alignItems: "center",
++    justifyContent: "space-between",
++    gap: 12,
++    minHeight: 38,
++    paddingLeft: 2,
++  },
++  resumeStatus: { ...typeScale.body, fontSize: 15, fontWeight: fontWeight.medium },
++  resumeButton: {
++    flexDirection: "row",
++    alignItems: "center",
++    justifyContent: "center",
++    gap: 5,
++    minWidth: 84,
++    minHeight: 34,
++    borderRadius: 17,
++    borderCurve: "continuous",
++    paddingHorizontal: 14,
++  },
++  resumeButtonLabel: { fontSize: 14.5, fontWeight: fontWeight.semibold },
    action: { padding: 3 },
    elapsed: { fontSize: 13, fontWeight: fontWeight.medium, marginLeft: 2 },
+   dock: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 12 },
 diff --git a/apps/mobile/components/pig-code/thread-sync.test.tsx b/apps/mobile/components/pig-code/thread-sync.test.tsx
 index ae8c05f7..9e37f722 100644
 --- a/apps/mobile/components/pig-code/thread-sync.test.tsx
@@ -1747,10 +2111,10 @@ index 00000000..a2f56981
 +});
 diff --git a/apps/mobile/lib/pig-code/activity.test.ts b/apps/mobile/lib/pig-code/activity.test.ts
 new file mode 100644
-index 00000000..d83f19ad
+index 00000000..c782f733
 --- /dev/null
 +++ b/apps/mobile/lib/pig-code/activity.test.ts
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,151 @@
 +import { describe, expect, it } from "vitest";
 +import {
 +  buildStepGroups,
@@ -1763,6 +2127,7 @@ index 00000000..d83f19ad
 +  isWorkingStatus,
 +  stepHasDetail,
 +  threadElapsedMs,
++  threadResumeKind,
 +  threadRunStartMs,
 +  workedElapsedMs,
 +} from "./activity";
@@ -1870,13 +2235,43 @@ index 00000000..d83f19ad
 +    expect(isWorkingStatus("completed")).toBe(false);
 +    expect(isWorkingStatus(null)).toBe(false);
 +  });
++
++  it("derives the Resume / Retry state from the thread status or a failed status step", () => {
++    expect(threadResumeKind("interrupted")).toBe("interrupted");
++    expect(threadResumeKind("cancelled")).toBe("stopped");
++    expect(threadResumeKind("stopped")).toBe("stopped");
++    expect(threadResumeKind("failed")).toBe("failed");
++    expect(threadResumeKind("running")).toBeNull();
++    expect(threadResumeKind("completed")).toBeNull();
++    expect(
++      threadResumeKind("completed", [
++        { id: "c1", kind: "command", status: "failed", title: "bad", detail: "exit 1" },
++      ]),
++    ).toBeNull();
++    expect(
++      threadResumeKind("completed", [
++        {
++          id: "s1",
++          kind: "status",
++          status: "failed",
++          title: "Interrupted",
++          detail: "Stopped by user",
++        },
++      ]),
++    ).toBe("interrupted");
++    expect(
++      threadResumeKind("unknown", [
++        { id: "s2", kind: "status", status: "failed", title: "Turn failed", detail: "crash" },
++      ]),
++    ).toBe("failed");
++  });
 +});
 diff --git a/apps/mobile/lib/pig-code/activity.ts b/apps/mobile/lib/pig-code/activity.ts
 new file mode 100644
-index 00000000..19c08def
+index 00000000..7f622296
 --- /dev/null
 +++ b/apps/mobile/lib/pig-code/activity.ts
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,201 @@
 +import { ph, t } from "@lingui/core/macro";
 +import type { PigCodeStep } from "@rakazo/contracts";
 +import { useEffect, useState } from "react";
@@ -1908,6 +2303,28 @@ index 00000000..19c08def
 +
 +export function isWorkingStatus(status: string | null | undefined) {
 +  return !!status && ACTIVE_THREAD_STATUSES.includes(status);
++}
++
++/** Build 80: how a stopped or failed run ended, for the message-tail Resume / Retry bar. */
++export type ThreadResumeKind = "interrupted" | "stopped" | "failed";
++
++/**
++ * Picks the one-tap Resume / Retry state from the thread status, or — when the bridge only
++ * reports a generic status — from a terminal `status` step at the very end of the run (T3 posts
++ * `run_interrupt_result` as a failed status step titled `Interrupted` / `Stopped by user`).
++ */
++export function threadResumeKind(
++  status: string | null | undefined,
++  steps?: readonly PigCodeStep[],
++): ThreadResumeKind | null {
++  if (status && ACTIVE_THREAD_STATUSES.includes(status)) return null;
++  if (status === "interrupted") return "interrupted";
++  if (status === "cancelled" || status === "stopped") return "stopped";
++  if (status === "failed") return "failed";
++  const last = steps && steps.length > 0 ? steps[steps.length - 1] : undefined;
++  if (last?.kind !== "status" || last.status !== "failed") return null;
++  const text = `${last.title} ${last.detail ?? ""}`.toLowerCase();
++  return /interrupt|stopped|cancel/.test(text) ? "interrupted" : "failed";
 +}
 +
 +/** Strips the Markdown bold markers T3 leaves around planning titles (`**Planning …**`). */
@@ -2228,7 +2645,7 @@ index 81da3253..5d0a9a55 100644
    threadStart: receipt,
    threadSend: receipt,
 diff --git a/packages/i18n/locales/ar/messages.po b/packages/i18n/locales/ar/messages.po
-index 2d17a65f..8342cbbc 100644
+index 2d17a65f..4309f488 100644
 --- a/packages/i18n/locales/ar/messages.po
 +++ b/packages/i18n/locales/ar/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -2270,7 +2687,37 @@ index 2d17a65f..8342cbbc 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "المعرّف rakazo-shared والمعرّفات التي تبدأ بـ
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "توسيع"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "المعرّف rakazo-shared والمعرّفات التي تبدأ بـ
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -2281,7 +2728,31 @@ index 2d17a65f..8342cbbc 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -2309,7 +2780,7 @@ index 2d17a65f..8342cbbc 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/de/messages.po b/packages/i18n/locales/de/messages.po
-index 3b8bde2b..e49c080e 100644
+index 3b8bde2b..084181d2 100644
 --- a/packages/i18n/locales/de/messages.po
 +++ b/packages/i18n/locales/de/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -2351,7 +2822,37 @@ index 3b8bde2b..e49c080e 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared und IDs, die mit bot- beginnen, sind für Pig Bot reservie
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "Erweitern"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-shared und IDs, die mit bot- beginnen, sind für Pig Bot reservie
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -2362,7 +2863,31 @@ index 3b8bde2b..e49c080e 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -2390,7 +2915,7 @@ index 3b8bde2b..e49c080e 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/en/messages.po b/packages/i18n/locales/en/messages.po
-index a6e44ad8..5491dae0 100644
+index a6e44ad8..8d358ae7 100644
 --- a/packages/i18n/locales/en/messages.po
 +++ b/packages/i18n/locales/en/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -2432,7 +2957,37 @@ index a6e44ad8..5491dae0 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared and IDs starting with bot- are reserved for Pig Bot."
+@@ -6138,6 +6149,7 @@ msgstr "Context unknown"
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr "Executing"
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr "Execution failed"
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "Expand"
+@@ -12462,6 +12478,10 @@ msgstr "Interactive web mini-apps, calculators & prototypes"
+ msgid "Internal workshop on AI workflow automation"
+ msgstr "Internal workshop on AI workflow automation"
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr "Interrupted"
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-shared and IDs starting with bot- are reserved for Pig Bot."
  msgid "rakazo://pair?…"
  msgstr "rakazo://pair?…"
  
@@ -2443,7 +2998,31 @@ index a6e44ad8..5491dae0 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr "Random"
-@@ -25704,13 +25719,26 @@ msgstr "Work details"
+@@ -19208,6 +19232,7 @@ msgstr "Retrospectives"
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr "Send to selected bees"
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr "Send unconfirmed. Check the thread or retry."
+ 
+@@ -22072,6 +22098,7 @@ msgstr "Stopped"
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25704,13 +25731,26 @@ msgstr "Work details"
  msgid "Work diaries"
  msgstr "Work diaries"
  
@@ -2471,7 +3050,7 @@ index a6e44ad8..5491dae0 100644
  msgid "Working copy"
  msgstr "Working copy"
 diff --git a/packages/i18n/locales/es/messages.po b/packages/i18n/locales/es/messages.po
-index c28fe24c..f6996124 100644
+index c28fe24c..362bb1d5 100644
 --- a/packages/i18n/locales/es/messages.po
 +++ b/packages/i18n/locales/es/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -2513,7 +3092,37 @@ index c28fe24c..f6996124 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared y los ID que empiezan con bot- están reservados para Pig
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "id-exacto-del-modelo"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "Expandir"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-shared y los ID que empiezan con bot- están reservados para Pig
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -2524,7 +3133,31 @@ index c28fe24c..f6996124 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -2552,7 +3185,7 @@ index c28fe24c..f6996124 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/fr/messages.po b/packages/i18n/locales/fr/messages.po
-index b4706226..fae7e099 100644
+index b4706226..1266702b 100644
 --- a/packages/i18n/locales/fr/messages.po
 +++ b/packages/i18n/locales/fr/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -2594,7 +3227,37 @@ index b4706226..fae7e099 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared et les ID commençant par bot- sont réservés à Pig Bot.
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "Développer"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-shared et les ID commençant par bot- sont réservés à Pig Bot.
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -2605,7 +3268,31 @@ index b4706226..fae7e099 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -2633,7 +3320,7 @@ index b4706226..fae7e099 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/he/messages.po b/packages/i18n/locales/he/messages.po
-index 86e9db90..67beaec9 100644
+index 86e9db90..7d48ab50 100644
 --- a/packages/i18n/locales/he/messages.po
 +++ b/packages/i18n/locales/he/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -2675,7 +3362,37 @@ index 86e9db90..67beaec9 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared ומזהים שמתחילים ב-bot- שמורים ל-Pig
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "הרחבה"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-shared ומזהים שמתחילים ב-bot- שמורים ל-Pig
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -2686,7 +3403,31 @@ index 86e9db90..67beaec9 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -2714,7 +3455,7 @@ index 86e9db90..67beaec9 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/hi/messages.po b/packages/i18n/locales/hi/messages.po
-index 34d4ea10..e23e72b6 100644
+index 34d4ea10..14874c2d 100644
 --- a/packages/i18n/locales/hi/messages.po
 +++ b/packages/i18n/locales/hi/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -2756,7 +3497,37 @@ index 34d4ea10..e23e72b6 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared और bot- से शुरू होने वाली
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "विस्तृत करें"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-shared और bot- से शुरू होने वाली
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -2767,7 +3538,31 @@ index 34d4ea10..e23e72b6 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -2795,7 +3590,7 @@ index 34d4ea10..e23e72b6 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/id/messages.po b/packages/i18n/locales/id/messages.po
-index d22378bc..7aa6ff56 100644
+index d22378bc..beedbd19 100644
 --- a/packages/i18n/locales/id/messages.po
 +++ b/packages/i18n/locales/id/messages.po
 @@ -695,6 +695,7 @@ msgid "{hours} hours"
@@ -2837,7 +3632,37 @@ index d22378bc..7aa6ff56 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17790,6 +17801,10 @@ msgstr "rakazo-shared dan ID yang diawali bot- dicadangkan untuk Rakazo."
+@@ -6132,6 +6143,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10629,6 +10641,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "Luaskan"
+@@ -12456,6 +12472,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17790,6 +17810,10 @@ msgstr "rakazo-shared dan ID yang diawali bot- dicadangkan untuk Rakazo."
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -2848,7 +3673,31 @@ index d22378bc..7aa6ff56 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25690,13 +25705,26 @@ msgstr ""
+@@ -19202,6 +19226,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20472,6 +20497,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22066,6 +22092,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25690,13 +25717,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -2876,7 +3725,7 @@ index d22378bc..7aa6ff56 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/it/messages.po b/packages/i18n/locales/it/messages.po
-index 3e99f69e..f569ec28 100644
+index 3e99f69e..58cf0e7e 100644
 --- a/packages/i18n/locales/it/messages.po
 +++ b/packages/i18n/locales/it/messages.po
 @@ -695,6 +695,7 @@ msgid "{hours} hours"
@@ -2918,7 +3767,37 @@ index 3e99f69e..f569ec28 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17790,6 +17801,10 @@ msgstr "rakazo-shared e gli ID che iniziano con bot- sono riservati a Rakazo."
+@@ -6132,6 +6143,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10629,6 +10641,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "Espandi"
+@@ -12456,6 +12472,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17790,6 +17810,10 @@ msgstr "rakazo-shared e gli ID che iniziano con bot- sono riservati a Rakazo."
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -2929,7 +3808,31 @@ index 3e99f69e..f569ec28 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25690,13 +25705,26 @@ msgstr ""
+@@ -19202,6 +19226,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20472,6 +20497,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22066,6 +22092,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25690,13 +25717,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -2957,7 +3860,7 @@ index 3e99f69e..f569ec28 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/ja/messages.po b/packages/i18n/locales/ja/messages.po
-index c090ffa5..200fc2ba 100644
+index c090ffa5..cc14a7af 100644
 --- a/packages/i18n/locales/ja/messages.po
 +++ b/packages/i18n/locales/ja/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -2999,7 +3902,37 @@ index c090ffa5..200fc2ba 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-sharedおよびbot-で始まるIDはPig Bot用に予約されて
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "展開"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-sharedおよびbot-で始まるIDはPig Bot用に予約されて
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -3010,7 +3943,31 @@ index c090ffa5..200fc2ba 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -3038,7 +3995,7 @@ index c090ffa5..200fc2ba 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/ko/messages.po b/packages/i18n/locales/ko/messages.po
-index 7f3899dc..07e274a8 100644
+index 7f3899dc..42bbc409 100644
 --- a/packages/i18n/locales/ko/messages.po
 +++ b/packages/i18n/locales/ko/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -3080,7 +4037,37 @@ index 7f3899dc..07e274a8 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared와 bot-으로 시작하는 ID는 Pig Bot용으로 예약
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "펼치기"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-shared와 bot-으로 시작하는 ID는 Pig Bot용으로 예약
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -3091,7 +4078,31 @@ index 7f3899dc..07e274a8 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -3119,7 +4130,7 @@ index 7f3899dc..07e274a8 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/nl/messages.po b/packages/i18n/locales/nl/messages.po
-index ac0b28ac..c59f9c5a 100644
+index ac0b28ac..c7cdb492 100644
 --- a/packages/i18n/locales/nl/messages.po
 +++ b/packages/i18n/locales/nl/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -3161,7 +4172,37 @@ index ac0b28ac..c59f9c5a 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared en ID's die beginnen met bot- zijn gereserveerd voor Pig B
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "Uitklappen"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-shared en ID's die beginnen met bot- zijn gereserveerd voor Pig B
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -3172,7 +4213,31 @@ index ac0b28ac..c59f9c5a 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -3200,7 +4265,7 @@ index ac0b28ac..c59f9c5a 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/pl/messages.po b/packages/i18n/locales/pl/messages.po
-index 1dba2236..f313de61 100644
+index 1dba2236..380c5e99 100644
 --- a/packages/i18n/locales/pl/messages.po
 +++ b/packages/i18n/locales/pl/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -3242,7 +4307,37 @@ index 1dba2236..f313de61 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "Nazwy rakazo-shared i identyfikatory zaczynające się od bot- są zastr
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "dokladny-identyfikator-modelu"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "Rozwiń"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "Nazwy rakazo-shared i identyfikatory zaczynające się od bot- są zastr
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -3253,7 +4348,31 @@ index 1dba2236..f313de61 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -3281,7 +4400,7 @@ index 1dba2236..f313de61 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/pt-BR/messages.po b/packages/i18n/locales/pt-BR/messages.po
-index 147f79ab..1edc99fe 100644
+index 147f79ab..ce00c571 100644
 --- a/packages/i18n/locales/pt-BR/messages.po
 +++ b/packages/i18n/locales/pt-BR/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -3323,7 +4442,37 @@ index 147f79ab..1edc99fe 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared e IDs que começam com bot- são reservados para o Pig Bot
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "Expandir"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-shared e IDs que começam com bot- são reservados para o Pig Bot
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -3334,7 +4483,31 @@ index 147f79ab..1edc99fe 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -3362,7 +4535,7 @@ index 147f79ab..1edc99fe 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/ru/messages.po b/packages/i18n/locales/ru/messages.po
-index 67edc3a1..c3b9a8be 100644
+index 67edc3a1..146e664e 100644
 --- a/packages/i18n/locales/ru/messages.po
 +++ b/packages/i18n/locales/ru/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -3404,7 +4577,37 @@ index 67edc3a1..c3b9a8be 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared и ID, начинающиеся с bot-, зарезерв
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "Развернуть"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-shared и ID, начинающиеся с bot-, зарезерв
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -3415,7 +4618,31 @@ index 67edc3a1..c3b9a8be 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -3443,7 +4670,7 @@ index 67edc3a1..c3b9a8be 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/th/messages.po b/packages/i18n/locales/th/messages.po
-index 8ff30c60..119be9a7 100644
+index 8ff30c60..e3486448 100644
 --- a/packages/i18n/locales/th/messages.po
 +++ b/packages/i18n/locales/th/messages.po
 @@ -695,6 +695,7 @@ msgid "{hours} hours"
@@ -3485,7 +4712,37 @@ index 8ff30c60..119be9a7 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17790,6 +17801,10 @@ msgstr "rakazo-shared และ ID ที่ขึ้นต้นด้วย bo
+@@ -6132,6 +6143,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10629,6 +10641,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "ขยาย"
+@@ -12456,6 +12472,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17790,6 +17810,10 @@ msgstr "rakazo-shared และ ID ที่ขึ้นต้นด้วย bo
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -3496,7 +4753,31 @@ index 8ff30c60..119be9a7 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25690,13 +25705,26 @@ msgstr ""
+@@ -19202,6 +19226,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20472,6 +20497,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22066,6 +22092,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25690,13 +25717,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -3524,7 +4805,7 @@ index 8ff30c60..119be9a7 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/tr/messages.po b/packages/i18n/locales/tr/messages.po
-index d18776bf..45643ecf 100644
+index d18776bf..5fcdd023 100644
 --- a/packages/i18n/locales/tr/messages.po
 +++ b/packages/i18n/locales/tr/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -3566,7 +4847,37 @@ index d18776bf..45643ecf 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared ve bot- ile başlayan kimlikler Pig Bot için ayrılmışt
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "Genişlet"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-shared ve bot- ile başlayan kimlikler Pig Bot için ayrılmışt
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -3577,7 +4888,31 @@ index d18776bf..45643ecf 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -3605,7 +4940,7 @@ index d18776bf..45643ecf 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/uk/messages.po b/packages/i18n/locales/uk/messages.po
-index d343ac5f..910b73b0 100644
+index d343ac5f..131065c9 100644
 --- a/packages/i18n/locales/uk/messages.po
 +++ b/packages/i18n/locales/uk/messages.po
 @@ -696,6 +696,7 @@ msgid "{hours} hours"
@@ -3647,7 +4982,37 @@ index d343ac5f..910b73b0 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17791,6 +17802,10 @@ msgstr "rakazo-shared та ідентифікатори, що починають
+@@ -6133,6 +6144,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10630,6 +10642,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "Розгорнути"
+@@ -12457,6 +12473,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17791,6 +17811,10 @@ msgstr "rakazo-shared та ідентифікатори, що починають
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -3658,7 +5023,31 @@ index d343ac5f..910b73b0 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25691,13 +25706,26 @@ msgstr ""
+@@ -19203,6 +19227,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20473,6 +20498,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22067,6 +22093,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25691,13 +25718,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -3686,7 +5075,7 @@ index d343ac5f..910b73b0 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/vi/messages.po b/packages/i18n/locales/vi/messages.po
-index 31927203..b00f0ada 100644
+index 31927203..29082dec 100644
 --- a/packages/i18n/locales/vi/messages.po
 +++ b/packages/i18n/locales/vi/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -3728,7 +5117,37 @@ index 31927203..b00f0ada 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared và các ID bắt đầu bằng bot- được dành riêng
+@@ -6138,6 +6149,7 @@ msgstr ""
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr ""
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "Mở rộng"
+@@ -12462,6 +12478,10 @@ msgstr ""
+ msgid "Internal workshop on AI workflow automation"
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr ""
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-shared và các ID bắt đầu bằng bot- được dành riêng
  msgid "rakazo://pair?…"
  msgstr ""
  
@@ -3739,7 +5158,31 @@ index 31927203..b00f0ada 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr ""
-@@ -25696,13 +25711,26 @@ msgstr ""
+@@ -19208,6 +19232,7 @@ msgstr ""
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr ""
+ 
+@@ -22072,6 +22098,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25696,13 +25723,26 @@ msgstr ""
  msgid "Work diaries"
  msgstr ""
  
@@ -3767,7 +5210,7 @@ index 31927203..b00f0ada 100644
  msgid "Working copy"
  msgstr ""
 diff --git a/packages/i18n/locales/zh-CN/messages.po b/packages/i18n/locales/zh-CN/messages.po
-index 47b8cd92..4e0374c5 100644
+index 47b8cd92..4f2060fd 100644
 --- a/packages/i18n/locales/zh-CN/messages.po
 +++ b/packages/i18n/locales/zh-CN/messages.po
 @@ -701,6 +701,7 @@ msgid "{hours} hours"
@@ -3809,7 +5252,37 @@ index 47b8cd92..4e0374c5 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17796,6 +17807,10 @@ msgstr "rakazo-shared 和以 bot- 开头的 ID 保留给 Pig Bot 使用。"
+@@ -6138,6 +6149,7 @@ msgstr "上下文未知"
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10635,6 +10647,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr "执行中"
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr "执行失败"
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "展开"
+@@ -12462,6 +12478,10 @@ msgstr "可交互小工具、计算器与原型"
+ msgid "Internal workshop on AI workflow automation"
+ msgstr "AI 自动化工作流落地最佳实践内部分享"
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr "已中断"
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17796,6 +17816,10 @@ msgstr "rakazo-shared 和以 bot- 开头的 ID 保留给 Pig Bot 使用。"
  msgid "rakazo://pair?…"
  msgstr "rakazo://pair?…"
  
@@ -3820,7 +5293,31 @@ index 47b8cd92..4e0374c5 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr "随机"
-@@ -25704,13 +25719,26 @@ msgstr "工作进度"
+@@ -19208,6 +19232,7 @@ msgstr "复盘总结"
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20478,6 +20503,7 @@ msgid "Send to selected bees"
+ msgstr "向选中的蜜蜂发送指令"
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr "发送结果未确认，请查看线程或重试。"
+ 
+@@ -22072,6 +22098,7 @@ msgstr "已停止"
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25704,13 +25731,26 @@ msgstr "工作进度"
  msgid "Work diaries"
  msgstr "工作日记"
  
@@ -3847,7 +5344,7 @@ index 47b8cd92..4e0374c5 100644
  #: apps/mobile/app/coding/index.tsx
  msgid "Working copy"
  msgstr "工作副本"
-@@ -25853,7 +25881,7 @@ msgstr "正在撰写"
+@@ -25853,7 +25893,7 @@ msgstr "正在撰写"
  
  #: apps/mobile/lib/pig-code/catalog.ts
  msgid "XHigh"
@@ -3857,7 +5354,7 @@ index 47b8cd92..4e0374c5 100644
  #: packages/i18n/src/billing.ts
  msgid "year"
 diff --git a/packages/i18n/locales/zh-TW/messages.po b/packages/i18n/locales/zh-TW/messages.po
-index 40d4fd92..08175c4e 100644
+index 40d4fd92..103ff3b6 100644
 --- a/packages/i18n/locales/zh-TW/messages.po
 +++ b/packages/i18n/locales/zh-TW/messages.po
 @@ -702,6 +702,7 @@ msgid "{hours} hours"
@@ -3899,7 +5396,37 @@ index 40d4fd92..08175c4e 100644
  #: apps/mobile/components/thread/thread-error-notice.tsx
  #: apps/mobile/lib/thread/duet-status.ts
  msgid "Catching up…"
-@@ -17797,6 +17808,10 @@ msgstr "rakazo-shared 與以 bot- 開頭的 ID 保留給 Pig Bot 使用。"
+@@ -6139,6 +6150,7 @@ msgstr "上下文未知"
+ #: apps/mobile/app/paywall.tsx
+ #: apps/mobile/app/sign-in.tsx
+ #: apps/mobile/components/cards/secret-ask-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+ #: apps/mobile/components/thread/ask-block.tsx
+ #: apps/mobile/components/thread/link-preview-card.tsx
+@@ -10636,6 +10648,10 @@ msgstr "exact-model-id"
+ msgid "Executing"
+ msgstr "執行中"
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Execution failed"
++msgstr "執行失敗"
++
+ #: apps/web/src/pages/shell/chat/message-cards.tsx
+ msgid "Expand"
+ msgstr "展開"
+@@ -12463,6 +12479,10 @@ msgstr "可互動小工具、計算機與原型"
+ msgid "Internal workshop on AI workflow automation"
+ msgstr "AI 自動化工作流落地最佳實踐內部分享"
+ 
++#: apps/mobile/components/pig-code/thread-sheet.tsx
++msgid "Interrupted"
++msgstr "已中斷"
++
+ #: apps/mobile/components/routines/routine-schedule-editor.tsx
+ #: apps/web/src/lib/routines/cron.ts
+ msgid "Interval"
+@@ -17797,6 +17817,10 @@ msgstr "rakazo-shared 與以 bot- 開頭的 ID 保留給 Pig Bot 使用。"
  msgid "rakazo://pair?…"
  msgstr "rakazo://pair?…"
  
@@ -3910,7 +5437,31 @@ index 40d4fd92..08175c4e 100644
  #: apps/mobile/app/new-bot.tsx
  msgid "Random"
  msgstr "隨機"
-@@ -25705,13 +25720,26 @@ msgstr "工作詳情"
+@@ -19209,6 +19233,7 @@ msgstr "覆盤總結"
+ #: apps/mobile/components/launch/launch-waiting-room.tsx
+ #: apps/mobile/components/models/model-role-settings.tsx
+ #: apps/mobile/components/pig-code/pig-code-pane.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/settings/approval-settings-rows.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
+@@ -20479,6 +20504,7 @@ msgid "Send to selected bees"
+ msgstr "向選取的蜜蜂傳送指令"
+ 
+ #: apps/mobile/components/pig-code/code-composer.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ msgid "Send unconfirmed. Check the thread or retry."
+ msgstr "尚未確認送出結果，請查看執行緒或重試。"
+ 
+@@ -22073,6 +22099,7 @@ msgstr "已停止"
+ 
+ #: apps/mobile/app/computer.tsx
+ #: apps/mobile/components/computer-details-sheet.tsx
++#: apps/mobile/components/pig-code/thread-sheet.tsx
+ #: apps/mobile/components/tasks/swarm-board-sheet.tsx
+ #: apps/mobile/lib/ledger-tasks.ts
+ #: apps/mobile/lib/task-steps.ts
+@@ -25705,13 +25732,26 @@ msgstr "工作詳情"
  msgid "Work diaries"
  msgstr "工作日記"
  
@@ -3937,7 +5488,7 @@ index 40d4fd92..08175c4e 100644
  #: apps/mobile/app/coding/index.tsx
  msgid "Working copy"
  msgstr "工作副本"
-@@ -25854,7 +25882,7 @@ msgstr "正在撰寫"
+@@ -25854,7 +25894,7 @@ msgstr "正在撰寫"
  
  #: apps/mobile/lib/pig-code/catalog.ts
  msgid "XHigh"

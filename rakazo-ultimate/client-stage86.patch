@@ -1,0 +1,3157 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index c7f03d49..1366fece 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.7",
++    "version": "1.1.8",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "81",
++      "buildNumber": "82",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/thread/active-tasks-sheet.test.tsx b/apps/mobile/components/thread/active-tasks-sheet.test.tsx
+index 1df30a02..e379fea4 100644
+--- a/apps/mobile/components/thread/active-tasks-sheet.test.tsx
++++ b/apps/mobile/components/thread/active-tasks-sheet.test.tsx
+@@ -52,6 +52,24 @@ vi.mock("react-native-safe-area-context", () => ({
+   useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }),
+ }));
+ 
++vi.mock("react-native-svg", async () => {
++  const { createElement } = await import("react");
++  const node =
++    (name: string) =>
++    ({ children, ...props }: Record<string, unknown> & { children?: ReactNode }) =>
++      createElement(
++        name.toLowerCase(),
++        Object.fromEntries(
++          Object.entries(props).map(([key, value]) => [`data-${key.toLowerCase()}`, String(value)]),
++        ),
++        children,
++      );
++  return {
++    default: node("Svg"),
++    Path: node("Path"),
++  };
++});
++
+ vi.mock("../../lib/native/haptics", () => ({ hapticSelection: vi.fn() }));
+ vi.mock("../../lib/native/native", () => ({
+   useMobileTokens: () => ({
+@@ -109,11 +127,49 @@ afterEach(() => {
+   vi.unstubAllGlobals();
+ });
+ 
+-function render(tasks: readonly AvatarProgressTask[], onClose = vi.fn()) {
+-  act(() => root.render(<ActiveTasksSheet tasks={tasks} onClose={onClose} />));
++function render(
++  tasks: readonly AvatarProgressTask[],
++  onClose = vi.fn(),
++  options: {
++    currentThreadId?: string;
++    onOpenTask?: (task: AvatarProgressTask) => void;
++    totalCount?: number;
++  } = {},
++) {
++  act(() =>
++    root.render(
++      <ActiveTasksSheet
++        tasks={tasks}
++        onClose={onClose}
++        currentThreadId={options.currentThreadId}
++        onOpenTask={options.onOpenTask}
++        totalCount={options.totalCount}
++      />,
++    ),
++  );
+   return container;
+ }
+ 
++function channelTask(
++  overrides: Partial<AvatarProgressTask> & {
++    channel?: AvatarProgressTask["channel"];
++  } = {},
++): AvatarProgressTask {
++  return task({
++    id: "task-life",
++    title: "整理今天的病程",
++    threadId: "thread-life",
++    channel: {
++      botId: "bot-life",
++      name: "生活助理",
++      glyph: "home",
++      theme: "rose",
++      isMain: false,
++    },
++    ...overrides,
++  });
++}
++
+ describe("ActiveTasksSheet", () => {
+   it("shows the heading, task title, live elapsed, status, progress and X/Y", () => {
+     const view = render([task()]);
+@@ -186,9 +242,69 @@ describe("ActiveTasksSheet", () => {
+     const onClose = vi.fn();
+     const emptyView = render([], onClose);
+     expect(emptyView.querySelector('[data-testid="active-tasks-empty"]')).not.toBeNull();
++    expect(
++      emptyView.querySelector('[data-testid="active-tasks-empty-hint"]')?.textContent,
++    ).toContain("Tasks running in any channel will show up here.");
+     act(() => {
+       (emptyView.querySelector('[data-testid="active-tasks-close"]') as HTMLButtonElement).click();
+     });
+     expect(onClose).toHaveBeenCalledTimes(1);
+   });
++
++  it("renders the source channel badge with its glyph, theme plate and name, marking the main channel", () => {
++    const view = render([
++      channelTask(),
++      channelTask({
++        id: "task-main",
++        title: "汇总 19 个频道",
++        threadId: "thread-main",
++        channel: {
++          botId: "bot-main",
++          name: "小猪包",
++          glyph: "heart",
++          theme: "clay",
++          isMain: true,
++        },
++      }),
++    ]);
++    const badge = view.querySelector('[data-testid="active-task-channel-badge-0"]');
++    expect(badge).not.toBeNull();
++    // Theme colour comes from the channel theme's light plate (rose = #FBE6EE).
++    expect(badge?.getAttribute("data-style")).toContain("#FBE6EE");
++    expect(view.querySelector('[data-testid="active-task-channel-name-0"]')?.textContent).toBe(
++      "生活助理",
++    );
++    expect(view.querySelector('[data-testid="active-task-channel-main-0"]')).toBeNull();
++    expect(view.querySelector('[data-testid="active-task-channel-name-1"]')?.textContent).toBe(
++      "小猪包",
++    );
++    expect(view.querySelector('[data-testid="active-task-channel-main-1"]')?.textContent).toContain(
++      "Main channel",
++    );
++  });
++
++  it("offers 「Go to ›」 only for tasks in another chat and reports the tapped task", () => {
++    const onOpenTask = vi.fn();
++    const view = render(
++      [task({ id: "own", title: "当前会话任务", threadId: "thread-1" }), channelTask()],
++      vi.fn(),
++      { currentThreadId: "thread-1", onOpenTask },
++    );
++    expect(view.querySelector('[data-testid="active-task-open-0"]')).toBeNull();
++    const open = view.querySelector('[data-testid="active-task-open-1"]') as HTMLButtonElement;
++    expect(open).not.toBeNull();
++    expect(open.textContent).toBe("Go to ›");
++    act(() => open.click());
++    expect(onOpenTask).toHaveBeenCalledTimes(1);
++    expect(onOpenTask.mock.calls[0]?.[0]).toMatchObject({
++      id: "task-life",
++      threadId: "thread-life",
++      channel: { botId: "bot-life", name: "生活助理" },
++    });
++  });
++
++  it("uses the cross-channel total for the header count when the page is capped", () => {
++    const view = render([channelTask()], vi.fn(), { totalCount: 12 });
++    expect(view.querySelector('[data-testid="active-tasks-count"]')?.textContent).toContain("12");
++  });
+ });
+diff --git a/apps/mobile/components/thread/active-tasks-sheet.tsx b/apps/mobile/components/thread/active-tasks-sheet.tsx
+index fbcadeb3..0a2648b3 100644
+--- a/apps/mobile/components/thread/active-tasks-sheet.tsx
++++ b/apps/mobile/components/thread/active-tasks-sheet.tsx
+@@ -3,11 +3,13 @@ import { useLingui } from "@lingui/react/macro";
+ import { useEffect, useState } from "react";
+ import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
++import { defaultChannelGlyph } from "../../lib/channels/channel-glyphs";
+ import { ledgerElapsed, ledgerSummary } from "../../lib/ledger-tasks";
+ import { hapticSelection } from "../../lib/native/haptics";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+ import type { AvatarProgressTask } from "../../lib/thread/avatar-progress";
+ import { avatarMilestoneTime, avatarRingPalette } from "../../lib/thread/avatar-progress";
++import { ChannelGlyphBadge } from "../channels/channel-glyph-badge";
+ import { NativeSymbol } from "../native/native-symbol";
+ 
+ /**
+@@ -16,13 +18,27 @@ import { NativeSymbol } from "../native/native-symbol";
+  * its `completed / total` when known, a collapsible steps/milestones timeline and the original
+  * brief (the subagent's `task`). Nothing is invented: a missing start time or timeline simply
+  * leaves that line out.
++ *
++ * Build 82: the cross-channel dashboard. Every card carries its source channel (Claude line glyph
++ * on the theme plate, channel name, and a 「主频道」 tag for the main assistant), and a task that
++ * belongs to another chat (`task.threadId !== currentThreadId`) offers a light 「前往 ›」 action
++ * that closes the sheet and opens that channel's chat.
+  */
+ export function ActiveTasksSheet({
+   tasks,
+   onClose,
++  currentThreadId,
++  onOpenTask,
++  totalCount,
+ }: {
+   tasks: readonly AvatarProgressTask[];
+   onClose: () => void;
++  /** Build 82: the chat on screen; tasks from another thread offer 「前往 ›」. */
++  currentThreadId?: string;
++  /** Build 82: opens the task's own channel chat (the header closes the sheet first). */
++  onOpenTask?: (task: AvatarProgressTask) => void;
++  /** Build 82: cross-channel total when the summary is available (may exceed `tasks.length`). */
++  totalCount?: number;
+ }) {
+   const { t } = useLingui();
+   const tokens = useMobileTokens();
+@@ -98,19 +114,29 @@ export function ActiveTasksSheet({
+               numberOfLines={1}
+               style={[styles.subtitle, { color: tokens.mutedForeground }]}
+             >
+-              {ledgerSummary(tasks.length)}
++              {ledgerSummary(
++                Math.max(tasks.length, typeof totalCount === "number" ? totalCount : 0),
++              )}
+             </Text>
+           </View>
+           <View style={styles.round} />
+         </View>
+         <ScrollView contentContainerStyle={styles.body}>
+           {tasks.length === 0 ? (
+-            <Text
+-              testID="active-tasks-empty"
+-              style={[styles.empty, { color: tokens.mutedForeground }]}
+-            >
+-              {t`No in-progress tasks`}
+-            </Text>
++            <View testID="active-tasks-empty-state" style={styles.emptyBox}>
++              <Text
++                testID="active-tasks-empty"
++                style={[styles.empty, { color: tokens.foreground }]}
++              >
++                {t`No in-progress tasks`}
++              </Text>
++              <Text
++                testID="active-tasks-empty-hint"
++                style={[styles.emptyHint, { color: tokens.mutedForeground }]}
++              >
++                {t`Tasks running in any channel will show up here.`}
++              </Text>
++            </View>
+           ) : (
+             tasks.map((task, index) => {
+               const elapsed = ledgerElapsed(task.startedAt, now);
+@@ -131,6 +157,12 @@ export function ActiveTasksSheet({
+                   : task.statusKey === "queued"
+                     ? tokens.mutedForeground
+                     : tokens.foreground;
++              const channel = task.channel;
++              // A task that lives in another chat can be opened from here; the current chat's own
++              // task already is the screen behind this sheet, so it gets no jump action.
++              const elsewhere = Boolean(
++                onOpenTask && task.threadId && task.threadId !== currentThreadId,
++              );
+               return (
+                 <View
+                   key={task.id}
+@@ -140,6 +172,35 @@ export function ActiveTasksSheet({
+                     { backgroundColor: tokens.card, borderColor: tokens.border },
+                   ]}
+                 >
++                  {channel ? (
++                    <View testID={`active-task-channel-${index}`} style={styles.channelRow}>
++                      <ChannelGlyphBadge
++                        glyph={
++                          channel.glyph ?? defaultChannelGlyph(`${channel.botId}:${channel.name}`)
++                        }
++                        theme={channel.theme ?? "slate"}
++                        size={18}
++                        testID={`active-task-channel-badge-${index}`}
++                      />
++                      <Text
++                        testID={`active-task-channel-name-${index}`}
++                        numberOfLines={1}
++                        style={[styles.channelName, { color: tokens.mutedForeground }]}
++                      >
++                        {channel.name}
++                      </Text>
++                      {channel.isMain ? (
++                        <View
++                          testID={`active-task-channel-main-${index}`}
++                          style={[styles.mainTag, { backgroundColor: tokens.muted }]}
++                        >
++                          <Text style={[styles.mainTagText, { color: tokens.mutedForeground }]}>
++                            {t`Main channel`}
++                          </Text>
++                        </View>
++                      ) : null}
++                    </View>
++                  ) : null}
+                   <View style={styles.cardTop}>
+                     <View style={[styles.liveDot, { backgroundColor: ring.arcEnd }]} />
+                     <Text
+@@ -318,6 +379,28 @@ export function ActiveTasksSheet({
+                       </Pressable>
+                     </View>
+                   ) : null}
++                  {elsewhere ? (
++                    <View style={styles.cardFooter}>
++                      <Pressable
++                        testID={`active-task-open-${index}`}
++                        accessibilityRole="button"
++                        accessibilityLabel={`${t`Go to`} ${channel?.name ?? ""}`.trim()}
++                        hitSlop={8}
++                        onPress={() => {
++                          hapticSelection();
++                          onOpenTask?.(task);
++                        }}
++                        style={({ pressed }) => [
++                          styles.openButton,
++                          { backgroundColor: tokens.muted, opacity: pressed ? 0.6 : 1 },
++                        ]}
++                      >
++                        <Text style={[styles.openButtonText, { color: tokens.link }]}>
++                          {t`Go to`} ›
++                        </Text>
++                      </Pressable>
++                    </View>
++                  ) : null}
+                 </View>
+               );
+             })
+@@ -348,7 +431,9 @@ const styles = StyleSheet.create({
+   title: { fontSize: 16, fontWeight: "600", textAlign: "center" },
+   subtitle: { fontSize: 12, fontVariant: ["tabular-nums"], textAlign: "center" },
+   body: { paddingHorizontal: 18, paddingTop: 4, paddingBottom: 28, gap: 12 },
+-  empty: { fontSize: 14, lineHeight: 20, textAlign: "center", paddingTop: 36 },
++  emptyBox: { alignItems: "center", gap: 6, paddingTop: 36, paddingHorizontal: 12 },
++  empty: { fontSize: 15, lineHeight: 21, fontWeight: "600", textAlign: "center" },
++  emptyHint: { fontSize: 12.5, lineHeight: 18, textAlign: "center" },
+   card: {
+     borderRadius: 16,
+     borderCurve: "continuous",
+@@ -357,6 +442,13 @@ const styles = StyleSheet.create({
+     paddingVertical: 12,
+     gap: 10,
+   },
++  channelRow: { flexDirection: "row", alignItems: "center", gap: 6 },
++  channelName: { flexShrink: 1, fontSize: 12, fontWeight: "600" },
++  mainTag: { borderRadius: 7, paddingHorizontal: 6, paddingVertical: 1.5 },
++  mainTagText: { fontSize: 10.5, fontWeight: "600" },
++  cardFooter: { flexDirection: "row", justifyContent: "flex-end" },
++  openButton: { borderRadius: 10, paddingHorizontal: 11, paddingVertical: 6 },
++  openButtonText: { fontSize: 12.5, fontWeight: "600" },
+   cardTop: { flexDirection: "row", alignItems: "center", gap: 8 },
+   liveDot: { width: 7, height: 7, borderRadius: 3.5 },
+   cardTitle: { flex: 1, minWidth: 0, fontSize: 15.5, lineHeight: 21, fontWeight: "600" },
+diff --git a/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx b/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx
+index 483267e7..37bfecd4 100644
+--- a/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx
++++ b/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx
+@@ -104,8 +104,8 @@ afterEach(() => {
+   vi.unstubAllGlobals();
+ });
+ 
+-function render(tasks: readonly AvatarProgressTask[]) {
+-  act(() => root.render(<AvatarProgressRing tasks={tasks} />));
++function render(tasks: readonly AvatarProgressTask[], totalCount?: number) {
++  act(() => root.render(<AvatarProgressRing tasks={tasks} totalCount={totalCount} />));
+   return container;
+ }
+ 
+@@ -127,8 +127,8 @@ describe("AvatarProgressRing", () => {
+     expect(arc.getAttribute("data-strokedasharray")).toContain(" ");
+   });
+ 
+-  it("fills the arc by completed / total when the task reports counts", () => {
+-    const view = render([task({ id: "a", completedCount: 1, totalCount: 4 }), task({ id: "b" })]);
++  it("fills the arc by completed / total when a single task reports counts", () => {
++    const view = render([task({ id: "a", completedCount: 1, totalCount: 4 })]);
+     const arc = view.querySelector('[data-testid="avatar-progress-arc"]')!;
+     const glow = view.querySelector('[data-testid="avatar-progress-glow"]')!;
+     const offset = Number(arc.getAttribute("data-strokedashoffset"));
+@@ -138,6 +138,26 @@ describe("AvatarProgressRing", () => {
+     expect(arc.getAttribute("data-stroke")).toContain("avatar-ring-gradient");
+   });
+ 
++  it("draws the rotating arc for several cross-channel tasks instead of a fake average", () => {
++    const view = render([
++      task({ id: "a", completedCount: 1, totalCount: 4 }),
++      task({ id: "b", completedCount: 4, totalCount: 4 }),
++    ]);
++    const arc = view.querySelector('[data-testid="avatar-progress-arc"]')!;
++    expect(arc.getAttribute("data-strokedashoffset")).toBeNull();
++    expect(arc.getAttribute("data-strokedasharray")).toContain(" ");
++    expect(view.querySelector('[data-testid="avatar-progress-badge"]')?.textContent).toBe("2");
++  });
++
++  it("counts the cross-channel total on the capsule, capping the label at 99+", () => {
++    const view = render([task({ id: "a" })], 7);
++    expect(view.querySelector('[data-testid="avatar-progress-badge"]')?.textContent).toBe("7");
++    act(() => root.render(<AvatarProgressRing tasks={[task({ id: "a" })]} totalCount={120} />));
++    expect(view.querySelector('[data-testid="avatar-progress-badge"]')?.textContent).toBe("99+");
++    act(() => root.render(<AvatarProgressRing tasks={[]} totalCount={0} />));
++    expect(view.querySelector('[data-testid="avatar-progress-ring"]')).toBeNull();
++  });
++
+   it("keeps a small visible arc when completed is still zero, and follows dark mode tones", () => {
+     appearance.mode = "dark";
+     const view = render([task({ completedCount: 0, totalCount: 10 })]);
+diff --git a/apps/mobile/components/thread/header/avatar-progress-ring.tsx b/apps/mobile/components/thread/header/avatar-progress-ring.tsx
+index d08d4af1..abac64a6 100644
+--- a/apps/mobile/components/thread/header/avatar-progress-ring.tsx
++++ b/apps/mobile/components/thread/header/avatar-progress-ring.tsx
+@@ -33,15 +33,23 @@ const MIN_VISIBLE_ARC = CIRCUMFERENCE * 0.035;
+ /**
+  * Build 81: the main chat's top-centre avatar progress ring. It draws only while at least one task
+  * is in progress: a hairline coral arc around the avatar plus a small count capsule on the bottom
+- * edge. When tasks publish `completedCount / totalCount` the arc fills by that ratio; otherwise a
+- * slow rotating arc breathes without claiming a percentage. Once the last task settles the ring
+- * fades away and the avatar returns to its plain self.
++ * edge. Build 82 aggregates every channel's tasks: the capsule counts the cross-channel summary's
++ * `totalCount` (or the list length), one task with `completedCount / totalCount` fills the arc by
++ * that ratio, and several tasks (or none with counts) draw the slow rotating arc without claiming
++ * a percentage. Once the last task settles the ring fades away and the avatar returns to plain.
+  */
+-export function AvatarProgressRing({ tasks }: { tasks: readonly AvatarProgressTask[] }) {
++export function AvatarProgressRing({
++  tasks,
++  totalCount,
++}: {
++  tasks: readonly AvatarProgressTask[];
++  /** Build 82: cross-channel total when the summary is available (may exceed `tasks.length`). */
++  totalCount?: number;
++}) {
+   const appearance = useResolvedAppearance();
+   const colors = avatarRingPalette(appearance);
+   const reducedMotion = useReducedMotion();
+-  const count = avatarRingBadgeCount(tasks);
++  const count = avatarRingBadgeCount(tasks, totalCount);
+   const fraction = avatarRingProgress(tasks);
+   const determinate = fraction !== null;
+   const spin = useSharedValue(0);
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.test.tsx b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+index 18f8816f..0677b679 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+@@ -45,6 +45,7 @@ vi.mock("react-native", () => ({
+       },
+       children,
+     ),
++  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+   StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
+   Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
+   View: ({ children, testID }: { children?: ReactNode; testID?: string }) =>
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.tsx b/apps/mobile/components/thread/header/chat-header-bar.tsx
+index 665dc3bc..1464bff4 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -17,13 +17,17 @@ import { translucentColor } from "../../../lib/appearance/color";
+ import { useReferral } from "../../../lib/billing/referral";
+ import { confirmDeleteBot } from "../../../lib/bots/bot-lifecycle";
+ import type { DuetAvatarToolHint } from "../../../lib/bots/duet-line-avatar";
++import { channelFromBot } from "../../../lib/channels/channel-model";
++import { useChannelPref } from "../../../lib/channels/channel-store";
+ import { setInboxHidden } from "../../../lib/layout/split-view";
+ import { showMiniWindow } from "../../../lib/mini-window/mini-window-store";
+ import { hapticImpact } from "../../../lib/native/haptics";
+ import { showIOSActionSheet } from "../../../lib/native/ios-action-sheet";
+ import { useMobileTokens, useResolvedAppearance } from "../../../lib/native/native";
+ import { accountRpcQuery, queryClient, rpcQuery } from "../../../lib/query/query";
+-import { collectAvatarTasks } from "../../../lib/thread/avatar-progress";
++import type { AvatarTaskChannel } from "../../../lib/thread/avatar-progress";
++import { collectAvatarTasks, mergeAvatarTasks } from "../../../lib/thread/avatar-progress";
++import { useActiveTasks } from "../../../lib/thread/use-active-tasks";
+ import { GlassSurface } from "../../native/glass-surface";
+ import { NativeSymbol } from "../../native/native-symbol";
+ import { ChatHeaderFrost } from "./chat-header-frost";
+@@ -151,7 +155,44 @@ export function ChatHeaderBar({
+   const botName = safeDisplayName(title.name, t`Bot`);
+   // Build 81: the avatar progress ring reads the chat's own snapshot (active runs, live progress
+   // rows, running subagent/cloud-agent cards and the back-office ledger).
+-  const avatarTasks = useMemo(() => collectAvatarTasks(snapshot), [snapshot]);
++  // Build 82: on the main chat, also poll the cross-channel summary (up113 `threads.activeTasks`)
++  // while the app is in the foreground, then merge both by stable id keeping the freshest
++  // progress. An older server or offline simply yields no cross-channel rows and the chat's own
++  // snapshot keeps the ring alive exactly as in Build 81.
++  const titleBot = title.bot;
++  const isMainChat = !inGroup && (titleBot as { isMain?: boolean } | undefined)?.isMain === true;
++  const channelPref = useChannelPref(titleBot?.id);
++  const localChannel = useMemo<AvatarTaskChannel | undefined>(() => {
++    if (!titleBot || inGroup) return undefined;
++    const channel = channelFromBot(
++      {
++        ...titleBot,
++        id: titleBot.id,
++        name: titleBot.name,
++        color: titleBot.color,
++        isMain: isMainChat,
++      },
++      channelPref,
++    );
++    return {
++      botId: titleBot.id,
++      name: channel.name,
++      glyph: channel.glyph,
++      theme: channel.theme,
++      isMain: channel.isMain,
++    };
++  }, [titleBot, channelPref, inGroup, isMainChat]);
++  const localAvatarTasks = useMemo(() => collectAvatarTasks(snapshot), [snapshot]);
++  const crossChannel = useActiveTasks({ enabled: isMainChat && Boolean(botId) });
++  const avatarTasks = useMemo(
++    () =>
++      mergeAvatarTasks(localAvatarTasks, crossChannel.tasks, {
++        ...(localChannel ? { localChannel } : {}),
++        ...(snapshot?.threadId ? { localThreadId: snapshot.threadId } : {}),
++      }),
++    [localAvatarTasks, crossChannel.tasks, localChannel, snapshot?.threadId],
++  );
++  const avatarTotalCount = crossChannel.available ? crossChannel.totalCount : undefined;
+   const cachedMe = (queryClient.getQueryData(rpcQuery("me").queryKey) ??
+     queryClient.getQueryData(accountRpcQuery("me").queryKey)) as Partial<MobileMe> | undefined;
+   const userInitial = accountDisplay(
+@@ -645,6 +686,8 @@ export function ChatHeaderBar({
+           backgroundOnly={backgroundOnly}
+           toolHint={toolHint}
+           progressTasks={avatarTasks}
++          progressTotalCount={avatarTotalCount}
++          currentThreadId={snapshot?.threadId}
+         />
+       )}
+     </View>
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.test.tsx b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
+index 1810370b..93b56807 100644
+--- a/apps/mobile/components/thread/header/chat-header-hero.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
+@@ -111,25 +111,54 @@ vi.mock("./group-seats", () => ({ GroupSeats: () => createElement("i") }));
+ vi.mock("./avatar-progress-ring", async () => {
+   const { createElement } = await import("react");
+   return {
+-    AvatarProgressRing: ({ tasks }: { tasks: Array<{ id: string }> }) =>
++    AvatarProgressRing: ({
++      tasks,
++      totalCount,
++    }: {
++      tasks: Array<{ id: string }>;
++      totalCount?: number;
++    }) =>
+       createElement("i", {
+         "data-testid": "avatar-progress-ring-mock",
+         "data-count": String(tasks.length),
++        "data-total": String(totalCount ?? ""),
+       }),
+   };
+ });
+ vi.mock("../active-tasks-sheet", async () => {
+   const { createElement } = await import("react");
+   return {
+-    ActiveTasksSheet: ({ tasks, onClose }: { tasks: Array<{ id: string }>; onClose: () => void }) =>
++    ActiveTasksSheet: ({
++      tasks,
++      onClose,
++      onOpenTask,
++      currentThreadId,
++      totalCount,
++    }: {
++      tasks: Array<{ id: string }>;
++      onClose: () => void;
++      onOpenTask?: (task: unknown) => void;
++      currentThreadId?: string;
++      totalCount?: number;
++    }) =>
+       createElement(
+         "div",
+-        { "data-testid": "active-tasks-sheet-mock", "data-count": String(tasks.length) },
++        {
++          "data-testid": "active-tasks-sheet-mock",
++          "data-count": String(tasks.length),
++          "data-thread": String(currentThreadId ?? ""),
++          "data-total": String(totalCount ?? ""),
++        },
+         createElement("button", {
+           type: "button",
+           id: "active-tasks-close-mock",
+           onClick: onClose,
+         }),
++        createElement("button", {
++          type: "button",
++          id: "active-tasks-open-mock",
++          onClick: () => onOpenTask?.(tasks[0]),
++        }),
+       ),
+   };
+ });
+@@ -357,6 +386,67 @@ describe("the chat header's working status line", () => {
+     });
+   });
+ 
++  it("passes the cross-channel total to the ring and jumps to another channel's chat from the sheet", () => {
++    mockTitleState.current = {
++      title: {
++        name: "小猪包",
++        opens: { pathname: "/bot-profile", params: { botId: "bot-main" } },
++        bot: { id: "bot-main", color: "#C66A4B::shape_100", isMain: true },
++      },
++      members: [],
++      inGroup: false,
++    };
++    container = document.createElement("div");
++    document.body.append(container);
++    root = createRoot(container);
++    const remoteTask = {
++      id: "card:m-1",
++      title: "整理今天的病程",
++      statusKey: "running" as const,
++      milestones: [],
++      threadId: "thread-life",
++      channel: {
++        botId: "bot-life",
++        name: "生活助理",
++        glyph: "home" as const,
++        theme: "rose" as const,
++        isMain: false,
++      },
++      source: "cross_channel" as const,
++    };
++    act(() =>
++      root?.render(
++        <ChatHeaderHero
++          routeKey="chat-1"
++          params={{ botId: "bot-main" }}
++          layout={LAYOUT}
++          progressTasks={[remoteTask]}
++          progressTotalCount={9}
++          currentThreadId="thread-main"
++        />,
++      ),
++    );
++    expect(
++      container
++        .querySelector('[data-testid="avatar-progress-ring-mock"]')
++        ?.getAttribute("data-total"),
++    ).toBe("9");
++    act(() => {
++      (container!.querySelector('[data-testid="avatar-stage"]') as HTMLButtonElement).click();
++    });
++    const sheet = container.querySelector('[data-testid="active-tasks-sheet-mock"]');
++    expect(sheet?.getAttribute("data-thread")).toBe("thread-main");
++    expect(sheet?.getAttribute("data-total")).toBe("9");
++    act(() => {
++      (container!.querySelector("#active-tasks-open-mock") as HTMLButtonElement).click();
++    });
++    expect(container.querySelector('[data-testid="active-tasks-sheet-mock"]')).toBeNull();
++    expect(mockRouterPush).toHaveBeenCalledWith({
++      pathname: "/thread",
++      params: { botId: "bot-life", name: "生活助理", threadId: "thread-life" },
++    });
++  });
++
+   it("forwards rich toolHint silently to AnimatedBotAvatar even when statusLabel is hidden", () => {
+     mockTitleState.current = {
+       title: {
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.tsx b/apps/mobile/components/thread/header/chat-header-hero.tsx
+index 55ec16b5..086b368e 100644
+--- a/apps/mobile/components/thread/header/chat-header-hero.tsx
++++ b/apps/mobile/components/thread/header/chat-header-hero.tsx
+@@ -58,6 +58,8 @@ export function ChatHeaderHero({
+   backgroundOnly,
+   toolHint,
+   progressTasks,
++  progressTotalCount,
++  currentThreadId,
+ }: {
+   routeKey: string;
+   params: ChatTitleParams;
+@@ -85,6 +87,10 @@ export function ChatHeaderHero({
+   toolHint?: DuetAvatarToolHint;
+   /** Build 81: the chat's in-progress tasks, drawn as a ring around the round avatar. */
+   progressTasks?: readonly AvatarProgressTask[];
++  /** Build 82: cross-channel total for the ring's count capsule (may exceed `progressTasks`). */
++  progressTotalCount?: number;
++  /** Build 82: the chat on screen, so tasks from other channels offer 「前往 ›」. */
++  currentThreadId?: string;
+ }) {
+   const { t } = useLingui();
+   const router = useRouter();
+@@ -141,6 +147,19 @@ export function ChatHeaderHero({
+       ? `${t`In progress`} (${pillBadge})`
+       : t`In progress`
+     : avatarActionHint;
++  const openTask = (task: AvatarProgressTask) => {
++    const target = task.channel;
++    setTasksOpen(false);
++    if (!target) return;
++    router.push({
++      pathname: "/thread",
++      params: {
++        botId: target.botId,
++        name: target.name,
++        ...(task.threadId ? { threadId: task.threadId } : {}),
++      },
++    });
++  };
+   const showPillRow = inGroup || !bot;
+   const openChannelDetails = () => {
+     if (!bot) return;
+@@ -256,7 +275,9 @@ export function ChatHeaderHero({
+                     testID="chat-header-channel-badge"
+                   />
+                 ) : null}
+-                {hasProgressTasks ? <AvatarProgressRing tasks={inProgressTasks} /> : null}
++                {hasProgressTasks ? (
++                  <AvatarProgressRing tasks={inProgressTasks} totalCount={progressTotalCount} />
++                ) : null}
+               </>
+             ) : (
+               <View
+@@ -352,7 +373,13 @@ export function ChatHeaderHero({
+         </View>
+       ) : null}
+       {tasksOpen ? (
+-        <ActiveTasksSheet tasks={inProgressTasks} onClose={() => setTasksOpen(false)} />
++        <ActiveTasksSheet
++          tasks={inProgressTasks}
++          totalCount={progressTotalCount}
++          currentThreadId={currentThreadId}
++          onOpenTask={openTask}
++          onClose={() => setTasksOpen(false)}
++        />
+       ) : null}
+     </View>
+   );
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 438f6e55..ef0034f4 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.7");
+-    expect(app.ios.buildNumber).toBe("81");
++    expect(app.version).toBe("1.1.8");
++    expect(app.ios.buildNumber).toBe("82");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(
+diff --git a/apps/mobile/lib/thread/avatar-progress.test.ts b/apps/mobile/lib/thread/avatar-progress.test.ts
+index 59fa7432..87c2d387 100644
+--- a/apps/mobile/lib/thread/avatar-progress.test.ts
++++ b/apps/mobile/lib/thread/avatar-progress.test.ts
+@@ -1,13 +1,15 @@
+-import type { FrontDeskTask } from "@rakazo/contracts";
++import type { ActiveTask, FrontDeskTask } from "@rakazo/contracts";
+ import { describe, expect, it } from "vitest";
+ import type { MobileMessage } from "../api/mobile-types";
+-import type { AvatarTaskSnapshot } from "./avatar-progress";
++import type { AvatarProgressTask, AvatarTaskSnapshot } from "./avatar-progress";
+ import {
+   avatarMilestoneTime,
+   avatarRingBadgeCount,
+   avatarRingPalette,
+   avatarRingProgress,
+   collectAvatarTasks,
++  crossChannelAvatarTask,
++  mergeAvatarTasks,
+ } from "./avatar-progress";
+ 
+ function deskTask(overrides: Partial<FrontDeskTask> = {}): FrontDeskTask {
+@@ -361,19 +363,25 @@ describe("avatar ring geometry", () => {
+     ...overrides,
+   });
+ 
+-  it("uses the real completed / total ratio when any task reports counts", () => {
++  it("fills the arc by completed / total only when one task reports real counts", () => {
++    expect(avatarRingProgress([task({ completedCount: 1, totalCount: 4 })])).toBeCloseTo(0.25);
++    expect(avatarRingProgress([task({})])).toBeNull();
++    expect(avatarRingProgress([task({ totalCount: 0, completedCount: 0 })])).toBeNull();
++    // Several cross-channel tasks run an indeterminate arc instead of averaging unrelated work.
+     expect(
+       avatarRingProgress([
+         task({ completedCount: 1, totalCount: 4 }),
+         task({ completedCount: 4, totalCount: 4 }),
+       ]),
+-    ).toBeCloseTo(5 / 8);
+-    expect(avatarRingProgress([task({}), task({ totalCount: 0, completedCount: 0 })])).toBeNull();
++    ).toBeNull();
+     expect(avatarRingProgress([])).toBeNull();
+   });
+ 
+-  it("counts tasks for the avatar badge", () => {
++  it("counts tasks for the avatar badge, including the cross-channel total", () => {
+     expect(avatarRingBadgeCount([task({}), task({})])).toBe(2);
++    expect(avatarRingBadgeCount([task({})], 7)).toBe(7);
++    expect(avatarRingBadgeCount([task({}), task({})], 1)).toBe(2);
++    expect(avatarRingBadgeCount([task({})], 0)).toBe(1);
+     expect(avatarRingBadgeCount([])).toBe(0);
+   });
+ 
+@@ -388,3 +396,186 @@ describe("avatar ring geometry", () => {
+     expect(avatarMilestoneTime(undefined)).toBeUndefined();
+   });
+ });
++
++function wireTask(overrides: Partial<ActiveTask> = {}): ActiveTask {
++  return {
++    id: "card:m-1",
++    runId: "run-1",
++    threadId: "thread-life",
++    botId: "bot-life",
++    channelName: "生活助理",
++    channelGlyph: "home",
++    channelTheme: "rose",
++    isMainChannel: false,
++    title: "整理今天的病程",
++    status: "running",
++    liveProgress: "正在核对 2/5 条记录",
++    startedAt: "2026-12-20T01:00:00.000Z",
++    completedCount: 2,
++    totalCount: 5,
++    milestones: [
++      { at: "2026-12-20T01:02:00.000Z", line: "已完成 2/5", completedCount: 2, totalCount: 5 },
++    ],
++    taskSummary: "把今天的病程汇总成摘要",
++    ...overrides,
++  };
++}
++
++describe("cross-channel active tasks (up113)", () => {
++  it("maps the wire status, channel badge and chat onto the task shape", () => {
++    const mapped = crossChannelAvatarTask(wireTask());
++    expect(mapped).toMatchObject({
++      id: "card:m-1",
++      title: "整理今天的病程",
++      statusKey: "running",
++      progress: "正在核对 2/5 条记录",
++      completedCount: 2,
++      totalCount: 5,
++      startedAt: "2026-12-20T01:00:00.000Z",
++      task: "把今天的病程汇总成摘要",
++      threadId: "thread-life",
++      runId: "run-1",
++      channel: {
++        botId: "bot-life",
++        name: "生活助理",
++        glyph: "home",
++        theme: "rose",
++        isMain: false,
++      },
++      source: "cross_channel",
++    });
++    expect(mapped.milestones).toEqual([
++      {
++        at: "2026-12-20T01:02:00.000Z",
++        line: "已完成 2/5",
++        completedCount: 2,
++        totalCount: 5,
++      },
++    ]);
++    expect(crossChannelAvatarTask(wireTask({ status: "waiting_reply" })).statusKey).toBe(
++      "waiting_input",
++    );
++    expect(crossChannelAvatarTask(wireTask({ status: "waiting_handoff" })).statusKey).toBe(
++      "waiting_takeover",
++    );
++    expect(crossChannelAvatarTask(wireTask({ status: "queued" })).statusKey).toBe("queued");
++  });
++
++  it("keeps optional fields absent instead of inventing them", () => {
++    const minimal = crossChannelAvatarTask({
++      id: "run:run-2",
++      threadId: "thread-main",
++      botId: "bot-main",
++      channelName: "小猪包",
++      isMainChannel: true,
++      title: "后台任务",
++      status: "queued",
++      milestones: [],
++    });
++    expect(minimal.progress).toBeUndefined();
++    expect(minimal.startedAt).toBeUndefined();
++    expect(minimal.completedCount).toBeUndefined();
++    expect(minimal.channel?.isMain).toBe(true);
++    expect(minimal.channel?.glyph).toBeUndefined();
++  });
++});
++
++describe("mergeAvatarTasks (Build 82)", () => {
++  const localTask = (overrides: Partial<AvatarProgressTask> = {}): AvatarProgressTask => ({
++    id: "subagent:agent-1",
++    title: "核查云电脑",
++    statusKey: "running",
++    progress: "本地最新进度：正在编译",
++    milestones: [{ at: "2026-12-20T02:03:00.000Z", line: "正在编译" }],
++    startedAt: "2026-12-20T01:58:00.000Z",
++    cardMessageId: "m-1",
++    source: "subagent",
++    ...overrides,
++  });
++
++  it("de-duplicates the chat's subagent card with the server's card row and keeps the fresher progress", () => {
++    const remote = crossChannelAvatarTask(
++      wireTask({ liveProgress: "服务端旧进度", milestones: [] }),
++    );
++    const merged = mergeAvatarTasks([localTask()], [remote]);
++    expect(merged).toHaveLength(1);
++    expect(merged[0]).toMatchObject({
++      id: "subagent:agent-1",
++      progress: "本地最新进度：正在编译",
++      threadId: "thread-life",
++      channel: { botId: "bot-life", name: "生活助理", glyph: "home", theme: "rose" },
++    });
++  });
++
++  it("prefers the server's progress when the local snapshot has none", () => {
++    const remote = crossChannelAvatarTask(wireTask());
++    const merged = mergeAvatarTasks(
++      [localTask({ progress: undefined, milestones: [], cardMessageId: "m-1" })],
++      [remote],
++    );
++    expect(merged).toHaveLength(1);
++    expect(merged[0]?.progress).toBe("正在核对 2/5 条记录");
++  });
++
++  it("de-duplicates ledger and run ids, and keeps other channels' tasks in server order", () => {
++    const ledger = localTask({
++      id: "ledger:task-1",
++      cardMessageId: undefined,
++      progress: undefined,
++    });
++    const remoteLedger = crossChannelAvatarTask(
++      wireTask({ id: "ledger:task-1", runId: "run-ledger", liveProgress: "轮询部署进度" }),
++    );
++    const remoteRun = crossChannelAvatarTask(
++      wireTask({
++        id: "run:run-9",
++        runId: "run-9",
++        threadId: "thread-main",
++        botId: "bot-main",
++        channelName: "小猪包",
++        isMainChannel: true,
++        liveProgress: "等待回复",
++      }),
++    );
++    const localRun = localTask({
++      id: "progress:p-9",
++      runId: "run-9",
++      cardMessageId: undefined,
++      progress: undefined,
++      milestones: [],
++    });
++    const merged = mergeAvatarTasks([ledger, localRun], [remoteLedger, remoteRun]);
++    expect(merged.map((task) => task.id)).toEqual(["ledger:task-1", "run:run-9"]);
++    expect(merged[0]?.progress).toBe("轮询部署进度");
++    expect(merged[1]?.channel?.isMain).toBe(true);
++  });
++
++  it("appends local-only work and falls back to the single-chat snapshot when the summary is unavailable", () => {
++    const localOnly = localTask({ id: "run:run-local", cardMessageId: undefined });
++    const remote = crossChannelAvatarTask(wireTask());
++    const merged = mergeAvatarTasks([localOnly], [remote], {
++      localChannel: {
++        botId: "bot-main",
++        name: "小猪包",
++        glyph: "heart",
++        theme: "clay",
++        isMain: true,
++      },
++      localThreadId: "thread-main",
++    });
++    expect(merged.map((task) => task.id)).toEqual(["card:m-1", "run:run-local"]);
++    expect(merged[1]).toMatchObject({
++      threadId: "thread-main",
++      channel: { name: "小猪包", glyph: "heart", isMain: true },
++    });
++
++    // 404 / contract mismatch / offline: remoteTasks is empty, so Build 81's snapshot stands.
++    const fallback = mergeAvatarTasks([localOnly], [], {
++      localChannel: { botId: "bot-main", name: "小猪包", isMain: true },
++      localThreadId: "thread-main",
++    });
++    expect(fallback).toHaveLength(1);
++    expect(fallback[0]?.id).toBe("run:run-local");
++    expect(fallback[0]?.channel?.isMain).toBe(true);
++  });
++});
+diff --git a/apps/mobile/lib/thread/avatar-progress.ts b/apps/mobile/lib/thread/avatar-progress.ts
+index 3635c99f..0293fde2 100644
+--- a/apps/mobile/lib/thread/avatar-progress.ts
++++ b/apps/mobile/lib/thread/avatar-progress.ts
+@@ -1,7 +1,9 @@
+ import { t } from "@lingui/core/macro";
+-import type { HelperProgressMilestone, TaskPlanItem } from "@rakazo/contracts";
++import type { ActiveTask, HelperProgressMilestone, TaskPlanItem } from "@rakazo/contracts";
+ import type { LiveThreadRun } from "@rakazo/core";
+ import type { MobileMessage, MobileSnapshot } from "../api/mobile-types";
++import type { ChannelGlyphName } from "../channels/channel-glyphs";
++import type { ChannelThemeKey } from "../channels/channel-themes";
+ import type { LedgerStatus } from "../ledger-tasks";
+ import { frontDeskStep, latestHelperRows } from "../ledger-tasks";
+ 
+@@ -13,9 +15,22 @@ import { frontDeskStep, latestHelperRows } from "../ledger-tasks";
+  * card in the transcript, an active run (`snap.activeRuns`), or the transient `progress:` row a
+  * live turn writes. The same piece of work often appears in more than one of them, so rows are
+  * claimed as they are read and a matching id is never listed twice.
++ *
++ * Build 82 adds the cross-channel list (`threads.activeTasks` on up113+): each server row maps to
++ * the same task shape with its source channel and chat, and merges with the chat's own rows by
++ * their stable ids (`card:` / `ledger:` / `run:`) keeping the freshest progress.
+  */
+ export type AvatarTaskStatusKey = "running" | "queued" | "waiting_input" | "waiting_takeover";
+ 
++/** Build 82: the channel a task belongs to, for the source badge on the cross-channel sheet. */
++export type AvatarTaskChannel = {
++  botId: string;
++  name: string;
++  glyph?: ChannelGlyphName;
++  theme?: ChannelThemeKey;
++  isMain: boolean;
++};
++
+ export type AvatarProgressMilestone = {
+   at?: string;
+   line: string;
+@@ -37,7 +52,15 @@ export type AvatarProgressTask = {
+   startedAt?: string;
+   /** The original brief (the subagent block's `task`). */
+   task?: string;
+-  source: "ledger" | "subagent" | "cloud_agent" | "run" | "progress";
++  /** Build 82: the chat this task lives in, so a row from another channel offers 「前往 ›」. */
++  threadId?: string;
++  /** Build 82: the channel the task belongs to (current chat or the cross-channel summary). */
++  channel?: AvatarTaskChannel;
++  /** Build 82: the run behind this task, when known, for de-duplication across sources. */
++  runId?: string;
++  /** Build 82: the transcript card message behind a subagent/cloud task, for de-duplication. */
++  cardMessageId?: string;
++  source: "ledger" | "subagent" | "cloud_agent" | "run" | "progress" | "cross_channel";
+ };
+ 
+ export type AvatarTaskSnapshot = {
+@@ -260,6 +283,8 @@ export function collectAvatarTasks(
+       ...counts,
+       ...(task.createdAt ? { startedAt: task.createdAt } : {}),
+       ...(brief ? { task: brief } : {}),
++      ...(task.runId ? { runId: task.runId } : task.activeRunId ? { runId: task.activeRunId } : {}),
++      ...(task.cardMessageId ? { cardMessageId: task.cardMessageId } : {}),
+       source: "ledger",
+     });
+   }
+@@ -300,6 +325,8 @@ export function collectAvatarTasks(
+           ...counts,
+           ...(startedAt ? { startedAt } : {}),
+           ...(brief ? { task: brief } : {}),
++          cardMessageId: message.id,
++          ...(block.runId ? { runId: block.runId } : {}),
+           source: "subagent",
+         });
+         if (block.agentId) claimedIds.add(block.agentId);
+@@ -316,6 +343,7 @@ export function collectAvatarTasks(
+           ...(block.branch ? { progress: trimForProgress(block.branch) } : {}),
+           milestones: [],
+           ...(message.createdAt ? { startedAt: message.createdAt } : {}),
++          cardMessageId: message.id,
+           source: "cloud_agent",
+         });
+         if (block.agentId) claimedIds.add(block.agentId);
+@@ -354,6 +382,7 @@ export function collectAvatarTasks(
+       milestones: [],
+       ...(startedAt ? { startedAt } : {}),
+       ...(brief ? { task: brief } : {}),
++      runId: run.id,
+       source: "run",
+     });
+     claimedIds.add(run.id);
+@@ -374,6 +403,7 @@ export function collectAvatarTasks(
+       progress,
+       milestones: [],
+       ...(message.createdAt ? { startedAt: message.createdAt } : {}),
++      ...(runId ? { runId } : {}),
+       source: "progress",
+     });
+   }
+@@ -382,30 +412,193 @@ export function collectAvatarTasks(
+ }
+ 
+ /**
+- * The ring's filled share, when at least one task reports real `completedCount / totalCount`.
+- * Returns null when no task publishes a total, so the ring draws a slow indeterminate arc instead
+- * of pretending to know how far along the work is.
++ * The ring's filled share: only when there is exactly one task in progress and it reports real
++ * `completedCount / totalCount` (Build 82). With several cross-channel tasks running the ring
++ * draws a slow indeterminate arc instead of averaging unrelated progress into a fake percentage.
+  */
+ export function avatarRingProgress(tasks: readonly AvatarProgressTask[]): number | null {
+-  let completed = 0;
+-  let total = 0;
+-  for (const task of tasks) {
+-    if (
+-      typeof task.completedCount === "number" &&
+-      typeof task.totalCount === "number" &&
+-      task.totalCount > 0
+-    ) {
+-      completed += Math.max(0, Math.min(task.completedCount, task.totalCount));
+-      total += task.totalCount;
+-    }
++  if (tasks.length !== 1) return null;
++  const task = tasks[0];
++  if (
++    !task ||
++    typeof task.completedCount !== "number" ||
++    typeof task.totalCount !== "number" ||
++    task.totalCount <= 0
++  )
++    return null;
++  const completed = Math.max(0, Math.min(task.completedCount, task.totalCount));
++  return completed / task.totalCount;
++}
++
++/**
++ * The number on the avatar's small capsule: how many tasks are still in progress. Build 82 passes
++ * the cross-channel summary's `totalCount` so the badge can count beyond the returned page.
++ */
++export function avatarRingBadgeCount(
++  tasks: readonly AvatarProgressTask[],
++  totalCount?: number,
++): number {
++  return Math.max(tasks.length, typeof totalCount === "number" ? Math.max(0, totalCount) : 0);
++}
++
++/** Maps the up113 wire status to the sheet's status key. */
++export function activeTaskStatusKey(status: ActiveTask["status"]): AvatarTaskStatusKey {
++  switch (status) {
++    case "waiting_reply":
++      return "waiting_input";
++    case "waiting_handoff":
++      return "waiting_takeover";
++    case "queued":
++      return "queued";
++    default:
++      return "running";
+   }
+-  if (total <= 0) return null;
+-  return Math.max(0, Math.min(1, completed / total));
+ }
+ 
+-/** The number on the avatar's small capsule: how many tasks are still in progress. */
+-export function avatarRingBadgeCount(tasks: readonly AvatarProgressTask[]): number {
+-  return tasks.length;
++/** Converts one `threads.activeTasks` row (up113) into the ring and sheet task shape. */
++export function crossChannelAvatarTask(task: ActiveTask): AvatarProgressTask {
++  const counts =
++    typeof task.completedCount === "number" &&
++    typeof task.totalCount === "number" &&
++    task.totalCount > 0
++      ? { completedCount: task.completedCount, totalCount: task.totalCount }
++      : {};
++  const progress = trimForProgress(task.liveProgress);
++  const brief = task.taskSummary?.trim();
++  return {
++    id: task.id,
++    title: clampText(task.title, TITLE_MAX),
++    statusKey: activeTaskStatusKey(task.status),
++    ...(progress ? { progress } : {}),
++    milestones: task.milestones.map((milestone) => ({
++      ...(milestone.at ? { at: milestone.at } : {}),
++      line: milestone.line,
++      ...(milestone.completedCount !== undefined
++        ? { completedCount: milestone.completedCount }
++        : {}),
++      ...(milestone.totalCount !== undefined ? { totalCount: milestone.totalCount } : {}),
++    })),
++    ...counts,
++    ...(task.startedAt ? { startedAt: task.startedAt } : {}),
++    ...(brief ? { task: brief } : {}),
++    threadId: task.threadId,
++    channel: {
++      botId: task.botId,
++      name: task.channelName,
++      ...(task.channelGlyph ? { glyph: task.channelGlyph } : {}),
++      ...(task.channelTheme ? { theme: task.channelTheme } : {}),
++      isMain: task.isMainChannel,
++    },
++    ...(task.runId ? { runId: task.runId } : {}),
++    source: "cross_channel",
++  };
++}
++
++/**
++ * The stable identities one piece of work can be recognised by across the chat snapshot and the
++ * cross-channel summary: its own `ledger:` / `run:` id, its run id, and the transcript card
++ * message id (`card:<messageId>` on the server, `subagent:` / `cloud:` locally).
++ */
++export function avatarTaskClaimKeys(task: AvatarProgressTask): string[] {
++  const keys = new Set<string>([`id:${task.id}`]);
++  if (task.runId) keys.add(`run:${task.runId}`);
++  if (task.cardMessageId) keys.add(`card:${task.cardMessageId}`);
++  if (task.id.startsWith("card:")) keys.add(task.id);
++  return [...keys];
++}
++
++function progressScore(task: AvatarProgressTask): number {
++  return (
++    (task.progress?.trim() ? 4 : 0) +
++    (task.milestones.length > 0 ? 2 : 0) +
++    (typeof task.completedCount === "number" && typeof task.totalCount === "number" ? 1 : 0)
++  );
++}
++
++function latestStamp(task: AvatarProgressTask): number {
++  let best = Number.NaN;
++  const consider = (value: string | undefined) => {
++    if (!value) return;
++    const ms = Date.parse(value);
++    if (Number.isFinite(ms) && (!Number.isFinite(best) || ms > best)) best = ms;
++  };
++  consider(task.startedAt);
++  for (const milestone of task.milestones) consider(milestone.at);
++  return best;
++}
++
++/** True when `candidate` reports fresher live progress than `other` (ties keep `other`). */
++export function isFresherAvatarTask(
++  candidate: AvatarProgressTask,
++  other: AvatarProgressTask,
++): boolean {
++  const score = progressScore(candidate) - progressScore(other);
++  if (score !== 0) return score > 0;
++  const stamp = latestStamp(candidate);
++  const current = latestStamp(other);
++  if (Number.isFinite(stamp) && Number.isFinite(current)) return stamp > current;
++  return Number.isFinite(stamp) && !Number.isFinite(current);
++}
++
++/**
++ * Merges the current chat's snapshot tasks with the cross-channel summary (Build 82). Work is the
++ * same piece when any stable identity matches; the fresher progress wins and the other side fills
++ * in what it lacks (channel, chat, brief). The server's order comes first, and tasks that exist
++ * only in the local snapshot are appended so nothing disappears while the summary is offline.
++ * When the summary is unavailable (404 / contract mismatch / offline) `remoteTasks` is empty and
++ * the result is the Build 81 single-channel snapshot, stamped with the current channel.
++ */
++export function mergeAvatarTasks(
++  localTasks: readonly AvatarProgressTask[],
++  remoteTasks: readonly AvatarProgressTask[],
++  options: { localChannel?: AvatarTaskChannel; localThreadId?: string } = {},
++): AvatarProgressTask[] {
++  const local = localTasks.map((task) => {
++    if (task.channel && task.threadId) return task;
++    return {
++      ...task,
++      ...(task.channel || !options.localChannel ? {} : { channel: options.localChannel }),
++      ...(task.threadId || !options.localThreadId ? {} : { threadId: options.localThreadId }),
++    };
++  });
++  const merged: AvatarProgressTask[] = [];
++  const keyToIndex = new Map<string, number>();
++  const indexOf = (task: AvatarProgressTask): number | undefined => {
++    for (const key of avatarTaskClaimKeys(task)) {
++      const found = keyToIndex.get(key);
++      if (found !== undefined) return found;
++    }
++    return undefined;
++  };
++  const claim = (task: AvatarProgressTask, index: number) => {
++    for (const key of avatarTaskClaimKeys(task)) {
++      if (!keyToIndex.has(key)) keyToIndex.set(key, index);
++    }
++  };
++  const add = (task: AvatarProgressTask) => {
++    const existing = indexOf(task);
++    if (existing === undefined) {
++      const index = merged.push(task) - 1;
++      claim(task, index);
++      return;
++    }
++    const current = merged[existing]!;
++    const winner = isFresherAvatarTask(task, current) ? task : current;
++    const loser = winner === task ? current : task;
++    const combined: AvatarProgressTask = {
++      ...loser,
++      ...winner,
++      channel: winner.channel ?? loser.channel,
++      threadId: winner.threadId ?? loser.threadId,
++      runId: winner.runId ?? loser.runId,
++      cardMessageId: winner.cardMessageId ?? loser.cardMessageId,
++    };
++    merged[existing] = combined;
++    claim(combined, existing);
++  };
++  for (const task of remoteTasks) add(task);
++  for (const task of local) add(task);
++  return merged;
+ }
+ 
+ export function avatarRingPalette(appearance: "light" | "dark") {
+diff --git a/apps/mobile/lib/thread/use-active-tasks.test.tsx b/apps/mobile/lib/thread/use-active-tasks.test.tsx
+new file mode 100644
+index 00000000..f99b5def
+--- /dev/null
++++ b/apps/mobile/lib/thread/use-active-tasks.test.tsx
+@@ -0,0 +1,223 @@
++// @vitest-environment jsdom
++
++import type { ActiveTasksOutput } from "@rakazo/contracts";
++import { act } from "react";
++import type { Root } from "react-dom/client";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { ZodError } from "zod";
++import type { ActiveTasksSync } from "./use-active-tasks";
++import {
++  ACTIVE_TASKS_BUSY_INTERVAL_MS,
++  ACTIVE_TASKS_IDLE_INTERVAL_MS,
++  activeTasksPollIntervalMs,
++  fetchActiveTasks,
++  isActiveTasksSummaryUnavailable,
++  useActiveTasks,
++} from "./use-active-tasks";
++
++const mocks = vi.hoisted(() => ({
++  rpc: vi.fn(),
++  foreground: true,
++}));
++
++vi.mock("../api/api", () => ({ rpc: mocks.rpc }));
++vi.mock("../platform/app-foreground", () => ({
++  useAppForeground: () => mocks.foreground,
++}));
++
++function wireOutput(overrides: Partial<ActiveTasksOutput> = {}): ActiveTasksOutput {
++  return {
++    tasks: [
++      {
++        id: "card:m-1",
++        runId: "run-1",
++        threadId: "thread-life",
++        botId: "bot-life",
++        channelName: "生活助理",
++        channelGlyph: "home",
++        channelTheme: "rose",
++        isMainChannel: false,
++        title: "整理今天的病程",
++        status: "running",
++        liveProgress: "正在核对 2/5 条记录",
++        startedAt: "2026-12-20T01:00:00.000Z",
++        completedCount: 2,
++        totalCount: 5,
++        milestones: [{ line: "已完成 2/5", completedCount: 2, totalCount: 5 }],
++        taskSummary: "把今天的病程汇总成摘要",
++      },
++    ],
++    totalCount: 1,
++    fetchedAt: "2026-12-20T02:00:00.000Z",
++    ...overrides,
++  };
++}
++
++const idleOutput = () =>
++  wireOutput({ tasks: [], totalCount: 0, fetchedAt: "2026-12-20T02:00:03.000Z" });
++
++let latest: ActiveTasksSync | undefined;
++let root: Root;
++let container: HTMLDivElement;
++
++function Probe({ enabled = true }: { enabled?: boolean }) {
++  latest = useActiveTasks({ enabled });
++  return null;
++}
++
++async function render(enabled = true) {
++  await act(async () => {
++    root.render(<Probe enabled={enabled} />);
++  });
++  await act(async () => {
++    await vi.advanceTimersByTimeAsync(0);
++  });
++}
++
++async function advance(ms: number) {
++  await act(async () => {
++    await vi.advanceTimersByTimeAsync(ms);
++  });
++}
++
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  vi.useFakeTimers();
++  vi.setSystemTime(new Date("2026-12-20T02:00:00.000Z"));
++  mocks.rpc.mockReset();
++  mocks.foreground = true;
++  latest = undefined;
++  container = document.createElement("div");
++  document.body.append(container);
++  root = createRoot(container);
++});
++
++afterEach(() => {
++  act(() => root.unmount());
++  container.remove();
++  vi.useRealTimers();
++  vi.unstubAllGlobals();
++});
++
++describe("activeTasksPollIntervalMs", () => {
++  it("uses 3 s while work is in progress and 10 s when idle", () => {
++    expect(activeTasksPollIntervalMs(1)).toBe(ACTIVE_TASKS_BUSY_INTERVAL_MS);
++    expect(activeTasksPollIntervalMs(3)).toBe(3_000);
++    expect(activeTasksPollIntervalMs(0)).toBe(ACTIVE_TASKS_IDLE_INTERVAL_MS);
++    expect(activeTasksPollIntervalMs(0)).toBe(10_000);
++  });
++});
++
++describe("fetchActiveTasks graceful degradation", () => {
++  it("reads and maps the cross-channel summary from up113", async () => {
++    mocks.rpc.mockResolvedValueOnce(wireOutput({ totalCount: 4 }));
++    const summary = await fetchActiveTasks();
++    expect(mocks.rpc).toHaveBeenCalledWith(
++      "threads/activeTasks",
++      { limit: 50 },
++      expect.objectContaining({ timeoutMs: 6_000 }),
++    );
++    expect(summary?.totalCount).toBe(4);
++    expect(summary?.tasks[0]).toMatchObject({
++      id: "card:m-1",
++      threadId: "thread-life",
++      channel: { botId: "bot-life", name: "生活助理", glyph: "home", theme: "rose" },
++    });
++  });
++
++  it("returns null instead of throwing for 404, contract mismatch and offline", async () => {
++    mocks.rpc.mockRejectedValueOnce(Object.assign(new Error("Not found"), { status: 404 }));
++    await expect(fetchActiveTasks()).resolves.toBeNull();
++
++    mocks.rpc.mockRejectedValueOnce(
++      Object.assign(new Error("Method not found"), { code: "METHOD_NOT_FOUND" }),
++    );
++    await expect(fetchActiveTasks()).resolves.toBeNull();
++
++    mocks.rpc.mockResolvedValueOnce({ tasks: "not-a-list" });
++    await expect(fetchActiveTasks()).resolves.toBeNull();
++
++    mocks.rpc.mockRejectedValueOnce(new Error("Network request failed"));
++    await expect(fetchActiveTasks()).resolves.toBeNull();
++  });
++
++  it("recognises the old-server and contract failures", () => {
++    expect(isActiveTasksSummaryUnavailable({ status: 404 })).toBe(true);
++    expect(isActiveTasksSummaryUnavailable({ status: 405 })).toBe(true);
++    expect(isActiveTasksSummaryUnavailable({ code: "NOT_FOUND" })).toBe(true);
++    expect(isActiveTasksSummaryUnavailable({ code: "METHOD_NOT_FOUND" })).toBe(true);
++    expect(isActiveTasksSummaryUnavailable(new ZodError([]))).toBe(true);
++    expect(isActiveTasksSummaryUnavailable(new Error("offline"))).toBe(false);
++  });
++});
++
++describe("useActiveTasks polling", () => {
++  it("polls every 3 s with active work and every 10 s when idle", async () => {
++    mocks.rpc
++      .mockResolvedValueOnce(wireOutput())
++      .mockResolvedValueOnce(wireOutput())
++      .mockResolvedValueOnce(idleOutput())
++      .mockResolvedValueOnce(idleOutput());
++    await render();
++    expect(mocks.rpc).toHaveBeenCalledTimes(1);
++    expect(latest).toMatchObject({ totalCount: 1, available: true });
++    expect(latest?.tasks).toHaveLength(1);
++
++    await advance(2_999);
++    expect(mocks.rpc).toHaveBeenCalledTimes(1);
++    await advance(1);
++    expect(mocks.rpc).toHaveBeenCalledTimes(2);
++
++    // Third poll returns an idle list: the next one waits the 10 s idle interval.
++    await advance(3_000);
++    expect(mocks.rpc).toHaveBeenCalledTimes(3);
++    expect(latest).toMatchObject({ tasks: [], totalCount: 0, available: true });
++
++    await advance(9_999);
++    expect(mocks.rpc).toHaveBeenCalledTimes(3);
++    await advance(1);
++    expect(mocks.rpc).toHaveBeenCalledTimes(4);
++  });
++
++  it("pauses in the background and refreshes immediately on returning to the foreground", async () => {
++    mocks.rpc.mockResolvedValue(wireOutput());
++    await render();
++    expect(mocks.rpc).toHaveBeenCalledTimes(1);
++
++    mocks.foreground = false;
++    await render();
++    await advance(30_000);
++    expect(mocks.rpc).toHaveBeenCalledTimes(1);
++
++    mocks.foreground = true;
++    await render();
++    expect(mocks.rpc).toHaveBeenCalledTimes(2);
++  });
++
++  it("does not poll while disabled or after unmount", async () => {
++    mocks.rpc.mockResolvedValue(wireOutput());
++    await render(false);
++    await advance(30_000);
++    expect(mocks.rpc).not.toHaveBeenCalled();
++
++    await render(true);
++    expect(mocks.rpc).toHaveBeenCalledTimes(1);
++    act(() => root.unmount());
++    await advance(30_000);
++    expect(mocks.rpc).toHaveBeenCalledTimes(1);
++    root = createRoot(container);
++  });
++
++  it("silently falls back and keeps polling at the idle cadence when the server is not upgraded", async () => {
++    mocks.rpc.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
++    await render();
++    expect(mocks.rpc).toHaveBeenCalledTimes(1);
++    expect(latest).toEqual({ tasks: [], totalCount: 0, available: false });
++
++    await advance(3_000);
++    expect(mocks.rpc).toHaveBeenCalledTimes(1);
++    await advance(7_000);
++    expect(mocks.rpc).toHaveBeenCalledTimes(2);
++  });
++});
+diff --git a/apps/mobile/lib/thread/use-active-tasks.ts b/apps/mobile/lib/thread/use-active-tasks.ts
+new file mode 100644
+index 00000000..894d3a2a
+--- /dev/null
++++ b/apps/mobile/lib/thread/use-active-tasks.ts
+@@ -0,0 +1,123 @@
++import type { ActiveTasksOutput } from "@rakazo/contracts";
++import { ACTIVE_TASKS_MAX_LIMIT, ActiveTasksOutputSchema } from "@rakazo/contracts";
++import { useEffect, useState } from "react";
++import { z } from "zod";
++import { rpc } from "../api/api";
++import { useAppForeground } from "../platform/app-foreground";
++import type { AvatarProgressTask } from "./avatar-progress";
++import { crossChannelAvatarTask } from "./avatar-progress";
++
++/**
++ * Build 82: the cross-channel in-progress summary (`threads.activeTasks`, server up113+).
++ *
++ * The poll is deliberately light: every 3 s while any channel has work in progress, every 10 s
++ * when idle, and never while the app is in the background (returning to the foreground refreshes
++ * at once). A server that is not upgraded yet answers 404 / METHOD_NOT_FOUND, a contract mismatch
++ * fails the schema parse, and being offline fails the transport — all three are swallowed here so
++ * the ring and the sheet silently keep the Build 81 single-chat snapshot.
++ */
++export const ACTIVE_TASKS_BUSY_INTERVAL_MS = 3_000;
++export const ACTIVE_TASKS_IDLE_INTERVAL_MS = 10_000;
++export const ACTIVE_TASKS_TIMEOUT_MS = 6_000;
++
++/** The two poll intervals: busy while tasks exist, idle otherwise. */
++export function activeTasksPollIntervalMs(activeCount: number): number {
++  return activeCount > 0 ? ACTIVE_TASKS_BUSY_INTERVAL_MS : ACTIVE_TASKS_IDLE_INTERVAL_MS;
++}
++
++/** True for the failures an older server, a changed contract, or being offline produces. */
++export function isActiveTasksSummaryUnavailable(error: unknown): boolean {
++  if (error instanceof z.ZodError) return true;
++  if (!error || typeof error !== "object") return false;
++  const status = "status" in error ? Number((error as { status?: unknown }).status) : Number.NaN;
++  if (status === 404 || status === 405 || status === 501) return true;
++  const code = "code" in error ? (error as { code?: unknown }).code : undefined;
++  return code === "NOT_FOUND" || code === "METHOD_NOT_FOUND";
++}
++
++export type ActiveTasksSummary = {
++  tasks: AvatarProgressTask[];
++  /** Every active task before `limit`; at least the number returned. */
++  totalCount: number;
++  fetchedAt: string;
++};
++
++/**
++ * One read of `threads.activeTasks`. Returns null instead of throwing whenever the summary is not
++ * available, which is the graceful-degradation signal: never a red box or an error toast.
++ */
++export async function fetchActiveTasks(
++  options: { signal?: AbortSignal } = {},
++): Promise<ActiveTasksSummary | null> {
++  try {
++    const raw = await rpc(
++      "threads/activeTasks",
++      { limit: ACTIVE_TASKS_MAX_LIMIT },
++      {
++        ...(options.signal ? { signal: options.signal } : {}),
++        timeoutMs: ACTIVE_TASKS_TIMEOUT_MS,
++      },
++    );
++    const parsed: ActiveTasksOutput = ActiveTasksOutputSchema.parse(raw);
++    return {
++      tasks: parsed.tasks.map(crossChannelAvatarTask),
++      totalCount: Math.max(parsed.totalCount, parsed.tasks.length),
++      fetchedAt: parsed.fetchedAt,
++    };
++  } catch {
++    return null;
++  }
++}
++
++export type ActiveTasksSync = {
++  /** Cross-channel tasks mapped for the avatar ring and the tasks sheet. */
++  tasks: AvatarProgressTask[];
++  /** The server's total (may exceed `tasks.length` when the page is capped). */
++  totalCount: number;
++  /** True once a summary has landed: the server supports up113's `threads.activeTasks`. */
++  available: boolean;
++};
++
++const EMPTY: ActiveTasksSync = { tasks: [], totalCount: 0, available: false };
++
++/**
++ * Polls `threads.activeTasks` while the chat that owns the ring is signed in (`enabled`) and the
++ * app is in the foreground. Any failure clears the cross-channel list and keeps polling at the
++ * idle cadence so an upgraded server or a restored connection is picked up without a retry UI.
++ */
++export function useActiveTasks({ enabled = true }: { enabled?: boolean } = {}): ActiveTasksSync {
++  const foreground = useAppForeground();
++  const active = enabled && foreground;
++  const [state, setState] = useState<ActiveTasksSync>(EMPTY);
++
++  useEffect(() => {
++    if (!active) return;
++    let cancelled = false;
++    let timer: ReturnType<typeof setTimeout> | undefined;
++    const controller = new AbortController();
++    const schedule = (activeCount: number) => {
++      if (cancelled) return;
++      timer = setTimeout(() => void tick(), activeTasksPollIntervalMs(activeCount));
++    };
++    const tick = async () => {
++      const summary = await fetchActiveTasks({ signal: controller.signal });
++      if (cancelled) return;
++      if (summary) {
++        setState({ tasks: summary.tasks, totalCount: summary.totalCount, available: true });
++        schedule(summary.totalCount);
++      } else {
++        // 404 / contract mismatch / offline: fall back to the chat's own snapshot silently.
++        setState((current) => (current.available || current.tasks.length ? EMPTY : current));
++        schedule(0);
++      }
++    };
++    void tick();
++    return () => {
++      cancelled = true;
++      controller.abort();
++      if (timer) clearTimeout(timer);
++    };
++  }, [active]);
++
++  return state;
++}
+diff --git a/packages/contracts/src/bots/channel.ts b/packages/contracts/src/bots/channel.ts
+new file mode 100644
+index 00000000..0c0c9ce4
+--- /dev/null
++++ b/packages/contracts/src/bots/channel.ts
+@@ -0,0 +1,221 @@
++import * as z from "zod";
++import { hasNoNulByte, Id, IsoDate, NO_NUL_MESSAGE } from "../ids.js";
++import { BOT_DESCRIPTION_MAX_LENGTH, BOT_NAME_MAX_LENGTH } from "./bot.js";
++import { BotAvatarValueSchema } from "./bot-avatar.js";
++
++/** The 32 Duet channel glyph keys the mobile channel UI draws. */
++export const CHANNEL_GLYPH_NAMES = [
++  "allChannels",
++  "bag",
++  "bolt",
++  "book",
++  "box",
++  "briefcase",
++  "calendar",
++  "car",
++  "chart",
++  "checklist",
++  "codeWindow",
++  "dollarSign",
++  "edit",
++  "email",
++  "folder",
++  "food",
++  "gift",
++  "globe",
++  "heart",
++  "home",
++  "mapPin",
++  "megaphone",
++  "movieCamera",
++  "music",
++  "palette",
++  "people",
++  "plane",
++  "scales",
++  "search",
++  "slides",
++  "sprout",
++  "stethoscope",
++] as const;
++export type ChannelGlyphName = (typeof CHANNEL_GLYPH_NAMES)[number];
++export const ChannelGlyphSchema = z.enum(CHANNEL_GLYPH_NAMES);
++
++/** Theme keys the channel UI maps to light/dark plates; the raw colour is never trusted on read. */
++export const CHANNEL_THEME_KEYS = [
++  "clay",
++  "amber",
++  "sage",
++  "sky",
++  "violet",
++  "rose",
++  "teal",
++  "slate",
++] as const;
++export type ChannelThemeKey = (typeof CHANNEL_THEME_KEYS)[number];
++export const ChannelThemeSchema = z.enum(CHANNEL_THEME_KEYS);
++
++/** Whether this channel shares the personal memory center ("shared") or stays private. */
++export const ChannelMemoryScopeSchema = z.enum(["shared", "isolated"]);
++export type ChannelMemoryScope = z.infer<typeof ChannelMemoryScopeSchema>;
++
++/**
++ * One channel as the mobile channel roster reads it. On up97 a channel is backed by its own Bot
++ * row and canonical Thread (botId === channelId), so Build 52/58 keep opening the same chat.
++ */
++export const ChannelLookSchema = z.object({
++  id: Id,
++  icon: ChannelGlyphSchema.nullable(),
++  glyph: ChannelGlyphSchema.nullable(),
++  theme: ChannelThemeSchema.nullable(),
++  isChannel: z.boolean(),
++  assistantBotId: Id.nullable(),
++});
++
++export const ChannelSchema = z.object({
++  id: Id,
++  channelId: Id,
++  botId: Id,
++  threadId: Id,
++  name: z.string(),
++  description: z.string(),
++  icon: ChannelGlyphSchema.nullable(),
++  glyph: ChannelGlyphSchema.nullable(),
++  theme: ChannelThemeSchema.nullable(),
++  color: z.string(),
++  memoryScope: ChannelMemoryScopeSchema,
++  isMain: z.boolean(),
++  archivedAt: IsoDate.nullable(),
++  unread: z.boolean(),
++  preview: z.string(),
++  status: z.string(),
++  threadStatus: z.string().optional(),
++  pinned: z.boolean(),
++  updatedAt: IsoDate,
++  roleTitle: z.string().nullable().optional(),
++  isChannel: z.literal(true),
++  assistantBotId: Id.nullable().optional(),
++  canEdit: z.boolean().optional(),
++  canManageAccess: z.boolean().optional(),
++  channel: ChannelLookSchema,
++});
++export type Channel = z.infer<typeof ChannelSchema>;
++
++export const ChannelListSchema = z.object({
++  channels: z.array(ChannelSchema),
++});
++export type ChannelList = z.infer<typeof ChannelListSchema>;
++
++export const ChannelResultSchema = z.object({
++  channel: ChannelSchema,
++});
++export type ChannelResult = z.infer<typeof ChannelResultSchema>;
++
++const channelName = z
++  .string()
++  .trim()
++  .min(1)
++  .max(BOT_NAME_MAX_LENGTH)
++  .refine(hasNoNulByte, NO_NUL_MESSAGE);
++const channelDescription = z
++  .string()
++  .trim()
++  .max(BOT_DESCRIPTION_MAX_LENGTH)
++  .refine(hasNoNulByte, NO_NUL_MESSAGE);
++
++export const CreateChannelInput = z.object({
++  name: channelName,
++  /** P2-03: idempotency key scoped by (space, user) so a retried create never makes two channels. */
++  clientNonce: z.string().trim().min(1).max(128).refine(hasNoNulByte, NO_NUL_MESSAGE).optional(),
++  description: channelDescription.optional(),
++  topic: channelDescription.optional(),
++  icon: ChannelGlyphSchema.optional(),
++  glyph: ChannelGlyphSchema.optional(),
++  theme: ChannelThemeSchema.optional(),
++  color: BotAvatarValueSchema.optional(),
++  memoryScope: ChannelMemoryScopeSchema.optional(),
++});
++export type CreateChannelInput = z.infer<typeof CreateChannelInput>;
++
++export const UpdateChannelInput = z
++  .object({
++    channelId: Id.optional(),
++    botId: Id.optional(),
++    name: channelName.optional(),
++    description: channelDescription.optional(),
++    topic: channelDescription.optional(),
++    icon: ChannelGlyphSchema.optional(),
++    glyph: ChannelGlyphSchema.optional(),
++    theme: ChannelThemeSchema.optional(),
++    color: BotAvatarValueSchema.optional(),
++    memoryScope: ChannelMemoryScopeSchema.optional(),
++    /** Optimistic concurrency check for channel settings. */
++    expectedUpdatedAt: IsoDate.optional(),
++  })
++  .refine((value) => Boolean(value.botId ?? value.channelId), {
++    message: "channelId or botId is required",
++  });
++export type UpdateChannelInput = z.infer<typeof UpdateChannelInput>;
++
++export const ChannelRefInput = z
++  .object({
++    channelId: Id.optional(),
++    botId: Id.optional(),
++  })
++  .refine((value) => Boolean(value.botId ?? value.channelId), {
++    message: "channelId or botId is required",
++  });
++export type ChannelRefInput = z.infer<typeof ChannelRefInput>;
++
++/** One row of the channel summary index (memory/channelSummaries). */
++export const ChannelSummaryItemSchema = z.object({
++  id: Id,
++  channelId: Id,
++  channelBotId: Id,
++  botId: Id,
++  title: z.string(),
++  summary: z.string(),
++  day: z.string(),
++  updatedAt: IsoDate,
++  startSeq: z.number().int(),
++  endSeq: z.number().int(),
++  coverageComplete: z.boolean().optional(),
++});
++export type ChannelSummaryItem = z.infer<typeof ChannelSummaryItemSchema>;
++
++/** One live (active) 35-token state fact returned beside the summaries. */
++export const ChannelStateFactItemSchema = z.object({
++  id: Id,
++  channelId: Id.nullable(),
++  channelBotId: Id.nullable(),
++  botId: Id.nullable(),
++  subjectKey: z.string(),
++  slotKey: z.string(),
++  value: z.string(),
++  revision: z.number().int(),
++  sourceRole: z.string(),
++  sourceKind: z.string(),
++  updatedAt: IsoDate,
++});
++export type ChannelStateFactItem = z.infer<typeof ChannelStateFactItemSchema>;
++
++export const ChannelSummariesInput = z.object({
++  limit: z.number().int().min(1).max(50).optional(),
++  /** UX-03: independent page sizes and cursors for summaries and state facts. */
++  summariesLimit: z.number().int().min(1).max(50).optional(),
++  factsLimit: z.number().int().min(1).max(50).optional(),
++  summariesCursor: Id.optional(),
++  factsCursor: Id.optional(),
++  channelId: Id.optional(),
++  overview: z.boolean().optional(),
++});
++export type ChannelSummariesInput = z.infer<typeof ChannelSummariesInput>;
++
++export const ChannelSummariesResultSchema = z.object({
++  summaries: z.array(ChannelSummaryItemSchema),
++  stateFacts: z.array(ChannelStateFactItemSchema),
++  summariesNextCursor: Id.nullable().optional(),
++  stateFactsNextCursor: Id.nullable().optional(),
++  hasMore: z.object({ summaries: z.boolean(), stateFacts: z.boolean() }).optional(),
++});
++export type ChannelSummariesResult = z.infer<typeof ChannelSummariesResultSchema>;
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index e168f64c..2fc65efd 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -117,6 +117,21 @@ export * from "./stage-diaries.js";
+ export * from "./text/link-label.js";
+ export * from "./text/markdown-text.js";
+ export * from "./text/trim-chars.js";
++export {
++  ACTIVE_TASK_STATUSES,
++  ACTIVE_TASKS_DEFAULT_LIMIT,
++  ACTIVE_TASKS_MAX_LIMIT,
++  type ActiveTask,
++  type ActiveTaskMilestone,
++  ActiveTaskMilestoneSchema,
++  ActiveTaskSchema,
++  type ActiveTaskStatus,
++  ActiveTaskStatusSchema,
++  type ActiveTasksInput,
++  ActiveTasksInputSchema,
++  type ActiveTasksOutput,
++  ActiveTasksOutputSchema,
++} from "./threads/active-tasks.js";
+ export * from "./threads/attachments.js";
+ export * from "./threads/chart-limits.js";
+ export * from "./threads/events.js";
+diff --git a/packages/contracts/src/rpc-compat.test.ts b/packages/contracts/src/rpc-compat.test.ts
+index 19a8f783..f8861773 100644
+--- a/packages/contracts/src/rpc-compat.test.ts
++++ b/packages/contracts/src/rpc-compat.test.ts
+@@ -36,6 +36,7 @@ describe("the procedures the phone calls", () => {
+     "memory.diary",
+     "memory.retrospectives",
+     "threads.taskSteps",
++    "threads.activeTasks",
+     "threads.stopHelper",
+     "threads.resolveHelperTask",
+     "threads.transferHelperTask",
+diff --git a/packages/contracts/src/threads/active-tasks.test.ts b/packages/contracts/src/threads/active-tasks.test.ts
+new file mode 100644
+index 00000000..e9eb1733
+--- /dev/null
++++ b/packages/contracts/src/threads/active-tasks.test.ts
+@@ -0,0 +1,116 @@
++import { describe, expect, it } from "vitest";
++import {
++  ACTIVE_TASKS_DEFAULT_LIMIT,
++  ACTIVE_TASKS_MAX_LIMIT,
++  ActiveTaskSchema,
++  ActiveTasksInputSchema,
++  ActiveTasksOutputSchema,
++} from "./active-tasks.js";
++import { threadsRpc } from "./threads-rpc.js";
++
++const validTask = {
++  id: "card:msg-1",
++  runId: "run-1",
++  threadId: "thread-1",
++  botId: "bot-1",
++  channelName: "生活助理",
++  channelGlyph: "home" as const,
++  channelTheme: "rose" as const,
++  isMainChannel: false,
++  title: "整理今天的病程",
++  status: "running" as const,
++  liveProgress: "正在核对 2/5 条记录",
++  startedAt: "2026-12-20T01:00:00.000Z",
++  completedCount: 2,
++  totalCount: 5,
++  milestones: [
++    { at: "2026-12-20T01:02:00.000Z", line: "已完成 2/5 条记录", completedCount: 2, totalCount: 5 },
++  ],
++  taskSummary: "把今天 ICU 的病程记录汇总成一段摘要",
++};
++
++const validOutput = {
++  tasks: [validTask],
++  totalCount: 1,
++  fetchedAt: "2026-12-20T02:00:00.000Z",
++};
++
++describe("cross-channel active tasks contract", () => {
++  it("exports the procedure on the threads router", () => {
++    const procedure = threadsRpc.threads.activeTasks as unknown as {
++      "~orpc": { inputSchema?: { safeParse: (value: unknown) => { success: boolean } } };
++    };
++    expect(procedure).toBeDefined();
++    const input = procedure["~orpc"].inputSchema;
++    expect(input?.safeParse(undefined).success).toBe(true);
++    expect(input?.safeParse({ limit: 10 }).success).toBe(true);
++    expect(input?.safeParse({ limit: 999 }).success).toBe(false);
++  });
++
++  it("parses a full task list with the documented fields", () => {
++    expect(ActiveTasksOutputSchema.safeParse(validOutput).success).toBe(true);
++    expect(ActiveTasksOutputSchema.safeParse({ ...validOutput, tasks: [] }).success).toBe(true);
++  });
++
++  it("keeps optional fields truly optional (no invented start time, progress or milestones)", () => {
++    const minimal = {
++      id: "run:run-2",
++      threadId: "thread-2",
++      botId: "bot-2",
++      channelName: "小猪包",
++      isMainChannel: true,
++      title: "后台任务",
++      status: "queued" as const,
++      milestones: [],
++    };
++    expect(ActiveTaskSchema.safeParse(minimal).success).toBe(true);
++    expect(
++      ActiveTaskSchema.safeParse({
++        ...minimal,
++        startedAt: "not-a-date",
++      }).success,
++    ).toBe(false);
++    expect(ActiveTaskSchema.safeParse({ ...minimal, milestones: undefined }).success).toBe(false);
++  });
++
++  it("refuses raw run statuses and unknown channel keys", () => {
++    expect(ActiveTaskSchema.safeParse({ ...validTask, status: "waiting_input" }).success).toBe(
++      false,
++    );
++    expect(ActiveTaskSchema.safeParse({ ...validTask, status: "leased" }).success).toBe(false);
++    expect(ActiveTaskSchema.safeParse({ ...validTask, channelGlyph: "notAGlyph" }).success).toBe(
++      false,
++    );
++    expect(ActiveTaskSchema.safeParse({ ...validTask, channelTheme: "neon" }).success).toBe(false);
++  });
++
++  it("refuses a malformed output envelope", () => {
++    expect(ActiveTasksOutputSchema.safeParse({ ...validOutput, totalCount: -1 }).success).toBe(
++      false,
++    );
++    expect(
++      ActiveTasksOutputSchema.safeParse({ ...validOutput, fetchedAt: "yesterday" }).success,
++    ).toBe(false);
++    expect(
++      ActiveTasksOutputSchema.safeParse({ tasks: [validTask], fetchedAt: validOutput.fetchedAt })
++        .success,
++    ).toBe(false);
++    expect(ActiveTasksOutputSchema.safeParse({ tasks: [] }).success).toBe(false);
++  });
++
++  it("bounds the requested limit", () => {
++    expect(ActiveTasksInputSchema.safeParse(undefined).success).toBe(true);
++    expect(ActiveTasksInputSchema.safeParse({}).success).toBe(true);
++    expect(ActiveTasksInputSchema.safeParse({ limit: 1 }).success).toBe(true);
++    expect(ActiveTasksInputSchema.safeParse({ limit: ACTIVE_TASKS_DEFAULT_LIMIT }).success).toBe(
++      true,
++    );
++    expect(ActiveTasksInputSchema.safeParse({ limit: ACTIVE_TASKS_MAX_LIMIT }).success).toBe(true);
++    expect(ActiveTasksInputSchema.safeParse({ limit: 0 }).success).toBe(false);
++    expect(ActiveTasksInputSchema.safeParse({ limit: ACTIVE_TASKS_MAX_LIMIT + 1 }).success).toBe(
++      false,
++    );
++    expect(ActiveTasksInputSchema.safeParse({ limit: 1.5 }).success).toBe(false);
++    expect(ActiveTasksInputSchema.safeParse({ limit: "30" }).success).toBe(false);
++  });
++});
+diff --git a/packages/contracts/src/threads/active-tasks.ts b/packages/contracts/src/threads/active-tasks.ts
+new file mode 100644
+index 00000000..76687ce4
+--- /dev/null
++++ b/packages/contracts/src/threads/active-tasks.ts
+@@ -0,0 +1,74 @@
++import * as z from "zod";
++import { ChannelGlyphSchema, ChannelThemeSchema } from "../bots/channel.js";
++import { Id, IsoDate } from "../ids.js";
++
++/** How many tasks `threads.activeTasks` returns when the caller does not pick a smaller limit. */
++export const ACTIVE_TASKS_DEFAULT_LIMIT = 30;
++/** The most one `threads.activeTasks` call returns; a larger limit is refused by the contract. */
++export const ACTIVE_TASKS_MAX_LIMIT = 50;
++
++/**
++ * The live state of a task in the cross-channel list. The wire values are flatter than the run
++ * statuses on purpose: `waiting_reply` is a run paused on the user's answer or approval
++ * (`waiting_input`), and `waiting_handoff` is a run paused while the user takes over the screen
++ * (`waiting_takeover`). A `leased` run has not written anything yet, so it reads as `queued`.
++ */
++export const ACTIVE_TASK_STATUSES = [
++  "running",
++  "queued",
++  "waiting_reply",
++  "waiting_handoff",
++] as const;
++export type ActiveTaskStatus = (typeof ACTIVE_TASK_STATUSES)[number];
++export const ActiveTaskStatusSchema = z.enum(ACTIVE_TASK_STATUSES);
++
++/** One step of a task's own timeline. `at` is present only when the work recorded a real time. */
++export const ActiveTaskMilestoneSchema = z.object({
++  at: IsoDate.optional(),
++  line: z.string(),
++  completedCount: z.number().int().nonnegative().optional(),
++  totalCount: z.number().int().positive().optional(),
++});
++export type ActiveTaskMilestone = z.infer<typeof ActiveTaskMilestoneSchema>;
++
++/** One still-running or waiting task, with the channel it belongs to so the app can jump back. */
++export const ActiveTaskSchema = z.object({
++  /** Stable key for de-duplication across polls: `card:<messageId>`, `ledger:<id>` or `run:<id>`. */
++  id: Id,
++  runId: Id.optional(),
++  /** The chat to open when the person taps this task. */
++  threadId: Id,
++  botId: Id,
++  channelName: z.string(),
++  channelGlyph: ChannelGlyphSchema.optional(),
++  channelTheme: ChannelThemeSchema.optional(),
++  isMainChannel: z.boolean(),
++  title: z.string(),
++  status: ActiveTaskStatusSchema,
++  /** The line the work says it is doing right now, when it has one. */
++  liveProgress: z.string().optional(),
++  /** When the work really started. Omitted rather than invented when the server has no time. */
++  startedAt: IsoDate.optional(),
++  completedCount: z.number().int().nonnegative().optional(),
++  totalCount: z.number().int().positive().optional(),
++  milestones: z.array(ActiveTaskMilestoneSchema),
++  /** The brief the work was handed, trimmed to a readable summary. */
++  taskSummary: z.string().optional(),
++});
++export type ActiveTask = z.infer<typeof ActiveTaskSchema>;
++
++/** The caller's in-progress work across every channel they own. */
++export const ActiveTasksOutputSchema = z.object({
++  tasks: z.array(ActiveTaskSchema),
++  /** Every active task before `limit` is applied, so a badge can count beyond the page. */
++  totalCount: z.number().int().nonnegative(),
++  fetchedAt: IsoDate,
++});
++export type ActiveTasksOutput = z.infer<typeof ActiveTasksOutputSchema>;
++
++export const ActiveTasksInputSchema = z
++  .object({
++    limit: z.number().int().min(1).max(ACTIVE_TASKS_MAX_LIMIT).optional(),
++  })
++  .optional();
++export type ActiveTasksInput = z.infer<typeof ActiveTasksInputSchema>;
+diff --git a/packages/contracts/src/threads/threads-rpc.ts b/packages/contracts/src/threads/threads-rpc.ts
+index 292aea25..816e45b6 100644
+--- a/packages/contracts/src/threads/threads-rpc.ts
++++ b/packages/contracts/src/threads/threads-rpc.ts
+@@ -18,6 +18,7 @@ import {
+ } from "../personal-calendar/personal-calendar.js";
+ import { botId } from "../rpc/inputs.js";
+ import { SpaceChangeKind } from "../spaces/space.js";
++import { ActiveTasksInputSchema, ActiveTasksOutputSchema } from "./active-tasks.js";
+ import { ProductEventSchema } from "./events.js";
+ import {
+   ExternalConversationAsksSchema,
+@@ -169,6 +170,12 @@ export const threadsRpc = {
+         }),
+       )
+       .output(TaskStepsSchema),
++    /**
++     * The caller's still-running or waiting work across every channel they own, so the main
++     * chat's avatar ring can count and list tasks from all channels. Read-only: it settles
++     * nothing, starts nothing, and only ever reads the caller's own active channels and tasks.
++     */
++    activeTasks: oc.input(ActiveTasksInputSchema).output(ActiveTasksOutputSchema),
+     /** Runs a failed reply again from the message that started it. */
+     retry: oc.input(threadTarget.safeExtend({ runId: Id })).output(z.object({ runId: Id })),
+     // Its own route, so a server without it refuses rather than stopping the whole chat.
+diff --git a/packages/i18n/locales/ar/messages.po b/packages/i18n/locales/ar/messages.po
+index f43baf4a..e60011bf 100644
+--- a/packages/i18n/locales/ar/messages.po
++++ b/packages/i18n/locales/ar/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "كرة أرضية"
+ msgid "Go home"
+ msgstr "الانتقال إلى الرئيسية"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "الانتقال إلى البوت"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "المهام"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "عرض المهام"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "الشروط"
+diff --git a/packages/i18n/locales/de/messages.po b/packages/i18n/locales/de/messages.po
+index e852ca6a..ee035899 100644
+--- a/packages/i18n/locales/de/messages.po
++++ b/packages/i18n/locales/de/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "Globus"
+ msgid "Go home"
+ msgstr "Zur Startseite"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Zu Bot wechseln"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "Aufgaben"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "Aufgabenansicht"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "AGB"
+diff --git a/packages/i18n/locales/en/messages.po b/packages/i18n/locales/en/messages.po
+index 82656819..3938a1e6 100644
+--- a/packages/i18n/locales/en/messages.po
++++ b/packages/i18n/locales/en/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "Globe"
+ msgid "Go home"
+ msgstr "Go home"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr "Go to"
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Go to bot"
+@@ -13538,6 +13542,10 @@ msgstr "Main app entitlements: {entitlements}"
+ msgid "Main bot (home hero)"
+ msgstr "Main bot (home hero)"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr "Main channel"
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22704,6 +22712,10 @@ msgstr "Task steps are unavailable on this server right now."
+ msgid "Tasks"
+ msgstr "Tasks"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr "Tasks running in any channel will show up here."
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "Tasks view"
+@@ -22779,10 +22791,6 @@ msgstr "Terminal output"
+ msgid "Terminal output is unavailable"
+ msgstr "Terminal output is unavailable"
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr "Terminal output needs the server bridge upgrade."
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "Terms"
+diff --git a/packages/i18n/locales/es/messages.po b/packages/i18n/locales/es/messages.po
+index 8aa1fdaa..84da438c 100644
+--- a/packages/i18n/locales/es/messages.po
++++ b/packages/i18n/locales/es/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "Globo terráqueo"
+ msgid "Go home"
+ msgstr "Ir al inicio"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Ir a un bot"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "Tareas"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "Vista de tareas"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "Términos"
+diff --git a/packages/i18n/locales/fr/messages.po b/packages/i18n/locales/fr/messages.po
+index 8c27aa5e..fd7ab144 100644
+--- a/packages/i18n/locales/fr/messages.po
++++ b/packages/i18n/locales/fr/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "Globe"
+ msgid "Go home"
+ msgstr "Retour à l’accueil"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Aller à un bot"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "Tâches"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "Vue des tâches"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "Conditions"
+diff --git a/packages/i18n/locales/he/messages.po b/packages/i18n/locales/he/messages.po
+index f8f90f8a..8d0330ce 100644
+--- a/packages/i18n/locales/he/messages.po
++++ b/packages/i18n/locales/he/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "גלובוס"
+ msgid "Go home"
+ msgstr "לדף הבית"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "מעבר לבוט"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "משימות"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "תצוגת משימות"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "תנאים"
+diff --git a/packages/i18n/locales/hi/messages.po b/packages/i18n/locales/hi/messages.po
+index d19db606..083dfbff 100644
+--- a/packages/i18n/locales/hi/messages.po
++++ b/packages/i18n/locales/hi/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "ग्लोब"
+ msgid "Go home"
+ msgstr "होम पर जाएँ"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "बॉट पर जाएं"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "टास्क"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "टास्क व्यू"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "शर्तें"
+diff --git a/packages/i18n/locales/id/messages.po b/packages/i18n/locales/id/messages.po
+index e66ad466..661290d6 100644
+--- a/packages/i18n/locales/id/messages.po
++++ b/packages/i18n/locales/id/messages.po
+@@ -11535,6 +11535,10 @@ msgstr "Bola dunia"
+ msgid "Go home"
+ msgstr "Ke beranda"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Buka bot"
+@@ -13532,6 +13536,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22690,6 +22698,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "Tugas"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "Tampilan tugas"
+@@ -22765,10 +22777,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "Ketentuan"
+diff --git a/packages/i18n/locales/it/messages.po b/packages/i18n/locales/it/messages.po
+index 925c79a3..a7aa376d 100644
+--- a/packages/i18n/locales/it/messages.po
++++ b/packages/i18n/locales/it/messages.po
+@@ -11535,6 +11535,10 @@ msgstr "Mappamondo"
+ msgid "Go home"
+ msgstr "Vai alla home"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Vai al bot"
+@@ -13532,6 +13536,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22690,6 +22698,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "Attività"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "Vista attività"
+@@ -22765,10 +22777,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "Termini"
+diff --git a/packages/i18n/locales/ja/messages.po b/packages/i18n/locales/ja/messages.po
+index bf8e853f..250ad8ca 100644
+--- a/packages/i18n/locales/ja/messages.po
++++ b/packages/i18n/locales/ja/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "地球儀"
+ msgid "Go home"
+ msgstr "ホームへ"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "ボットに移動"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "タスク"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "タスクの表示"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "利用規約"
+diff --git a/packages/i18n/locales/ko/messages.po b/packages/i18n/locales/ko/messages.po
+index a780df71..20291153 100644
+--- a/packages/i18n/locales/ko/messages.po
++++ b/packages/i18n/locales/ko/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "지구본"
+ msgid "Go home"
+ msgstr "홈으로"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Bot으로 이동"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "작업"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "작업 보기"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "약관"
+diff --git a/packages/i18n/locales/nl/messages.po b/packages/i18n/locales/nl/messages.po
+index de6d4028..1bf60e94 100644
+--- a/packages/i18n/locales/nl/messages.po
++++ b/packages/i18n/locales/nl/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "Wereldbol"
+ msgid "Go home"
+ msgstr "Naar home"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Naar bot"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "Taken"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "Takenweergave"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "Voorwaarden"
+diff --git a/packages/i18n/locales/pl/messages.po b/packages/i18n/locales/pl/messages.po
+index 0e929a0d..a321f898 100644
+--- a/packages/i18n/locales/pl/messages.po
++++ b/packages/i18n/locales/pl/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "Globus"
+ msgid "Go home"
+ msgstr "Przejdź do strony głównej"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Przejdź do bota"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "Zadania"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "Widok zadań"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "Regulamin"
+diff --git a/packages/i18n/locales/pt-BR/messages.po b/packages/i18n/locales/pt-BR/messages.po
+index 6d29029d..b3d799a2 100644
+--- a/packages/i18n/locales/pt-BR/messages.po
++++ b/packages/i18n/locales/pt-BR/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "Globo"
+ msgid "Go home"
+ msgstr "Ir para o início"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Ir para um bot"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "Tarefas"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "Visualização de tarefas"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "Termos"
+diff --git a/packages/i18n/locales/ru/messages.po b/packages/i18n/locales/ru/messages.po
+index 986d5734..fcc5099b 100644
+--- a/packages/i18n/locales/ru/messages.po
++++ b/packages/i18n/locales/ru/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "Глобус"
+ msgid "Go home"
+ msgstr "На главную"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Перейти к боту"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "Задания"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "Вид заданий"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "Условия"
+diff --git a/packages/i18n/locales/th/messages.po b/packages/i18n/locales/th/messages.po
+index b20cd251..f1d7b571 100644
+--- a/packages/i18n/locales/th/messages.po
++++ b/packages/i18n/locales/th/messages.po
+@@ -11535,6 +11535,10 @@ msgstr "ลูกโลก"
+ msgid "Go home"
+ msgstr "กลับหน้าแรก"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "ไปที่บอท"
+@@ -13532,6 +13536,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22690,6 +22698,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "งาน"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "มุมมองงาน"
+@@ -22765,10 +22777,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "ข้อกำหนด"
+diff --git a/packages/i18n/locales/tr/messages.po b/packages/i18n/locales/tr/messages.po
+index cebb6f71..88f6134b 100644
+--- a/packages/i18n/locales/tr/messages.po
++++ b/packages/i18n/locales/tr/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "Küre"
+ msgid "Go home"
+ msgstr "Ana sayfaya git"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Bota git"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "Görevler"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "Görev görünümü"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "Koşullar"
+diff --git a/packages/i18n/locales/uk/messages.po b/packages/i18n/locales/uk/messages.po
+index 7ab71f19..fd2e5a8f 100644
+--- a/packages/i18n/locales/uk/messages.po
++++ b/packages/i18n/locales/uk/messages.po
+@@ -11536,6 +11536,10 @@ msgstr "Глобус"
+ msgid "Go home"
+ msgstr "На головну"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Перейти до бота"
+@@ -13533,6 +13537,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22691,6 +22699,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "Завдання"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "Вигляд завдань"
+@@ -22766,10 +22778,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "Умови"
+diff --git a/packages/i18n/locales/vi/messages.po b/packages/i18n/locales/vi/messages.po
+index 465045e6..4d391a59 100644
+--- a/packages/i18n/locales/vi/messages.po
++++ b/packages/i18n/locales/vi/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "Quả địa cầu"
+ msgid "Go home"
+ msgstr "Về trang chủ"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr ""
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "Đến trợ lý"
+@@ -13538,6 +13542,10 @@ msgstr ""
+ msgid "Main bot (home hero)"
+ msgstr ""
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr ""
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22696,6 +22704,10 @@ msgstr ""
+ msgid "Tasks"
+ msgstr "Tác vụ"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr ""
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "Chế độ xem tác vụ"
+@@ -22771,10 +22783,6 @@ msgstr ""
+ msgid "Terminal output is unavailable"
+ msgstr ""
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr ""
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "Điều khoản"
+diff --git a/packages/i18n/locales/zh-CN/messages.po b/packages/i18n/locales/zh-CN/messages.po
+index 2caabe02..506c62a8 100644
+--- a/packages/i18n/locales/zh-CN/messages.po
++++ b/packages/i18n/locales/zh-CN/messages.po
+@@ -11541,6 +11541,10 @@ msgstr "地球仪"
+ msgid "Go home"
+ msgstr "返回首页"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr "前往"
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "前往 Bot"
+@@ -13538,6 +13542,10 @@ msgstr "主 App 签名权限: {entitlements}"
+ msgid "Main bot (home hero)"
+ msgstr "主频道（首页）"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr "主频道"
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22704,6 +22712,10 @@ msgstr "当前服务端暂不支持或暂时无法读取任务步骤"
+ msgid "Tasks"
+ msgstr "任务"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr "任意频道有进行中的任务时都会显示在这里。"
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "任务视图"
+@@ -22779,10 +22791,6 @@ msgstr "终端输出"
+ msgid "Terminal output is unavailable"
+ msgstr "终端输出不可用"
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr "终端输出需服务端桥接升级。"
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "条款"
+diff --git a/packages/i18n/locales/zh-TW/messages.po b/packages/i18n/locales/zh-TW/messages.po
+index 4143eae7..ce87638d 100644
+--- a/packages/i18n/locales/zh-TW/messages.po
++++ b/packages/i18n/locales/zh-TW/messages.po
+@@ -11542,6 +11542,10 @@ msgstr "地球儀"
+ msgid "Go home"
+ msgstr "返回首頁"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Go to"
++msgstr "前往"
++
+ #: apps/web/src/pages/shell/keyboard-shortcuts-dialog.tsx
+ msgid "Go to bot"
+ msgstr "前往機器人"
+@@ -13539,6 +13543,10 @@ msgstr "主 App 簽章權限: {entitlements}"
+ msgid "Main bot (home hero)"
+ msgstr "主頻道（首頁）"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Main channel"
++msgstr "主頻道"
++
+ #: apps/web/src/pages/settings/SharedNotesSettings.tsx
+ #: apps/web/src/pages/space/KnowledgeSection.tsx
+ msgid "Main memory"
+@@ -22705,6 +22713,10 @@ msgstr "目前伺服器暫不支援或暫時無法讀取任務步驟"
+ msgid "Tasks"
+ msgstr "任務"
+ 
++#: apps/mobile/components/thread/active-tasks-sheet.tsx
++msgid "Tasks running in any channel will show up here."
++msgstr "任意頻道有進行中的任務時都會顯示在這裡。"
++
+ #: apps/web/src/pages/space/Board.tsx
+ msgid "Tasks view"
+ msgstr "任務檢視"
+@@ -22780,10 +22792,6 @@ msgstr "終端輸出"
+ msgid "Terminal output is unavailable"
+ msgstr "終端輸出不可用"
+ 
+-#: apps/mobile/components/pig-code/thread-sheet.tsx
+-#~ msgid "Terminal output needs the server bridge upgrade."
+-#~ msgstr "終端輸出需伺服器橋接升級。"
+-
+ #: apps/mobile/app/paywall.tsx
+ msgid "Terms"
+ msgstr "條款"

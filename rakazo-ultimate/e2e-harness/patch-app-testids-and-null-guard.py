@@ -35,10 +35,12 @@ EDITS = {
         ('          accessibilityLabel={t`Language`}\n          accessibilityValue',
          '          accessibilityLabel={t`Language`}\n          testID="settings-language-row"\n          accessibilityValue'),
     ],
-    # Stage 51 already puts the Maestro target on the scrollable drawer.
+    # Stage 77 rewrote the drawer body (6-space indent) and already carries the Maestro
+    # target on the scrollable drawer; keep the matching 6-space needle so a future rewrite
+    # that drops the testID is caught/re-injected instead of aborting on the old 8-space one.
     "components/thread/channel-quick-drawer.tsx": [
-        ('        <ScrollView\n          style={styles.scroll}',
-         '        <ScrollView\n          testID="channel-quick-drawer"\n          style={styles.scroll}'),
+        ('      <ScrollView\n        style={styles.scroll}',
+         '      <ScrollView\n        testID="channel-quick-drawer"\n        style={styles.scroll}'),
     ],
 }
 for rel, pairs in EDITS.items():

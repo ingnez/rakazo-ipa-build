@@ -1,0 +1,810 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 278fae8d3..c372dc1f9 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.13",
++    "version": "1.1.14",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "87",
++      "buildNumber": "88",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/pig-code/code-composer.tsx b/apps/mobile/components/pig-code/code-composer.tsx
+index d9cbc7fe8..02bf24c9d 100644
+--- a/apps/mobile/components/pig-code/code-composer.tsx
++++ b/apps/mobile/components/pig-code/code-composer.tsx
+@@ -260,20 +260,18 @@ export function CodeComposer({
+     if (thread && variant === "thread") setThreadEdited(true);
+   }
+ 
+-  function chooseModel(next: ModelSheetTarget) {
+-    save.reset();
+-    markThreadEdited();
+-    const nextAgent =
+-      CODE_AGENTS.includes(next.agent) && agents.includes(next.agent) ? next.agent : activeAgent;
++  function modelValues(
++    nextAgent: CodeAgent,
++    modelId: string,
++    currentValues: Record<string, string>,
++  ) {
+     const nextEntry = agentCatalog(effectiveCatalog, nextAgent);
+-    setAgent(nextAgent);
+-    setCustomProviderId(next.customProviderId);
+-    const nextGroups = optionGroupsFor(nextEntry, next.model);
++    const nextGroups = optionGroupsFor(nextEntry, modelId);
+     const values: Record<string, string> = {};
+     for (const group of nextGroups) {
+       // Build 87: switching the model in an existing thread keeps its current Runtime choice
+       // when the new model allows it, instead of silently resetting it to the catalog default.
+-      const currentValue = selection.values[group.id];
++      const currentValue = currentValues[group.id];
+       if (
+         thread &&
+         variant === "thread" &&
+@@ -287,13 +285,46 @@ export function CodeComposer({
+       const fallback = group.choices.find((choice) => !choice.disabled)?.id ?? "";
+       values[group.id] = group.defaultValue || fallback;
+     }
+-    setSelection({ model: next.model, values });
+-    setModelOpen(false);
++    return values;
+   }
+ 
+-  function chooseOption(group: CodeOptionGroup, value: string) {
++  function chooseModel(next: ModelSheetTarget) {
+     save.reset();
+     markThreadEdited();
++    const nextAgent =
++      CODE_AGENTS.includes(next.agent) && agents.includes(next.agent) ? next.agent : activeAgent;
++    setAgent(nextAgent);
++    setCustomProviderId(next.customProviderId);
++    setSelection({
++      model: next.model,
++      values: modelValues(nextAgent, next.model, selection.values),
++    });
++    // Build 88: keep the sheet open after picking a model so reasoning effort, service tier,
++    // runtime and the rest can be adjusted right away; the backdrop / close button dismisses it.
++  }
++
++  function chooseOption(group: CodeOptionGroup, value: string, next?: ModelSheetTarget) {
++    save.reset();
++    markThreadEdited();
++    if (next) {
++      const nextAgent =
++        CODE_AGENTS.includes(next.agent) && agents.includes(next.agent) ? next.agent : activeAgent;
++      const switching =
++        nextAgent !== activeAgent ||
++        next.model !== selection.model ||
++        (next.customProviderId ?? "") !== (customProviderId ?? "");
++      if (switching) {
++        // Build 88: changing an option right after switching provider tabs / Favorites also
++        // selects the focused model in the same update (agent + model + option values).
++        setAgent(nextAgent);
++        setCustomProviderId(next.customProviderId);
++        setSelection((current) => ({
++          model: next.model,
++          values: { ...modelValues(nextAgent, next.model, current.values), [group.id]: value },
++        }));
++        return;
++      }
++    }
+     setSelection((current) => ({
+       ...current,
+       values: { ...current.values, [group.id]: value },
+diff --git a/apps/mobile/components/pig-code/model-options-sheet.tsx b/apps/mobile/components/pig-code/model-options-sheet.tsx
+index 1a1bcfca8..ed7e18c46 100644
+--- a/apps/mobile/components/pig-code/model-options-sheet.tsx
++++ b/apps/mobile/components/pig-code/model-options-sheet.tsx
+@@ -188,7 +188,7 @@ export function ModelOptionsSheet({
+   isFavorite: (key: string, base: boolean) => boolean;
+   onToggleFavorite: (key: string, base: boolean) => void;
+   onSelectModel: (target: ModelSheetTarget) => void;
+-  onSelectOption: (group: CodeOptionGroup, value: string) => void;
++  onSelectOption: (group: CodeOptionGroup, value: string, target?: ModelSheetTarget) => void;
+   onClose: () => void;
+   mode?: "new" | "thread";
+   /** Build 80: thread mode fell back to catalog defaults because up111 sent no real settings. */
+@@ -234,6 +234,7 @@ export function ModelOptionsSheet({
+   const hidden = favoritesOnly.length - shown.length;
+   const selectionRow = withFavorite.find(
+     (row) =>
++      row.agent === selection.agent &&
+       row.id === selection.model &&
+       (row.customProviderId ?? "") === (selection.customProviderId ?? ""),
+   );
+@@ -245,14 +246,28 @@ export function ModelOptionsSheet({
+     favoritesOnly.find((row) => row.key === selectionRow?.key) ??
+     favoritesOnly.find((row) => row.isDefault) ??
+     favoritesOnly[0];
+-  // Build 87: an existing thread can switch models and options too; edits are sent with the
+-  // next follow-up through up115's threadSend selection fields.
+-  const editable = !!selectionRow && focusedRow?.key === selectionRow.key;
++  // Build 88: any focused built-in model's options are editable straight away, even after
++  // switching the provider rail or Favorites before tapping a model row; a custom endpoint has
++  // no configurable options.
++  const editable = !!focusedRow && !focusedRow.custom;
++  const focusedIsSelection = !!focusedRow && focusedRow.key === selectionRow?.key;
+   const groups = focusedRow?.custom ? [] : (focusedRow?.optionGroups ?? []);
++  const targetForFocused = (): ModelSheetTarget | undefined =>
++    focusedRow
++      ? {
++          agent: focusedRow.agent,
++          model: focusedRow.id,
++          ...(focusedRow.customProviderId ? { customProviderId: focusedRow.customProviderId } : {}),
++        }
++      : undefined;
+   const valueFor = (group: CodeOptionGroup) => {
++    // Build 88: in an existing thread, switching provider tabs keeps the thread's Runtime
++    // choice when the focused model allows it — the same value picking that model will send.
+     const raw =
+-      selectionRow && focusedRow?.key === selectionRow.key ? selection.values[group.id] : undefined;
+-    const valid = raw ? group.choices.find((choice) => choice.id === raw) : undefined;
++      focusedIsSelection || (mode === "thread" && group.field === "runtimeMode")
++        ? selection.values[group.id]
++        : undefined;
++    const valid = raw ? group.choices.find((choice) => choice.id === raw && !choice.disabled) : undefined;
+     if (valid) return valid.id;
+     return (
+       group.defaultValue ||
+@@ -479,6 +494,13 @@ export function ModelOptionsSheet({
+                             disabled={!editable}
+                             onPress={() => {
+                               hapticSelection();
++                              // Build 88: tapping an option row on another provider’s / Favorites
++                              // tab selects that focused model too, so the edit never lands on
++                              // the previously selected model.
++                              if (focusedRow && focusedRow.key !== selectionRow?.key) {
++                                const target = targetForFocused();
++                                if (target) onSelectModel(target);
++                              }
+                               setOpenGroup(open ? null : group.id);
+                             }}
+                             style={[
+@@ -517,7 +539,9 @@ export function ModelOptionsSheet({
+                                   disabled={item.disabled}
+                                   onPress={() => {
+                                     hapticSelection();
+-                                    onSelectOption(group, item.id);
++                                    // Build 88: carry the focused model so selecting the value
++                                    // applies the model + option together in one update.
++                                    onSelectOption(group, item.id, targetForFocused());
+                                     setOpenGroup(null);
+                                   }}
+                                   style={[styles.choiceRow, { opacity: item.disabled ? 0.4 : 1 }]}
+diff --git a/apps/mobile/components/pig-code/new-task-sheet.test.tsx b/apps/mobile/components/pig-code/new-task-sheet.test.tsx
+index 2d64af174..618c30b03 100644
+--- a/apps/mobile/components/pig-code/new-task-sheet.test.tsx
++++ b/apps/mobile/components/pig-code/new-task-sheet.test.tsx
+@@ -529,6 +529,7 @@ describe("NewTaskSheet (Build 77 full-screen new session)", () => {
+     expect(container.textContent).toContain("GPT-5");
+     await press("GPT-5");
+     expect(container.textContent).toContain("Custom endpoints use their model defaults.");
++    await press("Close");
+     typeInto("Fix via relay");
+     await press("Send");
+     const start = rpc.mock.calls.find(([path]) => path === "pigCode/threadStart")?.[1] as Record<
+@@ -544,6 +545,109 @@ describe("NewTaskSheet (Build 77 full-screen new session)", () => {
+     expect(start.reasoningEffort).toBeUndefined();
+   });
+ 
++  it("lets a new task switch to Claude and edit options without closing the model sheet", async () => {
++    const crossStatus: CodeStatus = { ...status, agents: ["codex", "claude-code"] };
++    const crossCatalog = modelCatalog(
++      {
++        runtimeMode: "approval-required",
++        allowedRuntimeModes: [...allModes],
++        agents: [
++          {
++            agent: "codex",
++            providerInstanceId: "codex",
++            displayName: "Codex",
++            defaultModel: "gpt-6.3-astra",
++            omittedModels: 0,
++            runtimeModes: null,
++            allowedRuntimeModes: [...allModes],
++            models: [
++              {
++                id: "gpt-6.3-astra",
++                label: "6.3 Astra",
++                favorite: false,
++                options: [
++                  {
++                    id: "reasoningEffort",
++                    values: ["low", "medium", "high", "ultra"],
++                    default: "ultra",
++                  },
++                  { id: "serviceTier", values: ["standard", "priority"], default: "standard" },
++                  { id: "cyberAccessProgram", values: ["standard"], default: "standard" },
++                ],
++              },
++            ],
++          },
++          {
++            agent: "claude-code",
++            providerInstanceId: "claude-code",
++            displayName: "Claude",
++            defaultModel: "claude-sonnet-5-5",
++            omittedModels: 0,
++            runtimeModes: null,
++            allowedRuntimeModes: [...allModes],
++            models: [
++              {
++                id: "claude-sonnet-5-5",
++                label: "Claude Sonnet 5.5",
++                favorite: false,
++                options: [
++                  { id: "effort", values: ["low", "medium", "high", "max"], default: "high" },
++                  { id: "fastMode", values: ["standard", "priority"], default: "standard" },
++                  { id: "ultracode", values: ["standard"], default: "standard" },
++                ],
++              },
++              {
++                id: "claude-opus-5-5",
++                label: "Claude Opus 5.5",
++                favorite: false,
++                options: [
++                  { id: "effort", values: ["low", "medium", "high", "max"], default: "high" },
++                  { id: "fastMode", values: ["standard", "priority"], default: "standard" },
++                  { id: "ultracode", values: ["standard"], default: "standard" },
++                ],
++              },
++            ],
++          },
++        ],
++      },
++      ["codex", "claude-code"],
++    );
++    await render({ status: crossStatus, catalog: crossCatalog });
++    await press("Model and options");
++    // Default is Codex; switching to the Claude rail leaves its options editable immediately.
++    await press("Claude");
++    expect(container.textContent).toContain("Options · Claude Sonnet 5.5");
++    const effortRow = buttons("Reasoning effort: High")[0] as HTMLButtonElement;
++    expect(effortRow).toBeTruthy();
++    expect(effortRow.disabled).toBe(false);
++    expect((buttons("Runtime: Need approval")[0] as HTMLButtonElement).disabled).toBe(false);
++    // Pick Claude Opus 5.5: the sheet stays open so its effort can be changed right away.
++    await press("Claude Opus 5.5");
++    expect(container.textContent).toContain("Options · Claude Opus 5.5");
++    await press("Reasoning effort: High");
++    await press("Reasoning effort · Max");
++    await press("Close");
++    typeInto("Fix with Claude");
++    await press("Send");
++    const start = rpc.mock.calls.find(([path]) => path === "pigCode/threadStart")?.[1] as Record<
++      string,
++      unknown
++    >;
++    expect(start).toMatchObject({
++      projectId: "project:a",
++      agent: "claude-code",
++      message: "Fix with Claude",
++      model: "claude-opus-5-5",
++      runtimeMode: "approval-required",
++      options: {
++        effort: "max",
++        fastMode: "standard",
++        ultracode: "standard",
++      },
++    });
++    expect(start.reasoningEffort).toBeUndefined();
++  });
++
+   it("degrades to bridge defaults when the models procedure is missing", async () => {
+     rpc.mockImplementation(async (path: string) => {
+       if (path === "pigCode/branches") return branches;
+diff --git a/apps/mobile/components/pig-code/pig-code-pane.test.tsx b/apps/mobile/components/pig-code/pig-code-pane.test.tsx
+index 7119e000e..f69bd9e31 100644
+--- a/apps/mobile/components/pig-code/pig-code-pane.test.tsx
++++ b/apps/mobile/components/pig-code/pig-code-pane.test.tsx
+@@ -79,6 +79,108 @@ const thread = {
+   summary: null,
+   branch: null,
+ };
++const allRuntimeModes = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
++function multiAgentStatus() {
++  return {
++    configured: true,
++    online: true,
++    t3Online: true,
++    writeEnabled: true,
++    agents: ["codex", "claude-code", "antigravity"],
++    load1m: null,
++    diskFreeBytes: null,
++  };
++}
++function multiAgentModels(favoriteModel?: string) {
++  return {
++    configured: true,
++    runtimeMode: "full-access",
++    allowedRuntimeModes: [...allRuntimeModes],
++    agents: [
++      {
++        agent: "codex",
++        providerInstanceId: "codex",
++        displayName: "Codex",
++        defaultModel: "gpt-6.3-astra",
++        omittedModels: 0,
++        runtimeModes: null,
++        allowedRuntimeModes: [...allRuntimeModes],
++        models: [
++          {
++            id: "gpt-6.3-astra",
++            label: "6.3 Astra",
++            favorite: favoriteModel === "gpt-6.3-astra",
++            options: [
++              { id: "reasoningEffort", values: ["low", "medium", "high", "ultra"], default: "medium" },
++              { id: "serviceTier", values: ["standard", "priority"], default: "standard" },
++              { id: "cyberAccessProgram", values: ["standard"], default: "standard" },
++            ],
++          },
++          {
++            id: "gpt-6.2-sol",
++            label: "6.2 Sol",
++            favorite: favoriteModel === "gpt-6.2-sol",
++            options: [
++              { id: "reasoningEffort", values: ["low", "medium", "high"], default: "high" },
++              { id: "serviceTier", values: ["standard", "priority"], default: "standard" },
++              { id: "cyberAccessProgram", values: ["standard"], default: "standard" },
++            ],
++          },
++        ],
++      },
++      {
++        agent: "antigravity",
++        providerInstanceId: "antigravity",
++        displayName: "Antigravity",
++        defaultModel: "gemini-helium",
++        omittedModels: 0,
++        runtimeModes: [...allRuntimeModes],
++        allowedRuntimeModes: [...allRuntimeModes],
++        models: [
++          {
++            id: "gemini-helium",
++            label: "Gemini Helium",
++            favorite: favoriteModel === "gemini-helium",
++            options: [
++              { id: "thought_level", values: ["low", "medium", "high", "xhigh"], default: "high" },
++            ],
++          },
++        ],
++      },
++      {
++        agent: "claude-code",
++        providerInstanceId: "claude-code",
++        displayName: "Claude",
++        defaultModel: "claude-sonnet-5-5",
++        omittedModels: 0,
++        runtimeModes: null,
++        allowedRuntimeModes: [...allRuntimeModes],
++        models: [
++          {
++            id: "claude-sonnet-5-5",
++            label: "Claude Sonnet 5.5",
++            favorite: favoriteModel === "claude-sonnet-5-5",
++            options: [
++              { id: "effort", values: ["low", "medium", "high", "max"], default: "high" },
++              { id: "fastMode", values: ["standard", "priority"], default: "standard" },
++              { id: "ultracode", values: ["standard"], default: "standard" },
++            ],
++          },
++          {
++            id: "claude-opus-5-5",
++            label: "Claude Opus 5.5",
++            favorite: favoriteModel === "claude-opus-5-5",
++            options: [
++              { id: "effort", values: ["low", "medium", "high", "max"], default: "high" },
++              { id: "fastMode", values: ["standard", "priority"], default: "standard" },
++              { id: "ultracode", values: ["standard"], default: "standard" },
++            ],
++          },
++        ],
++      },
++    ],
++  };
++}
+ function Screen() {
+   return (
+     <PigCodePane
+@@ -873,9 +975,9 @@ it("switches an existing thread's model and options and sends them with the next
+   expect(button("Reasoning effort: Medium").disabled).toBe(false);
+   expect(button("Runtime: Need approval").disabled).toBe(false);
+   expect(container.textContent).toContain("Changes apply to this follow-up and later turns.");
+-  // Pick another model: the sheet closes; reopen it and the new model stays selected.
++  // Pick another model: Build 88 keeps the sheet open so its options stay adjustable.
+   await pressLast("GPT-6.2-Sol");
+-  await pressLast("Model and options");
++  expect(container.textContent).toContain("Options · GPT-6.2-Sol");
+   expect(container.querySelector('[data-testid="pig-code-thread-model-changed"]')).not.toBeNull();
+   expect(container.textContent).toContain("For this session");
+   expect(button("Reasoning effort: High")).toBeTruthy();
+@@ -957,6 +1059,7 @@ it("routes a thread follow-up to a custom endpoint picked in its model sheet", a
+   await pressLast("OpenRouter");
+   expect(container.textContent).toContain("GPT-5");
+   await pressLast("GPT-5");
++  await pressLast("Close");
+   typeMessage("Fix via relay");
+   await pressLast("Send");
+   const sends = rpc.mock.calls.filter(([path]) => path === "pigCode/threadSend");
+@@ -975,6 +1078,188 @@ it("routes a thread follow-up to a custom endpoint picked in its model sheet", a
+   expect(payload.reasoningEffort).toBeUndefined();
+ });
+ 
++it("lets an existing Codex thread switch to Claude and edit options without picking a model first", async () => {
++  const fallback = rpc.getMockImplementation()!;
++  rpc.mockImplementation(async (path: string, input?: Record<string, unknown>) => {
++    if (path === "pigCode/status") return multiAgentStatus();
++    if (path === "pigCode/models") return multiAgentModels();
++    if (path === "pigCode/threadPreview") {
++      return {
++        configured: true,
++        threadId: thread.threadId,
++        model: "gpt-6.3-astra",
++        runtimeMode: "approval-required",
++        options: {
++          reasoningEffort: "medium",
++          serviceTier: "standard",
++          cyberAccessProgram: "standard",
++        },
++        steps: [],
++        messages: [
++          { role: "user", text: "Check it", updatedAt: "2026-02-01T00:00:00Z" },
++          { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++        ],
++      };
++    }
++    return fallback(path, input);
++  });
++  await render();
++  await act(async () => button("Build notes").click());
++  await act(flush);
++  await pressLast("Model and options");
++  // Build 88: switching the provider rail leaves the focused model's options editable at once.
++  await pressLast("Claude");
++  expect(container.textContent).toContain("Options · Claude Sonnet 5.5");
++  expect(button("Reasoning effort: High").disabled).toBe(false);
++  expect(button("Runtime: Need approval").disabled).toBe(false);
++  // Without tapping a model row, editing an option selects the focused Claude model too.
++  await pressLast("Reasoning effort: High");
++  expect(container.textContent).toContain("Options · Claude Sonnet 5.5");
++  expect(button("Reasoning effort · Max")).toBeTruthy();
++  await pressLast("Reasoning effort · Max");
++  expect(container.querySelector('[data-testid="pig-code-thread-model-changed"]')).not.toBeNull();
++  expect(container.textContent).toContain("For this session");
++  await pressLast("Close");
++  typeMessage("Continue on Claude");
++  await pressLast("Send");
++  const sends = rpc.mock.calls.filter(([path]) => path === "pigCode/threadSend");
++  expect(sends).toHaveLength(1);
++  expect(sends[0]?.[1]).toMatchObject({
++    threadId: thread.threadId,
++    message: "Continue on Claude",
++    clientRequestId: expect.any(String),
++    agent: "claude-code",
++    model: "claude-sonnet-5-5",
++    runtimeMode: "approval-required",
++    reasoningEffort: "max",
++    options: {
++      effort: "max",
++      fastMode: "standard",
++      ultracode: "standard",
++    },
++  });
++  expect(rpc.mock.calls.filter(([path]) => path === "pigCode/threadStart")).toHaveLength(0);
++});
++
++it("keeps the sheet open while an Antigravity thread picks a Claude model and edits its effort", async () => {
++  const fallback = rpc.getMockImplementation()!;
++  rpc.mockImplementation(async (path: string, input?: Record<string, unknown>) => {
++    if (path === "pigCode/status") return multiAgentStatus();
++    if (path === "pigCode/models") return multiAgentModels();
++    if (path === "pigCode/threads") {
++      return { configured: true, threads: [{ ...thread, agent: "antigravity" }] };
++    }
++    if (path === "pigCode/threadPreview") {
++      return {
++        configured: true,
++        threadId: thread.threadId,
++        model: "gemini-helium",
++        runtimeMode: "approval-required",
++        options: { thought_level: "high" },
++        steps: [],
++        messages: [
++          { role: "user", text: "Check it", updatedAt: "2026-02-01T00:00:00Z" },
++          { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++        ],
++      };
++    }
++    return fallback(path, input);
++  });
++  await render();
++  await act(async () => button("Build notes").click());
++  await act(flush);
++  await pressLast("Model and options");
++  expect(container.textContent).toContain("Options · Gemini Helium");
++  await pressLast("Claude");
++  expect(container.textContent).toContain("Options · Claude Sonnet 5.5");
++  expect(button("Reasoning effort: High").disabled).toBe(false);
++  // Picking Claude Opus 5.5 leaves the sheet open so its options can be changed right away.
++  await pressLast("Claude Opus 5.5");
++  expect(container.textContent).toContain("Options · Claude Opus 5.5");
++  expect(container.querySelector('[data-testid="pig-code-thread-model-changed"]')).not.toBeNull();
++  // Switching providers keeps the thread's Runtime choice instead of the catalog default.
++  expect(button("Runtime: Need approval")).toBeTruthy();
++  await pressLast("Reasoning effort: High");
++  await pressLast("Reasoning effort · Low");
++  await pressLast("Close");
++  typeMessage("Opus please");
++  await pressLast("Send");
++  const sends = rpc.mock.calls.filter(([path]) => path === "pigCode/threadSend");
++  expect(sends).toHaveLength(1);
++  expect(sends[0]?.[1]).toMatchObject({
++    threadId: thread.threadId,
++    message: "Opus please",
++    clientRequestId: expect.any(String),
++    agent: "claude-code",
++    model: "claude-opus-5-5",
++    runtimeMode: "approval-required",
++    reasoningEffort: "low",
++    options: {
++      effort: "low",
++      fastMode: "standard",
++      ultracode: "standard",
++    },
++  });
++});
++
++it("auto-selects the focused favorite when editing options in a thread's Favorites tab", async () => {
++  const fallback = rpc.getMockImplementation()!;
++  rpc.mockImplementation(async (path: string, input?: Record<string, unknown>) => {
++    if (path === "pigCode/status") return multiAgentStatus();
++    if (path === "pigCode/models") return multiAgentModels("claude-opus-5-5");
++    if (path === "pigCode/threadPreview") {
++      return {
++        configured: true,
++        threadId: thread.threadId,
++        model: "gpt-6.3-astra",
++        runtimeMode: "approval-required",
++        options: {
++          reasoningEffort: "medium",
++          serviceTier: "standard",
++          cyberAccessProgram: "standard",
++        },
++        steps: [],
++        messages: [
++          { role: "user", text: "Check it", updatedAt: "2026-02-01T00:00:00Z" },
++          { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++        ],
++      };
++    }
++    return fallback(path, input);
++  });
++  await render();
++  await act(async () => button("Build notes").click());
++  await act(flush);
++  await pressLast("Model and options");
++  // Only Claude Opus 5.5 is starred, so the Favorites tab focuses it directly.
++  await pressLast("Favorites");
++  expect(container.textContent).toContain("Options · Claude Opus 5.5");
++  expect(button("Reasoning effort: High").disabled).toBe(false);
++  // Editing an option without tapping a model row selects that favorite too.
++  await pressLast("Reasoning effort: High");
++  await pressLast("Reasoning effort · Medium");
++  expect(container.querySelector('[data-testid="pig-code-thread-model-changed"]')).not.toBeNull();
++  await pressLast("Close");
++  typeMessage("Favorite effort");
++  await pressLast("Send");
++  const sends = rpc.mock.calls.filter(([path]) => path === "pigCode/threadSend");
++  expect(sends).toHaveLength(1);
++  expect(sends[0]?.[1]).toMatchObject({
++    threadId: thread.threadId,
++    message: "Favorite effort",
++    clientRequestId: expect.any(String),
++    agent: "claude-code",
++    model: "claude-opus-5-5",
++    runtimeMode: "approval-required",
++    reasoningEffort: "medium",
++    options: {
++      effort: "medium",
++      fastMode: "standard",
++      ultracode: "standard",
++    },
++  });
++});
++
+ it("keeps the session list cached across visits and loads the heavy catalogs only on demand", async () => {
+   await render();
+   const first = rpc.mock.calls.map(([path]) => path);
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.test.tsx b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+index b7eec0f6e..c6e64735a 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+@@ -284,17 +284,17 @@ describe("ChatHeaderBar Duet shell", () => {
+       for (const status of [false, true]) {
+         const layout = chatHeaderLayout({ safeTop, windowWidth: 440, floating: true, status });
+         const { top, max, end } = frostBounds(renderBar({ safeTop, layout }));
+-        // Build 75: a soft progressive frost, never the old opaque band through the controls.
+-        expect(top).toBeGreaterThanOrEqual(0.6);
+-        expect(top).toBeLessThanOrEqual(0.75);
+-        expect(max).toBeLessThanOrEqual(0.75);
+-        expect(max).toBeLessThan(1);
++        // Build 88: the chat paper is solid through the controls (wash 1) so scrolled tables
++        // and text never show through the header buttons, then fades clear before the content.
++        expect(top).toBe(1);
++        expect(max).toBe(1);
+         expect(end).toBe(layout.frostBottom);
+         expect(end).toBeGreaterThan(layout.avatarBottom);
+         expect(end).toBeLessThan(layout.clearance);
+       }
+       const workspace = frostBounds(renderBar({ safeTop, workspaceTitle: "Tasks" }));
+-      expect(workspace.max).toBeLessThan(1);
++      expect(workspace.top).toBe(1);
++      expect(workspace.max).toBe(1);
+       expect(workspace.end).toBeLessThan(safeTop + 54);
+     },
+   );
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.test.tsx b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+index 07301243d..3cc638b4d 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+@@ -58,18 +58,28 @@ function checkPixels(
+   height: number,
+   firstRow: number,
+   maxTop: number,
++  solidThroughCenter = false,
+ ) {
+   expect(stops[0]!.offset).toBe(0);
+   expect(stops.at(-1)).toEqual({ offset: 1, opacity: 0 });
+   expect(height).toBeLessThan(firstRow);
+   const top = sample(stops, height, 0);
+-  // A true progressive frost: the top is softly translucent, never an opaque cover.
+-  expect(top).toBeGreaterThanOrEqual(0.55);
+-  expect(top).toBeLessThanOrEqual(maxTop);
+-  expect(top).toBeLessThan(1);
+-  // Below the controls' midline the veil is already thinning and clears before the first message.
+-  expect(sample(stops, height, center)).toBeLessThan(top);
+-  expect(sample(stops, height, center)).toBeGreaterThanOrEqual(0.15);
++  if (solidThroughCenter) {
++    // Build 88: the chat paper is solid through the controls' midline so scrolled tables and text
++    // never show through the header buttons, then fades smoothly to clear.
++    expect(top).toBe(1);
++    expect(sample(stops, height, center)).toBe(1);
++    // Still strongly covering the lower half of the round buttons.
++    expect(sample(stops, height, center + (height - center) * 0.25)).toBeGreaterThan(0.5);
++  } else {
++    // Native blur stays a true progressive frost: never an opaque cover.
++    expect(top).toBeGreaterThanOrEqual(0.55);
++    expect(top).toBeLessThanOrEqual(maxTop);
++    expect(top).toBeLessThan(1);
++    // Below the controls' midline the veil is thinning and clears before the first message.
++    expect(sample(stops, height, center)).toBeLessThan(top);
++    expect(sample(stops, height, center)).toBeGreaterThanOrEqual(0.15);
++  }
+   expect(sample(stops, height, firstRow)).toBe(0);
+ 
+   for (const scale of [2, 3]) {
+@@ -125,10 +135,10 @@ describe.each([
+       opacity,
+     }));
+     expect(mask.map((s) => s.offset)).toEqual(wash.map((s) => s.offset));
+-    // Paper veil: top around 0.62-0.72 and never opaque. Native blur: top under 1.0, thinning.
+-    checkPixels(wash, center, height, firstRow, 0.75);
++    // Paper veil: solid (1.0) through buttonCenter, then fading. Native blur: top under 1.0.
++    checkPixels(wash, center, height, firstRow, 1, true);
+     checkPixels(mask, center, height, firstRow, 0.95);
+-    expect(Math.max(...wash.map((s) => s.opacity))).toBeLessThanOrEqual(0.75);
++    expect(Math.max(...wash.map((s) => s.opacity))).toBe(1);
+     expect(Math.max(...mask.map((s) => s.opacity))).toBeLessThanOrEqual(0.95);
+     expect(wash.every((s, i) => i === 0 || s.opacity <= wash[i - 1]!.opacity + 1e-9)).toBe(true);
+     expect(mask.every((s, i) => i === 0 || s.opacity <= mask[i - 1]!.opacity + 1e-9)).toBe(true);
+@@ -136,17 +146,17 @@ describe.each([
+   }
+ 
+   it.each([0, 20, 24, 43, 44, 59, 62, 70, 84])(
+-    "keeps text soft under the controls and clears the first message at safe top %i",
++    "keeps the chat paper solid behind the controls and clears the first message at safe top %i",
+     (safeTop) => {
+       const layout = chatHeaderLayout({ safeTop, windowWidth: 390, floating: true });
+       const center = layout.buttonTop + CHAT_HEADER_BUTTON_SIZE / 2;
+       const height = layout.frostBottom;
+       const wash = renderWash(center, height, layout.clearance);
+       const bottom = layout.buttonTop + CHAT_HEADER_BUTTON_SIZE;
+-      // The round buttons sit over translucent frost instead of an opaque white pad.
+-      expect(sample(wash, height, bottom)).toBeLessThan(0.75);
+-      expect(sample(wash, height, bottom)).toBeGreaterThan(0);
+-      expect(sample(wash, height, center)).toBeLessThanOrEqual(0.75);
++      // Build 88: the round buttons sit over solid paper so text behind them never shows through.
++      expect(sample(wash, height, center)).toBe(1);
++      expect(sample(wash, height, bottom)).toBeGreaterThan(0.5);
++      expect(sample(wash, height, bottom)).toBeLessThanOrEqual(1);
+     },
+   );
+ 
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.tsx b/apps/mobile/components/thread/header/chat-header-frost.tsx
+index f57b75414..e1d8a9a3c 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.tsx
+@@ -5,8 +5,6 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+ import { useMobileTokens } from "../../../lib/native/native";
+ import { NativeHeaderBlur } from "../../../lib/native/native-transcript";
+ 
+-/** Paper veil at the very top: light enough that scrolled text still shows through. */
+-const TOP_WASH = 0.66;
+ /** Native blur strength at the top, thinning smoothly to nothing at the header's foot. */
+ const TOP_BLUR = 0.9;
+ 
+@@ -31,30 +29,33 @@ function solidHeaderFrostStops(buttonCenter: number, height: number) {
+   return stops;
+ }
+ 
+-// A true progressive frost (IMG_3897 vs IMG_3898): light paper and soft blur are strongest at
+-// the top and thin out below the controls' midline, so text sliding under the header stays soft
+-// instead of being painted over by an opaque band. Neither layer ever reaches full opacity.
+-function headerFrostStops(buttonCenter: number, height: number, solid = false) {
+-  if (solid) return solidHeaderFrostStops(buttonCenter, height);
++// Build 88: the chat header's paper is solid through the controls (IMG_3973) so a long table or
++// text pushed under ☰ / 🔍 验模员 / 土 never shows through the buttons; from the controls' midline
++// down it fades smoothly to clear before the first message. Native blur keeps its softer
++// progressive falloff through the controls.
++function chatHeaderFrostStops(buttonCenter: number, height: number) {
+   const steps = 24;
+-  const shoulder = Math.min(0.98, Math.max(0.05, buttonCenter / height));
+-  const stops = [];
++  const shoulder = Math.min(0.96, Math.max(0.05, buttonCenter / height));
++  const stops = [{ offset: 0, blur: TOP_BLUR, wash: 1 }];
+   for (let i = 0; i <= steps; i++) {
+-    const offset = i / steps;
+-    // A gentle slope through the controls, then a smooth fade to nothing at the header's foot.
+-    const below =
+-      offset <= shoulder
+-        ? (offset / shoulder) * 0.25
+-        : 0.25 + 0.75 * ((offset - shoulder) / (1 - shoulder));
++    const t = i / steps;
++    const offset = shoulder + (1 - shoulder) * t;
+     stops.push({
+       offset,
+-      blur: TOP_BLUR * (1 - below ** 1.2),
+-      wash: TOP_WASH * (1 - smooth(below)),
++      blur: TOP_BLUR * (1 - (0.25 + 0.75 * t) ** 1.2),
++      wash: fade(t ** 2.5),
+     });
+   }
+   return stops;
+ }
+ 
++// Settings pages keep a solid paper header (Build 74); chat now does too through the controls
++// (Build 88) and fades out smoothly below them. `solid` keeps settings' full-height wash.
++function headerFrostStops(buttonCenter: number, height: number, solid = false) {
++  if (solid) return solidHeaderFrostStops(buttonCenter, height);
++  return chatHeaderFrostStops(buttonCenter, height);
++}
++
+ export const ChatHeaderFrost = memo(function ChatHeaderFrost({
+   buttonCenter,
+   height,
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 88e109625..d955c1d23 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.13");
+-    expect(app.ios.buildNumber).toBe("87");
++    expect(app.version).toBe("1.1.14");
++    expect(app.ios.buildNumber).toBe("88");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(

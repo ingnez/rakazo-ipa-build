@@ -1,0 +1,2216 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 260459455..278fae8d3 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.12",
++    "version": "1.1.13",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "86",
++      "buildNumber": "87",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/pig-code/code-composer.tsx b/apps/mobile/components/pig-code/code-composer.tsx
+index c05e0fbe3..d9cbc7fe8 100644
+--- a/apps/mobile/components/pig-code/code-composer.tsx
++++ b/apps/mobile/components/pig-code/code-composer.tsx
+@@ -27,11 +27,12 @@ import {
+   optionGroupsFor,
+   selectionFromThreadSettings,
+   selectionPayload,
++  threadSelectionPayload,
+ } from "../../lib/pig-code/catalog";
+ import type { CodeProject, CodeThread } from "../../lib/pig-code/client";
+ import { pigCodeApi } from "../../lib/pig-code/client";
+ import type { CustomProvider } from "../../lib/pig-code/custom-providers";
+-import type { CodeAgent, CodeStatus } from "../../lib/pig-code/model";
++import type { CodeAgent, CodeStatus, CodeTaskExtras } from "../../lib/pig-code/model";
+ import { CODE_AGENTS, codeTarget, codeTask, threadState } from "../../lib/pig-code/model";
+ import { useSave } from "../../lib/query/query";
+ import * as dictation from "../../lib/voice/dictation";
+@@ -120,6 +121,9 @@ export function CodeComposer({
+   // real catalog's defaults instead of keeping a fallback choice that merely happens to exist.
+   const catalogWasFallback = useRef(!effectiveCatalog.remote);
+   const threadSelectionEdited = useRef(false);
++  // Build 87: a visible flag as well as the ref, so the sheet's note/pill switches to “for this
++  // session” as soon as the person picks another model or option in an existing thread.
++  const [threadEdited, setThreadEdited] = useState(false);
+   // Keep the chosen model/options valid when the real catalog arrives after the fallback one.
+   useEffect(() => {
+     if (customProviderId) return;
+@@ -147,6 +151,11 @@ export function CodeComposer({
+       setSelection({ model: selection.model, values });
+     }
+   }, [activeAgent, customProviderId, effectiveCatalog, selection.model, selection.values]);
++  // Build 87: opening another thread starts with that thread's own model sheet state.
++  useEffect(() => {
++    threadSelectionEdited.current = false;
++    setThreadEdited(false);
++  }, [thread?.threadId, variant]);
+   // Runs after the validity pass so the real catalog's defaults win over a fallback value that
+   // happens to also be valid (e.g. the fallback runtime mode).
+   useEffect(() => {
+@@ -246,9 +255,14 @@ export function CodeComposer({
+   const disabled =
+     !editable || !prompt.trim() || save.pending || upload.pending || (!thread && !target);
+ 
++  function markThreadEdited() {
++    threadSelectionEdited.current = true;
++    if (thread && variant === "thread") setThreadEdited(true);
++  }
++
+   function chooseModel(next: ModelSheetTarget) {
+     save.reset();
+-    threadSelectionEdited.current = true;
++    markThreadEdited();
+     const nextAgent =
+       CODE_AGENTS.includes(next.agent) && agents.includes(next.agent) ? next.agent : activeAgent;
+     const nextEntry = agentCatalog(effectiveCatalog, nextAgent);
+@@ -257,6 +271,19 @@ export function CodeComposer({
+     const nextGroups = optionGroupsFor(nextEntry, next.model);
+     const values: Record<string, string> = {};
+     for (const group of nextGroups) {
++      // Build 87: switching the model in an existing thread keeps its current Runtime choice
++      // when the new model allows it, instead of silently resetting it to the catalog default.
++      const currentValue = selection.values[group.id];
++      if (
++        thread &&
++        variant === "thread" &&
++        group.field === "runtimeMode" &&
++        currentValue &&
++        group.choices.some((choice) => choice.id === currentValue && !choice.disabled)
++      ) {
++        values[group.id] = currentValue;
++        continue;
++      }
+       const fallback = group.choices.find((choice) => !choice.disabled)?.id ?? "";
+       values[group.id] = group.defaultValue || fallback;
+     }
+@@ -266,7 +293,7 @@ export function CodeComposer({
+ 
+   function chooseOption(group: CodeOptionGroup, value: string) {
+     save.reset();
+-    threadSelectionEdited.current = true;
++    markThreadEdited();
+     setSelection((current) => ({
+       ...current,
+       values: { ...current.values, [group.id]: value },
+@@ -277,14 +304,25 @@ export function CodeComposer({
+     if (disabled || save.pending) return;
+     if (!target) return;
+     hapticSelection();
+-    const baseExtras = effectiveCatalog.remote ? selectionPayload(entry, selection) : undefined;
+-    const extras = customProviderId
+-      ? {
+-          model: selection.model,
+-          customProviderId,
+-          ...(baseExtras?.runtimeMode ? { runtimeMode: baseExtras.runtimeMode } : {}),
++    let extras: CodeTaskExtras | undefined;
++    if (effectiveCatalog.remote) {
++      if (thread && variant === "thread") {
++        // Build 87: only a model/option edit in this thread sends a selection; an untouched
++        // follow-up keeps the session's stored settings (older servers stay untouched too).
++        if (threadSelectionEdited.current) {
++          extras = threadSelectionPayload(entry, selection, activeAgent, customProviderId);
+         }
+-      : baseExtras;
++      } else {
++        const baseExtras = selectionPayload(entry, selection);
++        extras = customProviderId
++          ? {
++              model: selection.model,
++              customProviderId,
++              ...(baseExtras?.runtimeMode ? { runtimeMode: baseExtras.runtimeMode } : {}),
++            }
++          : baseExtras;
++      }
++    }
+     const withContext = {
+       ...(extras ?? {}),
+       ...(!thread && workspace ? { workspace } : {}),
+@@ -397,7 +435,7 @@ export function CodeComposer({
+   const threadSelection =
+     thread && variant === "thread" ? selectionFromThreadSettings(entry, threadSettings) : null;
+   const usingCatalogDefaults =
+-    !!thread && variant === "thread" && !(threadSelection?.matched ?? false);
++    !!thread && variant === "thread" && !threadEdited && !(threadSelection?.matched ?? false);
+ 
+   return (
+     <View style={styles.wrap}>
+@@ -664,6 +702,7 @@ export function CodeComposer({
+           onClose={() => setModelOpen(false)}
+           mode={variant === "thread" ? "thread" : "new"}
+           catalogDefaults={usingCatalogDefaults}
++          threadChanged={!!thread && variant === "thread" && threadEdited}
+         />
+       ) : null}
+     </View>
+diff --git a/apps/mobile/components/pig-code/model-options-sheet.tsx b/apps/mobile/components/pig-code/model-options-sheet.tsx
+index 62bdda8e1..1a1bcfca8 100644
+--- a/apps/mobile/components/pig-code/model-options-sheet.tsx
++++ b/apps/mobile/components/pig-code/model-options-sheet.tsx
+@@ -179,6 +179,7 @@ export function ModelOptionsSheet({
+   onClose,
+   mode = "new",
+   catalogDefaults = false,
++  threadChanged = false,
+ }: {
+   status: { agents: readonly string[] };
+   catalog: CodeModelCatalog;
+@@ -192,6 +193,8 @@ export function ModelOptionsSheet({
+   mode?: "new" | "thread";
+   /** Build 80: thread mode fell back to catalog defaults because up111 sent no real settings. */
+   catalogDefaults?: boolean;
++  /** Build 87: an existing thread's model/options were changed for the next follow-up. */
++  threadChanged?: boolean;
+ }) {
+   const { t } = useLingui();
+   const tokens = chatPalette(useMobileTokens());
+@@ -242,7 +245,9 @@ export function ModelOptionsSheet({
+     favoritesOnly.find((row) => row.key === selectionRow?.key) ??
+     favoritesOnly.find((row) => row.isDefault) ??
+     favoritesOnly[0];
+-  const editable = mode !== "thread" && !!selectionRow && focusedRow?.key === selectionRow.key;
++  // Build 87: an existing thread can switch models and options too; edits are sent with the
++  // next follow-up through up115's threadSend selection fields.
++  const editable = !!selectionRow && focusedRow?.key === selectionRow.key;
+   const groups = focusedRow?.custom ? [] : (focusedRow?.optionGroups ?? []);
+   const valueFor = (group: CodeOptionGroup) => {
+     const raw =
+@@ -336,7 +341,7 @@ export function ModelOptionsSheet({
+                 keyboardShouldPersistTaps="handled"
+               >
+                 {shown.map((row) => {
+-                  const active = mode !== "thread" && row.key === selectionRow?.key;
++                  const active = row.key === selectionRow?.key;
+                   const focused = row.key === focusedRow?.key;
+                   return (
+                     <View
+@@ -349,12 +354,6 @@ export function ModelOptionsSheet({
+                         accessibilityState={{ selected: active }}
+                         onPress={() => {
+                           hapticSelection();
+-                          if (mode === "thread") {
+-                            // Read-only thread panel: browse each model's own options without
+-                            // pretending the follow-up can switch models.
+-                            setFocusedKey(row.key);
+-                            return;
+-                          }
+                           onSelectModel({
+                             agent: row.agent,
+                             model: row.id,
+@@ -392,8 +391,6 @@ export function ModelOptionsSheet({
+                       <Pressable
+                         accessibilityRole="button"
+                         accessibilityLabel={`${t`Favorite`} ${row.label}`}
+-                        accessibilityState={{ disabled: mode === "thread" }}
+-                        disabled={mode === "thread"}
+                         hitSlop={8}
+                         onPress={() => {
+                           hapticSelection();
+@@ -444,6 +441,16 @@ export function ModelOptionsSheet({
+                       </Text>
+                     </View>
+                   ) : null}
++                  {mode === "thread" && threadChanged ? (
++                    <View
++                      testID="pig-code-thread-model-changed"
++                      style={[styles.catalogPill, { backgroundColor: tokens.muted }]}
++                    >
++                      <Text style={[styles.catalogPillText, { color: tokens.mutedForeground }]}>
++                        {t`For this session`}
++                      </Text>
++                    </View>
++                  ) : null}
+                 </View>
+                 {focusedRow?.custom ? (
+                   <Text
+@@ -561,8 +568,8 @@ export function ModelOptionsSheet({
+                     ]}
+                   >
+                     {catalogDefaults
+-                      ? t`Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models.`
+-                      : t`Follow-ups keep this session's settings. Start a new session to change models.`}
++                      ? t`Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns.`
++                      : t`Changes apply to this follow-up and later turns.`}
+                   </Text>
+                 ) : null}
+               </View>
+diff --git a/apps/mobile/components/pig-code/pig-code-pane.test.tsx b/apps/mobile/components/pig-code/pig-code-pane.test.tsx
+index 0e26631cb..7119e000e 100644
+--- a/apps/mobile/components/pig-code/pig-code-pane.test.tsx
++++ b/apps/mobile/components/pig-code/pig-code-pane.test.tsx
+@@ -636,7 +636,7 @@ it("shows the thread agent's full four Codex option groups instead of another ag
+   expect(button("Runtime: Full access")).toBeTruthy();
+   expect(button("Reasoning effort: High")).toBeUndefined();
+   expect(container.textContent).toContain(
+-    "Follow-ups keep this session's settings. Start a new session to change models.",
++    "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns.",
+   );
+   // Build 80: no real thread settings came back, so the panel says 目录默认 honestly.
+   expect(container.querySelector('[data-testid="pig-code-thread-model-defaults"]')).not.toBeNull();
+@@ -799,9 +799,180 @@ it("prefills the thread model panel from the session's real model, runtime and o
+   expect(button("Service Tier: Priority")).toBeTruthy();
+   expect(button("Runtime: Need approval")).toBeTruthy();
+   expect(container.querySelector('[data-testid="pig-code-thread-model-defaults"]')).toBeNull();
+-  expect(container.textContent).toContain(
+-    "Follow-ups keep this session's settings. Start a new session to change models.",
+-  );
++  expect(container.textContent).toContain("Changes apply to this follow-up and later turns.");
++});
++
++it("switches an existing thread's model and options and sends them with the next follow-up", async () => {
++  const fallback = rpc.getMockImplementation()!;
++  rpc.mockImplementation(async (path: string, input?: Record<string, unknown>) => {
++    if (path === "pigCode/models") {
++      return {
++        configured: true,
++        runtimeMode: "full-access",
++        allowedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
++        agents: [
++          {
++            agent: "codex",
++            providerInstanceId: "codex",
++            displayName: "Codex",
++            defaultModel: "gpt-6.3-astra",
++            omittedModels: 0,
++            runtimeModes: null,
++            allowedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
++            models: [
++              {
++                id: "gpt-6.3-astra",
++                label: null,
++                favorite: true,
++                options: [
++                  { id: "reasoningEffort", values: ["low", "medium", "high", "ultra"], default: "medium" },
++                  { id: "serviceTier", values: ["standard", "priority"], default: "standard" },
++                  { id: "cyberAccessProgram", values: ["standard"], default: "standard" },
++                ],
++              },
++              {
++                id: "gpt-6.2-sol",
++                label: null,
++                favorite: false,
++                options: [
++                  { id: "reasoningEffort", values: ["low", "medium", "high"], default: "high" },
++                  { id: "serviceTier", values: ["standard", "priority"], default: "standard" },
++                  { id: "cyberAccessProgram", values: ["standard"], default: "standard" },
++                ],
++              },
++            ],
++          },
++        ],
++      };
++    }
++    if (path === "pigCode/threadPreview") {
++      return {
++        configured: true,
++        threadId: thread.threadId,
++        model: "gpt-6.3-astra",
++        runtimeMode: "approval-required",
++        options: {
++          reasoningEffort: "medium",
++          serviceTier: "standard",
++          cyberAccessProgram: "standard",
++        },
++        steps: [],
++        messages: [
++          { role: "user", text: "Check it", updatedAt: "2026-02-01T00:00:00Z" },
++          { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++        ],
++      };
++    }
++    return fallback(path, input);
++  });
++  await render();
++  await act(async () => button("Build notes").click());
++  await act(flush);
++  await pressLast("Model and options");
++  // The session's real settings prefill the sheet and the options are editable now.
++  expect(button("Reasoning effort: Medium").disabled).toBe(false);
++  expect(button("Runtime: Need approval").disabled).toBe(false);
++  expect(container.textContent).toContain("Changes apply to this follow-up and later turns.");
++  // Pick another model: the sheet closes; reopen it and the new model stays selected.
++  await pressLast("GPT-6.2-Sol");
++  await pressLast("Model and options");
++  expect(container.querySelector('[data-testid="pig-code-thread-model-changed"]')).not.toBeNull();
++  expect(container.textContent).toContain("For this session");
++  expect(button("Reasoning effort: High")).toBeTruthy();
++  // Switching models keeps the thread's Runtime choice instead of the catalog default.
++  expect(button("Runtime: Need approval")).toBeTruthy();
++  await pressLast("Reasoning effort: High");
++  await pressLast("Reasoning effort · Low");
++  await pressLast("Close");
++  typeMessage("Continue on the new model");
++  await pressLast("Send");
++  const sends = rpc.mock.calls.filter(([path]) => path === "pigCode/threadSend");
++  expect(sends).toHaveLength(1);
++  expect(sends[0]?.[1]).toMatchObject({
++    threadId: thread.threadId,
++    message: "Continue on the new model",
++    clientRequestId: expect.any(String),
++    agent: "codex",
++    model: "gpt-6.2-sol",
++    runtimeMode: "approval-required",
++    reasoningEffort: "low",
++    options: {
++      reasoningEffort: "low",
++      serviceTier: "standard",
++      cyberAccessProgram: "standard",
++    },
++  });
++  expect(rpc.mock.calls.filter(([path]) => path === "pigCode/threadStart")).toHaveLength(0);
++  // A poll that still returns the old session model does not overwrite the new local choice.
++  await act(flush);
++  await pressLast("Model and options");
++  expect(container.querySelector('[data-testid="pig-code-thread-model-changed"]')).not.toBeNull();
++  expect(button("Reasoning effort: Low")).toBeTruthy();
++});
++
++it("routes a thread follow-up to a custom endpoint picked in its model sheet", async () => {
++  const fallback = rpc.getMockImplementation()!;
++  rpc.mockImplementation(async (path: string, input?: Record<string, unknown>) => {
++    if (path === "pigCode/customProviders") {
++      return {
++        configured: true,
++        providers: [
++          {
++            id: "relay-1",
++            engine: "codex",
++            label: "OpenRouter",
++            baseUrl: "https://openrouter.ai/api/v1",
++            protocol: "openai-chat",
++            models: ["gpt-5"],
++            defaultModel: "gpt-5",
++            customHeaders: false,
++            enabled: true,
++            hasApiKey: true,
++            apiKeyHint: "••••abcd",
++            updatedAt: "2026-12-20T01:00:00Z",
++          },
++        ],
++      };
++    }
++    if (path === "pigCode/threadPreview") {
++      return {
++        configured: true,
++        threadId: thread.threadId,
++        model: "gpt-6.3-astra",
++        runtimeMode: "approval-required",
++        options: { reasoningEffort: "medium", serviceTier: "standard", cyberAccessProgram: "standard" },
++        steps: [],
++        messages: [
++          { role: "user", text: "Check it", updatedAt: "2026-02-01T00:00:00Z" },
++          { role: "assistant", text: "Ready for review", updatedAt: "2026-02-01T00:00:06Z" },
++        ],
++      };
++    }
++    return fallback(path, input);
++  });
++  await render();
++  await act(async () => button("Build notes").click());
++  await act(flush);
++  await pressLast("Model and options");
++  await pressLast("OpenRouter");
++  expect(container.textContent).toContain("GPT-5");
++  await pressLast("GPT-5");
++  typeMessage("Fix via relay");
++  await pressLast("Send");
++  const sends = rpc.mock.calls.filter(([path]) => path === "pigCode/threadSend");
++  expect(sends).toHaveLength(1);
++  const payload = sends[0]?.[1] as Record<string, unknown>;
++  expect(payload).toMatchObject({
++    threadId: thread.threadId,
++    message: "Fix via relay",
++    clientRequestId: expect.any(String),
++    agent: "codex",
++    model: "gpt-5",
++    customProviderId: "relay-1",
++    runtimeMode: "approval-required",
++  });
++  expect(payload.options).toBeUndefined();
++  expect(payload.reasoningEffort).toBeUndefined();
+ });
+ 
+ it("keeps the session list cached across visits and loads the heavy catalogs only on demand", async () => {
+diff --git a/apps/mobile/lib/pig-code/catalog.test.ts b/apps/mobile/lib/pig-code/catalog.test.ts
+index bd6cb9627..52c886e42 100644
+--- a/apps/mobile/lib/pig-code/catalog.test.ts
++++ b/apps/mobile/lib/pig-code/catalog.test.ts
+@@ -6,7 +6,9 @@ import {
+   codeLogin,
+   defaultSelection,
+   modelCatalog,
++  reasoningEffortFor,
+   selectionPayload,
++  threadSelectionPayload,
+ } from "./catalog";
+ 
+ const allModes = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
+@@ -154,6 +156,47 @@ it("aligns with up108 bridge models: real option ids, booleans and top-level run
+   });
+ });
+ 
++it("builds the up115 threadSend selection payload for built-in agents and custom endpoints", () => {
++  const catalog = modelCatalog(models, ["codex", "claude-code", "antigravity"]);
++  const codex = agentCatalog(catalog, "codex")!;
++  const selection = {
++    model: "gpt-6.3-astra",
++    values: {
++      reasoningEffort: "high",
++      serviceTier: "standard",
++      cyberAccessProgram: "standard",
++      runtimeMode: "approval-required" as const,
++    },
++  };
++  expect(reasoningEffortFor(codex, selection)).toBe("high");
++  expect(threadSelectionPayload(codex, selection, "codex")).toEqual({
++    agent: "codex",
++    model: "gpt-6.3-astra",
++    runtimeMode: "approval-required",
++    reasoningEffort: "high",
++    options: {
++      reasoningEffort: "high",
++      serviceTier: "standard",
++      cyberAccessProgram: "standard",
++    },
++  });
++
++  // A custom endpoint keeps its model defaults: only model + customProviderId + runtimeMode.
++  expect(
++    threadSelectionPayload(
++      codex,
++      { model: "gpt-5", values: { runtimeMode: "approval-required" } },
++      "codex",
++      "relay-1",
++    ),
++  ).toEqual({
++    agent: "codex",
++    model: "gpt-5",
++    customProviderId: "relay-1",
++    runtimeMode: "approval-required",
++  });
++});
++
+ it("keeps every real Codex gpt-6.3-astra option group and localizes its values", () => {
+   const catalog = modelCatalog(
+     {
+diff --git a/apps/mobile/lib/pig-code/catalog.ts b/apps/mobile/lib/pig-code/catalog.ts
+index 7d2be8b5d..c090fbc85 100644
+--- a/apps/mobile/lib/pig-code/catalog.ts
++++ b/apps/mobile/lib/pig-code/catalog.ts
+@@ -736,6 +736,62 @@ export function selectionFromThreadSettings(
+   return { selection, matched, hasAny };
+ }
+ 
++/** Build 87: the reasoning-effort value the model sheet picked, when the model has that group. */
++export function reasoningEffortFor(
++  catalog: CodeAgentCatalog | undefined,
++  selection: CodeSelection,
++): string | undefined {
++  const group = optionGroupsFor(catalog, selection.model).find(
++    (item) => item.field === "reasoningEffort",
++  );
++  if (!group) return undefined;
++  const requested = selection.values[group.id];
++  const selectedChoice = group.choices.find((item) => item.id === requested);
++  const choice =
++    selectedChoice && !selectedChoice.disabled
++      ? selectedChoice
++      : (group.choices.find((item) => item.id === group.defaultValue) ??
++        group.choices.find((item) => !item.disabled));
++  const value = choice?.value ?? choice?.id;
++  return typeof value === "string" && value ? value : undefined;
++}
++
++export type CodeThreadSelectionPayload = Partial<
++  Pick<
++    PigCodeInput["threadSend"],
++    "agent" | "model" | "customProviderId" | "reasoningEffort" | "options" | "runtimeMode"
++  >
++>;
++
++/**
++ * Build 87: the selection fields for `pigCode/threadSend` aligned with up115. A custom endpoint
++ * only accepts model + customProviderId (+ runtimeMode), while a built-in agent takes the same
++ * model/options/runtimeMode payload as threadStart plus its agent and reasoning effort.
++ */
++export function threadSelectionPayload(
++  catalog: CodeAgentCatalog | undefined,
++  selection: CodeSelection,
++  agent: CodingProvider,
++  customProviderId?: string,
++): CodeThreadSelectionPayload {
++  const base = selectionPayload(catalog, selection);
++  if (customProviderId) {
++    return {
++      agent,
++      model: selection.model,
++      customProviderId,
++      ...(base.runtimeMode ? { runtimeMode: base.runtimeMode } : {}),
++    };
++  }
++  const payload: CodeThreadSelectionPayload = { agent };
++  if (base.model) payload.model = base.model;
++  if (base.runtimeMode) payload.runtimeMode = base.runtimeMode;
++  if (base.options) payload.options = base.options;
++  const effort = reasoningEffortFor(catalog, selection);
++  if (effort) payload.reasoningEffort = effort;
++  return payload;
++}
++
+ export function selectionPayload(
+   catalog: CodeAgentCatalog | undefined,
+   selection: CodeSelection,
+diff --git a/apps/mobile/lib/pig-code/model.test.ts b/apps/mobile/lib/pig-code/model.test.ts
+index 6468c6616..be315e33b 100644
+--- a/apps/mobile/lib/pig-code/model.test.ts
++++ b/apps/mobile/lib/pig-code/model.test.ts
+@@ -58,6 +58,45 @@ it("forms a bounded single-line title without truncating the task or splitting a
+   });
+ });
+ 
++it("carries a thread's newly picked model and options on its follow-up", () => {
++  expect(
++    codeTask({ threadId: thread.threadId }, " switch model ", "third", {
++      agent: "claude-code",
++      model: "claude-sonnet-5-5",
++      reasoningEffort: "max",
++      options: { effort: "max", fastMode: true },
++      runtimeMode: "approval-required",
++    }),
++  ).toEqual({
++    threadId: thread.threadId,
++    message: "switch model",
++    clientRequestId: "third",
++    agent: "claude-code",
++    model: "claude-sonnet-5-5",
++    reasoningEffort: "max",
++    options: { effort: "max", fastMode: true },
++    runtimeMode: "approval-required",
++  });
++
++  // A custom endpoint sends only the custom provider id + model (no options).
++  expect(
++    codeTask({ threadId: thread.threadId }, " relay ", "fourth", {
++      agent: "codex",
++      model: "gpt-5",
++      customProviderId: "relay-1",
++      runtimeMode: "approval-required",
++    }),
++  ).toEqual({
++    threadId: thread.threadId,
++    message: "relay",
++    clientRequestId: "fourth",
++    agent: "codex",
++    model: "gpt-5",
++    customProviderId: "relay-1",
++    runtimeMode: "approval-required",
++  });
++});
++
+ it("pins live runs, drops finished work and distinguishes gate checks from waiting", () => {
+   const waiting = { ...thread, threadId: "waiting", status: "waiting" as const };
+   const gating = { ...thread, phase: "gating", updatedAt: "2026-01-19T00:00:00Z" };
+diff --git a/apps/mobile/lib/pig-code/model.ts b/apps/mobile/lib/pig-code/model.ts
+index 76f80ed48..309ef4b42 100644
+--- a/apps/mobile/lib/pig-code/model.ts
++++ b/apps/mobile/lib/pig-code/model.ts
+@@ -63,6 +63,7 @@ export function codeTarget(
+ export type CodeTaskExtras = Partial<
+   Pick<
+     PigCodeInput["threadStart"],
++    | "agent"
+     | "model"
+     | "reasoningEffort"
+     | "runtimeMode"
+@@ -82,9 +83,17 @@ export function codeTask(
+   const message = prompt.trim();
+   const task = { message, clientRequestId };
+   if ("threadId" in target) {
++    // Build 87: a follow-up carries the model/options the person picked in the session's model
++    // sheet (up115 threadSend) instead of silently dropping everything but the attachments.
+     return {
+       ...target,
+       ...task,
++      ...(extras?.agent ? { agent: extras.agent } : {}),
++      ...(extras?.model ? { model: extras.model } : {}),
++      ...(extras?.customProviderId ? { customProviderId: extras.customProviderId } : {}),
++      ...(extras?.reasoningEffort ? { reasoningEffort: extras.reasoningEffort } : {}),
++      ...(extras?.options ? { options: extras.options } : {}),
++      ...(extras?.runtimeMode ? { runtimeMode: extras.runtimeMode } : {}),
+       ...(extras?.attachments?.length ? { attachments: extras.attachments } : {}),
+     };
+   }
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 4bc87de98..88e109625 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.12");
+-    expect(app.ios.buildNumber).toBe("86");
++    expect(app.version).toBe("1.1.13");
++    expect(app.ios.buildNumber).toBe("87");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(
+diff --git a/packages/contracts/src/coding/pig-code.test.ts b/packages/contracts/src/coding/pig-code.test.ts
+new file mode 100644
+index 000000000..bbb15309a
+--- /dev/null
++++ b/packages/contracts/src/coding/pig-code.test.ts
+@@ -0,0 +1,97 @@
++import { describe, expect, it } from "vitest";
++import { pigCodeInputs } from "./pig-code.js";
++
++const requestId = "00000000-0000-4000-8000-000000000001";
++
++describe("pigCode threadSend selection (up115)", () => {
++  it("accepts the follow-up selection fields alongside a plain thread follow-up", () => {
++    expect(
++      pigCodeInputs.threadSend.parse({
++        threadId: "thread:a",
++        message: "Continue",
++        clientRequestId: requestId,
++      }),
++    ).toEqual({
++      threadId: "thread:a",
++      message: "Continue",
++      clientRequestId: requestId,
++    });
++
++    expect(
++      pigCodeInputs.threadSend.parse({
++        threadId: "thread:a",
++        message: "Continue",
++        clientRequestId: requestId,
++        agent: "claude-code",
++        model: "claude-sonnet-5-5",
++        customProviderId: "relay-1",
++        reasoningEffort: "max",
++        options: { effort: "max", fastMode: true },
++        runtimeMode: "approval-required",
++      }),
++    ).toMatchObject({
++      agent: "claude-code",
++      model: "claude-sonnet-5-5",
++      customProviderId: "relay-1",
++      reasoningEffort: "max",
++      options: { effort: "max", fastMode: true },
++      runtimeMode: "approval-required",
++    });
++  });
++
++  it("accepts a non-empty modelSelection and rejects an empty or unknown one", () => {
++    expect(
++      pigCodeInputs.threadSend.parse({
++        threadId: "thread:a",
++        message: "Continue",
++        clientRequestId: requestId,
++        modelSelection: { instanceId: "codex", model: "gpt-6.3-astra", options: { reasoningEffort: "high" } },
++      }).modelSelection,
++    ).toEqual({
++      instanceId: "codex",
++      model: "gpt-6.3-astra",
++      options: { reasoningEffort: "high" },
++    });
++
++    expect(
++      pigCodeInputs.threadSend.safeParse({
++        threadId: "thread:a",
++        message: "Continue",
++        clientRequestId: requestId,
++        modelSelection: {},
++      }).success,
++    ).toBe(false);
++
++    expect(
++      pigCodeInputs.threadSend.safeParse({
++        threadId: "thread:a",
++        message: "Continue",
++        clientRequestId: requestId,
++        modelSelection: { instanceId: "codex", extra: true },
++      }).success,
++    ).toBe(false);
++  });
++
++  it("keeps the strict threadSend object and the option map limits", () => {
++    expect(
++      pigCodeInputs.threadSend.safeParse({
++        threadId: "thread:a",
++        message: "Continue",
++        clientRequestId: requestId,
++        unknownField: true,
++      }).success,
++    ).toBe(false);
++
++    const options = Object.fromEntries(
++      Array.from({ length: 21 }, (_, index) => [`option${index}`, "value"]),
++    );
++    expect(
++      pigCodeInputs.threadSend.safeParse({
++        threadId: "thread:a",
++        message: "Continue",
++        clientRequestId: requestId,
++        options,
++      }).success,
++    ).toBe(false);
++  });
++});
+diff --git a/packages/contracts/src/coding/pig-code.ts b/packages/contracts/src/coding/pig-code.ts
+index 06c5fab31..a6997856d 100644
+--- a/packages/contracts/src/coding/pig-code.ts
++++ b/packages/contracts/src/coding/pig-code.ts
+@@ -34,6 +34,19 @@ export type PigCodeUsageWindow = z.infer<typeof PigCodeUsageWindow>;
+ export const PigCodeProtocol = z.enum(["openai-responses", "openai-chat", "anthropic-messages"]);
+ export type PigCodeProtocol = z.infer<typeof PigCodeProtocol>;
+ const modelOptionValue = z.union([z.string().min(1).max(200), z.boolean()]);
++const modelOptionMap = z
++  .record(z.string().min(1).max(64), modelOptionValue)
++  .refine((value) => Object.keys(value).length <= 20);
++const modelSelection = z
++  .strictObject({
++    instanceId: z.string().trim().min(1).max(200).optional(),
++    model: z.string().trim().min(1).max(200).optional(),
++    options: modelOptionMap.optional(),
++  })
++  .refine(
++    (value) =>
++      value.instanceId !== undefined || value.model !== undefined || value.options !== undefined,
++  );
+ const PigCodeAttachmentBase64 = z
+   .string()
+   .min(1)
+@@ -212,10 +225,7 @@ export const pigCodeInputs = {
+     /** Routes a task to one of the custom endpoints instead of the engine's own sign-in. */
+     customProviderId: z.string().trim().min(1).max(120).optional(),
+     reasoningEffort: z.string().trim().min(1).max(64).optional(),
+-    options: z
+-      .record(z.string().min(1).max(64), modelOptionValue)
+-      .refine((value) => Object.keys(value).length <= 20)
+-      .optional(),
++    options: modelOptionMap.optional(),
+     runtimeMode: PigCodeRuntimeMode.optional(),
+     workspace: PigCodeWorkspace.optional(),
+     attachments: z.array(PigCodeAttachment).max(20).optional(),
+@@ -224,6 +234,15 @@ export const pigCodeInputs = {
+   threadSend: z.strictObject({
+     threadId: PigCodeId,
+     mode: z.enum(["auto", "queue", "steer", "restart"]).optional(),
++    /** Changes an existing thread's agent/model/options for this follow-up and later turns. */
++    agent: CodingProvider.optional(),
++    model: z.string().trim().min(1).max(200).optional(),
++    /** Routes the follow-up to one of the custom endpoints instead of the engine's own sign-in. */
++    customProviderId: z.string().trim().min(1).max(120).optional(),
++    reasoningEffort: z.string().trim().min(1).max(64).optional(),
++    options: modelOptionMap.optional(),
++    runtimeMode: PigCodeRuntimeMode.optional(),
++    modelSelection: modelSelection.optional(),
+     attachments: z.array(PigCodeAttachment).max(20).optional(),
+     ...task,
+   }),
+diff --git a/packages/i18n/locales/ar/messages.po b/packages/i18n/locales/ar/messages.po
+index e60011bf4..bf867f7a4 100644
+--- a/packages/i18n/locales/ar/messages.po
++++ b/packages/i18n/locales/ar/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "الانضمام إلى هذه السلسلة"
+ msgid "Joining…"
+ msgstr "جارٍ الانضمام…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/de/messages.po b/packages/i18n/locales/de/messages.po
+index ee035899d..4a1ef57fa 100644
+--- a/packages/i18n/locales/de/messages.po
++++ b/packages/i18n/locales/de/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr "Im nativen Modus verarbeitet der ausgewählte Drittanbieter den Gespräc
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "Dieser Serie beitreten"
+ msgid "Joining…"
+ msgstr "Beitritt läuft…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/en/messages.po b/packages/i18n/locales/en/messages.po
+index 3938a1e6f..d921a393c 100644
+--- a/packages/i18n/locales/en/messages.po
++++ b/packages/i18n/locales/en/messages.po
+@@ -4510,8 +4510,12 @@ msgid "Catalog defaults"
+ msgstr "Catalog defaults"
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
++msgstr "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+@@ -4610,6 +4614,10 @@ msgstr "Changes"
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr "Changes apply to this follow-up and later turns."
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr "Changes need the server upgrade (up108)."
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr "Follow-ups"
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr "Follow-ups keep this session's settings. Start a new session to change models."
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr "Food & Drink"
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr "For non-ASCII text, copy one line of up to 1,024 characters."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr "For this session"
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr "Foreground"
+@@ -12282,6 +12294,7 @@ msgstr "In native mode, the selected third-party provider processes conversation
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "Join this series"
+ msgid "Joining…"
+ msgstr "Joining…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/es/messages.po b/packages/i18n/locales/es/messages.po
+index 84da438c0..7675de611 100644
+--- a/packages/i18n/locales/es/messages.po
++++ b/packages/i18n/locales/es/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr "En el modo nativo, el proveedor externo elegido procesa el contexto de l
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "Unirse a esta serie"
+ msgid "Joining…"
+ msgstr "Uniéndose…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/fr/messages.po b/packages/i18n/locales/fr/messages.po
+index fd7ab144a..aa6c266da 100644
+--- a/packages/i18n/locales/fr/messages.po
++++ b/packages/i18n/locales/fr/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr "En mode natif, le fournisseur tiers choisi traite le contexte de la conv
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "Rejoindre cette série"
+ msgid "Joining…"
+ msgstr "Connexion…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/he/messages.po b/packages/i18n/locales/he/messages.po
+index 8d0330ce8..f4ccbce4d 100644
+--- a/packages/i18n/locales/he/messages.po
++++ b/packages/i18n/locales/he/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr "במצב מקורי, ספק הצד השלישי שנבחר מעבד את
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "הצטרפות לסדרה הזו"
+ msgid "Joining…"
+ msgstr "מצטרף…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/hi/messages.po b/packages/i18n/locales/hi/messages.po
+index 083dfbff8..a69e91c6b 100644
+--- a/packages/i18n/locales/hi/messages.po
++++ b/packages/i18n/locales/hi/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr "नेटिव मोड में, चुना गया तृती
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "इस सीरीज़ में जुड़ें"
+ msgid "Joining…"
+ msgstr "जुड़ रहा है…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/id/messages.po b/packages/i18n/locales/id/messages.po
+index 661290d6e..e6301b0a4 100644
+--- a/packages/i18n/locales/id/messages.po
++++ b/packages/i18n/locales/id/messages.po
+@@ -4504,7 +4504,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4604,6 +4608,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11205,8 +11213,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11241,6 +11249,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12276,6 +12288,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12703,6 +12716,7 @@ msgstr "Gabung seri ini"
+ msgid "Joining…"
+ msgstr "Bergabung…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/it/messages.po b/packages/i18n/locales/it/messages.po
+index a7aa376df..ce1075943 100644
+--- a/packages/i18n/locales/it/messages.po
++++ b/packages/i18n/locales/it/messages.po
+@@ -4504,7 +4504,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4604,6 +4608,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11205,8 +11213,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11241,6 +11249,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12276,6 +12288,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12703,6 +12716,7 @@ msgstr "Partecipa a questa serie"
+ msgid "Joining…"
+ msgstr "Partecipazione in corso…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/ja/messages.po b/packages/i18n/locales/ja/messages.po
+index 250ad8ca7..c6847e8fc 100644
+--- a/packages/i18n/locales/ja/messages.po
++++ b/packages/i18n/locales/ja/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr "ネイティブモードでは、選択した外部プロバイダーが
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "このシリーズに参加"
+ msgid "Joining…"
+ msgstr "参加中…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/ko/messages.po b/packages/i18n/locales/ko/messages.po
+index 20291153f..f5b6b0967 100644
+--- a/packages/i18n/locales/ko/messages.po
++++ b/packages/i18n/locales/ko/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr "네이티브 모드에서는 선택한 외부 제공업체가 대화 및
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "이 시리즈 참여"
+ msgid "Joining…"
+ msgstr "참여 중…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/nl/messages.po b/packages/i18n/locales/nl/messages.po
+index 1bf60e94e..5782356b0 100644
+--- a/packages/i18n/locales/nl/messages.po
++++ b/packages/i18n/locales/nl/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr "In de native modus verwerkt de gekozen externe aanbieder de context van
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "Aan deze reeks deelnemen"
+ msgid "Joining…"
+ msgstr "Deelnemen…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/pl/messages.po b/packages/i18n/locales/pl/messages.po
+index a321f898e..34be6c842 100644
+--- a/packages/i18n/locales/pl/messages.po
++++ b/packages/i18n/locales/pl/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr "Jeśli tekst zawiera znaki spoza ASCII, skopiuj jeden wiersz o długości do 1024 znaków."
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr "W trybie natywnym wybrany dostawca zewnętrzny przetwarza kontekst rozmo
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "Dołączaj do tej serii"
+ msgid "Joining…"
+ msgstr "Dołączanie…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/pt-BR/messages.po b/packages/i18n/locales/pt-BR/messages.po
+index b3d799a28..4509ac538 100644
+--- a/packages/i18n/locales/pt-BR/messages.po
++++ b/packages/i18n/locales/pt-BR/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr "No modo nativo, o provedor externo escolhido processa o contexto da conv
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "Entrar nesta série"
+ msgid "Joining…"
+ msgstr "Entrando…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/ru/messages.po b/packages/i18n/locales/ru/messages.po
+index fcc5099b2..28b36727a 100644
+--- a/packages/i18n/locales/ru/messages.po
++++ b/packages/i18n/locales/ru/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr "В нативном режиме выбранный сторонний 
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "Присоединяться к этой серии"
+ msgid "Joining…"
+ msgstr "Подключение…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/th/messages.po b/packages/i18n/locales/th/messages.po
+index f1d7b571a..d40eaa044 100644
+--- a/packages/i18n/locales/th/messages.po
++++ b/packages/i18n/locales/th/messages.po
+@@ -4504,7 +4504,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4604,6 +4608,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11205,8 +11213,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11241,6 +11249,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12276,6 +12288,7 @@ msgstr "ในโหมดเนทีฟ ผู้ให้บริการ
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12703,6 +12716,7 @@ msgstr "เข้าร่วมการประชุมชุดนี้"
+ msgid "Joining…"
+ msgstr "กำลังเข้าร่วม…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/tr/messages.po b/packages/i18n/locales/tr/messages.po
+index 88f6134bf..953b6cabd 100644
+--- a/packages/i18n/locales/tr/messages.po
++++ b/packages/i18n/locales/tr/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr "Yerel modda, seçilen üçüncü taraf sağlayıcı konuşma ve araç ba
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "Bu seriye katıl"
+ msgid "Joining…"
+ msgstr "Katılıyor…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/uk/messages.po b/packages/i18n/locales/uk/messages.po
+index fd2e5a8f6..57720537c 100644
+--- a/packages/i18n/locales/uk/messages.po
++++ b/packages/i18n/locales/uk/messages.po
+@@ -4505,7 +4505,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4605,6 +4609,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11206,8 +11214,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11242,6 +11250,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12277,6 +12289,7 @@ msgstr ""
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12704,6 +12717,7 @@ msgstr "Приєднатися до цієї серії"
+ msgid "Joining…"
+ msgstr "Приєднуємося…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/vi/messages.po b/packages/i18n/locales/vi/messages.po
+index 4d391a590..85e106916 100644
+--- a/packages/i18n/locales/vi/messages.po
++++ b/packages/i18n/locales/vi/messages.po
+@@ -4510,7 +4510,11 @@ msgid "Catalog defaults"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
+ msgstr ""
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+@@ -4610,6 +4614,10 @@ msgstr ""
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr ""
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr ""
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr ""
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr ""
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr ""
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr ""
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr ""
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr ""
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr ""
+@@ -12282,6 +12294,7 @@ msgstr "Ở chế độ gốc, nhà cung cấp bên thứ ba đã chọn sẽ x
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "Tham gia chuỗi họp này"
+ msgid "Joining…"
+ msgstr "Đang tham gia…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/zh-CN/messages.po b/packages/i18n/locales/zh-CN/messages.po
+index a3f7f7178..03467ba68 100644
+--- a/packages/i18n/locales/zh-CN/messages.po
++++ b/packages/i18n/locales/zh-CN/messages.po
+@@ -4510,8 +4510,12 @@ msgid "Catalog defaults"
+ msgstr "目录默认"
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr "目录默认（未获取到本会话的实际设置）· 追问沿用本会话的模型与设置；如需切换模型请新建会话。"
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr "目录默认（未获取到本会话的实际设置）· 追问沿用本会话的模型与设置；如需切换模型请新建会话。"
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
++msgstr "目录默认 —— 未获取到本会话的实际设置。选择模型后会应用到本次追问及之后的对话。"
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+@@ -4610,6 +4614,10 @@ msgstr "变更"
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr "更改将在下次启动电脑时生效。可选浏览器会在首次使用时下载，并拥有独立的登录状态。"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr "更改会应用到本次追问及之后的对话。"
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr "变更视图需服务端升级 up108 后生效。"
+@@ -11211,8 +11219,8 @@ msgid "Follow-ups"
+ msgstr "待跟进"
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr "追问沿用本会话的模型与设置；如需切换模型请新建会话。"
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr "追问沿用本会话的模型与设置；如需切换模型请新建会话。"
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11247,6 +11255,10 @@ msgstr "食物与饮品"
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr "含中文或表情等字符时，请分行复制，每次最多 1,024 个字符。"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr "本次会话生效"
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr "前台"
+@@ -12282,6 +12294,7 @@ msgstr "开启原生模式后，所选第三方站点将处理会话和工具上
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12709,6 +12722,7 @@ msgstr "加入此系列"
+ msgid "Joining…"
+ msgstr "正在加入…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"
+diff --git a/packages/i18n/locales/zh-TW/messages.po b/packages/i18n/locales/zh-TW/messages.po
+index 6b688bcec..bd899859c 100644
+--- a/packages/i18n/locales/zh-TW/messages.po
++++ b/packages/i18n/locales/zh-TW/messages.po
+@@ -4511,8 +4511,12 @@ msgid "Catalog defaults"
+ msgstr "目錄預設"
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr "目錄預設（未取得本會話的實際設定）· 追問沿用本會話的模型與設定；如需切換模型請新建會話。"
++#~ msgid "Catalog defaults — this session's real settings were not returned · Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr "目錄預設（未取得本會話的實際設定）· 追問沿用本會話的模型與設定；如需切換模型請新建會話。"
++
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Catalog defaults — this session's real settings were not returned. Picking a model applies it to this follow-up and later turns."
++msgstr "目錄預設 —— 未取得本會話的實際設定。選擇模型後會套用到本次追問及之後的對話。"
+ 
+ #: apps/mobile/components/thread/thread-error-notice.tsx
+ #: apps/mobile/lib/thread/duet-status.ts
+@@ -4611,6 +4615,10 @@ msgstr "變更"
+ msgid "Changes apply the next time the computer starts. Optional browsers download on first use and have separate sign-ins."
+ msgstr "變更將在下次啟動電腦時生效。選用瀏覽器會在首次使用時下載，並擁有獨立的登入狀態。"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "Changes apply to this follow-up and later turns."
++msgstr "變更會套用到本次追問及之後的對話。"
++
+ #: apps/mobile/components/pig-code/changes-pane.tsx
+ msgid "Changes need the server upgrade (up108)."
+ msgstr "變更檢視需伺服器升級 up108 後生效。"
+@@ -11212,8 +11220,8 @@ msgid "Follow-ups"
+ msgstr "待跟進"
+ 
+ #: apps/mobile/components/pig-code/model-options-sheet.tsx
+-msgid "Follow-ups keep this session's settings. Start a new session to change models."
+-msgstr "追問沿用本會話的模型與設定；如需切換模型請新增會話。"
++#~ msgid "Follow-ups keep this session's settings. Start a new session to change models."
++#~ msgstr "追問沿用本會話的模型與設定；如需切換模型請新增會話。"
+ 
+ #: apps/web/src/pages/model-settings/models-in-use.tsx
+ msgid "Follows bot"
+@@ -11248,6 +11256,10 @@ msgstr "食物與飲品"
+ msgid "For non-ASCII text, copy one line of up to 1,024 characters."
+ msgstr "含中文或表情符號等字元時，請分行複製，每次最多 1,024 個字元。"
+ 
++#: apps/mobile/components/pig-code/model-options-sheet.tsx
++msgid "For this session"
++msgstr "本次會話生效"
++
+ #: apps/mobile/app/(settings)/usage.tsx
+ msgid "Foreground"
+ msgstr "前臺"
+@@ -12283,6 +12295,7 @@ msgstr "開啟原生模式後，所選第三方站台將處理對話與工具的
+ 
+ #: apps/mobile/app/(settings)/usage.tsx
+ #: apps/mobile/components/tasks/task-subthread-screen.tsx
++#: apps/mobile/components/thread/header/chat-header-bar.tsx
+ #: apps/mobile/components/thread/header/chat-header-hero.tsx
+ #: apps/mobile/components/thread/ledger-panel.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+@@ -12710,6 +12723,7 @@ msgstr "加入此系列"
+ msgid "Joining…"
+ msgstr "正在加入…"
+ 
++#: apps/mobile/components/pig-code/terminal-sheet.tsx
+ #: apps/mobile/components/thread/thread-list-controls.tsx
+ #: apps/web/src/pages/shell/chat/transcript.tsx
+ msgid "Jump to latest"

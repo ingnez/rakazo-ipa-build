@@ -50,7 +50,7 @@ async function probeThreadHierarchy(udid: string, outDir: string, env: Record<st
     await writeFile(
       flow,
       [
-        "appId: com.rakazo.app",
+        "appId: com.ingnez.pigduet",
         "---",
         "- runFlow: ../subflows/open-thread.yaml",
         "- scrollUntilVisible:",

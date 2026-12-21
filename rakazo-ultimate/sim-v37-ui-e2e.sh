@@ -95,8 +95,8 @@ APPROVAL="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/Prefe
 mkdir -p "$(dirname "$APPROVAL")"
 # Key form used by CoreSimulatorBridge for custom schemes (Maestro #940 / Expo #43791).
 /usr/libexec/PlistBuddy -c "Delete :com.apple.CoreSimulator.CoreSimulatorBridge-->rakazo" "$APPROVAL" 2>/dev/null || true
-/usr/libexec/PlistBuddy -c "Add :com.apple.CoreSimulator.CoreSimulatorBridge-->rakazo string com.rakazo.app" "$APPROVAL" 2>/dev/null \
-  || /usr/libexec/PlistBuddy -c "Set :com.apple.CoreSimulator.CoreSimulatorBridge-->rakazo com.rakazo.app" "$APPROVAL" 2>/dev/null \
+/usr/libexec/PlistBuddy -c "Add :com.apple.CoreSimulator.CoreSimulatorBridge-->rakazo string com.ingnez.pigduet" "$APPROVAL" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Set :com.apple.CoreSimulator.CoreSimulatorBridge-->rakazo com.ingnez.pigduet" "$APPROVAL" 2>/dev/null \
   || echo "::warning::could not write schemeapproval.plist"
 # Also try the Bridge without CoreSimulator prefix variants seen in the wild.
 /usr/libexec/PlistBuddy -c "Delete :com.apple.CoreSimulator.CoreSimulatorBridge-->rakazo" "$APPROVAL" 2>/dev/null || true
@@ -114,7 +114,7 @@ for key in (
     "com.apple.CoreSimulator.CoreSimulatorBridge-->rakazo",
     "com.apple.CoreSimulator.CoreSimulatorBridge-->Rakazo",
 ):
-    data[key] = "com.rakazo.app"
+    data[key] = "com.ingnez.pigduet"
 p.write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_XML))
 print("wrote", p, "keys", list(data))
 PY
@@ -437,7 +437,7 @@ record_stop() {
 reset_persist_store() {
   [ "$1" = "persist" ] || return 0
   local app_data
-  app_data="$(xcrun simctl get_app_container "$UDID" com.rakazo.app data 2>/dev/null || true)"
+  app_data="$(xcrun simctl get_app_container "$UDID" com.ingnez.pigduet data 2>/dev/null || true)"
   if [ -n "$app_data" ] && [ -d "$app_data/Documents" ]; then
     rm -f "$app_data/Documents/e2e-secure-store.ephemeral" "$app_data/Documents/e2e-secure-store.json"
   fi

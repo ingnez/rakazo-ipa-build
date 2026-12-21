@@ -1,0 +1,3874 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 0b7f389c7..260459455 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.11",
++    "version": "1.1.12",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "85",
++      "buildNumber": "86",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/app/(settings)/ai-data-sharing.tsx b/apps/mobile/app/(settings)/ai-data-sharing.tsx
+index 2230720b6..709f83fbc 100644
+--- a/apps/mobile/app/(settings)/ai-data-sharing.tsx
++++ b/apps/mobile/app/(settings)/ai-data-sharing.tsx
+@@ -29,7 +29,8 @@ import {
+ export default function AiDataSharing() {
+   const sideInsets = useSideInsets();
+   const { t } = useLingui();
+-  const statusRead = rpcQuery("aiConsent/status");
++  // Re-read on every visit: a consent allowed in another screen shows when coming back.
++  const statusRead = { ...rpcQuery("aiConsent/status"), staleTime: 0 };
+   // Read on every visit: a consent prompt elsewhere, or another device, can change it meanwhile.
+   const { data, error: loadError, refetch } = useScreenQuery(statusRead);
+   const status = data ?? null;
+diff --git a/apps/mobile/app/(settings)/approval-rule-add.tsx b/apps/mobile/app/(settings)/approval-rule-add.tsx
+index 885e0af93..a04e5a3ea 100644
+--- a/apps/mobile/app/(settings)/approval-rule-add.tsx
++++ b/apps/mobile/app/(settings)/approval-rule-add.tsx
+@@ -27,7 +27,8 @@ export default function AddApprovalRule() {
+   const router = useRouter();
+   const navigation = useNavigation();
+   const styles = useThemedStyles(createStyles);
+-  const rulesRead = targetRpcQuery(target, "approvalRules/list", { scope });
++  // The picker leaves out tools that already have a rule, so it re-reads them on open.
++  const rulesRead = { ...targetRpcQuery(target, "approvalRules/list", { scope }), staleTime: 0 };
+   // Shows the list the rules screen holds, and reads it again as the picker opens.
+   const rulesQuery = useScreenQuery(rulesRead);
+   const choices = useMemo(
+diff --git a/apps/mobile/app/artifact.tsx b/apps/mobile/app/artifact.tsx
+index 21e878091..2075c6f6d 100644
+--- a/apps/mobile/app/artifact.tsx
++++ b/apps/mobile/app/artifact.tsx
+@@ -208,6 +208,8 @@ function ArtifactDetail({
+   const versionsQuery = useScreenQuery({
+     ...versionsRead,
+     gcTime: 0,
++    // Focus re-checks whether the artifact is still there.
++    staleTime: 0,
+     queryFn: (request) => {
+       const result = Promise.resolve(versionsRead.queryFn(request));
+       void bestEffort("Read artifact versions", result);
+diff --git a/apps/mobile/components/bots/bot-context-cards.tsx b/apps/mobile/components/bots/bot-context-cards.tsx
+index a079b6cf7..bb26631c5 100644
+--- a/apps/mobile/components/bots/bot-context-cards.tsx
++++ b/apps/mobile/components/bots/bot-context-cards.tsx
+@@ -35,19 +35,25 @@ export function BotContextCards({
+   const [allWork, setAllWork] = useState(false);
+   const isPrivate = conversationMode === "private";
+   // Read again on return, so an edited or deleted note shows its saved state.
+-  const workRead = rpcQuery("scratchpad/list", { botId });
++  const workRead = { ...rpcQuery("scratchpad/list", { botId }), staleTime: 0 };
+   const workQuery = useScreenQuery(workRead, {
+     enabled: section === "work",
+     onForeground: false,
+   });
+-  const memberDocsQuery = useScreenQuery(rpcQuery("memory/list", { botId, scope: "member" }), {
+-    enabled: section === "memory" && isPrivate,
+-    onForeground: false,
+-  });
+-  const docsQuery = useScreenQuery(rpcQuery("memory/list", { botId, scope: "bot" }), {
+-    enabled: section === "memory",
+-    onForeground: false,
+-  });
++  const memberDocsQuery = useScreenQuery(
++    { ...rpcQuery("memory/list", { botId, scope: "member" }), staleTime: 0 },
++    {
++      enabled: section === "memory" && isPrivate,
++      onForeground: false,
++    },
++  );
++  const docsQuery = useScreenQuery(
++    { ...rpcQuery("memory/list", { botId, scope: "bot" }), staleTime: 0 },
++    {
++      enabled: section === "memory",
++      onForeground: false,
++    },
++  );
+   const work = (section === "work" && workQuery.data) || [];
+   // Parked work waits behind Show more, so what is still open leads the list.
+   const shownWork = shownOpenWork(work, allWork);
+diff --git a/apps/mobile/components/composer/thread-composer.tsx b/apps/mobile/components/composer/thread-composer.tsx
+index eab932800..eeb7cf4d0 100644
+--- a/apps/mobile/components/composer/thread-composer.tsx
++++ b/apps/mobile/components/composer/thread-composer.tsx
+@@ -59,6 +59,7 @@ import Animated, {
+ } from "react-native-reanimated";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { resolveVoiceButton, useChatAppearance } from "../../lib/appearance/chat-appearance";
++import { useChatAccent } from "../../lib/channels/chat-accent-context";
+ import { getPageBackgroundPreset } from "../../lib/appearance/page-background";
+ import { useComposerDictation } from "../../lib/composer/composer-dictation";
+ import type { ComposerDraftScope } from "../../lib/composer/composer-draft";
+@@ -818,12 +819,17 @@ export const ThreadComposer = memo(function ThreadComposer({
+   // whichever ink reads on that fill. It is never the bot's own tint, so 开发助理 and 小猪包 no
+   // longer disagree about what a call button looks like.
+   const chatAppearance = useChatAppearance();
++  const chatAccent = useChatAccent();
+   const voiceButton = resolveVoiceButton(chatAppearance, {
+     appearanceMode: colorScheme,
+     foreground: tokens.foreground,
++    accent: chatAccent,
+   });
+   const callTint = voiceButton.fill;
+   const callIconColor = voiceButton.ink;
++  // Build 86: the Send key wears the current avatar/channel accent, matching the bubbles.
++  const sendFill = chatAccent?.accent ?? tokens.primary;
++  const sendIconColor = chatAccent?.accentInk ?? tokens.primaryForeground;
+ 
+   // The pills and the attach button centre on the row itself, so all of them sit on one line
+   // however tall the capsule grows (font scale, Android text metrics, a reply bar above).
+@@ -1034,7 +1040,7 @@ export const ThreadComposer = memo(function ThreadComposer({
+   useTimeout(() => setSendHandoff(false), sendHandoff && !canSend && !canStop ? 900 : null);
+   const trailingFill =
+     trailingMode === "send"
+-      ? tokens.primary
++      ? sendFill
+       : trailingMode === "stop"
+         ? tokens.foreground
+         : callTint;
+@@ -1736,9 +1742,11 @@ export const ThreadComposer = memo(function ThreadComposer({
+               >
+                 <GlassSurface
+                   shape="circle"
+-                  tint={callTint}
++                  tint={trailingMode === "send" ? sendFill : callTint}
+                   style={composerPillStyle}
+-                  fallbackStyle={{ backgroundColor: callTint }}
++                  fallbackStyle={{
++                    backgroundColor: trailingMode === "send" ? sendFill : callTint,
++                  }}
+                 >
+                   <Animated.View
+                     testID={
+@@ -1761,7 +1769,7 @@ export const ThreadComposer = memo(function ThreadComposer({
+                     action="send"
+                     active={trailingMode === "send"}
+                     disabled={trailingDisabled}
+-                    color={tokens.primaryForeground}
++                    color={sendIconColor}
+                   />
+                   <ActionGlyph
+                     action="stop"
+diff --git a/apps/mobile/components/computers/computer-maintenance-actions.tsx b/apps/mobile/components/computers/computer-maintenance-actions.tsx
+index 5dea7efb0..faf72922c 100644
+--- a/apps/mobile/components/computers/computer-maintenance-actions.tsx
++++ b/apps/mobile/components/computers/computer-maintenance-actions.tsx
+@@ -15,7 +15,8 @@ export function useComputerMaintenanceRows(botId: string | undefined): ReactElem
+   const { t } = useLingui();
+   // The bot's own Space, the one selected when its settings opened, whatever is selected later.
+   const [spaceId] = useState(() => selectedSpaceId() ?? undefined);
+-  const statusRead = rpcQuery("computer/status", { botId: botId ?? "" }, spaceId);
++  // A status from an earlier visit is never repaired from: read it fresh on every visit.
++  const statusRead = { ...rpcQuery("computer/status", { botId: botId ?? "" }, spaceId), staleTime: 0 };
+   const status = useScreenQuery(statusRead, { enabled: Boolean(botId), onForeground: false });
+   const { refetch } = status;
+   // A stale status could offer an action the computer can no longer take.
+diff --git a/apps/mobile/components/pig-code/code-composer.tsx b/apps/mobile/components/pig-code/code-composer.tsx
+index 252b8086a..c05e0fbe3 100644
+--- a/apps/mobile/components/pig-code/code-composer.tsx
++++ b/apps/mobile/components/pig-code/code-composer.tsx
+@@ -115,6 +115,11 @@ export function CodeComposer({
+     return defaultSelection(agentCatalog(effectiveCatalog, preferredAgent));
+   });
+   const [customProviderId, setCustomProviderId] = useState<string | undefined>(undefined);
++  // Build 86: the catalog is loaded on demand, so a composer can first paint with the static
++  // fallback and then receive the bridge catalog. Until the person edits the selection, adopt the
++  // real catalog's defaults instead of keeping a fallback choice that merely happens to exist.
++  const catalogWasFallback = useRef(!effectiveCatalog.remote);
++  const threadSelectionEdited = useRef(false);
+   // Keep the chosen model/options valid when the real catalog arrives after the fallback one.
+   useEffect(() => {
+     if (customProviderId) return;
+@@ -142,9 +147,18 @@ export function CodeComposer({
+       setSelection({ model: selection.model, values });
+     }
+   }, [activeAgent, customProviderId, effectiveCatalog, selection.model, selection.values]);
++  // Runs after the validity pass so the real catalog's defaults win over a fallback value that
++  // happens to also be valid (e.g. the fallback runtime mode).
++  useEffect(() => {
++    const fallback = !effectiveCatalog.remote;
++    if (catalogWasFallback.current && !fallback && !threadSelectionEdited.current) {
++      const current = agentCatalog(effectiveCatalog, activeAgent);
++      if (current) setSelection(defaultSelection(current));
++    }
++    catalogWasFallback.current = fallback;
++  }, [activeAgent, effectiveCatalog]);
+   // Build 80: apply the thread's real settings once up111's preview arrives, unless the catalog
+   // validation above reset it. Choosing a model/option marks the selection as user-edited.
+-  const threadSelectionEdited = useRef(false);
+   useEffect(() => {
+     if (!thread || variant !== "thread" || threadSelectionEdited.current) return;
+     const current = agentCatalog(effectiveCatalog, activeAgent);
+diff --git a/apps/mobile/components/pig-code/pig-code-pane.test.tsx b/apps/mobile/components/pig-code/pig-code-pane.test.tsx
+index 69ac2fcf3..0e26631cb 100644
+--- a/apps/mobile/components/pig-code/pig-code-pane.test.tsx
++++ b/apps/mobile/components/pig-code/pig-code-pane.test.tsx
+@@ -803,3 +803,36 @@ it("prefills the thread model panel from the session's real model, runtime and o
+     "Follow-ups keep this session's settings. Start a new session to change models.",
+   );
+ });
++
++it("keeps the session list cached across visits and loads the heavy catalogs only on demand", async () => {
++  await render();
++  const first = rpc.mock.calls.map(([path]) => path);
++  expect(first).toContain("pigCode/status");
++  expect(first).toContain("pigCode/projects");
++  expect(first).toContain("pigCode/threads");
++  expect(first).not.toContain("pigCode/models");
++  expect(first).not.toContain("pigCode/accounts");
++  expect(first).not.toContain("pigCode/customProviders");
++
++  // Coming back inside the fresh window paints the cached list with no new bridge calls.
++  rpc.mockClear();
++  act(() => root.unmount());
++  root = createRoot(container);
++  await render();
++  expect(container.textContent).toContain("Build notes");
++  // Only a previously failed auxiliary read (the mocked quotas 500) retries; the cached
++  // status, projects and session list do not hit the bridge again.
++  const afterRemount = rpc.mock.calls.map(([path]) => path);
++  expect(afterRemount).not.toContain("pigCode/status");
++  expect(afterRemount).not.toContain("pigCode/projects");
++  expect(afterRemount).not.toContain("pigCode/threads");
++
++  // Opening Settings pulls the catalog reads that were skipped on the session list.
++  rpc.mockClear();
++  await act(async () => button("Settings").click());
++  await act(flush);
++  const afterSettings = rpc.mock.calls.map(([path]) => path);
++  expect(afterSettings).toContain("pigCode/accounts");
++  expect(afterSettings).toContain("pigCode/customProviders");
++  expect(afterSettings).toContain("pigCode/models");
++});
+diff --git a/apps/mobile/components/pig-code/pig-code-pane.tsx b/apps/mobile/components/pig-code/pig-code-pane.tsx
+index 0bf075c68..7bd682047 100644
+--- a/apps/mobile/components/pig-code/pig-code-pane.tsx
++++ b/apps/mobile/components/pig-code/pig-code-pane.tsx
+@@ -60,6 +60,14 @@ import { WorkingPill, WorkingSpinner } from "./working-indicator";
+ 
+ type CodeSection = "threads" | "changes" | "usage" | "settings";
+ 
++// Build 86: Pig Code reads stay cached across tab switches; heavier catalogs load on demand.
++const PIG_CODE_STATUS_STALE_MS = 15_000;
++const PIG_CODE_LIST_STALE_MS = 15_000;
++const PIG_CODE_QUOTA_STALE_MS = 60_000;
++const PIG_CODE_CONFIG_STALE_MS = 5 * 60_000;
++const PIG_CODE_CACHE_GC_MS = 10 * 60_000;
++const PIG_CODE_CONFIG_GC_MS = 30 * 60_000;
++
+ /** Build 80: `工作中 · N` on the left, the longest live run's `◌ 工作中 4 分钟` on the right. */
+ function WorkingGroupHeader({ threads, now }: { threads: readonly CodeThread[]; now: number }) {
+   const { t } = useLingui();
+@@ -278,14 +286,51 @@ export function PigCodePane({
+   const { t } = useLingui();
+   const tokens = chatPalette(useMobileTokens());
+   const duet = useDuetTokens();
+-  const status = useScreenQuery(pigCodeApi.status());
++  // Build 86: keep the Pig Code reads alive across tab switches and stub tabs paint from cache;
++  // the slower model/account/provider catalogs load only when their pane or sheet opens.
++  const [section, setSection] = useState<CodeSection>("threads");
++  const [sheet, setSheet] = useState<SheetTarget | null>(null);
++  const [panel, setPanel] = useState<"newTask" | "accounts" | null>(null);
++  const status = useScreenQuery({
++    ...pigCodeApi.status(),
++    staleTime: PIG_CODE_STATUS_STALE_MS,
++    gcTime: PIG_CODE_CACHE_GC_MS,
++  });
+   const host = status.isError ? undefined : status.data;
+   const online = !!(host?.online && host.t3Online);
+-  const quotas = useScreenQuery(pigCodeApi.quotas(), { enabled: !!host?.online });
+-  const projects = useScreenQuery(pigCodeApi.projects(), { enabled: online });
+-  const models = useScreenQuery(pigCodeApi.models(), { enabled: online });
+-  const accountsQuery = useScreenQuery(pigCodeApi.accounts(), { enabled: online });
+-  const providersQuery = useScreenQuery(pigCodeApi.customProviders(), { enabled: online });
++  // The cached status paints the last list immediately while the bridge re-checks in the background.
++  const needModels =
++    section === "usage" ||
++    section === "settings" ||
++    panel === "newTask" ||
++    panel === "accounts" ||
++    Boolean(sheet);
++  const needAccounts = section === "settings" || panel === "accounts";
++  const needProviders = section === "settings" || panel === "newTask" || Boolean(sheet);
++  const quotas = useScreenQuery(
++    { ...pigCodeApi.quotas(), staleTime: PIG_CODE_QUOTA_STALE_MS, gcTime: PIG_CODE_CACHE_GC_MS },
++    { enabled: !!host?.online },
++  );
++  const projects = useScreenQuery(
++    { ...pigCodeApi.projects(), staleTime: PIG_CODE_LIST_STALE_MS, gcTime: PIG_CODE_CACHE_GC_MS },
++    { enabled: online },
++  );
++  const models = useScreenQuery(
++    { ...pigCodeApi.models(), staleTime: PIG_CODE_CONFIG_STALE_MS, gcTime: PIG_CODE_CONFIG_GC_MS },
++    { enabled: online && needModels },
++  );
++  const accountsQuery = useScreenQuery(
++    { ...pigCodeApi.accounts(), staleTime: PIG_CODE_CONFIG_STALE_MS, gcTime: PIG_CODE_CONFIG_GC_MS },
++    { enabled: online && needAccounts },
++  );
++  const providersQuery = useScreenQuery(
++    {
++      ...pigCodeApi.customProviders(),
++      staleTime: PIG_CODE_CONFIG_STALE_MS,
++      gcTime: PIG_CODE_CONFIG_GC_MS,
++    },
++    { enabled: online && needProviders },
++  );
+   const list = online && !projects.isError ? (projects.data?.projects ?? []) : [];
+   const noProject = online && !projects.isError ? (projects.data?.noProject ?? null) : null;
+   const allProjects: readonly CodeProject[] = noProject
+@@ -310,14 +355,11 @@ export function PigCodePane({
+   const providers: readonly CustomProvider[] | null =
+     online && !providersQuery.isError ? (providersQuery.data?.providers ?? null) : null;
+ 
+-  const [section, setSection] = useState<CodeSection>("threads");
+   const [search, setSearch] = useState("");
+   const [agentFilter, setAgentFilter] = useState("all");
+   const [projectFilter, setProjectFilter] = useState("all");
+   const [selecting, setSelecting] = useState(false);
+   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+-  const [sheet, setSheet] = useState<SheetTarget | null>(null);
+-  const [panel, setPanel] = useState<"newTask" | "accounts" | null>(null);
+   const [changesTarget, setChangesTarget] = useState<CodeThread | null>(null);
+   const [notice, setNotice] = useState<string | null>(null);
+   const input = useRef<TextInputInstance>(null);
+@@ -332,10 +374,17 @@ export function PigCodePane({
+         : projectFilter;
+   // Build 80: while any thread is working, refresh the list every 3s so finished rows settle back.
+   const [hasWorkingThreads, setHasWorkingThreads] = useState(false);
+-  const threadsQuery = useScreenQuery(pigCodeApi.recentThreads(queryProjectId), {
+-    enabled: online,
+-    refetchInterval: hasWorkingThreads ? PIG_CODE_LIST_POLL_INTERVAL_MS : false,
+-  });
++  const threadsQuery = useScreenQuery(
++    {
++      ...pigCodeApi.recentThreads(queryProjectId),
++      staleTime: PIG_CODE_LIST_STALE_MS,
++      gcTime: PIG_CODE_CACHE_GC_MS,
++    },
++    {
++      enabled: online,
++      refetchInterval: hasWorkingThreads ? PIG_CODE_LIST_POLL_INTERVAL_MS : false,
++    },
++  );
+   const recentThreads = online && !threadsQuery.isError ? (threadsQuery.data?.threads ?? []) : [];
+   const workingThreads = activeThreads(recentThreads);
+   useEffect(() => {
+@@ -436,9 +485,9 @@ export function PigCodePane({
+         void refreshQuotas();
+         void refreshProjects();
+         void refreshThreads();
+-        void refreshModels();
+-        void refreshAccounts();
+-        void refreshProviders();
++        if (needModels) void refreshModels();
++        if (needAccounts) void refreshAccounts();
++        if (needProviders) void refreshProviders();
+       }
+     });
+   }, [
+@@ -450,6 +499,9 @@ export function PigCodePane({
+     refreshModels,
+     refreshAccounts,
+     refreshProviders,
++    needModels,
++    needAccounts,
++    needProviders,
+   ]);
+ 
+   function openNewTask() {
+@@ -567,9 +619,9 @@ export function PigCodePane({
+                   host?.online && refreshQuotas(),
+                   online && refreshProjects(),
+                   online && refreshThreads(),
+-                  online && refreshModels(),
+-                  online && refreshAccounts(),
+-                  online && refreshProviders(),
++                  online && needModels && refreshModels(),
++                  online && needAccounts && refreshAccounts(),
++                  online && needProviders && refreshProviders(),
+                 ]);
+               } finally {
+                 setRefreshing(false);
+@@ -1002,6 +1054,7 @@ const styles = StyleSheet.create({
+     left: 0,
+     right: 0,
+     top: 0,
++    zIndex: 5,
+     flexDirection: "row",
+     alignItems: "center",
+     gap: 10,
+diff --git a/apps/mobile/components/thread/active-tasks-sheet.tsx b/apps/mobile/components/thread/active-tasks-sheet.tsx
+index a9292cad8..e85f26625 100644
+--- a/apps/mobile/components/thread/active-tasks-sheet.tsx
++++ b/apps/mobile/components/thread/active-tasks-sheet.tsx
+@@ -2,7 +2,13 @@ import { ph } from "@lingui/core/macro";
+ import { useLingui } from "@lingui/react/macro";
+ import { useEffect, useState } from "react";
+ import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+-import Animated, { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
++import Animated, {
++  FadeIn,
++  FadeInDown,
++  FadeOut,
++  LinearTransition,
++  useReducedMotion,
++} from "react-native-reanimated";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { defaultChannelGlyph } from "../../lib/channels/channel-glyphs";
+ import { ledgerElapsed, ledgerSummary } from "../../lib/ledger-tasks";
+@@ -44,6 +50,7 @@ export function ActiveTasksSheet({
+   const { t } = useLingui();
+   const tokens = useMobileTokens();
+   const ring = avatarRingPalette(useResolvedAppearance());
++  const reducedMotion = useReducedMotion();
+   const insets = useSafeAreaInsets();
+   const [now, setNow] = useState(() => Date.now());
+   const [openSteps, setOpenSteps] = useState<Record<string, boolean>>({});
+@@ -74,9 +81,12 @@ export function ActiveTasksSheet({
+ 
+   return (
+     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+-      <View
++      <Animated.View
+         testID="active-tasks-sheet"
+         accessibilityViewIsModal
++        entering={
++          reducedMotion ? undefined : FadeInDown.springify().damping(18).stiffness(220)
++        }
+         style={[
+           styles.sheet,
+           {
+@@ -410,7 +420,7 @@ export function ActiveTasksSheet({
+             })
+           )}
+         </ScrollView>
+-      </View>
++      </Animated.View>
+     </Modal>
+   );
+ }
+diff --git a/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx b/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx
+index 491f1756a..dc9f9bb55 100644
+--- a/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx
++++ b/apps/mobile/components/thread/header/avatar-progress-ring.test.tsx
+@@ -113,8 +113,8 @@ afterEach(() => {
+   vi.unstubAllGlobals();
+ });
+ 
+-function render(tasks: readonly AvatarProgressTask[], totalCount?: number) {
+-  act(() => root.render(<AvatarProgressRing tasks={tasks} totalCount={totalCount} />));
++function render(tasks: readonly AvatarProgressTask[], totalCount?: number, color?: string) {
++  act(() => root.render(<AvatarProgressRing tasks={tasks} totalCount={totalCount} color={color} />));
+   return container;
+ }
+ 
+@@ -203,11 +203,29 @@ describe("AvatarProgressRing", () => {
+     const badge = view.querySelector('[data-testid="avatar-progress-badge"]') as HTMLElement;
+     expect(badge.getAttribute("data-style")).toContain(avatarRingPalette("dark").badgeBg);
+   });
++
++  it("wears the avatar's own colour while running, with a comet sweep and breathing halo", () => {
++    const palette = avatarRingPalette("light", "running", "#3B82F6");
++    const view = render([task({ id: "a" })], undefined, "#3B82F6");
++    const stops = [...view.querySelectorAll("svg-stop")];
++    expect(stops.map((stop) => stop.getAttribute("data-stopcolor"))).toEqual([
++      palette.arcStart,
++      palette.arcEnd,
++    ]);
++    const comet = view.querySelector('[data-testid="avatar-progress-comet"]')!;
++    expect(comet.getAttribute("data-stroke")).toBe(palette.comet);
++    expect(view.querySelector('[data-testid="avatar-progress-comet-tail"]')).not.toBeNull();
++    const halo = view.querySelector('[data-testid="avatar-progress-halo"]') as HTMLElement;
++    expect(halo.getAttribute("data-style")).toContain(palette.halo);
++    expect(halo.getAttribute("data-style")).toContain("shadowOpacity");
++    const badge = view.querySelector('[data-testid="avatar-progress-badge"]') as HTMLElement;
++    expect(badge.getAttribute("data-style")).toContain(palette.badgeBg);
++  });
+ });
+ 
+ describe("TopicChannelProgressRing", () => {
+-  function renderTopic(tasks: readonly AvatarProgressTask[]) {
+-    act(() => root.render(<TopicChannelProgressRing tasks={tasks} />));
++  function renderTopic(tasks: readonly AvatarProgressTask[], color?: string) {
++    act(() => root.render(<TopicChannelProgressRing tasks={tasks} color={color} />));
+     return container;
+   }
+ 
+@@ -242,6 +260,20 @@ describe("TopicChannelProgressRing", () => {
+     );
+   });
+ 
++  it("wears the sub-channel theme colour, with the comet sweep and halo", () => {
++    const palette = avatarRingPalette("light", "running", "#5E38B5");
++    const view = renderTopic([task({ id: "a" })], "#5E38B5");
++    const stops = [...view.querySelectorAll("svg-stop")];
++    expect(stops.map((stop) => stop.getAttribute("data-stopcolor"))).toEqual([
++      palette.arcStart,
++      palette.arcEnd,
++    ]);
++    expect(view.querySelector('[data-testid="topic-progress-comet"]')?.getAttribute("data-stroke")).toBe(
++      palette.comet,
++    );
++    expect(view.querySelector('[data-testid="topic-progress-halo"]')).not.toBeNull();
++  });
++
+   it("contracts and fades the topic ring out after the last task settles", () => {
+     vi.useFakeTimers();
+     try {
+diff --git a/apps/mobile/components/thread/header/avatar-progress-ring.tsx b/apps/mobile/components/thread/header/avatar-progress-ring.tsx
+index bb08f57cc..7e8d060ba 100644
+--- a/apps/mobile/components/thread/header/avatar-progress-ring.tsx
++++ b/apps/mobile/components/thread/header/avatar-progress-ring.tsx
+@@ -29,6 +29,8 @@ const RADIUS = (AVATAR_RING_SIZE - AVATAR_RING_STROKE - 4) / 2;
+ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+ const INDETERMINATE_ARC = CIRCUMFERENCE * 0.28;
+ const MIN_VISIBLE_ARC = CIRCUMFERENCE * 0.035;
++const COMET_TAIL = CIRCUMFERENCE * 0.27;
++const COMET_HEAD = CIRCUMFERENCE * 0.13;
+ /** Build 83: how long the completion contraction/flash stays on screen after the last task ends. */
+ export const AVATAR_RING_COMPLETION_MS = 340;
+ 
+@@ -44,6 +46,8 @@ const TOPIC_RADIUS = (TOPIC_BADGE_RING_SIZE - TOPIC_BADGE_RING_STROKE - 4) / 2;
+ const TOPIC_CIRCUMFERENCE = 2 * Math.PI * TOPIC_RADIUS;
+ const TOPIC_INDETERMINATE_ARC = TOPIC_CIRCUMFERENCE * 0.28;
+ const TOPIC_MIN_VISIBLE_ARC = TOPIC_CIRCUMFERENCE * 0.035;
++const TOPIC_COMET_TAIL = TOPIC_CIRCUMFERENCE * 0.27;
++const TOPIC_COMET_HEAD = TOPIC_CIRCUMFERENCE * 0.13;
+ 
+ type RingSnapshot = {
+   tasks: readonly AvatarProgressTask[];
+@@ -55,7 +59,11 @@ type RingSnapshot = {
+  * holds the last one briefly for the completion contraction (`AVATAR_RING_COMPLETION_MS`), and
+  * drives the spin (running, indeterminate), breath (always) and completion values.
+  */
+-function useAvatarRingState(tasks: readonly AvatarProgressTask[], totalCount?: number) {
++function useAvatarRingState(
++  tasks: readonly AvatarProgressTask[],
++  totalCount?: number,
++  color?: string | null,
++) {
+   const appearance = useResolvedAppearance();
+   const reducedMotion = useReducedMotion();
+   const incomingCount = avatarRingBadgeCount(tasks, totalCount);
+@@ -101,24 +109,29 @@ function useAvatarRingState(tasks: readonly AvatarProgressTask[], totalCount?: n
+   const displayTasks = shown?.tasks ?? [];
+   const count = shown ? avatarRingBadgeCount(shown.tasks, shown.totalCount) : 0;
+   const motion = avatarRingMotion(displayTasks);
+-  const colors = avatarRingPalette(appearance, motion);
++  const colors = avatarRingPalette(appearance, motion, color);
+   const fraction = avatarRingProgress(displayTasks);
+   const determinate = fraction !== null;
+   const spin = useSharedValue(0);
++  const cometSpin = useSharedValue(0);
+   const breathe = useSharedValue(0);
+   const completion = useSharedValue(0);
+ 
+   useEffect(() => {
+     if (reducedMotion || !shown) {
+       cancelAnimation(spin);
++      cancelAnimation(cometSpin);
+       cancelAnimation(breathe);
+       spin.value = 0;
++      cometSpin.value = 0;
+       breathe.value = 0;
+       return;
+     }
+     cancelAnimation(spin);
++    cancelAnimation(cometSpin);
+     cancelAnimation(breathe);
+     spin.value = 0;
++    cometSpin.value = 0;
+     breathe.value = 0;
+     if (motion === "running" && !determinate) {
+       spin.value = withRepeat(
+@@ -127,6 +140,13 @@ function useAvatarRingState(tasks: readonly AvatarProgressTask[], totalCount?: n
+         false,
+       );
+     }
++    if (motion === "running") {
++      cometSpin.value = withRepeat(
++        withTiming(360, { duration: 2300, easing: Easing.linear }),
++        -1,
++        false,
++      );
++    }
+     breathe.value = withRepeat(
+       withTiming(1, {
+         duration: motion === "waiting" ? 2000 : 1500,
+@@ -137,9 +157,10 @@ function useAvatarRingState(tasks: readonly AvatarProgressTask[], totalCount?: n
+     );
+     return () => {
+       cancelAnimation(spin);
++      cancelAnimation(cometSpin);
+       cancelAnimation(breathe);
+     };
+-  }, [breathe, determinate, motion, reducedMotion, shown, spin]);
++  }, [breathe, cometSpin, determinate, motion, reducedMotion, shown, spin]);
+ 
+   useEffect(() => {
+     cancelAnimation(completion);
+@@ -161,6 +182,7 @@ function useAvatarRingState(tasks: readonly AvatarProgressTask[], totalCount?: n
+     fraction,
+     determinate,
+     spin,
++    cometSpin,
+     breathe,
+     completion,
+   };
+@@ -168,10 +190,13 @@ function useAvatarRingState(tasks: readonly AvatarProgressTask[], totalCount?: n
+ 
+ /** The pulse, spin and completion styles shared by the avatar ring and the topic badge ring. */
+ function useAvatarRingMotionStyles(state: ReturnType<typeof useAvatarRingState>) {
+-  const { reducedMotion, motion, spin, breathe, completion } = state;
++  const { reducedMotion, motion, spin, cometSpin, breathe, completion } = state;
+   const spinStyle = useAnimatedStyle(() => ({
+     transform: [{ rotate: `${spin.value}deg` }],
+   }));
++  const cometStyle = useAnimatedStyle(() => ({
++    transform: [{ rotate: `${cometSpin.value}deg` }],
++  }));
+   const pulseStyle = useAnimatedStyle(() => {
+     const p = reducedMotion ? 0 : breathe.value;
+     if (motion === "waiting") {
+@@ -185,15 +210,25 @@ function useAvatarRingMotionStyles(state: ReturnType<typeof useAvatarRingState>)
+       transform: [{ scale: reducedMotion ? 1 : 1 + p * 0.012 }],
+     };
+   });
++  // Soft outer halo: the whole layer breathes opacity/scale and its shadow opacity on the UI thread.
++  const haloStyle = useAnimatedStyle(() => {
++    const p = reducedMotion ? 0 : breathe.value;
++    return {
++      opacity: reducedMotion ? 0.32 : 0.36 + p * 0.34,
++      shadowOpacity: reducedMotion ? 0.18 : 0.2 + p * 0.22,
++      transform: [{ scale: reducedMotion ? 1 : 1.02 + p * 0.06 }],
++    };
++  });
+   const completionStyle = useAnimatedStyle(() => ({
+     opacity: reducedMotion ? 1 : 1 - completion.value,
+-    transform: [{ scale: reducedMotion ? 1 : 1 - completion.value * 0.22 }],
++    transform: [{ scale: reducedMotion ? 1 : 1 - completion.value * 0.16 }],
+   }));
++  // Completion ripple: a thin ring expands outward from the avatar and fades away.
+   const flashStyle = useAnimatedStyle(() => ({
+-    opacity: reducedMotion ? 0 : completion.value * 0.75,
+-    transform: [{ scale: reducedMotion ? 1 : 1 + completion.value * 0.14 }],
++    opacity: reducedMotion ? 0 : (1 - completion.value) * 0.85,
++    transform: [{ scale: reducedMotion ? 1 : 1 + completion.value * 0.55 }],
+   }));
+-  return { spinStyle, pulseStyle, completionStyle, flashStyle };
++  return { spinStyle, cometStyle, pulseStyle, haloStyle, completionStyle, flashStyle };
+ }
+ 
+ /**
+@@ -210,13 +245,17 @@ function useAvatarRingMotionStyles(state: ReturnType<typeof useAvatarRingState>)
+ export function AvatarProgressRing({
+   tasks,
+   totalCount,
++  color,
+ }: {
+   tasks: readonly AvatarProgressTask[];
+   /** Optional count for a capped page; the current-channel ring normally uses the list length. */
+   totalCount?: number;
++  /** Build 86: the avatar's own colour; the running ring uses its family instead of a generic one. */
++  color?: string | null;
+ }) {
+-  const state = useAvatarRingState(tasks, totalCount);
+-  const { spinStyle, pulseStyle, completionStyle, flashStyle } = useAvatarRingMotionStyles(state);
++  const state = useAvatarRingState(tasks, totalCount, color);
++  const { spinStyle, cometStyle, pulseStyle, haloStyle, completionStyle, flashStyle } =
++    useAvatarRingMotionStyles(state);
+   const { reducedMotion, shown, completing, count, motion, colors, fraction } = state;
+   const determinate = fraction !== null;
+ 
+@@ -239,6 +278,15 @@ export function AvatarProgressRing({
+       entering={reducedMotion ? undefined : FadeIn.duration(220)}
+       style={[styles.wrap, completionStyle]}
+     >
++      <Animated.View
++        testID="avatar-progress-halo"
++        pointerEvents="none"
++        style={[
++          styles.halo,
++          { backgroundColor: colors.halo, shadowColor: colors.arcStart },
++          haloStyle,
++        ]}
++      />
+       {completing && !reducedMotion ? (
+         <Animated.View
+           testID="avatar-progress-completion"
+@@ -298,6 +346,47 @@ export function AvatarProgressRing({
+             />
+           </Svg>
+         </Animated.View>
++        {motion === "running" && !reducedMotion ? (
++          <Animated.View
++            pointerEvents="none"
++            style={[StyleSheet.absoluteFill, cometStyle]}
++          >
++            <Svg
++              width={AVATAR_RING_SIZE}
++              height={AVATAR_RING_SIZE}
++              viewBox={`0 0 ${AVATAR_RING_SIZE} ${AVATAR_RING_SIZE}`}
++            >
++              <Circle
++                testID="avatar-progress-comet-tail"
++                cx={CENTER}
++                cy={CENTER}
++                r={RADIUS}
++                stroke={colors.comet}
++                strokeOpacity={0.3}
++                strokeWidth={AVATAR_RING_STROKE}
++                strokeLinecap="round"
++                fill="none"
++                strokeDasharray={`${COMET_TAIL} ${CIRCUMFERENCE - COMET_TAIL}`}
++                rotation={-90}
++                origin={`${CENTER}, ${CENTER}`}
++              />
++              <Circle
++                testID="avatar-progress-comet"
++                cx={CENTER}
++                cy={CENTER}
++                r={RADIUS}
++                stroke={colors.comet}
++                strokeOpacity={0.95}
++                strokeWidth={AVATAR_RING_STROKE + 0.4}
++                strokeLinecap="round"
++                fill="none"
++                strokeDasharray={`${COMET_HEAD} ${CIRCUMFERENCE - COMET_HEAD}`}
++                rotation={-90}
++                origin={`${CENTER}, ${CENTER}`}
++              />
++            </Svg>
++          </Animated.View>
++        ) : null}
+       </Animated.View>
+       <View pointerEvents="none" style={styles.badgeRow}>
+         <View
+@@ -325,11 +414,15 @@ export function AvatarProgressRing({
+  */
+ export function TopicChannelProgressRing({
+   tasks,
++  color,
+ }: {
+   tasks: readonly AvatarProgressTask[];
++  /** Build 86: the sub-channel's own theme ink; the running ring uses its family. */
++  color?: string | null;
+ }) {
+-  const state = useAvatarRingState(tasks);
+-  const { spinStyle, pulseStyle, completionStyle, flashStyle } = useAvatarRingMotionStyles(state);
++  const state = useAvatarRingState(tasks, undefined, color);
++  const { spinStyle, cometStyle, pulseStyle, haloStyle, completionStyle, flashStyle } =
++    useAvatarRingMotionStyles(state);
+   const { reducedMotion, shown, completing, motion, colors, fraction } = state;
+   const determinate = fraction !== null;
+ 
+@@ -352,6 +445,15 @@ export function TopicChannelProgressRing({
+       entering={reducedMotion ? undefined : FadeIn.duration(220)}
+       style={[topicStyles.wrap, completionStyle]}
+     >
++      <Animated.View
++        testID="topic-progress-halo"
++        pointerEvents="none"
++        style={[
++          topicStyles.halo,
++          { backgroundColor: colors.halo, shadowColor: colors.arcStart },
++          haloStyle,
++        ]}
++      />
+       {completing && !reducedMotion ? (
+         <Animated.View
+           testID="topic-progress-completion"
+@@ -411,6 +513,47 @@ export function TopicChannelProgressRing({
+             />
+           </Svg>
+         </Animated.View>
++        {motion === "running" && !reducedMotion ? (
++          <Animated.View
++            pointerEvents="none"
++            style={[StyleSheet.absoluteFill, cometStyle]}
++          >
++            <Svg
++              width={TOPIC_BADGE_RING_SIZE}
++              height={TOPIC_BADGE_RING_SIZE}
++              viewBox={`0 0 ${TOPIC_BADGE_RING_SIZE} ${TOPIC_BADGE_RING_SIZE}`}
++            >
++              <Circle
++                testID="topic-progress-comet-tail"
++                cx={TOPIC_CENTER}
++                cy={TOPIC_CENTER}
++                r={TOPIC_RADIUS}
++                stroke={colors.comet}
++                strokeOpacity={0.3}
++                strokeWidth={TOPIC_BADGE_RING_STROKE}
++                strokeLinecap="round"
++                fill="none"
++                strokeDasharray={`${TOPIC_COMET_TAIL} ${TOPIC_CIRCUMFERENCE - TOPIC_COMET_TAIL}`}
++                rotation={-90}
++                origin={`${TOPIC_CENTER}, ${TOPIC_CENTER}`}
++              />
++              <Circle
++                testID="topic-progress-comet"
++                cx={TOPIC_CENTER}
++                cy={TOPIC_CENTER}
++                r={TOPIC_RADIUS}
++                stroke={colors.comet}
++                strokeOpacity={0.95}
++                strokeWidth={TOPIC_BADGE_RING_STROKE + 0.3}
++                strokeLinecap="round"
++                fill="none"
++                strokeDasharray={`${TOPIC_COMET_HEAD} ${TOPIC_CIRCUMFERENCE - TOPIC_COMET_HEAD}`}
++                rotation={-90}
++                origin={`${TOPIC_CENTER}, ${TOPIC_CENTER}`}
++              />
++            </Svg>
++          </Animated.View>
++        ) : null}
+       </Animated.View>
+     </Animated.View>
+   );
+@@ -424,6 +567,16 @@ const styles = StyleSheet.create({
+     top: (CHAT_HEADER_AVATAR - AVATAR_RING_SIZE) / 2,
+     left: (CHAT_HEADER_AVATAR - AVATAR_RING_SIZE) / 2,
+   },
++  halo: {
++    position: "absolute",
++    top: -2,
++    left: -2,
++    right: -2,
++    bottom: -2,
++    borderRadius: AVATAR_RING_SIZE / 2 + 2,
++    shadowRadius: 8,
++    shadowOffset: { width: 0, height: 0 },
++  },
+   completionFlash: {
+     position: "absolute",
+     top: 1,
+@@ -464,6 +617,16 @@ const topicStyles = StyleSheet.create({
+     top: -(TOPIC_BADGE_RING_SIZE - 28) / 2,
+     left: -(TOPIC_BADGE_RING_SIZE - 28) / 2,
+   },
++  halo: {
++    position: "absolute",
++    top: -2,
++    left: -2,
++    right: -2,
++    bottom: -2,
++    borderRadius: TOPIC_BADGE_RING_SIZE / 2 + 2,
++    shadowRadius: 5,
++    shadowOffset: { width: 0, height: 0 },
++  },
+   completionFlash: {
+     position: "absolute",
+     top: 1.5,
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.test.tsx b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+index 86abf8d7c..b7eec0f6e 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+@@ -159,6 +159,7 @@ vi.mock("@expo/ui/community/menu", () => ({
+ }));
+ 
+ vi.mock("expo-router", () => ({
++  useIsFocused: () => true,
+   useRoute: () => mocks.route,
+   useRouter: () => ({
+     push: mocks.push,
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.tsx b/apps/mobile/components/thread/header/chat-header-bar.tsx
+index 7b7357f80..197da127c 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -8,7 +8,7 @@ import {
+   displayName as safeDisplayName,
+ } from "@rakazo/core";
+ import { chatPalette } from "@rakazo/ui-tokens";
+-import { useRoute, useRouter } from "expo-router";
++import { useIsFocused, useRoute, useRouter } from "expo-router";
+ import { useMemo, useEffect } from "react";
+ import { Alert, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+ import Animated, {
+@@ -197,7 +197,9 @@ export function ChatHeaderBar({
+     };
+   }, [titleBot, channelPref, inGroup, isMainChat]);
+   const localAvatarTasks = useMemo(() => collectAvatarTasks(snapshot), [snapshot]);
+-  const crossChannel = useActiveTasks({ enabled: isMainChat && Boolean(botId) });
++  const focused = useIsFocused();
++  // Pause the cross-channel poll while another screen covers the chat (Build 86).
++  const crossChannel = useActiveTasks({ enabled: isMainChat && Boolean(botId) && focused });
+   const avatarTasks = useMemo(
+     () =>
+       mergeAvatarTasks(localAvatarTasks, crossChannel.tasks, {
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.test.tsx b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
+index d8fd73cd9..810742123 100644
+--- a/apps/mobile/components/thread/header/chat-header-hero.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
+@@ -117,21 +117,26 @@ vi.mock("./avatar-progress-ring", async () => {
+     AvatarProgressRing: ({
+       tasks,
+       totalCount,
++      color,
+     }: {
+       tasks: Array<{ id: string }>;
+       totalCount?: number;
++      color?: string;
+     }) =>
+       tasks.length > 0
+         ? createElement("i", {
+             "data-testid": "avatar-progress-ring-mock",
+             "data-count": String(tasks.length),
+             "data-total": String(totalCount ?? ""),
++            "data-color": String(color ?? ""),
+           })
+         : null,
+     TopicChannelProgressRing: ({
+       tasks,
++      color,
+     }: {
+       tasks: Array<{ id: string; statusKey?: string }>;
++      color?: string;
+     }) =>
+       tasks.length > 0
+         ? createElement("i", {
+@@ -139,6 +144,7 @@ vi.mock("./avatar-progress-ring", async () => {
+             "data-count": String(tasks.length),
+             "data-ids": tasks.map((task) => task.id).join(","),
+             "data-statuses": tasks.map((task) => task.statusKey ?? "").join(","),
++            "data-color": String(color ?? ""),
+           })
+         : null,
+   };
+@@ -463,6 +469,8 @@ describe("the chat header's working status line", () => {
+     const ring = container.querySelector('[data-testid="avatar-progress-ring-mock"]');
+     expect(ring?.getAttribute("data-count")).toBe("1");
+     expect(ring?.getAttribute("data-total")).toBe("");
++    // Build 86: the main avatar ring wears the bot's own colour (shape suffix stripped).
++    expect(ring?.getAttribute("data-color")).toBe("#C66A4B");
+     act(() => {
+       (container!.querySelector('[data-testid="avatar-stage"]') as HTMLButtonElement).click();
+     });
+@@ -550,6 +558,56 @@ describe("topic channel header", () => {
+     act(() => root?.unmount());
+     container?.remove();
+   });
++  it("opens the active-tasks sheet on a short tap while work runs, and channel details on idle or long press", () => {
++    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++    mockRouterPush.mockClear();
++    mockTitleState.current = {
++      title: {
++        name: "代码大师",
++        opens: { pathname: "/bot-profile" },
++        bot: { id: "bot-topic", color: "#8B5CF6::shape_2", isMain: false },
++      },
++      members: [],
++      inGroup: false,
++    };
++    container = document.createElement("div");
++    document.body.append(container);
++    root = createRoot(container);
++    const ownTask = {
++      id: "own",
++      title: "子频道任务",
++      statusKey: "running" as const,
++      milestones: [],
++      channel: { botId: "bot-topic", name: "代码大师", isMain: false },
++      source: "run" as const,
++    };
++    act(() =>
++      root?.render(
++        <ChatHeaderHero
++          routeKey="chat-topic"
++          params={{ botId: "bot-topic" }}
++          layout={LAYOUT}
++          progressTasks={[ownTask]}
++        />,
++      ),
++    );
++    const pill = container.querySelector('[data-testid="chat-header-channel-pill"]') as HTMLButtonElement;
++    expect(pill.getAttribute("data-hint")).toBe("View in-progress tasks");
++    act(() => pill.click());
++    expect(mockRouterPush).not.toHaveBeenCalled();
++    expect(
++      container
++        .querySelector('[data-testid="active-tasks-sheet-mock"]')
++        ?.getAttribute("data-count"),
++    ).toBe("1");
++    act(() => {
++      pill.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
++    });
++    expect(mockRouterPush).toHaveBeenCalledWith({
++      pathname: "/channel-settings",
++      params: { botId: "bot-topic" },
++    });
++  });
+   it("shows a compact badge + channel name and opens the channel detail page", () => {
+     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+     mockRouterPush.mockClear();
+@@ -628,6 +686,8 @@ describe("topic channel header", () => {
+     expect(ring?.getAttribute("data-count")).toBe("1");
+     expect(ring?.getAttribute("data-ids")).toBe("own");
+     expect(ring?.getAttribute("data-statuses")).toBe("waiting_input");
++    // Build 86: the sub-channel ring wears the channel theme's ink (#8B5CF6 → violet ink).
++    expect(ring?.getAttribute("data-color")).toBe("#5E38B5");
+     expect(container.querySelector('[data-testid="avatar-progress-ring-mock"]')).toBeNull();
+ 
+     // Work in another channel never rings this pill.
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.tsx b/apps/mobile/components/thread/header/chat-header-hero.tsx
+index 340329eb3..4ba7bc1f7 100644
+--- a/apps/mobile/components/thread/header/chat-header-hero.tsx
++++ b/apps/mobile/components/thread/header/chat-header-hero.tsx
+@@ -23,6 +23,7 @@ import type { DuetAvatarToolHint } from "../../../lib/bots/duet-line-avatar";
+ import type { ChannelGlyphName } from "../../../lib/channels/channel-glyphs";
+ import { channelFromBot } from "../../../lib/channels/channel-model";
+ import { useChannelPref } from "../../../lib/channels/channel-store";
++import { stripBotColor } from "../../../lib/channels/chat-accent";
+ import type { ChannelThemeKey } from "../../../lib/channels/channel-themes";
+ import { channelThemeColors } from "../../../lib/channels/channel-themes";
+ import { useChannelAppearance } from "../../../lib/channels/use-channel-appearance";
+@@ -34,6 +35,7 @@ import { AnimatedBotAvatar } from "../../animated-bot-avatar";
+ import { ChannelGlyphBadge } from "../../channels/channel-glyph-badge";
+ import { ChannelGlyphIcon } from "../../channels/channel-glyph-icon";
+ import { GlassSurface } from "../../native/glass-surface";
++import { PressScale } from "../../press-scale";
+ import { ActiveTasksSheet } from "../active-tasks-sheet";
+ import { AvatarProgressRing, TopicChannelProgressRing } from "./avatar-progress-ring";
+ import type { ChatTitleParams } from "./chat-header-title";
+@@ -142,11 +144,14 @@ export function ChatHeaderHero({
+     [allProgressTasks, bot, isChief],
+   );
+   const isTopicChannel = !inGroup && Boolean(bot) && !isChief && Boolean(channel);
+-  // Build 81: the ring and the task sheet belong to the chat's round centre avatar (not a topic
+-  // channel's pill or a group's seats). With any live task the avatar opens the full task sheet;
+-  // the ring itself is drawn only for tasks in the current channel.
++  // Build 81/86: the ring and task sheet belong to the chat's round centre avatar, and Build 86
++  // also lets a topic channel's pill open the sheet while that sub-channel has live work. The
++  // main avatar follows any live task (the sheet is cross-channel); a topic pill follows its own
++  // sub-channel's tasks, the same set that drives its progress ring.
+   const hasProgressTasks =
+-    !inGroup && !isTopicChannel && Boolean(bot) && allProgressTasks.length > 0;
++    !inGroup &&
++    Boolean(bot) &&
++    (isTopicChannel ? inProgressTasks.length > 0 : allProgressTasks.length > 0);
+   useEffect(() => {
+     if (!hasProgressTasks && tasksOpen) setTasksOpen(false);
+   }, [hasProgressTasks, tasksOpen]);
+@@ -205,6 +210,13 @@ export function ChatHeaderHero({
+     });
+   };
+   const showPillRow = inGroup || !bot;
++  const channelInk = channel ? channelThemeColors(channel.theme, appearance).ink : undefined;
++  // Build 86: the running ring wears the avatar/channel colour itself (topic channels follow their
++  // theme ink; the main assistant follows its bot colour).
++  const topicRingColor = channelInk;
++  const avatarRingColor = isTopicChannel
++    ? channelInk
++    : (stripBotColor(bot?.color) ?? channelInk);
+   const openChannelDetails = () => {
+     if (!bot) return;
+     hapticImpact();
+@@ -221,12 +233,23 @@ export function ChatHeaderHero({
+           pointerEvents="box-none"
+           style={[heroStyles.row, { top: layout.buttonTop, height: CHAT_HEADER_BUTTON_SIZE }]}
+         >
+-          <Pressable
++          <PressScale
+             testID="chat-header-channel-pill"
+             accessibilityRole="button"
+             accessibilityLabel={label}
+-            accessibilityHint={t`Channel details`}
+-            onPress={openChannelDetails}
++            accessibilityHint={
++              hasProgressTasks ? t`View in-progress tasks` : t`Channel details`
++            }
++            containerStyle={{ alignSelf: "center", maxWidth: layout.pillMaxWidth }}
++            onPress={() => {
++              if (hasProgressTasks) {
++                hapticImpact();
++                setTasksOpen(true);
++                return;
++              }
++              openChannelDetails();
++            }}
++            onLongPress={openChannelDetails}
+             style={{ maxWidth: layout.pillMaxWidth }}
+           >
+             <GlassSurface
+@@ -240,12 +263,12 @@ export function ChatHeaderHero({
+               <View style={heroStyles.topicBadgeWrap}>
+                 {/* Build 84: the current sub-channel's in-progress tasks drive a status ring around
+                     the small round badge, reusing the avatar ring's running/waiting motion. */}
+-                <TopicChannelProgressRing tasks={inProgressTasks} />
++                <TopicChannelProgressRing tasks={inProgressTasks} color={topicRingColor} />
+                 <TopicChannelBadge glyph={channel.glyph} theme={channel.theme} />
+               </View>
+               <ChatTitleLabel label={label} placeholder={!title.name} style={styles.channelTitle} />
+             </GlassSurface>
+-          </Pressable>
++          </PressScale>
+         </View>
+       ) : (
+         <View
+@@ -324,7 +347,7 @@ export function ChatHeaderHero({
+                     testID="chat-header-channel-badge"
+                   />
+                 ) : null}
+-                <AvatarProgressRing tasks={inProgressTasks} />
++                <AvatarProgressRing tasks={inProgressTasks} color={avatarRingColor} />
+               </>
+             ) : (
+               <View
+@@ -344,12 +367,13 @@ export function ChatHeaderHero({
+             { top: layout.pillTop, height: layout.pillBottom - layout.pillTop },
+           ]}
+         >
+-          <Pressable
++          <PressScale
+             testID="chat-header-pill"
+             accessibilityRole="button"
+             accessibilityLabel={label}
+             accessibilityHint={pillHint}
+             disabled={!opens && !onPillPress}
++            containerStyle={{ alignSelf: "center", maxWidth: layout.pillMaxWidth }}
+             onPress={() => {
+               if (onPillPress) {
+                 hapticImpact();
+@@ -369,7 +393,7 @@ export function ChatHeaderHero({
+                 style={[heroStyles.badge, { backgroundColor: tokens.warning }]}
+               />
+             ) : null}
+-          </Pressable>
++          </PressScale>
+         </View>
+       ) : null}
+       {/* Single sleek translucent pill under the name when active; hidden when idle. */}
+diff --git a/apps/mobile/components/thread/message-bubble.tsx b/apps/mobile/components/thread/message-bubble.tsx
+index 7283ac034..530b2d629 100644
+--- a/apps/mobile/components/thread/message-bubble.tsx
++++ b/apps/mobile/components/thread/message-bubble.tsx
+@@ -33,6 +33,7 @@ import {
+ import type { PressableProps, TextProps, ViewStyle } from "react-native";
+ import { Alert, Animated, Pressable, Text, View } from "react-native";
+ import { useReducedMotion } from "react-native-reanimated";
++import { useChatAccent } from "../../lib/channels/chat-accent-context";
+ import type { MobileBot, MobileMessage, MobileSnapshot } from "../../lib/api/mobile-types";
+ import { blockText } from "../../lib/api/mobile-types";
+ import { errorText } from "../../lib/api/user-error";
+@@ -104,6 +105,7 @@ import {
+ } from "./reply-motion";
+ import { RoutineEventRows } from "./routine-event-row";
+ import { SendSurface } from "./send-flight";
++import { StreamingGlowBorder } from "./streaming-glow-border";
+ import type { SubagentBlock } from "./special-message-card";
+ import {
+   isSpecialMessageBlock,
+@@ -1338,6 +1340,8 @@ const MessageTextCard = memo(function MessageTextCard({
+ }) {
+   const colorScheme = useResolvedAppearance();
+   const tokens = useUserBubbleTokens(userBubble);
++  const chatAccent = useChatAccent();
++  const glowColor = chatAccent?.accent ?? duetWorkspaceTokens(colorScheme).swarmAccentInk;
+   const contentText = blockText(blocks ? { ...message, blocks: [...blocks] } : message);
+   const { t } = useLingui();
+   const userMentions = useContext(UserMentionsContext);
+@@ -1451,6 +1455,11 @@ const MessageTextCard = memo(function MessageTextCard({
+                   borderBottomLeftRadius: isLast ? 20 : 8,
+                 }}
+               >
++                <StreamingGlowBorder
++                  active={Boolean(liveText && isLast)}
++                  color={glowColor}
++                  radius={20}
++                />
+                 {isFirst && speaker ? (
+                   <Text
+                     style={{
+@@ -1551,6 +1560,7 @@ const MessageTextCard = memo(function MessageTextCard({
+       ) : (
+         caption
+       )}
++      <StreamingGlowBorder active={Boolean(liveText)} color={glowColor} radius={20} />
+     </SendSurface>
+   );
+ });
+diff --git a/apps/mobile/components/thread/message-row.tsx b/apps/mobile/components/thread/message-row.tsx
+index f288fda90..94cb0332c 100644
+--- a/apps/mobile/components/thread/message-row.tsx
++++ b/apps/mobile/components/thread/message-row.tsx
+@@ -46,6 +46,8 @@ import { channelReferencesInMessage } from "../../lib/channels/channel-reference
+ import { useChannelPrefs } from "../../lib/channels/use-channels";
+ import { useDateLocale } from "../../lib/i18n/i18n";
+ import { firstMessageLink } from "../../lib/link-preview";
++import { hexToRgba } from "../../lib/channels/chat-accent";
++import { useChatAccent } from "../../lib/channels/chat-accent-context";
+ import { splitConversationalBubbles } from "../../lib/messages/conversational-bubbles";
+ import { canDoubleTapReact, doubleTapIntent } from "../../lib/messages/double-tap";
+ import { messageHasInlineImages } from "../../lib/messages/inline-image";
+@@ -337,6 +339,14 @@ export const MessageRow = memo(function MessageRow({
+   const tokens = useMobileTokens();
+   const colorScheme = useResolvedAppearance();
+   const duet = useMemo(() => duetWorkspaceTokens(colorScheme), [colorScheme]);
++  const chatAccent = useChatAccent();
++  const accentInk = chatAccent?.accent ?? duet.swarmAccentInk;
++  const accentFill = chatAccent
++    ? hexToRgba(chatAccent.accent, colorScheme === "dark" ? 0.18 : 0.1)
++    : duet.swarmAccentFill;
++  const accentBorder = chatAccent
++    ? hexToRgba(chatAccent.accent, colorScheme === "dark" ? 0.42 : 0.28)
++    : duet.swarmAccentBorder;
+   const { bubbleWidth } = useChatAppearance();
+   const { t } = useLingui();
+   const dateLocale = useDateLocale();
+@@ -1153,13 +1163,8 @@ export const MessageRow = memo(function MessageRow({
+                     marginBottom: 4,
+                   }}
+                 >
+-                  <NativeSymbol
+-                    ios="pin.fill"
+-                    android="pin"
+-                    size={11}
+-                    color={duet.swarmAccentInk}
+-                  />
+-                  <Text style={{ color: duet.swarmAccentInk, fontSize: 11, fontWeight: "600" }}>
++                  <NativeSymbol ios="pin.fill" android="pin" size={11} color={accentInk} />
++                  <Text style={{ color: accentInk, fontSize: 11, fontWeight: "600" }}>
+                     {t`Pinned`}
+                   </Text>
+                 </View>
+@@ -1234,9 +1239,9 @@ export const MessageRow = memo(function MessageRow({
+               right: -4,
+               borderRadius: 16,
+               borderCurve: "continuous",
+-              backgroundColor: duet.swarmAccentFill,
++              backgroundColor: accentFill,
+               borderWidth: StyleSheet.hairlineWidth,
+-              borderColor: duet.swarmAccentBorder,
++              borderColor: accentBorder,
+             },
+             highlightPulseStyle,
+           ]}
+@@ -1394,7 +1399,7 @@ export const MessageRow = memo(function MessageRow({
+             ios={selected ? "checkmark.circle.fill" : "circle"}
+             android={selected ? "checkmark-circle" : "ellipse-outline"}
+             size={22}
+-            color={selected ? duet.swarmAccentInk : tokens.mutedForeground}
++            color={selected ? accentInk : tokens.mutedForeground}
+           />
+           <View pointerEvents="none" style={{ flex: 1 }}>
+             {rowMainContent}
+diff --git a/apps/mobile/components/thread/peer-receipt-line.test.tsx b/apps/mobile/components/thread/peer-receipt-line.test.tsx
+index a42ac8adc..2ce44d10a 100644
+--- a/apps/mobile/components/thread/peer-receipt-line.test.tsx
++++ b/apps/mobile/components/thread/peer-receipt-line.test.tsx
+@@ -69,7 +69,7 @@ function box(html: string) {
+ }
+ 
+ describe("PeerReceiptLine", () => {
+-  it("draws the synced-peer thread with its channel theme accent bar on the left", () => {
++  it("draws the synced-peer line without a decorative accent bar above it", () => {
+     const html = renderToStaticMarkup(
+       createElement(PeerReceiptLine, {
+         peerBotId: "bot-life",
+@@ -87,8 +87,7 @@ describe("PeerReceiptLine", () => {
+         actionProps: {},
+       }),
+     );
+-    expect(html).toContain('data-testid="peer-receipt-accent"');
+-    expect(html).toContain("#A32E62");
++    expect(html).not.toContain('data-testid="peer-receipt-accent"');
+     expect(html).toContain("data-testid=\"peer-receipt-line\"");
+   });
+ });
+diff --git a/apps/mobile/components/thread/peer-receipt-line.tsx b/apps/mobile/components/thread/peer-receipt-line.tsx
+index 7e1c04213..9ac03461c 100644
+--- a/apps/mobile/components/thread/peer-receipt-line.tsx
++++ b/apps/mobile/components/thread/peer-receipt-line.tsx
+@@ -13,10 +13,6 @@ import Animated, {
+   withTiming,
+ } from "react-native-reanimated";
+ import type { MobileBot } from "../../lib/api/mobile-types";
+-import { channelFromBot } from "../../lib/channels/channel-model";
+-import { useChannelPref } from "../../lib/channels/channel-store";
+-import { channelThemeColors, nearestChannelTheme } from "../../lib/channels/channel-themes";
+-import { useChannelAppearance } from "../../lib/channels/use-channel-appearance";
+ import { messagesWithLabel } from "../../lib/count-label";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+ import { ChannelAvatar } from "../channels/channel-avatar";
+@@ -48,15 +44,8 @@ export function PeerReceiptLine({
+ }) {
+   const { t } = useLingui();
+   const tokens = useMobileTokens();
+-  const channelPref = useChannelPref(bot?.id);
+-  const appearance = useChannelAppearance();
+   const reducedMotion = useReducedMotion();
+   const peer = peerBotName;
+-  const channel = bot ? channelFromBot(bot, channelPref) : undefined;
+-  const accentColor = channelThemeColors(
+-    channel?.theme ?? nearestChannelTheme(color),
+-    appearance,
+-  ).ink;
+   const enter = useSharedValue(0);
+   useEffect(() => {
+     if (reducedMotion) {
+@@ -81,11 +70,6 @@ export function PeerReceiptLine({
+   const labelStyle = [styles.label, { color: tokens.mutedForeground }];
+   return (
+     <Animated.View style={[styles.anchor, enterStyle]}>
+-      <View
+-        testID="peer-receipt-accent"
+-        pointerEvents="none"
+-        style={[styles.accent, { backgroundColor: accentColor }]}
+-      />
+       <Pressable
+         {...actionProps}
+         testID="peer-receipt-line"
+@@ -229,15 +213,6 @@ export function OutgoingSendingStatus({
+ 
+ const styles = StyleSheet.create({
+   anchor: { width: "100%", position: "relative", justifyContent: "center" },
+-  accent: {
+-    position: "absolute",
+-    left: 12,
+-    top: "50%",
+-    marginTop: -10,
+-    width: 3,
+-    height: 20,
+-    borderRadius: 1.5,
+-  },
+   line: {
+     width: "100%",
+     paddingVertical: 4,
+diff --git a/apps/mobile/components/thread/streaming-glow-border.test.tsx b/apps/mobile/components/thread/streaming-glow-border.test.tsx
+new file mode 100644
+index 000000000..687dfc57e
+--- /dev/null
++++ b/apps/mobile/components/thread/streaming-glow-border.test.tsx
+@@ -0,0 +1,95 @@
++// @vitest-environment jsdom
++import { act, createElement } from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import { createRoot } from "react-dom/client";
++import type { Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { StreamingGlowBorder } from "./streaming-glow-border";
++
++vi.mock("react-native", () => ({
++  StyleSheet: { create: <T,>(styles: T) => styles },
++}));
++
++vi.mock("react-native-reanimated", async () => {
++  const { createElement: el } = await import("react");
++  const AnimatedView = ({
++    children,
++    testID,
++    style,
++  }: {
++    children?: unknown;
++    testID?: string;
++    style?: unknown;
++  }) =>
++    el(
++      "div",
++      { "data-testid": testID, "data-style": JSON.stringify(style) },
++      children as never,
++    );
++  return {
++    default: { View: AnimatedView },
++    cancelAnimation: vi.fn(),
++    Easing: {
++      ease: (value: number) => value,
++      inOut: (value: number) => value,
++      out: (value: number) => value,
++    },
++    useAnimatedStyle: (updater: () => Record<string, unknown>) => updater(),
++    useReducedMotion: () => false,
++    useSharedValue: (value: unknown) => ({ value }),
++    withRepeat: (value: unknown) => value,
++    withTiming: (value: unknown) => value,
++  };
++});
++
++describe("StreamingGlowBorder", () => {
++  let container: HTMLDivElement;
++  let root: Root;
++  beforeEach(() => {
++    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++    container = document.createElement("div");
++    document.body.appendChild(container);
++    root = createRoot(container);
++  });
++  afterEach(() => {
++    act(() => root.unmount());
++    container.remove();
++    vi.unstubAllGlobals();
++  });
++
++  it("draws nothing for a settled bubble", () => {
++    expect(
++      renderToStaticMarkup(createElement(StreamingGlowBorder, { active: false, color: "#8B5CF6" })),
++    ).toBe("");
++  });
++
++  it("draws a same-colour glow outline only while streaming and fades it away after", () => {
++    vi.useFakeTimers();
++    try {
++      const active = renderToStaticMarkup(
++        createElement(StreamingGlowBorder, { active: true, color: "#8B5CF6" }),
++      ).replaceAll("&quot;", '"');
++      expect(active).toContain('data-testid="streaming-glow-border"');
++      expect(active).toContain("#8B5CF6");
++      expect(active).toContain("opacity");
++
++      act(() =>
++        root.render(createElement(StreamingGlowBorder, { active: true, color: "#8B5CF6" })),
++      );
++      expect(container.querySelector('[data-testid="streaming-glow-border"]')).not.toBeNull();
++      act(() =>
++        root.render(createElement(StreamingGlowBorder, { active: false, color: "#8B5CF6" })),
++      );
++      // The outline stays mounted for its fade; the test stub resolves the timing to opacity 0.
++      const fading = container.querySelector('[data-testid="streaming-glow-border"]') as HTMLElement;
++      expect(fading).not.toBeNull();
++      expect(fading.getAttribute("data-style")).toContain('"opacity":0');
++      act(() => {
++        vi.advanceTimersByTime(300);
++      });
++      expect(container.querySelector('[data-testid="streaming-glow-border"]')).toBeNull();
++    } finally {
++      vi.useRealTimers();
++    }
++  });
++});
+diff --git a/apps/mobile/components/thread/streaming-glow-border.tsx b/apps/mobile/components/thread/streaming-glow-border.tsx
+new file mode 100644
+index 000000000..ff5c7a2e7
+--- /dev/null
++++ b/apps/mobile/components/thread/streaming-glow-border.tsx
+@@ -0,0 +1,82 @@
++import { useEffect, useState } from "react";
++import { StyleSheet } from "react-native";
++import Reanimated, {
++  useAnimatedStyle,
++  useReducedMotion,
++  useSharedValue,
++  withRepeat,
++  withTiming,
++} from "react-native-reanimated";
++
++/**
++ * Build 86: a very light animated glow outline drawn only around the bubble that is streaming.
++ * The breathing runs on the UI thread (Reanimated) and fades out smoothly when output settles.
++ */
++export function StreamingGlowBorder({
++  active,
++  color,
++  radius = 20,
++}: {
++  active: boolean;
++  color: string;
++  radius?: number;
++}) {
++  const reducedMotion = useReducedMotion();
++  const pulse = useSharedValue(0);
++  const [visible, setVisible] = useState(active);
++  useEffect(() => {
++    if (active) {
++      setVisible(true);
++      if (reducedMotion) {
++        pulse.value = 0.55;
++        return;
++      }
++      pulse.value = 0.25;
++      pulse.value = withRepeat(withTiming(1, { duration: 1100 }), -1, true);
++      return;
++    }
++    if (!visible) {
++      pulse.value = 0;
++      return;
++    }
++    pulse.value = reducedMotion ? 0 : withTiming(0, { duration: 240 });
++    const timer = setTimeout(() => setVisible(false), 260);
++    return () => clearTimeout(timer);
++  }, [active, pulse, reducedMotion, visible]);
++  const glowStyle = useAnimatedStyle(() => {
++    const p = pulse.value;
++    return {
++      opacity: active ? (reducedMotion ? 0.55 : 0.26 + p * 0.42) : p * 0.42,
++      shadowOpacity: active ? 0.16 + p * 0.2 : p * 0.2,
++    };
++  });
++  if (!visible && !active) return null;
++  return (
++    <Reanimated.View
++      pointerEvents="none"
++      testID="streaming-glow-border"
++      style={[
++        styles.streamingGlow,
++        {
++          borderRadius: radius,
++          borderColor: color,
++          shadowColor: color,
++        },
++        glowStyle,
++      ]}
++    />
++  );
++}
++
++const styles = StyleSheet.create({
++  streamingGlow: {
++    position: "absolute",
++    top: 0,
++    left: 0,
++    right: 0,
++    bottom: 0,
++    borderWidth: 1,
++    shadowRadius: 6,
++    shadowOffset: { width: 0, height: 0 },
++  },
++});
+diff --git a/apps/mobile/components/thread/thread-rows.tsx b/apps/mobile/components/thread/thread-rows.tsx
+index b3cd1e489..19e551638 100644
+--- a/apps/mobile/components/thread/thread-rows.tsx
++++ b/apps/mobile/components/thread/thread-rows.tsx
+@@ -39,6 +39,11 @@ import type { UserBubble } from "../../lib/messages/user-bubble";
+ import { threadReasoningSummaries } from "../../lib/thread/reasoning-summaries";
+ import { threadHeaderFloats } from "../../lib/thread/scroll/thread-edges";
+ import type { SendAttempt } from "../../lib/thread/send/thread-feedback";
++import type { ThreadStreamingStore } from "../../lib/thread/thread-streaming";
++import {
++  isStreamingProgressMessage,
++  useStreamingThreadMessage,
++} from "../../lib/thread/thread-streaming";
+ import type { useThreadTranscript } from "../../lib/thread/thread-transcript";
+ import {
+   equalPlainValue,
+@@ -67,6 +72,22 @@ export type OutboxThreadItem = {
+ };
+ export type LiveThreadItem = ThreadItem<MobileMessage> | OutboxThreadItem;
+ 
++/**
++ * The one row that follows a live `progress:<runId>` stream: it subscribes to the streaming store
++ * itself, so 60 ms text deltas redraw only this bubble while the list and its stable cells stay put.
++ */
++function StreamingMessageRow({
++  store,
++  message,
++  renderRow,
++}: {
++  store: ThreadStreamingStore;
++  message: MobileMessage;
++  renderRow: (message: MobileMessage) => ReactElement;
++}) {
++  return renderRow(useStreamingThreadMessage(store, message));
++}
++
+ function threadItemKey(item: ThreadItem<MobileMessage>): string {
+   return item.kind === "voiceChat" ? item.key : item.message.id;
+ }
+@@ -569,6 +590,7 @@ export function useThreadRows({
+   selectedIds,
+   canRegenerate = false,
+   speakingMessageId = null,
++  streaming,
+   renderOutboxBubble,
+ }: {
+   snap: MobileSnapshot | null;
+@@ -597,6 +619,8 @@ export function useThreadRows({
+   selectedIds?: ReadonlySet<string>;
+   canRegenerate?: boolean;
+   speakingMessageId?: string | null;
++  /** Live progress rows render through this store so only the streaming bubble redraws. */
++  streaming?: ThreadStreamingStore;
+   /** Draws an outbox attempt inside the live list; its row key is held by `liveItems`. */
+   renderOutboxBubble?: (
+     attempt: SendAttempt,
+@@ -891,7 +915,8 @@ export function useThreadRows({
+   }, [retainedActiveRuns, snap?.run]);
+ 
+   const renderMessageRow = useCallback(
+-    (message: MobileMessage, options?: { enableJump?: boolean; index?: number }) => {
++    (sourceMessage: MobileMessage, options?: { enableJump?: boolean; index?: number }) => {
++      const buildRow = (message: MobileMessage) => {
+       const parent = message.replyToMessageId
+         ? messagesById.get(message.replyToMessageId)
+         : undefined;
+@@ -1018,8 +1043,21 @@ export function useThreadRows({
+           {summary && message.role === "user" ? <ReasoningSummary summary={summary} /> : null}
+         </AvatarRow>
+       );
++      };
++      if (streaming && isStreamingProgressMessage(sourceMessage)) {
++        return (
++          <StreamingMessageRow
++            key={sourceMessage.id}
++            store={streaming}
++            message={sourceMessage}
++            renderRow={buildRow}
++          />
++        );
++      }
++      return buildRow(sourceMessage);
+     },
+     [
++      streaming,
+       messagesById,
+       summaryByMessage,
+       waitingRunIds,
+diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
+index dab971d03..7dc669f98 100644
+--- a/apps/mobile/components/thread/thread-screen.tsx
++++ b/apps/mobile/components/thread/thread-screen.tsx
+@@ -73,6 +73,10 @@ import { precacheMessageArtifacts } from "../../lib/artifacts/artifact-prefetch"
+ import { useChatAvatarState } from "../../lib/avatar-stage";
+ import { AvatarScreenFocus } from "../../lib/bots/avatar-life";
+ import { useAvatarPack } from "../../lib/bots/avatar-packs";
++import { resolveChatAccent } from "../../lib/channels/chat-accent";
++import { ChatAccentProvider } from "../../lib/channels/chat-accent-context";
++import { channelFromBot } from "../../lib/channels/channel-model";
++import { useChannelPref } from "../../lib/channels/channel-store";
+ import { confirmClearConversation } from "../../lib/bots/bot-lifecycle";
+ import { CALL_CARD_REST_CLEARANCE } from "../../lib/call-level";
+ import { CallKeyboardContext } from "../../lib/calls/call-keyboard-context";
+@@ -428,10 +432,9 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+   const activeGroupId = useRef(groupId);
+   activeGroupId.current = groupId;
+   // Cache me + skills across chat switches instead of firing duplicate RPCs on every mount/focus.
+-  const meData = useQuery({ ...rpcQuery("me"), staleTime: 30_000 }, queryClient).data;
++  const meData = useQuery({ ...rpcQuery("me"), staleTime: 60_000 }, queryClient).data;
+   const agentSkills =
+-    useQuery({ ...rpcQuery("agentSkills/list"), staleTime: 60_000 }, queryClient).data ??
+-    NO_AGENT_SKILLS;
++    useQuery({ ...rpcQuery("agentSkills/list") }, queryClient).data ?? NO_AGENT_SKILLS;
+   const uploadConfig = meData;
+   const needsModel = meData?.needsModel;
+   const history = useThreadSnapshot(uploadConfig?.chatPreferences?.streamReplies);
+@@ -501,8 +504,10 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     mentionGroups,
+     rosterSource,
+     refreshMentionBots,
++    refreshMentionBotsOnFocus,
+     refreshMentionGroups,
+     refreshMentionRoster,
++    refreshMentionRosterOnFocus,
+   } = useThreadBots({
+     botId,
+     groupId,
+@@ -782,6 +787,23 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     return list;
+   }, [inGroup, groupMembers, composerMentionTargets]);
+   const titleBot = currentBot ?? inboxBot;
++  const channelPref = useChannelPref(inGroup ? undefined : titleBot?.id);
++  const currentChannel = useMemo(
++    () =>
++      !inGroup && titleBot
++        ? channelFromBot(
++            {
++              ...titleBot,
++              id: titleBot.id,
++              name: titleBot.name,
++              color: titleBot.color,
++              isMain: Boolean((titleBot as { isMain?: boolean }).isMain),
++            },
++            channelPref,
++          )
++        : undefined,
++    [channelPref, inGroup, titleBot],
++  );
+   // Without a name yet (a notification can leave it out), the title shows a placeholder.
+   const titleName = currentBot?.name ?? name ?? inboxBot?.name;
+   const displayName = safeDisplayName(titleName, inGroup ? t`Group` : t`Bot`);
+@@ -951,12 +973,31 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+   const colorScheme = useResolvedAppearance();
+   const darkAppearance = colorScheme === "dark";
+   const duet = useMemo(() => duetWorkspaceTokens(colorScheme), [colorScheme]);
+-  // Your bubbles wear one colour in every chat — Duet's warm terracotta unless Appearance says
+-  // otherwise — so switching from 开发助理 to 小猪包 no longer repaints the conversation.
++  // Build 86: the chat accent follows the avatar/channel being talked to — the user's bubbles,
++  // composer keys, selection mark, streaming glow and progress ring all share it.
+   const chatAppearance = useChatAppearance();
++  const chatAccent = useMemo(() => {
++    if (inGroup) {
++      const leadColor = groupMembers?.[0]?.color ?? snap?.members?.[0]?.color ?? null;
++      return resolveChatAccent({ color: leadColor, appearance: colorScheme });
++    }
++    return resolveChatAccent({
++      color: titleBot?.color ?? null,
++      theme: currentChannel?.theme ?? channelPref?.theme ?? null,
++      appearance: colorScheme,
++    });
++  }, [
++    channelPref?.theme,
++    colorScheme,
++    currentChannel?.theme,
++    groupMembers,
++    inGroup,
++    snap?.members,
++    titleBot?.color,
++  ]);
+   const userBubble = useMemo(
+-    () => resolveUserBubble(chatAppearance, darkAppearance ? "dark" : "light"),
+-    [chatAppearance, darkAppearance],
++    () => resolveUserBubble(chatAppearance, darkAppearance ? "dark" : "light", chatAccent),
++    [chatAppearance, chatAccent, darkAppearance],
+   );
+   const activeGroupBots = useMemo(() => {
+     if (!inGroup) return [];
+@@ -1068,7 +1109,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     botId,
+     readOnly,
+     notificationThreadId,
+-    refreshMentionBots: inGroup ? refreshMentionRoster : refreshMentionBots,
++    refreshMentionBots: inGroup ? refreshMentionRosterOnFocus : refreshMentionBotsOnFocus,
+     markReadIfVisible,
+     speakFinishedReplyRef,
+   });
+@@ -1699,6 +1740,7 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     listExtraData,
+   } = useThreadRows({
+     snap,
++    streaming: history.streaming,
+     outbox: scroll.pinnedNewerCursor === null ? feedback.unsentSends : undefined,
+     userId,
+     transcript,
+@@ -2315,7 +2357,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     // out again while the keyboard is moving. What the translation uncovers at the bottom is
+     // under the keyboard, and the column clips at its top edge, so neither can be seen.
+     <AskWizardProvider threadKey={threadKey} pendingItemKeys={pendingAskItemKeys}>
+-      <ThreadDrawerFrame
++      <ChatAccentProvider accent={chatAccent}>
++        <ThreadDrawerFrame
+         drawer={drawer}
+         background={tokens.background}
+         routeKey={route.key}
+@@ -3211,7 +3254,8 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+           }}
+           onClose={() => setMakeFlowOpen(false)}
+         />
+-      </ThreadDrawerFrame>
++        </ThreadDrawerFrame>
++      </ChatAccentProvider>
+     </AskWizardProvider>
+   );
+ }
+diff --git a/apps/mobile/components/thread/thread-workspace-bar.tsx b/apps/mobile/components/thread/thread-workspace-bar.tsx
+index 165097acc..b758e71e7 100644
+--- a/apps/mobile/components/thread/thread-workspace-bar.tsx
++++ b/apps/mobile/components/thread/thread-workspace-bar.tsx
+@@ -3,6 +3,8 @@ import { useLingui } from "@lingui/react/macro";
+ import { chatPalette, duetWorkspaceTokens } from "@rakazo/ui-tokens";
+ import { memo, useMemo } from "react";
+ import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
++import { hexToRgba } from "../../lib/channels/chat-accent";
++import { useChatAccent } from "../../lib/channels/chat-accent-context";
+ import type { PinnedWorkspacePage } from "../../lib/make/pinned-workspace-pages";
+ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native";
+ import { WORKSPACE_GAP, WORKSPACE_HEIGHT } from "../../lib/thread/scroll/history-bar";
+@@ -77,6 +79,7 @@ export const ThreadWorkspaceBar = memo(function ThreadWorkspaceBar({
+   const tokens = chatPalette(useMobileTokens());
+   const colorScheme = useResolvedAppearance();
+   const duet = duetWorkspaceTokens(colorScheme);
++  const chatAccent = useChatAccent();
+   const { width: windowWidth } = useWindowDimensions();
+   // With two pins, six 44pt targets plus the gutters, gaps and computer need 398pt.
+   const compactWidth = windowWidth < 352 || (windowWidth < 398 && pinnedPages.length > 1);
+@@ -84,8 +87,12 @@ export const ThreadWorkspaceBar = memo(function ThreadWorkspaceBar({
+   const tint = colorScheme === "dark" ? "rgba(0,0,0,0.38)" : undefined;
+ 
+   const inactive = duet.workspaceInactiveInk;
+-  const selectedFill =
+-    colorScheme === "dark" ? duet.workspaceActiveSegment : "rgba(30,29,27,0.052)";
++  const selectedFill = chatAccent
++    ? hexToRgba(chatAccent.accent, colorScheme === "dark" ? 0.24 : 0.11)
++    : colorScheme === "dark"
++      ? duet.workspaceActiveSegment
++      : "rgba(30,29,27,0.052)";
++  const selectedInk = chatAccent?.accent ?? tokens.foreground;
+   const tabs = [
+     { tab: "chat", icon: "chat", label: t`Chat`, onPress: onPressChat },
+     {
+@@ -141,7 +148,7 @@ export const ThreadWorkspaceBar = memo(function ThreadWorkspaceBar({
+                 <View style={styles.iconWrap}>
+                   <ChatGlyph
+                     name={icon}
+-                    color={filled ? tokens.background : selected ? tokens.foreground : inactive}
++                    color={selected ? selectedInk : inactive}
+                     fill={filled ? tokens.foreground : undefined}
+                   />
+                   {tab === "tasks" && tasksBadgeCount > 0 ? (
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/auth.yaml b/apps/mobile/e2e/ios-screenshots/flows/auth.yaml
+index 440a8e1cc..1f83ecb06 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/auth.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/auth.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Auth
+ ---
+ - runFlow: ../subflows/launch-app.yaml
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/billing.yaml b/apps/mobile/e2e/ios-screenshots/flows/billing.yaml
+index 68e4c2c76..c73010aee 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/billing.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/billing.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Billing
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/bots.yaml b/apps/mobile/e2e/ios-screenshots/flows/bots.yaml
+index c86cc8917..632c8d20f 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/bots.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/bots.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Bots
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/cards.yaml b/apps/mobile/e2e/ios-screenshots/flows/cards.yaml
+index e9ea1ac3d..f8a2b1ff3 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/cards.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/cards.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Request cards
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/compose.yaml b/apps/mobile/e2e/ios-screenshots/flows/compose.yaml
+index 74bc22774..0e3c4388d 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/compose.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/compose.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Compose
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/files.yaml b/apps/mobile/e2e/ios-screenshots/flows/files.yaml
+index 56e715ccd..5b1f51ec7 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/files.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/files.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Files
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/inbox.yaml b/apps/mobile/e2e/ios-screenshots/flows/inbox.yaml
+index 86fc3f812..1f9b622b4 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/inbox.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/inbox.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Inbox
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/memory.yaml b/apps/mobile/e2e/ios-screenshots/flows/memory.yaml
+index a06e323b8..3d21b2e9c 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/memory.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/memory.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Memory
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/messaging.yaml b/apps/mobile/e2e/ios-screenshots/flows/messaging.yaml
+index f69b5d81e..a57aba4f0 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/messaging.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/messaging.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Messaging
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/models.yaml b/apps/mobile/e2e/ios-screenshots/flows/models.yaml
+index 7e0aa0dad..0c63c06ed 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/models.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/models.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Models
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/new-account.yaml b/apps/mobile/e2e/ios-screenshots/flows/new-account.yaml
+index 026385ace..cedad9aba 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/new-account.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/new-account.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: New account
+ ---
+ # A hosted sign-up without a plan: the survey, then the paywall before the inbox.
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/onboarding-post-checkout.yaml b/apps/mobile/e2e/ios-screenshots/flows/onboarding-post-checkout.yaml
+index 9cfe52f4c..10c365f1b 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/onboarding-post-checkout.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/onboarding-post-checkout.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Onboarding post-checkout
+ ---
+ # Relaunch into the now-subscribed account (no model connected yet).
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/onboarding-pre-checkout.yaml b/apps/mobile/e2e/ios-screenshots/flows/onboarding-pre-checkout.yaml
+index 9d2051fbe..42ae9950a 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/onboarding-pre-checkout.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/onboarding-pre-checkout.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Onboarding pre-checkout
+ ---
+ - runFlow: ../subflows/launch-app.yaml
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/onboarding.yaml b/apps/mobile/e2e/ios-screenshots/flows/onboarding.yaml
+index 0beb3cb77..0b03fd082 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/onboarding.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/onboarding.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Onboarding
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/organizations.yaml b/apps/mobile/e2e/ios-screenshots/flows/organizations.yaml
+index afdeea1f1..16850aaf2 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/organizations.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/organizations.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Organizations
+ ---
+ # Last in the catalog: it leaves a second organization in the populated account.
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/pages.yaml b/apps/mobile/e2e/ios-screenshots/flows/pages.yaml
+index f1a0a186b..733e8ef44 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/pages.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/pages.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Pages
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/search.yaml b/apps/mobile/e2e/ios-screenshots/flows/search.yaml
+index 6fb4c9a33..5f1db1d21 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/search.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/search.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Search
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/settings.yaml b/apps/mobile/e2e/ios-screenshots/flows/settings.yaml
+index 3a3eb17b4..07033535d 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/settings.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/settings.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Settings
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/skills.yaml b/apps/mobile/e2e/ios-screenshots/flows/skills.yaml
+index 35838dc95..a77ddd091 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/skills.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/skills.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Skills
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/split-view.yaml b/apps/mobile/e2e/ios-screenshots/flows/split-view.yaml
+index c2bcb6883..c6cd9e132 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/split-view.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/split-view.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Split view
+ ---
+ # On a phone this is a single column; on an unfolded iPhone Duo the chat list sits beside it.
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/thread-errors.yaml b/apps/mobile/e2e/ios-screenshots/flows/thread-errors.yaml
+index f8d023832..8b1601d38 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/thread-errors.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/thread-errors.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Thread error recovery
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/thread.yaml b/apps/mobile/e2e/ios-screenshots/flows/thread.yaml
+index b34a3b7d1..bbedabb11 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/thread.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/thread.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Thread
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/vault.yaml b/apps/mobile/e2e/ios-screenshots/flows/vault.yaml
+index a80a9acda..e0bc2ab57 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/vault.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/vault.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Vault logins
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/flows/workspace.yaml b/apps/mobile/e2e/ios-screenshots/flows/workspace.yaml
+index 0348e7654..3808da894 100644
+--- a/apps/mobile/e2e/ios-screenshots/flows/workspace.yaml
++++ b/apps/mobile/e2e/ios-screenshots/flows/workspace.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ name: Workspace
+ ---
+ - runFlow:
+diff --git a/apps/mobile/e2e/ios-screenshots/subflows/first-launch.yaml b/apps/mobile/e2e/ios-screenshots/subflows/first-launch.yaml
+index 196209d1c..b9da3ec75 100644
+--- a/apps/mobile/e2e/ios-screenshots/subflows/first-launch.yaml
++++ b/apps/mobile/e2e/ios-screenshots/subflows/first-launch.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ ---
+ # A link left from building the app can leave iOS asking to open it.
+ - tapOn:
+diff --git a/apps/mobile/e2e/ios-screenshots/subflows/launch-app.yaml b/apps/mobile/e2e/ios-screenshots/subflows/launch-app.yaml
+index 0e543b5f0..f950abc0c 100644
+--- a/apps/mobile/e2e/ios-screenshots/subflows/launch-app.yaml
++++ b/apps/mobile/e2e/ios-screenshots/subflows/launch-app.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ ---
+ # Restart without clearing app data, so a dev client's bundler URL stays put.
+ - launchApp:
+diff --git a/apps/mobile/e2e/ios-screenshots/subflows/sign-in.yaml b/apps/mobile/e2e/ios-screenshots/subflows/sign-in.yaml
+index 92500b94c..4a0f50cd6 100644
+--- a/apps/mobile/e2e/ios-screenshots/subflows/sign-in.yaml
++++ b/apps/mobile/e2e/ios-screenshots/subflows/sign-in.yaml
+@@ -1,4 +1,4 @@
+-appId: com.rakazo.app
++appId: com.ingnez.pigduet
+ ---
+ - runFlow: launch-app.yaml
+ - runFlow:
+diff --git a/apps/mobile/lib/appearance/chat-appearance.ts b/apps/mobile/lib/appearance/chat-appearance.ts
+index c6365cbd1..235705238 100644
+--- a/apps/mobile/lib/appearance/chat-appearance.ts
++++ b/apps/mobile/lib/appearance/chat-appearance.ts
+@@ -172,13 +172,19 @@ export function chatBubbleShare(appearance: ChatAppearance): string {
+   return bubbleColumnShare(appearance.bubbleWidth);
+ }
+ 
+-/** The person's own bubbles, identical in every bot's chat and in groups. */
++/**
++ * The person's own bubbles. An explicit bubble colour wins; otherwise the current avatar/channel
++ * accent gives the bubble its tinted fill (and readable ink), falling back to Duet's warm peach
++ * when no channel accent is known.
++ */
+ export function resolveUserBubble(
+   appearance: ChatAppearance,
+   appearanceMode: ResolvedAppearance,
++  accent?: { bubble: string; bubbleInk: string } | null,
+ ): { background: string; foreground: string } {
+   const duet = duetWorkspaceTokens(appearanceMode);
+   if (!appearance.bubbleColor) {
++    if (accent) return { background: accent.bubble, foreground: accent.bubbleInk };
+     return { background: duet.userPeachBubble, foreground: duet.userPeachForeground };
+   }
+   return { background: appearance.bubbleColor, foreground: readableInk(appearance.bubbleColor) };
+@@ -193,9 +199,11 @@ export function resolveVoiceButton(
+   {
+     appearanceMode,
+     foreground,
++    accent,
+   }: {
+     appearanceMode: ResolvedAppearance;
+     foreground: string;
++    accent?: { bubble: string; bubbleInk: string } | null;
+   },
+ ): { fill: string; ink: string } {
+   if (appearance.voiceButtonStyle === "monochrome") {
+@@ -203,7 +211,7 @@ export function resolveVoiceButton(
+     return { fill: duet.voiceMonochromeFill, ink: duet.voiceMonochromeInk };
+   }
+   if (appearance.voiceFollowsBubble) {
+-    const bubble = resolveUserBubble(appearance, appearanceMode);
++    const bubble = resolveUserBubble(appearance, appearanceMode, accent);
+     return { fill: bubble.background, ink: bubble.foreground };
+   }
+   const fill = appearance.voiceColor ?? foreground;
+diff --git a/apps/mobile/lib/bots/use-bot-apps.ts b/apps/mobile/lib/bots/use-bot-apps.ts
+index 94bd2ec0a..c2d7b86fc 100644
+--- a/apps/mobile/lib/bots/use-bot-apps.ts
++++ b/apps/mobile/lib/bots/use-bot-apps.ts
+@@ -15,7 +15,11 @@ import { setBotPluginGrant } from "./bot-plugins";
+ export function useBotApps(botId: string) {
+   const { t } = useLingui();
+   const enabled = Boolean(botId);
+-  const botRead = useScreenQuery(rpcQuery("bots/get", { botId }), { enabled });
++  // The profile re-reads on focus so edits made in chat settings show on return.
++  const botRead = useScreenQuery(
++    { ...rpcQuery("bots/get", { botId }), staleTime: 0 },
++    { enabled },
++  );
+   const catalogRead = useScreenQuery(rpcQuery("connections/catalog", {}), { enabled });
+   const accounts = useScreenQuery(rpcQuery("connections/list"), { enabled });
+   const settings = useScreenQuery(rpcQuery("botPlugins/list", { botId }), { enabled });
+diff --git a/apps/mobile/lib/channels/channel-themes.ts b/apps/mobile/lib/channels/channel-themes.ts
+index a69448cca..290eae11d 100644
+--- a/apps/mobile/lib/channels/channel-themes.ts
++++ b/apps/mobile/lib/channels/channel-themes.ts
+@@ -69,7 +69,9 @@ export function isChannelThemeKey(value: unknown): value is ChannelThemeKey {
+ }
+ 
+ function parseHex(value: string): [number, number, number] | null {
+-  const match = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim());
++  // Duet bot colours carry a `#RRGGBB::shape_1XX` look suffix; match the hex part.
++  const base = value.split("::")[0]?.trim() ?? "";
++  const match = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(base);
+   if (!match) return null;
+   const hex = match[1]!;
+   const full =
+diff --git a/apps/mobile/lib/channels/chat-accent-context.tsx b/apps/mobile/lib/channels/chat-accent-context.tsx
+new file mode 100644
+index 000000000..399b7ef10
+--- /dev/null
++++ b/apps/mobile/lib/channels/chat-accent-context.tsx
+@@ -0,0 +1,20 @@
++import type { ReactNode } from "react";
++import { createContext, useContext } from "react";
++import type { ChatAccent } from "./chat-accent";
++
++const ChatAccentContext = createContext<ChatAccent | null>(null);
++
++/** Shares the current chat's avatar/channel accent with bubbles and the composer. */
++export function ChatAccentProvider({
++  accent,
++  children,
++}: {
++  accent: ChatAccent | null;
++  children: ReactNode;
++}) {
++  return <ChatAccentContext.Provider value={accent}>{children}</ChatAccentContext.Provider>;
++}
++
++export function useChatAccent(): ChatAccent | null {
++  return useContext(ChatAccentContext);
++}
+diff --git a/apps/mobile/lib/channels/chat-accent.test.ts b/apps/mobile/lib/channels/chat-accent.test.ts
+new file mode 100644
+index 000000000..3129df993
+--- /dev/null
++++ b/apps/mobile/lib/channels/chat-accent.test.ts
+@@ -0,0 +1,72 @@
++import { describe, expect, it } from "vitest";
++import { CHANNEL_THEME_KEYS, nearestChannelTheme } from "./channel-themes";
++import {
++  hexToRgba,
++  mixHexColors,
++  resolveChatAccent,
++  stripBotColor,
++} from "./chat-accent";
++import { contrastRatio, resolveUserBubble, resolveVoiceButton } from "../appearance/chat-appearance";
++import { CHAT_APPEARANCE_DEFAULTS } from "../appearance/chat-appearance";
++
++describe("chat accent colours", () => {
++  it("strips the Duet look suffix and expands short hex colours", () => {
++    expect(stripBotColor("#8B5CF6::shape_2")).toBe("#8B5CF6");
++    expect(stripBotColor("d9508a")).toBe("#D9508A");
++    expect(stripBotColor("#abc::shape_140")).toBe("#AABBCC");
++    expect(stripBotColor("duet:violet")).toBeNull();
++    expect(nearestChannelTheme("#8B5CF6::shape_2")).toBe("violet");
++    expect(nearestChannelTheme("#D9508A::shape_100")).toBe("rose");
++  });
++
++  it("mixes and converts colours", () => {
++    expect(mixHexColors("#000000", "#FFFFFF", 0.5)).toBe("#808080");
++    expect(mixHexColors("#FF0000", "#FFFFFF", 1)).toBe("#FF0000");
++    expect(hexToRgba("#3B82F6", 0.25)).toBe("rgba(59, 130, 246, 0.25)");
++  });
++
++  it("gives each channel theme a readable bubble in light and dark mode", () => {
++    for (const theme of CHANNEL_THEME_KEYS) {
++      for (const appearance of ["light", "dark"] as const) {
++        const accent = resolveChatAccent({ theme, appearance })!;
++        expect(accent.theme).toBe(theme);
++        expect(contrastRatio(accent.bubble, accent.bubbleInk)).toBeGreaterThanOrEqual(4.5);
++        expect(contrastRatio(accent.accent, accent.accentInk)).toBeGreaterThanOrEqual(4.5);
++      }
++    }
++  });
++
++  it("maps pink, blue, purple and clay avatar colours to their channel family", () => {
++    const rose = resolveChatAccent({ color: "#D9508A::shape_100", appearance: "light" })!;
++    const sky = resolveChatAccent({ color: "#3B82F6::shape_120", appearance: "light" })!;
++    const violet = resolveChatAccent({ color: "#8B5CF6::shape_2", appearance: "light" })!;
++    const clay = resolveChatAccent({ color: "#C66A4B::shape_100", appearance: "light" })!;
++    expect(rose.theme).toBe("rose");
++    expect(sky.theme).toBe("sky");
++    expect(violet.theme).toBe("violet");
++    expect(clay.theme).toBe("clay");
++    expect(new Set([rose.bubble, sky.bubble, violet.bubble, clay.bubble]).size).toBe(4);
++    expect(rose.ringStart).not.toBe(sky.ringStart);
++    expect(resolveChatAccent({ appearance: "light" })).toBeNull();
++  });
++
++  it("uses the accent for the default bubble and voice key, while explicit choices still win", () => {
++    const accent = resolveChatAccent({ color: "#8B5CF6::shape_2", appearance: "light" })!;
++    const bubble = resolveUserBubble(CHAT_APPEARANCE_DEFAULTS, "light", accent);
++    expect(bubble.background).toBe(accent.bubble);
++    expect(bubble.foreground).toBe(accent.bubbleInk);
++    const custom = resolveUserBubble(
++      { ...CHAT_APPEARANCE_DEFAULTS, bubbleColor: "#1A1A1A" },
++      "light",
++      accent,
++    );
++    expect(custom.background).toBe("#1A1A1A");
++    expect(
++      resolveVoiceButton(CHAT_APPEARANCE_DEFAULTS, {
++        appearanceMode: "light",
++        foreground: "#111111",
++        accent,
++      }),
++    ).toEqual({ fill: accent.bubble, ink: accent.bubbleInk });
++  });
++});
+diff --git a/apps/mobile/lib/channels/chat-accent.ts b/apps/mobile/lib/channels/chat-accent.ts
+new file mode 100644
+index 000000000..86977ff58
+--- /dev/null
++++ b/apps/mobile/lib/channels/chat-accent.ts
+@@ -0,0 +1,140 @@
++import type { ResolvedAppearance } from "@rakazo/ui-tokens";
++import { readableInk } from "../appearance/chat-appearance";
++import type { ChannelThemeKey } from "./channel-themes";
++import {
++  CHANNEL_THEMES,
++  channelThemeColors,
++  isChannelThemeKey,
++  nearestChannelTheme,
++} from "./channel-themes";
++
++/**
++ * The chat's accent colours, derived from the avatar/channel the person is talking to.
++ *
++ * The channel themes already carry a mode-aware palette (ink, wash, plate, border), so using them
++ * keeps the user's own bubbles, the composer's voice/send keys, the selection mark, the streaming
++ * glow and the progress ring in one harmonious family in both light and dark mode.
++ */
++export type ChatAccent = {
++  theme: ChannelThemeKey;
++  /** Base hex of the avatar/channel colour (without the `::shape_x` suffix). */
++  base: string;
++  /** Strong mode-readable accent (theme ink) for keys, icons and borders. */
++  accent: string;
++  /** Readable ink on top of `accent` (e.g. the send glyph). */
++  accentInk: string;
++  /** Soft channel-tinted fill for selected rows, chips and badges. */
++  wash: string;
++  plate: string;
++  border: string;
++  /** Translucent accent for glow and shadows. */
++  glow: string;
++  /** Translucent accent for the ring's track. */
++  track: string;
++  /** Light/dark user bubble fill and its readable ink. */
++  bubble: string;
++  bubbleInk: string;
++  /** Brighter accent stop for ring gradients and highlights. */
++  ringStart: string;
++  /** Stronger accent stop for ring gradients. */
++  ringEnd: string;
++  ringComet: string;
++};
++
++/** `#RRGGBB::shape_100` (Duet look) → `#RRGGBB`; anything else → null. */
++export function stripBotColor(color: string | null | undefined): string | null {
++  const base = color?.split("::")[0]?.trim();
++  if (!base) return null;
++  const match = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(base);
++  if (!match) return null;
++  const hex = match[1]!.toUpperCase();
++  const expanded =
++    hex.length === 3
++      ? [...hex]
++          .map((digit) => digit + digit)
++          .join("")
++      : hex;
++  return `#${expanded}`;
++}
++
++function rgbOf(hex: string): [number, number, number] | null {
++  const normalized = stripBotColor(hex);
++  if (!normalized) return null;
++  return [
++    Number.parseInt(normalized.slice(1, 3), 16),
++    Number.parseInt(normalized.slice(3, 5), 16),
++    Number.parseInt(normalized.slice(5, 7), 16),
++  ];
++}
++
++function channelHex(value: number): string {
++  return Math.max(0, Math.min(255, Math.round(value)))
++    .toString(16)
++    .padStart(2, "0")
++    .toUpperCase();
++}
++
++/** Mixes two hex colours: `baseWeight` of `base`, the rest of `toward`. */
++export function mixHexColors(base: string, toward: string, baseWeight: number): string {
++  const from = rgbOf(base);
++  const to = rgbOf(toward);
++  if (!from || !to) return base;
++  const weight = Math.max(0, Math.min(1, baseWeight));
++  const [r, g, b] = from.map((channel, index) =>
++    channelHex(channel * weight + to[index]! * (1 - weight)),
++  );
++  return `#${r}${g}${b}`;
++}
++
++/** `#RRGGBB` plus alpha 0..1 as an `rgba(...)` string. */
++export function hexToRgba(hex: string, alpha: number): string {
++  const rgb = rgbOf(hex);
++  if (!rgb) return hex;
++  const a = Math.max(0, Math.min(1, alpha));
++  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${a})`;
++}
++
++/**
++ * Resolves the chat accent from the current bot colour and/or channel theme. Returns null when
++ * neither is known, so callers keep the neutral warm Duet palette.
++ */
++export function resolveChatAccent({
++  color,
++  theme,
++  appearance,
++}: {
++  color?: string | null;
++  theme?: string | null;
++  appearance: ResolvedAppearance;
++}): ChatAccent | null {
++  const base = stripBotColor(color);
++  let key: ChannelThemeKey | null = null;
++  if (isChannelThemeKey(theme)) key = theme;
++  else if (base) key = nearestChannelTheme(base);
++  if (!key) return null;
++  const colors = channelThemeColors(key, appearance);
++  const baseColor = base ?? CHANNEL_THEMES[key].base;
++  const accent = colors.ink;
++  const bubble = colors.wash;
++  const ringStart =
++    appearance === "dark"
++      ? mixHexColors(baseColor, "#FFFFFF", 0.68)
++      : mixHexColors(baseColor, "#FFFFFF", 0.72);
++  const ringEnd = appearance === "dark" ? baseColor : mixHexColors(baseColor, "#000000", 0.82);
++  return {
++    theme: key,
++    base: baseColor,
++    accent,
++    accentInk: readableInk(accent),
++    wash: colors.wash,
++    plate: colors.plate,
++    border: colors.border,
++    glow: hexToRgba(accent, appearance === "dark" ? 0.42 : 0.26),
++    track: hexToRgba(accent, appearance === "dark" ? 0.24 : 0.16),
++    bubble,
++    bubbleInk: readableInk(bubble),
++    ringStart,
++    ringEnd,
++    ringComet: mixHexColors(baseColor, "#FFFFFF", appearance === "dark" ? 0.42 : 0.36),
++  };
++}
+diff --git a/apps/mobile/lib/composer/composer-model.ts b/apps/mobile/lib/composer/composer-model.ts
+index 642218c97..07d253ecf 100644
+--- a/apps/mobile/lib/composer/composer-model.ts
++++ b/apps/mobile/lib/composer/composer-model.ts
+@@ -51,9 +51,9 @@ export function useComposerModel(
+   const me = meParam ?? meQuery;
+   const on = me?.chatPreferences?.composerModelPicker ?? deviceModelPicker;
+   const enabled = on && Boolean(botId);
+-  const read = { enabled };
++  const read = { enabled, staleTime: 60_000 };
+   // Space-wide catalogs are invalidated by SSE signals, so avoid refetching them on every chat focus.
+-  const catalogRead = { enabled, onFocus: false };
++  const catalogRead = { enabled, onFocus: false, staleTime: 5 * 60_000 };
+   const bot = useScreenQuery(rpcQuery("bots/get", { botId: botId ?? "" }), read).data;
+   const catalog = useScreenQuery(rpcQuery("models/list"), catalogRead).data;
+   const credentials = useScreenQuery(rpcQuery("models/credentials"), catalogRead).data;
+diff --git a/apps/mobile/lib/integrations/plugin-screen.test.tsx b/apps/mobile/lib/integrations/plugin-screen.test.tsx
+index 606d67f49..669981653 100644
+--- a/apps/mobile/lib/integrations/plugin-screen.test.tsx
++++ b/apps/mobile/lib/integrations/plugin-screen.test.tsx
+@@ -301,6 +301,7 @@ it("keeps a connector enabled for the bot when the reload after it fails", async
+   answers["mcp/servers/list"] = async () => [server];
+   await render();
+   answers["mcp/assignments/approve"] = async () => ({});
++  answers["mcp/assignments/list"] = async () => [{ serverId: "server-1" }];
+   answers["mcp/servers/list"] = () => Promise.reject(new Error());
+   await press("Use in this bot");
+   expect(state.rpc).toHaveBeenCalledWith(
+@@ -312,7 +313,6 @@ it("keeps a connector enabled for the bot when the reload after it fails", async
+   expect(container.textContent).not.toContain("Could not enable tools");
+ 
+   answers["mcp/servers/list"] = async () => [server];
+-  answers["mcp/assignments/list"] = async () => [{ serverId: "server-1" }];
+   await refocus();
+   expect(container.textContent).toContain("In this bot");
+   expect(container.textContent).not.toContain("Could not load plugin");
+diff --git a/apps/mobile/lib/personal-calendar/use-device-calendar.ts b/apps/mobile/lib/personal-calendar/use-device-calendar.ts
+index b9a6300de..0a58a8328 100644
+--- a/apps/mobile/lib/personal-calendar/use-device-calendar.ts
++++ b/apps/mobile/lib/personal-calendar/use-device-calendar.ts
+@@ -12,6 +12,9 @@ let presenting = false;
+ let queuedRead: (() => void) | undefined;
+ 
+ const MOUNT_SSE_COALESCE_MS = 1_500;
++/** How soon a chat for the same bot and Space may ask for pending device calendar work again. */
++export const DEVICE_CALENDAR_VISIT_FRESH_MS = 15_000;
++const lastVisitReadAt = new Map<string, number>();
+ 
+ export function useDeviceCalendar(botId: string | undefined, focused: boolean) {
+   const active = useAppActive();
+@@ -49,7 +52,13 @@ export function useDeviceCalendar(botId: string | undefined, focused: boolean) {
+     };
+   }, [botId]);
+   useEffect(() => {
+-    if (active && enabled) read();
++    if (!(active && enabled) || !botId) return;
++    // Switching channels back and forth remounts the chat; skip a repeat check that just ran.
++    const key = `${currentApiBase()}\n${selectedSpaceId() ?? ""}\n${botId}`;
++    const now = Date.now();
++    if (now - (lastVisitReadAt.get(key) ?? 0) < DEVICE_CALENDAR_VISIT_FRESH_MS) return;
++    lastVisitReadAt.set(key, now);
++    read();
+   }, [active, enabled, botId]);
+   useSpaceChanges("nativeCalendar", () => read(), enabled, { onForeground: false });
+ }
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 2fb11555d..4bc87de98 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.11");
+-    expect(app.ios.buildNumber).toBe("85");
++    expect(app.version).toBe("1.1.12");
++    expect(app.ios.buildNumber).toBe("86");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(
+diff --git a/apps/mobile/lib/query/query.ts b/apps/mobile/lib/query/query.ts
+index 70406ad18..6793a19e5 100644
+--- a/apps/mobile/lib/query/query.ts
++++ b/apps/mobile/lib/query/query.ts
+@@ -39,6 +39,32 @@ export const queryClient = new QueryClient({
+   },
+ });
+ 
++/**
++ * Space-wide catalogs, skill/MCP lists and settings that change only on a save or a server
++ * signal (roster-signals.ts invalidates them over SSE). Re-reading them on every screen focus
++ * made a channel switch fire twenty-odd RPCs at once; a long staleTime keeps them cached while
++ * a returned screen repaints immediately, and invalidated reads still refresh on focus.
++ */
++const CATALOG_STALE_MS = 5 * 60_000;
++export const LOW_FREQUENCY_RPC_STALE_MS: Partial<Record<RpcPath, number>> = {
++  "agentSkills/list": CATALOG_STALE_MS,
++  "botPlugins/list": CATALOG_STALE_MS,
++  "capabilities/list": CATALOG_STALE_MS,
++  "connections/catalog": CATALOG_STALE_MS,
++  "connections/list": CATALOG_STALE_MS,
++  "marketplace/catalog": CATALOG_STALE_MS,
++  "mcp/assignments/all": CATALOG_STALE_MS,
++  "mcp/assignments/list": CATALOG_STALE_MS,
++  "mcp/servers/list": CATALOG_STALE_MS,
++  "models/credentials": CATALOG_STALE_MS,
++  "models/list": CATALOG_STALE_MS,
++  "models/media": CATALOG_STALE_MS,
++  "models/organizationConnections/available": CATALOG_STALE_MS,
++  "models/role": CATALOG_STALE_MS,
++  "models/scenarios": CATALOG_STALE_MS,
++  "spacePolicy/get": CATALOG_STALE_MS,
++};
++
+ /**
+  * The server and signed-in session a read belongs to. A session change (sign-in, sign-out,
+  * server switch) also clears the cache, so data never crosses an auth boundary.
+@@ -114,7 +140,13 @@ function scopedRpcQuery<P extends RpcPath>(
+       throw new Error(t`Something went wrong. Try again.`);
+     return answer;
+   };
+-  return { queryKey, queryFn, meta: { rpc: read } };
++  const staleTime = LOW_FREQUENCY_RPC_STALE_MS[proc];
++  return {
++    queryKey,
++    queryFn,
++    meta: { rpc: read },
++    ...(staleTime !== undefined ? { staleTime } : {}),
++  };
+ }
+ 
+ /**
+@@ -178,12 +210,15 @@ export function targetRpcQuery<P extends RpcPath>(
+ export function formRead<T>(read: {
+   queryKey: DataTag<QueryKey, T, Error>;
+   queryFn: QueryFunction<T>;
++  staleTime?: number;
+ }) {
+   return {
+     queryKey: taggedQueryKey<T>([...read.queryKey, "form"]),
+     queryFn: read.queryFn,
+     gcTime: 0,
+     refetchOnMount: "always" as const,
++    // An ordinary form reads fresh on every return; a catalog read keeps its long staleTime.
++    staleTime: read.staleTime ?? 0,
+   };
+ }
+ 
+diff --git a/apps/mobile/lib/query/screen-query.test.tsx b/apps/mobile/lib/query/screen-query.test.tsx
+index cebd42384..f71190224 100644
+--- a/apps/mobile/lib/query/screen-query.test.tsx
++++ b/apps/mobile/lib/query/screen-query.test.tsx
+@@ -17,28 +17,34 @@ vi.mock("../api/api", () => ({
+ vi.mock("../api/session", () => ({ currentSessionGeneration: () => 1 }));
+ vi.mock("../platform/app-foreground", () => ({ useAppForeground: () => state.foreground }));
+ 
+-type Options = { enabled?: boolean; onForeground?: boolean };
++type Options = { enabled?: boolean; onForeground?: boolean; staleTime?: number };
+ function Screen({ focused, ...options }: { focused: boolean } & Options) {
+   return focused ? <Focused {...options} /> : null;
+ }
+-function Focused(options: Options) {
+-  const { data } = useScreenQuery(rpcQuery("voice/status"), options);
++function Focused({ staleTime, ...options }: Options) {
++  const read = { ...rpcQuery("voice/status"), ...(staleTime === undefined ? {} : { staleTime }) };
++  const { data } = useScreenQuery(read, options);
+   return <p>{String(data)}</p>;
+ }
+ 
+ let container: HTMLDivElement;
+ let root: Root;
++let now = 1_800_000_000_000;
++let dateNow: ReturnType<typeof vi.spyOn>;
+ beforeEach(() => {
+   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+   queryClient.clear();
+   state.foreground = true;
+   state.rpc.mockReset().mockResolvedValueOnce("first").mockResolvedValue("second");
++  now = 1_800_000_000_000;
++  dateNow = vi.spyOn(Date, "now").mockImplementation(() => now);
+   container = document.createElement("div");
+   document.body.appendChild(container);
+   root = createRoot(container);
+ });
+ afterEach(async () => {
+   await act(async () => root.unmount());
++  dateNow.mockRestore();
+   container.remove();
+   vi.unstubAllGlobals();
+ });
+@@ -48,17 +54,35 @@ async function render(props: { focused: boolean } & Options) {
+   await act(flush);
+ }
+ 
+-it("reads once on opening, and again each time the screen gains focus", async () => {
++it("reads once on opening, and keeps a fresh answer across focus changes", async () => {
+   await render({ focused: true });
+   expect(state.rpc).toHaveBeenCalledTimes(1);
+   expect(container.textContent).toBe("first");
+   await render({ focused: false });
+   await render({ focused: true });
++  expect(state.rpc).toHaveBeenCalledTimes(1);
++  expect(container.textContent).toBe("first");
++});
++
++it("reads again when the screen gains focus after its answer goes stale", async () => {
++  await render({ focused: true });
++  await render({ focused: false });
++  now += 30_001;
++  await render({ focused: true });
+   expect(state.rpc).toHaveBeenCalledTimes(2);
+   expect(container.textContent).toBe("second");
+ });
+ 
+-it("reads again when the app comes back to the foreground", async () => {
++it("reads again on focus when its answer was invalidated, even while fresh", async () => {
++  await render({ focused: true });
++  await render({ focused: false });
++  await queryClient.invalidateQueries({ refetchType: "none" });
++  await render({ focused: true });
++  expect(state.rpc).toHaveBeenCalledTimes(2);
++  expect(container.textContent).toBe("second");
++});
++
++it("reads again whenever the app comes back to the foreground with the screen open", async () => {
+   await render({ focused: true });
+   state.foreground = false;
+   await render({ focused: true });
+@@ -70,15 +94,37 @@ it("reads again when the app comes back to the foreground", async () => {
+ });
+ 
+ it("reads on focus only, not on return to the foreground, when asked to", async () => {
+-  await render({ focused: true, onForeground: false });
++  await render({ focused: true, onForeground: false, staleTime: 0 });
+   state.foreground = false;
+-  await render({ focused: true, onForeground: false });
++  await render({ focused: true, onForeground: false, staleTime: 0 });
+   state.foreground = true;
+-  await render({ focused: true, onForeground: false });
++  await render({ focused: true, onForeground: false, staleTime: 0 });
++  expect(state.rpc).toHaveBeenCalledTimes(1);
++  await render({ focused: false, onForeground: false, staleTime: 0 });
++  await render({ focused: true, onForeground: false, staleTime: 0 });
++  expect(state.rpc).toHaveBeenCalledTimes(2);
++});
++
++it("honours a long catalog staleTime across focus changes", async () => {
++  await render({ focused: true, staleTime: 5 * 60_000 });
++  await render({ focused: false, staleTime: 5 * 60_000 });
++  now += 60_000;
++  await render({ focused: true, staleTime: 5 * 60_000 });
++  expect(state.rpc).toHaveBeenCalledTimes(1);
++  await render({ focused: false, staleTime: 5 * 60_000 });
++  now += 4 * 60_000 + 1;
++  await render({ focused: true, staleTime: 5 * 60_000 });
++  expect(state.rpc).toHaveBeenCalledTimes(2);
++});
++
++it("retries a failed read on focus even with a long staleTime", async () => {
++  state.rpc.mockReset().mockRejectedValueOnce(new Error("offline")).mockResolvedValue("ok");
++  await render({ focused: true, staleTime: 5 * 60_000 });
+   expect(state.rpc).toHaveBeenCalledTimes(1);
+-  await render({ focused: false, onForeground: false });
+-  await render({ focused: true, onForeground: false });
++  await render({ focused: false, staleTime: 5 * 60_000 });
++  await render({ focused: true, staleTime: 5 * 60_000 });
+   expect(state.rpc).toHaveBeenCalledTimes(2);
++  expect(container.textContent).toBe("ok");
+ });
+ 
+ it("does not read while disabled", async () => {
+diff --git a/apps/mobile/lib/query/screen-query.ts b/apps/mobile/lib/query/screen-query.ts
+index fa5c03745..b1778a0ff 100644
+--- a/apps/mobile/lib/query/screen-query.ts
++++ b/apps/mobile/lib/query/screen-query.ts
+@@ -1,21 +1,25 @@
+ import type { QueryFunction, QueryKey } from "@tanstack/react-query";
+ import { useQuery } from "@tanstack/react-query";
+ import { useFocusEffect } from "expo-router";
+-import { useCallback } from "react";
++import { useCallback, useRef } from "react";
+ import { useAppForeground } from "../platform/app-foreground";
+ import { queryClient } from "./query";
+ 
+ /**
+- * A read for a screen: it paints what was last seen, and reads again each time the screen gains
+- * focus and each time the app comes back to the foreground with the screen open. A form whose
+- * draft a new read would replace passes `onForeground: false` and reads again on focus only.
+- * A read keyed by an immutable version can pass `onFocus: false` when another read checks freshness.
++ * A read for a screen: it paints what was last seen. Gaining focus reads again only while its
++ * answer is stale (`staleTime`, 30 s by default; long-lived catalogs keep it for minutes), so
++ * revisiting a screen does not re-request every fresh catalog it shows while a read whose answer
++ * was invalidated (by an SSE signal or a save) is stale at once and refreshes. Coming back from
++ * the background refreshes the open screen. A form whose draft a new read would replace passes
++ * `onForeground: false` and reads again on focus only. A read keyed by an immutable version can
++ * pass `onFocus: false` when another read checks freshness.
+  */
+ export function useScreenQuery<T>(
+   read: {
+     queryKey: QueryKey;
+     queryFn: QueryFunction<T>;
+     gcTime?: number;
++    staleTime?: number;
+     meta?: Record<string, unknown>;
+   },
+   {
+@@ -38,12 +42,27 @@ export function useScreenQuery<T>(
+     queryClient,
+   );
+   const { refetch } = query;
++  const queryRef = useRef(query);
++  queryRef.current = query;
+   const foreground = useAppForeground();
+   const awake = onForeground ? foreground : true;
++  const lastAwakeRef = useRef(awake);
+   useFocusEffect(
+     useCallback(() => {
+-      // A read already in flight, such as the one opening the screen starts, is joined.
+-      if (enabled && onFocus && awake) void refetch({ cancelRefetch: false });
++      const returnedToForeground = awake && !lastAwakeRef.current;
++      lastAwakeRef.current = awake;
++      if (!enabled || !onFocus) return;
++      if (onForeground && !awake) return;
++      // Returning from the background refreshes the screen as before; gaining focus keeps a
++      // fresh cached answer on screen and only refetches once the read is stale. A read already
++      // in flight, such as the one opening the screen starts, is joined rather than restarted.
++      if (
++        returnedToForeground ||
++        queryRef.current.isStale ||
++        queryRef.current.status === "error"
++      ) {
++        void refetch({ cancelRefetch: false });
++      }
+     }, [enabled, onFocus, awake, refetch]),
+   );
+   return query;
+diff --git a/apps/mobile/lib/thread/avatar-progress.ts b/apps/mobile/lib/thread/avatar-progress.ts
+index 5952211ab..00db8bf4b 100644
+--- a/apps/mobile/lib/thread/avatar-progress.ts
++++ b/apps/mobile/lib/thread/avatar-progress.ts
+@@ -2,6 +2,8 @@ import { t } from "@lingui/core/macro";
+ import type { ActiveTask, HelperProgressMilestone, TaskPlanItem } from "@rakazo/contracts";
+ import type { LiveThreadRun } from "@rakazo/core";
+ import type { MobileMessage, MobileSnapshot } from "../api/mobile-types";
++import { readableInk } from "../appearance/chat-appearance";
++import { hexToRgba, mixHexColors, stripBotColor } from "../channels/chat-accent";
+ import type { ChannelGlyphName } from "../channels/channel-glyphs";
+ import type { ChannelThemeKey } from "../channels/channel-themes";
+ import type { LedgerStatus } from "../ledger-tasks";
+@@ -650,6 +652,7 @@ export function mergeAvatarTasks(
+ export function avatarRingPalette(
+   appearance: "light" | "dark",
+   motion: AvatarRingMotion = "running",
++  color?: string | null,
+ ) {
+   if (motion === "waiting") {
+     return appearance === "dark"
+@@ -660,6 +663,8 @@ export function avatarRingPalette(
+           glow: "rgba(255, 184, 77, 0.32)",
+           badgeBg: "#F2A94D",
+           badgeInk: "#2A1804",
++          comet: "#FFE0AC",
++          halo: "rgba(255, 184, 77, 0.30)",
+         }
+       : {
+           arcStart: "#F7B955",
+@@ -668,8 +673,29 @@ export function avatarRingPalette(
+           glow: "rgba(240, 161, 50, 0.24)",
+           badgeBg: "#E79A2E",
+           badgeInk: "#FFFFFF",
++          comet: "#FFE0AC",
++          halo: "rgba(240, 161, 50, 0.22)",
+         };
+   }
++  // Build 86: a running ring wears the avatar/channel's own colour instead of one generic coral.
++  const base = stripBotColor(color);
++  if (base) {
++    const arcStart =
++      appearance === "dark"
++        ? mixHexColors(base, "#FFFFFF", 0.68)
++        : mixHexColors(base, "#FFFFFF", 0.8);
++    const arcEnd = appearance === "dark" ? base : mixHexColors(base, "#000000", 0.88);
++    return {
++      arcStart,
++      arcEnd,
++      track: hexToRgba(arcEnd, appearance === "dark" ? 0.26 : 0.18),
++      glow: hexToRgba(arcEnd, appearance === "dark" ? 0.38 : 0.24),
++      badgeBg: arcEnd,
++      badgeInk: readableInk(arcEnd),
++      comet: mixHexColors(base, "#FFFFFF", appearance === "dark" ? 0.5 : 0.45),
++      halo: hexToRgba(base, appearance === "dark" ? 0.4 : 0.26),
++    };
++  }
+   return appearance === "dark"
+     ? {
+         arcStart: "#FF9B7E",
+@@ -678,6 +704,8 @@ export function avatarRingPalette(
+         glow: "rgba(255, 138, 107, 0.30)",
+         badgeBg: "#FF8769",
+         badgeInk: "#24100A",
++        comet: "#FFD8CC",
++        halo: "rgba(255, 138, 107, 0.28)",
+       }
+     : {
+         arcStart: "#FF9478",
+@@ -686,6 +714,8 @@ export function avatarRingPalette(
+         glow: "rgba(233, 95, 68, 0.20)",
+         badgeBg: "#E3604A",
+         badgeInk: "#FFFFFF",
++        comet: "#FFD8CC",
++        halo: "rgba(233, 95, 68, 0.2)",
+       };
+ }
+ 
+diff --git a/apps/mobile/lib/thread/refresh.test.ts b/apps/mobile/lib/thread/refresh.test.ts
+index a069e7a27..e21d60329 100644
+--- a/apps/mobile/lib/thread/refresh.test.ts
++++ b/apps/mobile/lib/thread/refresh.test.ts
+@@ -18,10 +18,10 @@ describe("thread refresh cadence", () => {
+     expect(threadRefreshDelayMs(undefined, { liveSubscribed: true })).toBe(60_000);
+   });
+ 
+-  it("keeps read-only threads on the fast snapshot cadence", () => {
+-    expect(threadRefreshDelayMs("running", { readOnly: true })).toBe(750);
+-    expect(threadRefreshDelayMs("queued", { readOnly: true })).toBe(750);
+-    expect(threadRefreshDelayMs("waiting_input", { readOnly: true })).toBe(5_000);
+-    expect(threadRefreshDelayMs(undefined, { readOnly: true })).toBe(5_000);
++  it("keeps read-only threads on a lighter snapshot cadence", () => {
++    expect(threadRefreshDelayMs("running", { readOnly: true })).toBe(1_500);
++    expect(threadRefreshDelayMs("queued", { readOnly: true })).toBe(1_500);
++    expect(threadRefreshDelayMs("waiting_input", { readOnly: true })).toBe(10_000);
++    expect(threadRefreshDelayMs(undefined, { readOnly: true })).toBe(10_000);
+   });
+ });
+diff --git a/apps/mobile/lib/thread/refresh.ts b/apps/mobile/lib/thread/refresh.ts
+index 9c9835c5e..ce4a5283e 100644
+--- a/apps/mobile/lib/thread/refresh.ts
++++ b/apps/mobile/lib/thread/refresh.ts
+@@ -8,9 +8,9 @@ const ACTIVE_UNSUBSCRIBED_REFRESH_MS = 5_000;
+  */
+ const ACTIVE_SUBSCRIBED_REFRESH_MS = 30_000;
+ const IDLE_REFRESH_MS = 60_000;
+-/** Read-only threads have no SSE, so their snapshot is the live path. */
+-const READ_ONLY_ACTIVE_REFRESH_MS = 750;
+-const READ_ONLY_IDLE_REFRESH_MS = 5_000;
++/** Read-only threads have no SSE, so their snapshot is the live path (Build 86: 1.5 s / 10 s). */
++const READ_ONLY_ACTIVE_REFRESH_MS = 1_500;
++const READ_ONLY_IDLE_REFRESH_MS = 10_000;
+ 
+ export function threadRefreshDelayMs(
+   runStatus: string | undefined,
+diff --git a/apps/mobile/lib/thread/thread-bots.test.tsx b/apps/mobile/lib/thread/thread-bots.test.tsx
+index f8a23c205..0e7341c51 100644
+--- a/apps/mobile/lib/thread/thread-bots.test.tsx
++++ b/apps/mobile/lib/thread/thread-bots.test.tsx
+@@ -46,6 +46,25 @@ describe("thread roster refresh", () => {
+     vi.unstubAllGlobals();
+   });
+ 
++  it("reuses a roster read moments ago on focus, and refreshes once invalidated or old", async () => {
++    vi.mocked(rpc).mockImplementation(async () => [{ id: "bot-1", name: "Bot" }]);
++    await act(async () => root.render(createElement(Thread, { botId: "bot-1" })));
++    await act(async () => {
++      await state.refreshMentionBots();
++    });
++    vi.mocked(rpc).mockClear();
++    await act(async () => {
++      await state.refreshMentionBotsOnFocus();
++    });
++    expect(rpc).not.toHaveBeenCalled();
++
++    await act(async () => {
++      await queryClient.invalidateQueries({ queryKey: ["bots/list"], refetchType: "none" });
++      await state.refreshMentionBotsOnFocus();
++    });
++    expect(vi.mocked(rpc).mock.calls.map(([method]) => method)).toEqual(["bots/list"]);
++  });
++
+   it.each([{ botId: "bot-1" }, { groupId: "group-1" }])(
+     "refreshes only bots for live updates in %j",
+     async (target) => {
+diff --git a/apps/mobile/lib/thread/thread-bots.ts b/apps/mobile/lib/thread/thread-bots.ts
+index bb7511434..454f71c14 100644
+--- a/apps/mobile/lib/thread/thread-bots.ts
++++ b/apps/mobile/lib/thread/thread-bots.ts
+@@ -7,6 +7,21 @@ import { retainUnchangedBotRoster } from "../bots/bot-roster";
+ import { loadSavedInbox } from "../inbox/saved-chats";
+ import { queryClient, rpcQuery } from "../query/query";
+ 
++/**
++ * How long a chat focus may reuse the roster already cached for this Space before asking again.
++ * Live `bot.updated` events and saves still refresh the roster at once; a plain focus change
++ * inside this window only repaints the cached names instead of firing bots/list and groups/list
++ * on every channel switch.
++ */
++export const MENTION_ROSTER_FOCUS_FRESH_MS = 60_000;
++
++function rosterCacheFresh(queryKey: readonly unknown[], maxAgeMs: number): boolean {
++  const query = queryClient.getQueryCache().find({ queryKey, exact: true });
++  if (!query || query.state.data === undefined || query.state.status === "error") return false;
++  if (query.state.isInvalidated) return false;
++  return Date.now() - query.state.dataUpdatedAt < maxAgeMs;
++}
++
+ /** The bots and groups a chat can mention, refreshed on demand; also keeps the chat's title current. */
+ export function useThreadBots({
+   botId,
+@@ -120,13 +135,35 @@ export function useThreadBots({
+     await Promise.all([refreshMentionBots(), refreshMentionGroups()]);
+   }, [refreshMentionBots, refreshMentionGroups]);
+ 
++  // Entering a chat reuses a roster read moments ago in this Space; anything invalidated or
++  // older than the freshness window refreshes as before.
++  const refreshMentionBotsOnFocus = useCallback(async () => {
++    if (!botId && !groupId) return;
++    if (rosterCacheFresh(rpcQuery("bots/list").queryKey, MENTION_ROSTER_FOCUS_FRESH_MS)) return;
++    await refreshMentionBots();
++  }, [botId, groupId, refreshMentionBots]);
++
++  const refreshMentionRosterOnFocus = useCallback(async () => {
++    if (!botId && !groupId) return;
++    await Promise.all([
++      rosterCacheFresh(rpcQuery("bots/list").queryKey, MENTION_ROSTER_FOCUS_FRESH_MS)
++        ? Promise.resolve()
++        : refreshMentionBots(),
++      rosterCacheFresh(rpcQuery("groups/list").queryKey, MENTION_ROSTER_FOCUS_FRESH_MS)
++        ? Promise.resolve()
++        : refreshMentionGroups(),
++    ]);
++  }, [botId, groupId, refreshMentionBots, refreshMentionGroups]);
++
+   return {
+     mentionBots,
+     mentionBotsRef,
+     mentionGroups,
+     rosterSource,
+     refreshMentionBots,
++    refreshMentionBotsOnFocus,
+     refreshMentionGroups,
+     refreshMentionRoster,
++    refreshMentionRosterOnFocus,
+   };
+ }
+diff --git a/apps/mobile/lib/thread/thread-history.ts b/apps/mobile/lib/thread/thread-history.ts
+index 9e9097459..d665ec5a4 100644
+--- a/apps/mobile/lib/thread/thread-history.ts
++++ b/apps/mobile/lib/thread/thread-history.ts
+@@ -9,6 +9,12 @@ import {
+ } from "../preferences/response-streaming";
+ import { ThreadJumpAnchor } from "./thread-jump";
+ import { reconcileVisibleThreadSnapshot } from "./thread-snapshot";
++import type { ThreadStreamingStore } from "./thread-streaming";
++import {
++  createThreadStreamingStore,
++  isProgressOnlySnapshotChange,
++  isStreamingProgressMessage,
++} from "./thread-streaming";
+ import type { PinnedThreadWindow } from "./thread-window";
+ 
+ /** The chat on screen and the refs that place it on the live thread, loaded history or a pinned page. */
+@@ -23,6 +29,8 @@ export type ThreadHistory = {
+   /** Empties the conversation after it was cleared, dropping loaded history and pending loads. */
+   clear: () => void;
+   snapRef: RefObject<MobileSnapshot | null>;
++  /** Live `progress:<runId>` rows published to the streaming bubble without re-rendering the screen. */
++  streaming: ThreadStreamingStore;
+   /** Runs this chat saw finish, so a late send receipt cannot show one as queued again. */
+   terminalRunIds: RefObject<Set<string>>;
+   snapshotOrigin: RefObject<SavedChatsScope | null>;
+@@ -48,6 +56,10 @@ export function useThreadSnapshot(accountStreamReplies?: boolean | null): Thread
+   const [composingBots, setComposingBots] = useState("");
+   const [showingSaved, setShowingSaved] = useState(false);
+   const snapRef = useRef<MobileSnapshot | null>(null);
++  const streamingRef = useRef<ThreadStreamingStore | null>(null);
++  if (!streamingRef.current) streamingRef.current = createThreadStreamingStore();
++  const lastPublishedRef = useRef<MobileSnapshot | null>(null);
++  const lastComposingRef = useRef("");
+   const terminalRunIds = useRef(new Set<string>());
+   const snapshotOrigin = useRef<SavedChatsScope | null>(null);
+   const pendingSave = useRef<(() => void) | null>(null);
+@@ -75,17 +87,34 @@ export function useThreadSnapshot(accountStreamReplies?: boolean | null): Thread
+   const commitSnap = useCallback((next: MobileSnapshot | null) => {
+     snapRef.current = next;
+     const visible = withLiveStreamingProgress(next, streamResponsesRef.current);
+-    setSnap((previous) => reconcileVisibleThreadSnapshot(previous, visible));
++    const streaming = streamingRef.current!;
++    streaming.publish((visible?.messages ?? []).filter(isStreamingProgressMessage));
++    const previousPublished = lastPublishedRef.current;
++    lastPublishedRef.current = visible;
+     // Read before streamed text is hidden, so a writing bot shows it even with streaming off.
+-    setComposingBots(
+-      (next?.messages ?? [])
+-        .filter(
+-          (message) => message.id.startsWith("progress:") && liveMessageComposing(message.blocks),
+-        )
+-        .map((message) => message.botId ?? next?.botId ?? "")
+-        .sort()
+-        .join(","),
+-    );
++    const composing = (next?.messages ?? [])
++      .filter(
++        (message) => message.id.startsWith("progress:") && liveMessageComposing(message.blocks),
++      )
++      .map((message) => message.botId ?? next?.botId ?? "")
++      .sort()
++      .join(",");
++    const composingChanged = composing !== lastComposingRef.current;
++    if (composingChanged) {
++      lastComposingRef.current = composing;
++      setComposingBots(composing);
++    }
++    // A streaming text delta only moves the live row's prose: the streaming bubble reads it
++    // from the store, so the screen and its O(n) transcript derivations stay untouched.
++    if (
++      !composingChanged &&
++      previousPublished &&
++      visible &&
++      isProgressOnlySnapshotChange(previousPublished, visible)
++    ) {
++      return;
++    }
++    setSnap((previous) => reconcileVisibleThreadSnapshot(previous, visible));
+   }, []);
+ 
+   useEffect(() => {
+@@ -114,6 +143,7 @@ export function useThreadSnapshot(accountStreamReplies?: boolean | null): Thread
+     commitSnap,
+     clear,
+     snapRef,
++    streaming: streamingRef.current,
+     terminalRunIds,
+     snapshotOrigin,
+     pendingSave,
+diff --git a/apps/mobile/lib/thread/thread-streaming.test.tsx b/apps/mobile/lib/thread/thread-streaming.test.tsx
+new file mode 100644
+index 000000000..1055538d7
+--- /dev/null
++++ b/apps/mobile/lib/thread/thread-streaming.test.tsx
+@@ -0,0 +1,187 @@
++// @vitest-environment jsdom
++
++import { act, createElement } from "react";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import type { MobileMessage, MobileSnapshot } from "../api/mobile-types";
++import { useThreadSnapshot } from "./thread-history";
++import {
++  createThreadStreamingStore,
++  isProgressOnlySnapshotChange,
++  sameProgressRowStructure,
++} from "./thread-streaming";
++
++vi.mock("../preferences/response-streaming", () => ({
++  getCachedResponseStreamingEnabled: () => true,
++  subscribeResponseStreaming: () => () => undefined,
++}));
++
++function progressMessage(text: string, extra: Partial<MobileMessage> = {}): MobileMessage {
++  return {
++    id: "progress:run-1",
++    role: "bot",
++    runId: "run-1",
++    botId: "bot-1",
++    createdAt: "2026-12-21T00:00:00Z",
++    blocks: [{ kind: "progress", text }],
++    ...extra,
++  };
++}
++
++const RUN = { id: "run-1", status: "running" } as MobileSnapshot["run"];
++function snapshot(messages: MobileMessage[], extra: Partial<MobileSnapshot> = {}): MobileSnapshot {
++  return {
++    threadId: "thread-1",
++    cursor: 1,
++    messages,
++    olderCursor: null,
++    run: RUN,
++    ...extra,
++  } as MobileSnapshot;
++}
++
++describe("progress row structure", () => {
++  it("treats growing reply text as the same structure but flags real block changes", () => {
++    const base = progressMessage("Hel");
++    expect(sameProgressRowStructure(base, progressMessage("Hello world"))).toBe(true);
++    expect(
++      sameProgressRowStructure(
++        base,
++        progressMessage("Hello", {
++          blocks: [{ kind: "progress", text: "Hello", activity: true }],
++        }),
++      ),
++    ).toBe(false);
++    expect(
++      sameProgressRowStructure(
++        base,
++        progressMessage("Hello", {
++          blocks: [{ kind: "progress", text: "Hello", pendingToolNames: ["shell"] }],
++        }),
++      ),
++    ).toBe(false);
++    expect(
++      sameProgressRowStructure(progressMessage("Hello", {
++        blocks: [{ kind: "progress", text: "Hello", activity: true }],
++      }), progressMessage("Searching", {
++        blocks: [{ kind: "progress", text: "Searching", activity: true }],
++      })),
++    ).toBe(false);
++    expect(
++      sameProgressRowStructure(base, progressMessage("Hello", {
++        blocks: [
++          { kind: "text", text: "Flushed." },
++          { kind: "progress", text: "Hello" },
++        ],
++      })),
++    ).toBe(false);
++  });
++
++  it("skips a commit only for cursor + progress prose deltas", () => {
++    const first = snapshot([progressMessage("Hel")], { cursor: 1 });
++    const second = snapshot([progressMessage("Hello")], { cursor: 2 });
++    expect(isProgressOnlySnapshotChange(first, second)).toBe(true);
++    expect(
++      isProgressOnlySnapshotChange(second, snapshot([progressMessage("Hello")], { cursor: 3, run: { id: "run-1", status: "running" } as MobileSnapshot["run"], members: [] })),
++    ).toBe(false);
++    expect(
++      isProgressOnlySnapshotChange(second, snapshot([progressMessage("Hello"), progressMessage("x", { id: "progress:run-2" })], { cursor: 3 })),
++    ).toBe(false);
++    const durable: MobileMessage = {
++      id: "msg-1",
++      role: "bot",
++      blocks: [{ kind: "text", text: "Done" }],
++    };
++    expect(
++      isProgressOnlySnapshotChange(
++        snapshot([durable, progressMessage("Hel")], { cursor: 1 }),
++        snapshot([durable, progressMessage("Hello")], { cursor: 2 }),
++      ),
++    ).toBe(true);
++    expect(
++      isProgressOnlySnapshotChange(
++        snapshot([progressMessage("Hello")], { cursor: 2 }),
++        snapshot([{ ...durable, blocks: [{ kind: "text", text: "Changed" }] }], { cursor: 3 }),
++      ),
++    ).toBe(false);
++  });
++
++  it("publishes streaming rows only when one changed", () => {
++    const store = createThreadStreamingStore();
++    const listener = vi.fn();
++    const unsubscribe = store.subscribe(listener);
++    store.publish([]);
++    expect(listener).not.toHaveBeenCalled();
++    store.publish([progressMessage("Hel")]);
++    expect(listener).toHaveBeenCalledTimes(1);
++    expect(store.getMessage("progress:run-1")?.blocks[0]).toMatchObject({ text: "Hel" });
++    store.publish([store.getMessage("progress:run-1")!]);
++    expect(listener).toHaveBeenCalledTimes(1);
++    store.publish([progressMessage("Hello")]);
++    expect(listener).toHaveBeenCalledTimes(2);
++    expect(store.getMessage("progress:run-1")?.blocks[0]).toMatchObject({ text: "Hello" });
++    store.publish([]);
++    expect(listener).toHaveBeenCalledTimes(3);
++    expect(store.getMessage("progress:run-1")).toBeUndefined();
++    unsubscribe();
++  });
++});
++
++describe("useThreadSnapshot streaming commits", () => {
++  let container: HTMLDivElement;
++  beforeEach(() => {
++    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++    container = document.createElement("div");
++    document.body.appendChild(container);
++  });
++  afterEach(() => {
++    container.remove();
++    vi.unstubAllGlobals();
++  });
++
++  it("publishes 100 progress deltas to the streaming store without re-rendering the screen each time", () => {
++    const root = createRoot(container);
++    let history: ReturnType<typeof useThreadSnapshot> | undefined;
++    let renders = 0;
++    function Probe() {
++      renders += 1;
++      history = useThreadSnapshot(true);
++      return null;
++    }
++    act(() => root.render(createElement(Probe)));
++    act(() => {
++      history!.commitSnap(snapshot([]));
++    });
++    const rendersAfterOpen = renders;
++    const base = snapshot([progressMessage("")], { cursor: 2 });
++    act(() => {
++      history!.commitSnap(base as MobileSnapshot);
++    });
++    let current = base;
++    act(() => {
++      for (let index = 1; index <= 100; index += 1) {
++        current = snapshot([progressMessage("x".repeat(index))], { cursor: 2 + index });
++        history!.commitSnap(current);
++      }
++    });
++    expect(history!.streaming.getMessage("progress:run-1")?.blocks[0]).toMatchObject({
++      text: "x".repeat(100),
++    });
++    expect(renders - rendersAfterOpen).toBeLessThanOrEqual(3);
++
++    // A durable message arriving is a structural commit: the screen updates and the live row leaves.
++    const durable: MobileMessage = {
++      id: "msg-1",
++      role: "bot",
++      seq: 1,
++      blocks: [{ kind: "text", text: "x".repeat(100) }],
++    };
++    act(() => {
++      history!.commitSnap(snapshot([durable], { cursor: 200, run: null }));
++    });
++    expect(history!.snap?.messages.map((message) => message.id)).toEqual(["msg-1"]);
++    expect(history!.streaming.getMessage("progress:run-1")).toBeUndefined();
++    expect(renders - rendersAfterOpen).toBeGreaterThanOrEqual(1);
++    act(() => root.unmount());
++  });
++});
+diff --git a/apps/mobile/lib/thread/thread-streaming.ts b/apps/mobile/lib/thread/thread-streaming.ts
+new file mode 100644
+index 000000000..f214621da
+--- /dev/null
++++ b/apps/mobile/lib/thread/thread-streaming.ts
+@@ -0,0 +1,197 @@
++import { useCallback, useRef, useSyncExternalStore } from "react";
++import type { MessageBlock } from "@rakazo/contracts";
++import type { MobileMessage, MobileSnapshot } from "../api/mobile-types";
++
++/** A live row the stream rewrites as tokens arrive. */
++export function isStreamingProgressMessage(message: { id: string }): boolean {
++  return message.id.startsWith("progress:");
++}
++
++/**
++ * The live `progress:<runId>` rows of the open chat, published at the stream's 60 ms cadence
++ * without replacing the stable snapshot React state. Only the streaming bubble subscribes here,
++ * so a text delta redraws that bubble instead of the screen and its O(n) transcript derivations.
++ */
++export type ThreadStreamingStore = {
++  subscribe: (listener: () => void) => () => void;
++  getMessage: (id: string) => MobileMessage | undefined;
++  /** Publishes the current live rows; notifies only when one of them changed. */
++  publish: (rows: readonly MobileMessage[]) => void;
++};
++
++const EMPTY: MobileMessage[] = [];
++
++export function createThreadStreamingStore(): ThreadStreamingStore {
++  let messages = new Map<string, MobileMessage>();
++  const listeners = new Set<() => void>();
++  const notify = () => {
++    for (const listener of [...listeners]) listener();
++  };
++  const subscribe = (listener: () => void) => {
++    listeners.add(listener);
++    return () => {
++      listeners.delete(listener);
++    };
++  };
++  return {
++    subscribe,
++    getMessage(id) {
++      return messages.get(id);
++    },
++    publish(rows) {
++      if (rows.length === 0 && messages.size === 0) return;
++      let changed = rows.length !== messages.size;
++      const next = new Map<string, MobileMessage>();
++      for (const row of rows) {
++        next.set(row.id, row);
++        if (!changed && messages.get(row.id) !== row) changed = true;
++      }
++      if (!changed) {
++        for (const id of messages.keys()) {
++          if (!next.has(id)) {
++            changed = true;
++            break;
++          }
++        }
++      }
++      if (!changed) return;
++      messages = next;
++      notify();
++    },
++  };
++}
++
++const noopSubscribe = () => () => undefined;
++
++/** The latest live version of a streaming row, or its last committed copy until one arrives. */
++export function useStreamingThreadMessage(
++  store: ThreadStreamingStore | undefined,
++  fallback: MobileMessage,
++): MobileMessage {
++  const subscribe = store?.subscribe ?? noopSubscribe;
++  const getSnapshot = useCallback(
++    () => store?.getMessage(fallback.id) ?? fallback,
++    [store, fallback],
++  );
++  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
++}
++
++/** Splits live progress rows out of the stable history array, retaining both halves by ref. */
++export function useStableProgressSplit(messages: MobileMessage[] | undefined): {
++  stable: MobileMessage[] | undefined;
++  live: MobileMessage[];
++} {
++  const previous = useRef<{ stable: MobileMessage[] | undefined; live: MobileMessage[] }>({
++    stable: undefined,
++    live: EMPTY,
++  });
++  if (!messages) {
++    if (previous.current.stable !== undefined || previous.current.live !== EMPTY) {
++      previous.current = { stable: undefined, live: EMPTY };
++    }
++    return previous.current;
++  }
++  const stable: MobileMessage[] = [];
++  const live: MobileMessage[] = [];
++  for (const message of messages) {
++    if (isStreamingProgressMessage(message)) live.push(message);
++    else stable.push(message);
++  }
++  const prev = previous.current;
++  const sameStable =
++    prev.stable !== undefined &&
++    prev.stable.length === stable.length &&
++    stable.every((message, index) => message === prev.stable![index]);
++  const sameLive =
++    prev.live.length === live.length &&
++    live.every((message, index) => message === prev.live[index]);
++  const next = {
++    stable: sameStable ? prev.stable : stable,
++    live: sameLive ? prev.live : live,
++  };
++  if (next.stable === prev.stable && next.live === prev.live) return prev;
++  previous.current = next;
++  return next;
++}
++
++function blockStructureSignature(block: MessageBlock): string {
++  if (block.kind === "progress") {
++    const text = typeof block.text === "string" ? block.text : "";
++    return [
++      "p",
++      block.activity === true ? "a" : "",
++      block.shown === true ? "s" : "",
++      text.trim() ? "t" : "",
++      block.pendingToolNames?.join(",") ?? "",
++      // An activity line names the tool in progress; a reply delta only grows its prose.
++      block.activity === true ? text : "",
++    ].join("|");
++  }
++  if (block.kind === "text") return `t|${block.text.trim() ? "t" : ""}`;
++  if (block.kind === "thinking") return `k|${block.text.trim() ? "t" : ""}`;
++  return block.kind;
++}
++
++/** Whether two versions of a `progress:` row differ only in growing reply/thinking text. */
++export function sameProgressRowStructure(a: MobileMessage, b: MobileMessage): boolean {
++  if (
++    a.role !== b.role ||
++    a.botId !== b.botId ||
++    a.runId !== b.runId ||
++    a.seq !== b.seq ||
++    a.createdAt !== b.createdAt
++  ) {
++    return false;
++  }
++  if (a.blocks.length !== b.blocks.length) return false;
++  for (let index = 0; index < a.blocks.length; index += 1) {
++    const before = a.blocks[index]!;
++    const after = b.blocks[index]!;
++    if (before === after) continue;
++    if (before.kind !== after.kind) return false;
++    if (
++      before.kind === "progress" ||
++      before.kind === "text" ||
++      before.kind === "thinking"
++    ) {
++      if (blockStructureSignature(before) !== blockStructureSignature(after)) return false;
++    } else {
++      // Any other block object changing is a real structural change.
++      return false;
++    }
++  }
++  return true;
++}
++
++const SNAPSHOT_BOOKKEEPING_KEYS = new Set(["messages", "cursor"]);
++
++/**
++ * A 60 ms stream delta updates only `cursor` and the live progress row's growing text. When that
++ * is the whole change, the committed snapshot state does not need to move: the streaming store
++ * already carries the new text to the one bubble that shows it.
++ */
++export function isProgressOnlySnapshotChange(
++  previous: MobileSnapshot,
++  next: MobileSnapshot,
++): boolean {
++  if (previous === next) return true;
++  const before = previous as unknown as Record<string, unknown>;
++  const after = next as unknown as Record<string, unknown>;
++  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
++    if (SNAPSHOT_BOOKKEEPING_KEYS.has(key)) continue;
++    if (before[key] !== after[key]) return false;
++  }
++  if (previous.messages === next.messages) return true;
++  if (previous.messages.length !== next.messages.length) return false;
++  for (let index = 0; index < previous.messages.length; index += 1) {
++    const oldMessage = previous.messages[index]!;
++    const newMessage = next.messages[index]!;
++    if (oldMessage === newMessage) continue;
++    if (oldMessage.id !== newMessage.id) return false;
++    if (!isStreamingProgressMessage(oldMessage) || !isStreamingProgressMessage(newMessage)) {
++      return false;
++    }
++    if (!sameProgressRowStructure(oldMessage, newMessage)) return false;
++  }
++  return true;
++}
+diff --git a/apps/mobile/lib/thread/thread-transcript.ts b/apps/mobile/lib/thread/thread-transcript.ts
+index e2101dff6..f790f5e3b 100644
+--- a/apps/mobile/lib/thread/thread-transcript.ts
++++ b/apps/mobile/lib/thread/thread-transcript.ts
+@@ -13,6 +13,7 @@ import {
+   applyLocalChoiceDismissals,
+   hasVisibleMessagePresentation,
+ } from "../messages/message-presentation";
++import { useStableProgressSplit } from "./thread-streaming";
+ 
+ export function equalPlainValue(a: unknown, b: unknown): boolean {
+   if (Object.is(a, b)) return true;
+@@ -90,10 +91,33 @@ export function retainArray<T>(
+   return allSame ? previous : result;
+ }
+ 
++function visibleLiveProgressRows(
++  live: readonly MobileMessage[],
++  dismissedChoiceQuestions: ReadonlyMap<string, ReadonlySet<string>>,
++): MobileMessage[] {
++  if (live.length === 0) return [];
++  const shown: MobileMessage[] = [];
++  for (const message of live) {
++    const dismissed = dismissedChoiceQuestions.get(message.id);
++    const blocks = dismissed
++      ? applyLocalChoiceDismissals(message.blocks, dismissed)
++      : message.blocks;
++    const next = blocks === message.blocks ? message : { ...message, blocks: [...blocks] };
++    if (hasVisibleMessagePresentation(next.blocks) || Boolean(next.replyQuotes?.length)) {
++      shown.push(next);
++    }
++  }
++  return shown;
++}
++
+ /**
+  * What the chat draws from its messages: peer replies folded under their marker until expanded,
+  * mentions and reactions folded into the message they belong to, and choices the user dismissed
+  * here hidden.
++ *
++ * The live `progress:<runId>` row is kept apart from the stable history: the O(n) folds and
++ * projections only run when durable messages change, and the live rows join the result at the
++ * tail, so a 60 ms text delta never re-scans the conversation.
+  */
+ export function useThreadTranscript(messages: MobileMessage[] | undefined, inGroup: boolean) {
+   const [dismissedChoiceQuestions, setDismissedChoiceQuestions] = useState<
+@@ -102,29 +126,47 @@ export function useThreadTranscript(messages: MobileMessage[] | undefined, inGro
+   const [expandedPeerMarkers, setExpandedPeerMarkers] = useState<ReadonlySet<string>>(
+     () => new Set(),
+   );
++  const parts = useStableProgressSplit(messages);
++  const stableMessages = parts.stable;
++  const liveRows = parts.live;
++
+   const showBotSenderName = useMemo(
+     () =>
+       shouldShowBotSenderName({
+         isGroup: inGroup,
+-        speakerBotIds: (messages ?? [])
++        speakerBotIds: (stableMessages ?? [])
+           .filter((message) => message.role === "bot")
+           .map((message) => message.botId),
+       }),
+-    [inGroup, messages],
++    [inGroup, stableMessages],
+   );
+-  const peerTranscript = useMemo(
+-    () => foldPeerReplies(messages ?? [], { includePeerReceipts: true }),
+-    [messages],
++  const stablePeerTranscript = useMemo(
++    () => foldPeerReplies(stableMessages ?? [], { includePeerReceipts: true }),
++    [stableMessages],
+   );
++  const prevLiveTranscriptRef = useRef<MobileMessage[] | null>(null);
++  const peerTranscript = useMemo(() => {
++    if (liveRows.length === 0) {
++      prevLiveTranscriptRef.current = null;
++      return stablePeerTranscript;
++    }
++    const next = [...stablePeerTranscript.messages, ...liveRows];
++    const retained = prevLiveTranscriptRef.current
++      ? (retainArray(prevLiveTranscriptRef.current, next, Object.is) as MobileMessage[])
++      : next;
++    prevLiveTranscriptRef.current = retained;
++    return { ...stablePeerTranscript, messages: retained };
++  }, [stablePeerTranscript, liveRows]);
++
+   const prevReactionViewRef = useRef<{
+     visibleMessages: MobileMessage[];
+     reactions: ReadonlyMap<string, unknown>;
+     mentions: ReadonlyMap<string, unknown>;
+     foldedInto: ReadonlyMap<string, string>;
+   } | null>(null);
+-  const reactionView = useMemo(() => {
++  const stableReactionView = useMemo(() => {
+     const mentionView = projectBotMentions(
+-      expandPeerReplies(peerTranscript, expandedPeerMarkers)
++      expandPeerReplies(stablePeerTranscript, expandedPeerMarkers)
+         .map((message) => {
+           const dismissed = dismissedChoiceQuestions.get(message.id);
+           if (!dismissed) return message;
+@@ -160,7 +202,25 @@ export function useThreadTranscript(messages: MobileMessage[] | undefined, inGro
+     const nextView = { visibleMessages, reactions, mentions, foldedInto };
+     prevReactionViewRef.current = nextView;
+     return nextView;
+-  }, [dismissedChoiceQuestions, expandedPeerMarkers, peerTranscript]);
++  }, [dismissedChoiceQuestions, expandedPeerMarkers, stablePeerTranscript]);
++
++  const liveVisibleRows = useMemo(
++    () => visibleLiveProgressRows(liveRows, dismissedChoiceQuestions),
++    [dismissedChoiceQuestions, liveRows],
++  );
++  const prevCombinedReactionRef = useRef<MobileMessage[] | null>(null);
++  const reactionView = useMemo(() => {
++    if (liveVisibleRows.length === 0) {
++      prevCombinedReactionRef.current = null;
++      return stableReactionView;
++    }
++    const next = [...stableReactionView.visibleMessages, ...liveVisibleRows];
++    const visibleMessages = prevCombinedReactionRef.current
++      ? (retainArray(prevCombinedReactionRef.current, next, Object.is) as MobileMessage[])
++      : next;
++    prevCombinedReactionRef.current = visibleMessages;
++    return { ...stableReactionView, visibleMessages };
++  }, [stableReactionView, liveVisibleRows]);
+ 
+   function dismissChoice(messageId: string, question: string) {
+     setDismissedChoiceQuestions((current) => {
+@@ -176,9 +236,10 @@ export function useThreadTranscript(messages: MobileMessage[] | undefined, inGro
+ 
+   const prevExchangesRef = useRef<ReturnType<typeof peerExchangeLines> | null>(null);
+   const exchanges = useMemo(() => {
++    // Live progress rows never carry peer receipts, so the stable rows decide the lines.
+     const raw = peerExchangeLines({
+-      ...peerTranscript,
+-      messages: reactionView.visibleMessages,
++      ...stablePeerTranscript,
++      messages: stableReactionView.visibleMessages,
+     });
+     const prev = prevExchangesRef.current;
+     if (!prev) {
+@@ -197,22 +258,40 @@ export function useThreadTranscript(messages: MobileMessage[] | undefined, inGro
+       lines === prev.lines && lineOf === prev.lineOf ? prev : { ...raw, lines, lineOf };
+     prevExchangesRef.current = retained;
+     return retained;
+-  }, [peerTranscript, reactionView]);
++  }, [stablePeerTranscript, stableReactionView]);
+ 
+-  const prevVisibleMessagesRef = useRef<MobileMessage[] | null>(null);
+-  const visibleMessages = useMemo(() => {
++  const prevStableVisibleRef = useRef<MobileMessage[] | null>(null);
++  const stableVisibleMessages = useMemo(() => {
+     // Duet places each `/task` lead directly above the bot reply that introduces or reports it.
+     const next = statusLinesBeforeOpening(
+-      reactionView.visibleMessages.filter(
++      stableReactionView.visibleMessages.filter(
+         (message) => !exchanges.lineOf.has(message.id) || exchanges.lines.has(message.id),
+       ),
+     );
++    const retained = prevStableVisibleRef.current
++      ? (retainArray(prevStableVisibleRef.current, next, Object.is) as MobileMessage[])
++      : next;
++    prevStableVisibleRef.current = retained;
++    return retained;
++  }, [stableReactionView, exchanges]);
++
++  const prevVisibleMessagesRef = useRef<MobileMessage[] | null>(null);
++  const visibleMessages = useMemo(() => {
++    if (liveVisibleRows.length === 0) {
++      prevVisibleMessagesRef.current = null;
++      return stableVisibleMessages;
++    }
++    const liveShown = liveVisibleRows.filter(
++      (message) => !exchanges.lineOf.has(message.id) || exchanges.lines.has(message.id),
++    );
++    if (liveShown.length === 0) return stableVisibleMessages;
++    const next = [...stableVisibleMessages, ...liveShown];
+     const retained = prevVisibleMessagesRef.current
+       ? (retainArray(prevVisibleMessagesRef.current, next, Object.is) as MobileMessage[])
+       : next;
+     prevVisibleMessagesRef.current = retained;
+     return retained;
+-  }, [reactionView, exchanges]);
++  }, [stableVisibleMessages, liveVisibleRows, exchanges]);
+ 
+   return {
+     showBotSenderName,
+diff --git a/apps/mobile/lib/thread/use-active-tasks.test.tsx b/apps/mobile/lib/thread/use-active-tasks.test.tsx
+index f99b5deff..1b6ad8d05 100644
+--- a/apps/mobile/lib/thread/use-active-tasks.test.tsx
++++ b/apps/mobile/lib/thread/use-active-tasks.test.tsx
+@@ -101,11 +101,11 @@ afterEach(() => {
+ });
+ 
+ describe("activeTasksPollIntervalMs", () => {
+-  it("uses 3 s while work is in progress and 10 s when idle", () => {
++  it("uses 3 s while work is in progress and 15 s when idle", () => {
+     expect(activeTasksPollIntervalMs(1)).toBe(ACTIVE_TASKS_BUSY_INTERVAL_MS);
+     expect(activeTasksPollIntervalMs(3)).toBe(3_000);
+     expect(activeTasksPollIntervalMs(0)).toBe(ACTIVE_TASKS_IDLE_INTERVAL_MS);
+-    expect(activeTasksPollIntervalMs(0)).toBe(10_000);
++    expect(activeTasksPollIntervalMs(0)).toBe(15_000);
+   });
+ });
+ 
+@@ -153,7 +153,7 @@ describe("fetchActiveTasks graceful degradation", () => {
+ });
+ 
+ describe("useActiveTasks polling", () => {
+-  it("polls every 3 s with active work and every 10 s when idle", async () => {
++  it("polls every 3 s with active work and every 15 s when idle", async () => {
+     mocks.rpc
+       .mockResolvedValueOnce(wireOutput())
+       .mockResolvedValueOnce(wireOutput())
+@@ -174,7 +174,7 @@ describe("useActiveTasks polling", () => {
+     expect(mocks.rpc).toHaveBeenCalledTimes(3);
+     expect(latest).toMatchObject({ tasks: [], totalCount: 0, available: true });
+ 
+-    await advance(9_999);
++    await advance(14_999);
+     expect(mocks.rpc).toHaveBeenCalledTimes(3);
+     await advance(1);
+     expect(mocks.rpc).toHaveBeenCalledTimes(4);
+@@ -217,7 +217,7 @@ describe("useActiveTasks polling", () => {
+ 
+     await advance(3_000);
+     expect(mocks.rpc).toHaveBeenCalledTimes(1);
+-    await advance(7_000);
++    await advance(12_000);
+     expect(mocks.rpc).toHaveBeenCalledTimes(2);
+   });
+ });
+diff --git a/apps/mobile/lib/thread/use-active-tasks.ts b/apps/mobile/lib/thread/use-active-tasks.ts
+index 894d3a2a7..d498168f8 100644
+--- a/apps/mobile/lib/thread/use-active-tasks.ts
++++ b/apps/mobile/lib/thread/use-active-tasks.ts
+@@ -10,14 +10,14 @@ import { crossChannelAvatarTask } from "./avatar-progress";
+ /**
+  * Build 82: the cross-channel in-progress summary (`threads.activeTasks`, server up113+).
+  *
+- * The poll is deliberately light: every 3 s while any channel has work in progress, every 10 s
++ * The poll is deliberately light: every 3 s while any channel has work in progress, every 15 s
+  * when idle, and never while the app is in the background (returning to the foreground refreshes
+  * at once). A server that is not upgraded yet answers 404 / METHOD_NOT_FOUND, a contract mismatch
+  * fails the schema parse, and being offline fails the transport — all three are swallowed here so
+  * the ring and the sheet silently keep the Build 81 single-chat snapshot.
+  */
+ export const ACTIVE_TASKS_BUSY_INTERVAL_MS = 3_000;
+-export const ACTIVE_TASKS_IDLE_INTERVAL_MS = 10_000;
++export const ACTIVE_TASKS_IDLE_INTERVAL_MS = 15_000;
+ export const ACTIVE_TASKS_TIMEOUT_MS = 6_000;
+ 
+ /** The two poll intervals: busy while tasks exist, idle otherwise. */
+diff --git a/packages/chat-ui/src/markdown.native.test.tsx b/packages/chat-ui/src/markdown.native.test.tsx
+index b3aded2d3..d30386ac0 100644
+--- a/packages/chat-ui/src/markdown.native.test.tsx
++++ b/packages/chat-ui/src/markdown.native.test.tsx
+@@ -288,6 +288,7 @@ import {
+   MermaidDiagramContext,
+   markdownCodeBlocks,
+   RemoteImagesContext,
++  STREAMING_MARKDOWN_THROTTLE_MS,
+ } from "./markdown.native";
+ import { brandLinkIconUri } from "./native/brand-link-icons";
+ import { CodeFence } from "./native/code";
+@@ -1754,3 +1755,26 @@ describe("native task: deep links and brand vector badges", () => {
+     await view.cleanup();
+   });
+ });
++
++describe("streaming markdown throttle", () => {
++  it("re-parses at most once per interval while streaming, and renders the settled text at once", async () => {
++    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
++    try {
++      const view = await mount(<ChatMarkdown streaming>{"First"}</ChatMarkdown>);
++      expect(nativeProps().markdown).toBe("First");
++      await view.render(<ChatMarkdown streaming>{"First and second"}</ChatMarkdown>);
++      expect(nativeProps().markdown).toBe("First");
++      await act(async () => {
++        await vi.advanceTimersByTimeAsync(STREAMING_MARKDOWN_THROTTLE_MS);
++      });
++      expect(nativeProps().markdown).toBe("First and second");
++      await view.render(<ChatMarkdown streaming>{"First and second and third"}</ChatMarkdown>);
++      expect(nativeProps().markdown).toBe("First and second");
++      await view.render(<ChatMarkdown>{"First and second and third"}</ChatMarkdown>);
++      expect(nativeProps().markdown).toBe("First and second and third");
++      await view.cleanup();
++    } finally {
++      vi.useRealTimers();
++    }
++  });
++});
+diff --git a/packages/chat-ui/src/markdown.native.tsx b/packages/chat-ui/src/markdown.native.tsx
+index 2b8fe7cc5..f9cd68997 100644
+--- a/packages/chat-ui/src/markdown.native.tsx
++++ b/packages/chat-ui/src/markdown.native.tsx
+@@ -1,7 +1,7 @@
+ import type { ColorTokens, ResolvedAppearance } from "@rakazo/ui-tokens";
+ import { darkTokens } from "@rakazo/ui-tokens";
+ import { createMarkdownIt } from "@ronradtke/react-native-markdown-display";
+-import { memo, useMemo } from "react";
++import { memo, useEffect, useMemo, useRef, useState } from "react";
+ import { I18nManager, View } from "react-native";
+ import type { ChatMarkdownProps } from "./markdown";
+ import {
+@@ -17,6 +17,68 @@ import { NativeMarkdown } from "./native/native-markdown";
+ import { layout, markdownStyles } from "./native/styles";
+ 
+ const markdownParser = createMarkdownIt();
++/** How often a streaming reply re-parses Markdown; the settled text renders at once. */
++export const STREAMING_MARKDOWN_THROTTLE_MS = 120;
++
++/**
++ * Keeps the Markdown source a streaming bubble parses to at most one update per interval. The
++ * raw reply text still arrives at the stream's 60 ms cadence; while it is growing, a cheap timer
++ * collects the newest text and hands the parser one complete snapshot, and the moment streaming
++ * ends the final text is used immediately so the settled bubble is never stale.
++ */
++function useThrottledStreamingMarkdown(text: string, streaming: boolean, intervalMs: number) {
++  const [shown, setShown] = useState(text);
++  const shownRef = useRef(text);
++  const latestRef = useRef(text);
++  const lastAppliedAtRef = useRef(streaming ? Date.now() : 0);
++  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
++  latestRef.current = text;
++  const clearTimer = () => {
++    if (timerRef.current !== null) {
++      clearTimeout(timerRef.current);
++      timerRef.current = null;
++    }
++  };
++  useEffect(() => {
++    if (!streaming) {
++      clearTimer();
++      lastAppliedAtRef.current = Date.now();
++      if (shownRef.current !== text) {
++        shownRef.current = text;
++        setShown(text);
++      }
++      return;
++    }
++    if (shownRef.current === text) return;
++    const now = Date.now();
++    const wait = Math.max(0, intervalMs - (now - lastAppliedAtRef.current));
++    if (wait === 0) {
++      clearTimer();
++      lastAppliedAtRef.current = now;
++      shownRef.current = text;
++      setShown(text);
++      return;
++    }
++    if (timerRef.current === null) {
++      timerRef.current = setTimeout(() => {
++        timerRef.current = null;
++        const latest = latestRef.current;
++        lastAppliedAtRef.current = Date.now();
++        if (shownRef.current !== latest) {
++          shownRef.current = latest;
++          setShown(latest);
++        }
++      }, wait);
++    }
++  }, [text, streaming, intervalMs]);
++  useEffect(
++    () => () => {
++      if (timerRef.current !== null) clearTimeout(timerRef.current);
++    },
++    [],
++  );
++  return streaming ? shown : text;
++}
+ // Every code block needs a fence, four spaces or a tab; every bot row asks, so most skip the parse.
+ const MAY_HOLD_CODE = /```|~~~| {4}|\t/;
+ 
+@@ -111,9 +173,14 @@ export const ChatMarkdown = memo(function ChatMarkdown({
+   colorScheme?: ResolvedAppearance;
+ }) {
+   const openLink = useNativeLinkConfirm();
++  const visibleText = useThrottledStreamingMarkdown(
++    children,
++    streaming,
++    STREAMING_MARKDOWN_THROTTLE_MS,
++  );
+   const markdown = useMemo(
+-    () => markBlockDirections(unindentLegacyChatProse(children)),
+-    [children],
++    () => markBlockDirections(unindentLegacyChatProse(visibleText)),
++    [visibleText],
+   );
+   const fenceStyles = useMemo(() => markdownStyles(palette), [palette]);
+   const diagramSurface = useMemo(
+diff --git a/packages/testkit/src/screenshots/ios-app-screenshots.ts b/packages/testkit/src/screenshots/ios-app-screenshots.ts
+index b31d3e479..fce0c3a83 100644
+--- a/packages/testkit/src/screenshots/ios-app-screenshots.ts
++++ b/packages/testkit/src/screenshots/ios-app-screenshots.ts
+@@ -31,7 +31,7 @@ interface SectionResult {
+ const LOCAL_API_PORT = 3110;
+ // Debug builds load JavaScript from this port unless told otherwise.
+ const DEFAULT_METRO_PORT = 8081;
+-const APP_ID = "com.rakazo.app";
++const APP_ID = "com.ingnez.pigduet";
+ // The local API names this as the web origin, which computer screens load through, as in production.
+ const SCREEN_RELAY_PORT = 5180;
+ const LOCAL_PASSWORD = "ios-screenshot-password-1234";
+diff --git a/packages/testkit/src/screenshots/mobile-screenshots.ts b/packages/testkit/src/screenshots/mobile-screenshots.ts
+index 824dfe767..af3e93a27 100644
+--- a/packages/testkit/src/screenshots/mobile-screenshots.ts
++++ b/packages/testkit/src/screenshots/mobile-screenshots.ts
+@@ -150,7 +150,7 @@ async function main() {
+  * that clears app data during that teardown has its fresh launch killed with the old task.
+  */
+ async function settleApp() {
+-  execFileSync("adb", ["shell", "am", "force-stop", "com.rakazo.app"], { stdio: "inherit" });
++  execFileSync("adb", ["shell", "am", "force-stop", "com.ingnez.pigduet"], { stdio: "inherit" });
+   await new Promise((resolve) => setTimeout(resolve, 10_000));
+ }
+ 
+@@ -215,7 +215,7 @@ function startDeviceControlServer(
+         "shell",
+         "am start -a android.intent.action.SEND -t text/plain",
+         "--es android.intent.extra.TEXT 'Shared from another app'",
+-        "-n com.rakazo.app/.MainActivity",
++        "-n com.ingnez.pigduet/.MainActivity",
+       ]),
+     "/ring": () => ringFromResearcher(prisma, fixture),
+     "/connect-voice": () =>
+diff --git a/packages/testkit/src/screenshots/onboarding-gallery.ts b/packages/testkit/src/screenshots/onboarding-gallery.ts
+index e7fb0ff25..e11900538 100644
+--- a/packages/testkit/src/screenshots/onboarding-gallery.ts
++++ b/packages/testkit/src/screenshots/onboarding-gallery.ts
+@@ -32,7 +32,7 @@ import { renderOnboardingGallery } from "./render-onboarding-gallery.js";
+ 
+ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+ const CATALOG_DIR = path.join(ROOT, "apps", "mobile", "e2e", "ios-screenshots");
+-const APP_ID = "com.rakazo.app";
++const APP_ID = "com.ingnez.pigduet";
+ const API_PORT = 3112;
+ const WEB_PORT = 5182;
+ const DEFAULT_METRO_PORT = 8081;

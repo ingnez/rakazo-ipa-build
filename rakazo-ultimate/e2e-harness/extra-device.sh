@@ -64,7 +64,7 @@ try:
 except Exception:
     data = {}
 for key in ("com.apple.CoreSimulator.CoreSimulatorBridge-->rakazo", "com.apple.CoreSimulator.CoreSimulatorBridge-->Rakazo"):
-    data[key] = "com.rakazo.app"
+    data[key] = "com.ingnez.pigduet"
 p.write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_XML))
 PY
   xcrun simctl privacy "$udid" grant microphone "$BID" 2>/dev/null || true

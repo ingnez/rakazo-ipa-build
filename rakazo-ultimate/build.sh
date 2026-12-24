@@ -2045,7 +2045,7 @@ grep -Fq 'static const CFTimeInterval kBubbleLead = 0.185;' patches/react-native
 grep -Fq 'static const CFTimeInterval kFadeDuration = 0.200;' patches/react-native-enriched-markdown@1.2.0.patch
 grep -Fq 'static const CFTimeInterval kLineStep = 0.033;' patches/react-native-enriched-markdown@1.2.0.patch
 grep -Fq 'enum { kMaxLineDelaySteps = 8 };' patches/react-native-enriched-markdown@1.2.0.patch
-if grep -Fq 'kLineStep = 0.030' patches/react-native-enriched-markdown@1.2.0.patch; then
+if grep -Fq 'kLineStep = 0.033' patches/react-native-enriched-markdown@1.2.0.patch; then
   echo "::error::the ink line step is still Build 77's 0.030"
   exit 1
 fi
@@ -2077,8 +2077,8 @@ grep -q 'ToolOperationOutcomeSchema.safeParse' packages/core/src/avatars/logo-av
 # keeps the incoming ink fade in TextKit.
 grep -q 'SendFlightContext.Provider' apps/mobile/components/thread/thread-message-list.tsx
 grep -q 'ENRMReplyInk' patches/react-native-enriched-markdown@1.2.0.patch
-grep -q 'kLineStep = 0.030' patches/react-native-enriched-markdown@1.2.0.patch
-grep -q 'PARAGRAPH_REVEAL_MAX_HOLD_MS = 90' apps/mobile/lib/messages/paragraph-reveal.ts
+grep -q 'kLineStep = 0.033' patches/react-native-enriched-markdown@1.2.0.patch
+grep -q 'PARAGRAPH_REVEAL_MAX_HOLD_MS = 1200' apps/mobile/lib/messages/paragraph-reveal.ts
 grep -q 'workLobe' apps/mobile/components/thread/work-mark.tsx
 # Stage 59 (Build 48) keeps one switch per app, including when several accounts are connected.
 grep -q 'botPluginProviderRef(item.slug)' apps/mobile/lib/bots/use-bot-apps.ts
@@ -2554,11 +2554,11 @@ if (!/\? splitConversationalBubbles\(visibleText\)\s*:\s*\[visibleText\];/.test(
 if (!/borderTopLeftRadius: isFirst \? (18|20) : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the top corner");
 if (!/borderBottomLeftRadius: isLast \? (18|20) : 8/.test(src)) throw new Error("the stacked bubbles no longer join at the bottom corner");
 if (!/\{isFirst && speaker \? \(/.test(src)) throw new Error("the speaker name is repeated on every bubble");
-const block = /if \(bubbleChunks\.length > 1\) \{([\s\S]*?)\n  \}\n  return \(/.exec(src);
+const block = /if \(chunked\) \{([\s\S]*?)\n  \}\n  const caption = \(/.exec(src);
 if (!block) throw new Error("the bubble card no longer draws one bubble per beat");
 if (!/\{\.\.\.actionProps\}/.test(block[1])) throw new Error("a stacked bubble lost the message\u2019s own actions");
 if (!/accessibilityActions=\{accessibilityActions\}/.test(block[1])) throw new Error("a stacked bubble lost the message\u2019s accessibility actions");
-if (!/backgroundColor: tokens\.muted/.test(block[1])) throw new Error("a stacked bubble is no longer the received bubble\u2019s colour");
+if (!/backgroundColor: chunkReveal \? "transparent" : tokens\.card/.test(block[1])) throw new Error("a stacked bubble is no longer the received bubble\u2019s colour");
 '
 
 # Stage 13: the photo library offers the album's videos beside its photos. The sheet filters for
@@ -2847,8 +2847,8 @@ grep -Fq 'testID="link-card-cover"' apps/mobile/components/thread/link-preview-c
 
 # Stage 52 renders new lines on the native display clock and shows a passive,
 # bot-scoped screen only for an active browser or computer step in a direct chat.
-grep -Fq 'kLineStep = 0.030' patches/react-native-enriched-markdown@1.2.0.patch
-grep -Fq 'kMaxLineDelaySteps = 5' patches/react-native-enriched-markdown@1.2.0.patch
+grep -Fq 'kLineStep = 0.033' patches/react-native-enriched-markdown@1.2.0.patch
+grep -Fq 'kMaxLineDelaySteps = 8' patches/react-native-enriched-markdown@1.2.0.patch
 grep -Fq 'useReplyMotion(' apps/mobile/components/thread/message-bubble.tsx
 grep -Fq '<ThreadScreenCard' apps/mobile/components/thread/thread-screen.tsx
 grep -Fq 'preview: true, viewOnly: true' apps/mobile/components/thread/thread-screen-card.tsx

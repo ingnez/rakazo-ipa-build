@@ -1,0 +1,534 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index c372dc1f9..bdfbdb2eb 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.14",
++    "version": "1.1.15",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "88",
++      "buildNumber": "89",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/composer/thread-composer.test.tsx b/apps/mobile/components/composer/thread-composer.test.tsx
+index ee33da83d..667b950c3 100644
+--- a/apps/mobile/components/composer/thread-composer.test.tsx
++++ b/apps/mobile/components/composer/thread-composer.test.tsx
+@@ -2097,7 +2097,8 @@ describe("thread composer isolation", () => {
+     });
+     expect(container.querySelector(labelled("Stop generating"))).toBe(button);
+     expect(button.disabled).toBe(true);
+-    expect(container.querySelector(labelled("Call"))).toBeNull();
++    // Build 89: the live voice key stays beside the bridged Stop instead of vanishing.
++    expect(container.querySelector(labelled("Call"))).not.toBeNull();
+     type("Next draft");
+     expect(sendButton()).toBe(button);
+     expect(button.disabled).toBe(false);
+@@ -2158,12 +2159,44 @@ describe("thread composer isolation", () => {
+     const sendButton = container.querySelector(labelled("Send"));
+     press("Send");
+     expect(container.querySelector(labelled("Stop generating"))).toBe(sendButton);
+-    expect(container.querySelector(labelled("Call"))).toBeNull();
++    // Build 89: the live voice key stays on the right beside Stop while generating.
++    expect(container.querySelector('[data-testid="composer-call-beside-stop"]')).not.toBeNull();
+     press("Stop generating");
+     expect(onStop).toHaveBeenCalledOnce();
+     render({ botId: "bot-1" });
+     expect(container.querySelector(labelled("Stop generating"))).toBeNull();
+-    expect(container.querySelector(labelled("Call"))).not.toBeNull();
++    expect(container.querySelector('[data-testid="composer-call-beside-stop"]')).toBeNull();
++    expect(container.querySelector(labelled("Call"))).toBe(sendButton);
++  });
++
++  it("keeps the live voice key beside Stop while generating and starts a live call from it", () => {
++    const onStop = vi.fn();
++    render({ botId: "bot-1", canStop: true, onStop });
++    const stop = container.querySelector<HTMLButtonElement>('[data-testid="composer-stop"]');
++    const call = container.querySelector<HTMLButtonElement>(
++      '[data-testid="composer-call-beside-stop"]',
++    );
++    expect(stop).not.toBeNull();
++    expect(call).not.toBeNull();
++    expect(call!.getAttribute("aria-label")).toBe("Call");
++    expect(stop!.getAttribute("aria-label")).toBe("Stop generating");
++    // The live voice key sits on the trailing side, right before the Stop key.
++    expect(call!.compareDocumentPosition(stop!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
++    // Both keys work independently: Call starts the live call without stopping the run.
++    act(() => call!.click());
++    expect(props.startVoiceCall).toHaveBeenCalledOnce();
++    expect(onStop).not.toHaveBeenCalled();
++    act(() => stop!.click());
++    expect(onStop).toHaveBeenCalledOnce();
++    // Typing still flips the trailing slot to Send and clears the generating pair.
++    type("x");
++    expect(container.querySelector('[data-testid="composer-call-beside-stop"]')).toBeNull();
++    expect(press("Send")).not.toBeNull();
++    // During an active call the mute/hang-up controls keep the slot; no duplicate Call key.
++    act(() => composer.current!.reset());
++    render({ botId: "bot-1", canStop: true, onCall: true, onStop });
++    expect(container.querySelector('[data-testid="composer-call-beside-stop"]')).toBeNull();
++    expect(container.querySelector('button[aria-label="Call"]')).toBeNull();
+   });
+ 
+   it("keeps Stop available beside Send during a native turn and preserves the draft when stopped", async () => {
+@@ -2180,7 +2213,7 @@ describe("thread composer isolation", () => {
+     expect(container.querySelector('button[aria-label="Call"]')).toBeNull();
+   });
+ 
+-  it("prioritizes composer-stop over Call in 1:1 when canStop, flips to Send on typing, wires MOBILE_SLASH_ACTIONS, and preserves @mentions without dismissing keyboard in expanded mode", async () => {
++  it("keeps the live voice key beside composer-stop in 1:1 when canStop, flips to Send on typing, wires MOBILE_SLASH_ACTIONS, and preserves @mentions without dismissing keyboard in expanded mode", async () => {
+     const onStop = vi.fn();
+     const onSlashAction = vi.fn();
+     const onExpandedChange = vi.fn();
+@@ -2189,13 +2222,15 @@ describe("thread composer isolation", () => {
+     render({ botId: "bot-1", canStop: true, onStop, onSlashAction, onExpandedChange });
+     const stopBtn = container.querySelector<HTMLButtonElement>('[data-testid="composer-stop"]');
+     expect(stopBtn).not.toBeNull();
+-    expect(container.querySelector('button[aria-label="Call"]')).toBeNull();
++    expect(container.querySelector('[data-testid="composer-call-beside-stop"]')).not.toBeNull();
++    expect(container.querySelector('button[aria-label="Call"]')).not.toBeNull();
+     act(() => stopBtn!.click());
+     expect(onStop).toHaveBeenCalledOnce();
+ 
+     // Typing 1 character flips Stop to Send for mid-run steering.
+     type("x");
+     expect(container.querySelector('[data-testid="composer-stop"]')).toBeNull();
++    expect(container.querySelector('[data-testid="composer-call-beside-stop"]')).toBeNull();
+     expect(press("Send")).not.toBeNull();
+ 
+     // Slash menu includes MOBILE_SLASH_ACTIONS (/swarm, /tasks, /make, /clear).
+diff --git a/apps/mobile/components/composer/thread-composer.tsx b/apps/mobile/components/composer/thread-composer.tsx
+index eeb7cf4d0..35e0251e5 100644
+--- a/apps/mobile/components/composer/thread-composer.tsx
++++ b/apps/mobile/components/composer/thread-composer.tsx
+@@ -1057,6 +1057,41 @@ export const ThreadComposer = memo(function ThreadComposer({
+   const trailingDisabled =
+     (trailingMode === "send" && sendBlocked) || (trailingMode === "stop" && !canStop);
+ 
++  // Build 89: while a reply is generating the Stop key takes the trailing slot, so the live-voice
++  // key stays right beside it (same pill, same call action) instead of being pushed out. Both
++  // keys sit side by side in the trailing row; the dictation mic keeps its own slot on the left.
++  const callBesideStop =
++    trailingMode === "stop" && botId && !onCall && dictation.status === "idle" ? (
++      <PressScale
++        testID="composer-call-beside-stop"
++        accessibilityRole="button"
++        accessibilityLabel={t`Call`}
++        containerStyle={{ alignSelf: "center" }}
++        hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
++        onPress={() => {
++          Keyboard.dismiss();
++          void startVoiceCall();
++        }}
++        scaleTo={0.92}
++      >
++        <GlassSurface
++          shape="circle"
++          tint={callTint}
++          style={composerPillStyle}
++          fallbackStyle={{ backgroundColor: callTint }}
++        >
++          {chatAppearance.voiceButtonStyle === "monochrome" ? (
++            <View
++              testID="composer-voice-monochrome-disc"
++              pointerEvents="none"
++              style={[composerPillStyle, { position: "absolute", backgroundColor: callTint }]}
++            />
++          ) : null}
++          <NativeSymbol {...TRAILING_SYMBOLS.call} color={callIconColor} />
++        </GlassSurface>
++      </PressScale>
++    ) : null;
++
+   // Pressability can deliver the release to a new handler after a render. A touch
+   // belongs to one enabled action, even across a rapid Stop → Call → Stop cycle.
+   const action = useMemo(
+@@ -1725,6 +1760,7 @@ export const ThreadComposer = memo(function ThreadComposer({
+                 pillStyle={composerPillStyle}
+               />
+             ) : null}
++            {callBesideStop}
+             {/* Keep one hit target as the action changes between Send, Stop and Call. */}
+             {trailingMode ? (
+               <PressScale
+diff --git a/apps/mobile/components/thread/reply-line.tsx b/apps/mobile/components/thread/reply-line.tsx
+index 133f70b58..18e534b42 100644
+--- a/apps/mobile/components/thread/reply-line.tsx
++++ b/apps/mobile/components/thread/reply-line.tsx
+@@ -34,12 +34,75 @@ export type ExpandedQuotesStore = {
+ export const ExpandedQuotesContext = createContext<ExpandedQuotesStore | null>(null);
+ 
+ /** Build 84: a native line measurement stays attached to the exact quote it was taken for. */
+-type QuoteMeasurement = {
++export type QuoteMeasurement = {
+   identity: string;
+   maxCollapsedLines: number;
+   layout: ReturnType<typeof measureQuoteLayout>;
++  /**
++   * Build 89: true when the measured container clipped the text, so the report may be missing
++   * every line that did not fit and can never prove that the quote is short.
++   */
++  clipped: boolean;
+ };
+ 
++type QuoteLineFragments = readonly { y: number; height: number; text?: string }[];
++
++/**
++ * Build 89: iOS lays the quote text out inside the collapsed container's `maxHeight`, so a
++ * collapsed card reports only the lines that fit (`lines.length === maxCollapsedLines`). When the
++ * reported fragments stop before the end of the quote text, the layout was clipped and its line
++ * count is not the quote's real length.
++ */
++export function isClippedQuoteLayout(lines: QuoteLineFragments, text: string): boolean {
++  let reported = 0;
++  let hasText = false;
++  for (const line of lines) {
++    if (typeof line.text !== "string" || line.text.length === 0) continue;
++    hasText = true;
++    reported += line.text.replace(/\s+/g, "").length;
++  }
++  if (!hasText) return false;
++  return reported < text.replace(/\s+/g, "").length;
++}
++
++/**
++ * Build 89: keeps the overflowing verdict monotonic for one quote. A clipped container can only
++ * report fewer lines than the full text, so a smaller count is discarded and a verified
++ * (unclipped) measurement stays verified. This stops the collapsed `maxHeight` from shrinking
++ * the reported count below the limit and bouncing the card back into expanded (Build 88's
++ * long-quote jitter loop).
++ */
++export function mergeQuoteMeasurement(
++  current: QuoteMeasurement | undefined,
++  next: QuoteMeasurement,
++): QuoteMeasurement {
++  if (
++    !current ||
++    current.identity !== next.identity ||
++    current.maxCollapsedLines !== next.maxCollapsedLines
++  ) {
++    return next;
++  }
++  const kept = next.layout.count < current.layout.count;
++  const layout = kept
++    ? current.layout
++    : {
++        count: Math.max(current.layout.count, next.layout.count),
++        fullHeight: Math.max(current.layout.fullHeight, next.layout.fullHeight),
++        collapsedHeight: Math.max(current.layout.collapsedHeight, next.layout.collapsedHeight),
++      };
++  const clipped = current.clipped && next.clipped;
++  if (
++    layout.count === current.layout.count &&
++    layout.fullHeight === current.layout.fullHeight &&
++    layout.collapsedHeight === current.layout.collapsedHeight &&
++    clipped === current.clipped
++  ) {
++    return current;
++  }
++  return { identity: next.identity, maxCollapsedLines: next.maxCollapsedLines, layout, clipped };
++}
++
+ /** Conservative line estimate so long quotes offer smooth expand/collapse even before native layout. */
+ export function estimateQuoteLineCount(text: string): number {
+   if (!text) return 0;
+@@ -141,14 +204,21 @@ export function QuotedMessageCard({
+     };
+   }, []);
+ 
+-  const measured = measurement?.identity === trackedIdentity ? measurement.layout : undefined;
++  const measured = measurement?.identity === trackedIdentity ? measurement : undefined;
++  const verifiedLayout = measured && !measured.clipped ? measured.layout : undefined;
+   const lastCollapsedHeight =
+     measurement && measurement.maxCollapsedLines === maxCollapsedLines
+       ? measurement.layout.collapsedHeight
+       : undefined;
+   const collapsedHeight =
+-    measured?.collapsedHeight ?? lastCollapsedHeight ?? maxCollapsedLines * QUOTE_LINE_HEIGHT;
+-  const lineCount = measured?.count ?? estimateQuoteLineCount(safeText);
++    measured?.layout.collapsedHeight ??
++    lastCollapsedHeight ??
++    maxCollapsedLines * QUOTE_LINE_HEIGHT;
++  // Build 89: only an unclipped measurement can lower the estimate. A clipped report only knows
++  // how much fit, so it never decides that the quote is short enough to expand.
++  const lineCount =
++    verifiedLayout?.count ??
++    Math.max(estimateQuoteLineCount(safeText), measured?.layout.count ?? 0);
+   const exceedsLines = lineCount > maxCollapsedLines;
+ 
+   const canAnimate =
+@@ -162,8 +232,12 @@ export function QuotedMessageCard({
+   const handleToggleExpand = () => {
+     const next = !expanded;
+     if (quoteKey) expandedStore?.setExpanded(quoteKey, next);
+-    const targetFullHeight = measured?.fullHeight ?? lineCount * QUOTE_LINE_HEIGHT;
+-    if (canAnimate && animHeightRef.current) {
++    // Build 89: only an unclipped measurement knows how tall the full quote is. Without one the
++    // card opens directly and the expanded layout reports its real height for the next collapse.
++    const verifiedFullHeight = verifiedLayout?.fullHeight;
++    const targetFullHeight =
++      verifiedFullHeight ?? measured?.layout.fullHeight ?? lineCount * QUOTE_LINE_HEIGHT;
++    if (canAnimate && animHeightRef.current && (next || verifiedFullHeight !== undefined)) {
+       // Build 84: only the local quote height animates — no global list reflow animation, which
+       // fought the list layout and made neighbouring quote text jump while a quote opened.
+       animHeightRef.current.setValue(next ? collapsedHeight : targetFullHeight);
+@@ -191,25 +265,16 @@ export function QuotedMessageCard({
+       : collapsible && exceedsLines && !expanded
+         ? { maxHeight: collapsedHeight, overflow: "hidden" }
+         : undefined;
+-  const handleTextLayout = (event: {
+-    nativeEvent: { lines: readonly { y: number; height: number }[] };
+-  }) => {
++  const handleTextLayout = (event: { nativeEvent: { lines: QuoteLineFragments } }) => {
+     const lines = event.nativeEvent.lines;
+     if (!lines.length) return;
+-    const next = measureQuoteLayout(lines, maxCollapsedLines);
+-    setMeasurement((current) => {
+-      if (
+-        current &&
+-        current.identity === trackedIdentity &&
+-        current.maxCollapsedLines === maxCollapsedLines &&
+-        current.layout.count === next.count &&
+-        current.layout.fullHeight === next.fullHeight &&
+-        current.layout.collapsedHeight === next.collapsedHeight
+-      ) {
+-        return current;
+-      }
+-      return { identity: trackedIdentity, maxCollapsedLines, layout: next };
+-    });
++    const next: QuoteMeasurement = {
++      identity: trackedIdentity,
++      maxCollapsedLines,
++      layout: measureQuoteLayout(lines, maxCollapsedLines),
++      clipped: isClippedQuoteLayout(lines, safeText),
++    };
++    setMeasurement((current) => mergeQuoteMeasurement(current, next));
+   };
+ 
+   useEffect(
+diff --git a/apps/mobile/components/thread/thread-card-width.test.tsx b/apps/mobile/components/thread/thread-card-width.test.tsx
+index 984ab8b42..6c5fbb355 100644
+--- a/apps/mobile/components/thread/thread-card-width.test.tsx
++++ b/apps/mobile/components/thread/thread-card-width.test.tsx
+@@ -19,6 +19,7 @@ const rnTestState = vi.hoisted(() => ({
+   reducedMotion: true,
+   enableAnimated: false,
+   textLayoutLines: undefined as number | undefined,
++  textLayoutClipped: false,
+   textLayoutHeight: 18,
+   capturedMessageRows: [] as Record<string, unknown>[],
+   animatedInitialOpacities: [] as number[],
+@@ -32,6 +33,34 @@ vi.mock("react-native", async () => {
+       : Array.isArray(style)
+         ? Object.assign({}, ...style.map(flatten))
+         : ((style as Record<string, unknown>) ?? {});
++  const layoutFragments = (children: ReactNode, count: number) => {
++    const height = rnTestState.textLayoutHeight;
++    const full =
++      typeof children === "string"
++        ? children
++        : Array.isArray(children)
++          ? children.filter((part): part is string => typeof part === "string").join("")
++          : "";
++    if (!full) {
++      return Array.from({ length: count }, (_, idx) => ({
++        text: `line ${idx + 1}`,
++        y: idx * height,
++        height,
++      }));
++    }
++    // The fragments carry the rendered text so the clipped-layout check sees a complete report,
++    // unless the test asks for a clipped one (`textLayoutClipped`), which stops short of the end.
++    const chars = Array.from(full);
++    const usable = rnTestState.textLayoutClipped
++      ? chars.slice(0, Math.max(1, chars.length - Math.max(1, Math.ceil(chars.length / count))))
++      : chars;
++    const step = usable.length / count;
++    return Array.from({ length: count }, (_, idx) => ({
++      text: usable.slice(Math.floor(idx * step), Math.floor((idx + 1) * step)).join("") || " ",
++      y: idx * height,
++      height,
++    }));
++  };
+   const element =
+     (tag: string) =>
+     ({
+@@ -91,11 +120,7 @@ vi.mock("react-native", async () => {
+               ? () =>
+                   onTextLayout({
+                     nativeEvent: {
+-                      lines: Array.from({ length: rnTestState.textLayoutLines! }, (_, idx) => ({
+-                        text: `line ${idx + 1}`,
+-                        y: idx * rnTestState.textLayoutHeight,
+-                        height: rnTestState.textLayoutHeight,
+-                      })),
++                      lines: layoutFragments(children, rnTestState.textLayoutLines!),
+                     },
+                   })
+               : undefined,
+@@ -436,7 +461,13 @@ import { MessageContextMenu } from "../messages/message-context-menu";
+ import { FailedSendBubble } from "./failed-send-bubble";
+ import { MessageBubble } from "./message-bubble";
+ import { OutgoingReadReceipt } from "./peer-receipt-line";
+-import { ExpandedQuotesContext, measureQuoteLayout, ReplyLine } from "./reply-line";
++import {
++  ExpandedQuotesContext,
++  isClippedQuoteLayout,
++  measureQuoteLayout,
++  mergeQuoteMeasurement,
++  ReplyLine,
++} from "./reply-line";
+ import { ThreadConnectorStem } from "./thread-connector-stem";
+ import {
+   clusterThreadMessages,
+@@ -489,6 +520,7 @@ describe("thread cards", () => {
+     rnTestState.reducedMotion = true;
+     rnTestState.enableAnimated = false;
+     rnTestState.textLayoutLines = undefined;
++    rnTestState.textLayoutClipped = false;
+     rnTestState.textLayoutHeight = 18;
+     rnTestState.capturedMessageRows = [];
+     rnTestState.animatedInitialOpacities = [];
+@@ -1777,6 +1809,38 @@ describe("thread cards", () => {
+     expect(measureQuoteLayout(lines, 12).collapsedHeight).toBe(69);
+   });
+ 
++  it("detects a clipped line report and keeps the larger measurement for the same quote", () => {
++    const text = Array.from(
++      { length: 16 },
++      (_, idx) => `第 ${idx + 1} 行引用文字用来撑出十几行`,
++    ).join("\n");
++    const full = text.split("\n").map((line, idx) => ({ text: line, y: idx * 18, height: 18 }));
++    const clipped = full.slice(0, 12);
++    expect(isClippedQuoteLayout(full, text)).toBe(false);
++    expect(isClippedQuoteLayout(clipped, text)).toBe(true);
++    const measure = (lines: typeof full) => ({
++      identity: "quote-1",
++      maxCollapsedLines: 12,
++      layout: measureQuoteLayout(lines, 12),
++      clipped: isClippedQuoteLayout(lines, text),
++    });
++    const fullMeasurement = measure(full);
++    const clippedMeasurement = measure(clipped);
++    // The collapsed container reports only the lines that fit and can never shrink the verdict.
++    const kept = mergeQuoteMeasurement(fullMeasurement, clippedMeasurement);
++    expect(kept.layout.count).toBe(16);
++    expect(kept.layout.fullHeight).toBe(fullMeasurement.layout.fullHeight);
++    expect(kept.layout.collapsedHeight).toBe(fullMeasurement.layout.collapsedHeight);
++    expect(kept.clipped).toBe(false);
++    // A verified full report raises a clipped-only measurement and clears its clipped flag.
++    const raised = mergeQuoteMeasurement(clippedMeasurement, fullMeasurement);
++    expect(raised.layout.count).toBe(16);
++    expect(raised.clipped).toBe(false);
++    // Another quote (or another collapse limit) starts from its own measurement.
++    const otherQuote = { ...clippedMeasurement, identity: "quote-2" };
++    expect(mergeQuoteMeasurement(fullMeasurement, otherQuote)).toBe(otherQuote);
++  });
++
+   it("renders full multi-paragraph scaled ReplyLine with curved quote-left stem and only folds >12 lines", () => {
+     i18n.load("zh-CN", {});
+     i18n.activate("zh-CN");
+@@ -2586,4 +2650,78 @@ describe("thread cards", () => {
+     expect(collapsedStyle(updatedSpan).maxHeight).toBe(270);
+     expect(spanWith("Line 16 quote body")).toBe(updatedSpan);
+   });
++
++  it("keeps a long quote collapsed when the clipped layout reports only the lines that fit", () => {
++    i18n.load("zh-CN", {});
++    i18n.activate("zh-CN");
++    // Eleven long paragraphs so the pre-measurement estimate starts the card collapsed (>12 lines).
++    const quote = Array.from(
++      { length: 16 },
++      (_, idx) =>
++        `第 ${idx + 1} 行很长的引用文字内容，用来撑出十几行，让引用卡片一开始就必须折叠显示才能放下。`,
++    ).join("\n");
++    // The collapsed container clips the native text layout to the 12 lines it shows.
++    rnTestState.textLayoutLines = 12;
++    rnTestState.textLayoutClipped = true;
++    act(() =>
++      root.render(
++        <ReplyLine
++          quoteId="jitter-1"
++          targetId="p1"
++          quote={quote}
++          author="重症医学导师"
++          onJump={vi.fn()}
++        />,
++      ),
++    );
++    const toggle = () =>
++      container.querySelector("[data-testid='quote-expand-toggle']") as HTMLElement;
++    const quoteSpan = () =>
++      [...container.querySelectorAll("span")].find((span) =>
++        span.textContent?.includes("第 1 行很长的引用文字内容"),
++      )!;
++    const holderStyle = (span: Element) =>
++      JSON.parse(span.parentElement!.getAttribute("data-style") ?? "{}") as {
++        maxHeight?: number;
++        overflow?: string;
++      };
++    expect(toggle().textContent).toContain("Show full text");
++    expect(holderStyle(quoteSpan()).maxHeight).toBe(12 * 18);
++    expect(holderStyle(quoteSpan()).overflow).toBe("hidden");
++
++    // The clipped 12-line report must not read as "fits": the card stays collapsed instead of
++    // flipping to expanded and clipping back on the next layout pass (the screen-shaking loop).
++    const span = quoteSpan();
++    for (let pass = 0; pass < 3; pass += 1) {
++      act(() => {
++        quoteSpan().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
++      });
++      expect(toggle().textContent).toContain("Show full text");
++      expect(holderStyle(quoteSpan()).maxHeight).toBe(12 * 18);
++      expect(holderStyle(quoteSpan()).overflow).toBe("hidden");
++      expect(quoteSpan()).toBe(span);
++    }
++
++    // Expanding shows the full quote; its unclipped report then lets collapse come back cleanly.
++    act(() => toggle().click());
++    expect(toggle().textContent).toContain("Collapse");
++    expect(holderStyle(quoteSpan()).maxHeight).toBeUndefined();
++    rnTestState.textLayoutLines = 16;
++    rnTestState.textLayoutClipped = false;
++    act(() => {
++      quoteSpan().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
++    });
++    act(() => toggle().click());
++    expect(toggle().textContent).toContain("Show full text");
++    expect(holderStyle(quoteSpan()).maxHeight).toBe(12 * 18);
++
++    // Even after collapsing, a clipped 12-line report cannot undo the verified 16-line layout.
++    rnTestState.textLayoutLines = 12;
++    rnTestState.textLayoutClipped = true;
++    act(() => {
++      quoteSpan().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
++    });
++    expect(toggle().textContent).toContain("Show full text");
++    expect(holderStyle(quoteSpan()).maxHeight).toBe(12 * 18);
++  });
+ });
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index d955c1d23..9f0298ca4 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.14");
+-    expect(app.ios.buildNumber).toBe("88");
++    expect(app.version).toBe("1.1.15");
++    expect(app.ios.buildNumber).toBe("89");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(

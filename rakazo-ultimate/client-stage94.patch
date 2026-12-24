@@ -1,0 +1,229 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index bdfbdb2eb..ff1f6e331 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.15",
++    "version": "1.1.16",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "89",
++      "buildNumber": "90",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/lib/inbox/saved-chats.test.ts b/apps/mobile/lib/inbox/saved-chats.test.ts
+index 4608cff2e..62b281767 100644
+--- a/apps/mobile/lib/inbox/saved-chats.test.ts
++++ b/apps/mobile/lib/inbox/saved-chats.test.ts
+@@ -211,6 +211,40 @@ it("round trips only what the inbox shows", () => {
+   expect(saved.cursor).toBe(42);
+ });
+ 
++it("keeps a thread's older cursor across save and read", () => {
++  const snapshot = thread(5);
++  snapshot.messages = snapshot.messages.map((message, index) => ({ ...message, seq: 90 + index }));
++  snapshot.olderCursor = 90;
++  writeSavedThread(scope, "bot:bot-a", snapshot);
++
++  const saved = readSavedThread(scope, "bot:bot-a")!;
++  expect(saved.olderCursor).toBe(90);
++  expect(saved.messages).toHaveLength(5);
++});
++
++it("points the saved older cursor at the oldest message kept after truncation", () => {
++  const snapshot = thread(SAVED_CHAT_MESSAGES + 5);
++  snapshot.messages = snapshot.messages.map((message, index) => ({ ...message, seq: 300 + index }));
++  snapshot.olderCursor = 300;
++  writeSavedThread(scope, "bot:bot-a", snapshot);
++
++  const saved = readSavedThread(scope, "bot:bot-a")!;
++  expect(saved.messages).toHaveLength(SAVED_CHAT_MESSAGES);
++  expect(saved.messages[0]?.seq).toBe(305);
++  expect(saved.olderCursor).toBe(305);
++});
++
++it("keeps a null older cursor null even when the saved transcript is truncated", () => {
++  const snapshot = thread(SAVED_CHAT_MESSAGES + 1);
++  snapshot.messages = snapshot.messages.map((message, index) => ({ ...message, seq: 300 + index }));
++  snapshot.olderCursor = null;
++  writeSavedThread(scope, "bot:bot-a", snapshot);
++
++  const saved = readSavedThread(scope, "bot:bot-a")!;
++  expect(saved.messages).toHaveLength(SAVED_CHAT_MESSAGES);
++  expect(saved.olderCursor).toBeNull();
++});
++
+ it.each([{ apiBase: "https://other.example.test" }, { userId: "user-b" }, { spaceId: "space-b" }])(
+   "never reads another scope %j",
+   (change) => {
+diff --git a/apps/mobile/lib/inbox/saved-chats.ts b/apps/mobile/lib/inbox/saved-chats.ts
+index 058ce3654..4175074f5 100644
+--- a/apps/mobile/lib/inbox/saved-chats.ts
++++ b/apps/mobile/lib/inbox/saved-chats.ts
+@@ -260,23 +260,49 @@ export function savedThreadSnapshot(snapshot: MobileSnapshot): MobileSnapshot {
+   // subscription from the saved watermark instead of replaying events from -1 (#8448). Replay
+   // from a slightly old cursor is idempotent; runs/computer are live-only and stay stripped.
+   const { activeRuns: _activeRuns, computer: _computer, ...rest } = snapshot;
++  const messages = snapshot.messages.slice(-SAVED_CHAT_MESSAGES).map((message) => ({
++    ...message,
++    blocks: message.blocks.map((block) => {
++      if (block.kind !== "ask" || block.input !== "secret") return block;
++      // Offline cards cannot submit credentials. Keep their visible prompt and status,
++      // but never persist hidden credential configuration or protected answers.
++      const { credential: _credential, answer: _answer, detail: _detail, ...saved } = block;
++      return saved;
++    }),
++  }));
+   return {
+     ...rest,
+-    messages: snapshot.messages.slice(-SAVED_CHAT_MESSAGES).map((message) => ({
+-      ...message,
+-      blocks: message.blocks.map((block) => {
+-        if (block.kind !== "ask" || block.input !== "secret") return block;
+-        // Offline cards cannot submit credentials. Keep their visible prompt and status,
+-        // but never persist hidden credential configuration or protected answers.
+-        const { credential: _credential, answer: _answer, detail: _detail, ...saved } = block;
+-        return saved;
+-      }),
+-    })),
+-    olderCursor: null,
++    messages,
++    olderCursor: savedOlderCursor(
++      snapshot.olderCursor,
++      messages,
++      messages.length < snapshot.messages.length,
++    ),
+     run: null,
+   };
+ }
+ 
++/**
++ * The saved copy keeps only the latest SAVED_CHAT_MESSAGES messages. Never clear a thread's
++ * cursor: when the slice dropped older rows, the oldest kept seq is the exact boundary to page
++ * from; otherwise the snapshot's own cursor is still accurate. A null cursor (short thread that
++ * already reached seq 0) stays null so the load-earlier control stays hidden.
++ */
++function savedOlderCursor(
++  olderCursor: number | null,
++  messages: readonly MobileSnapshot["messages"][number][],
++  truncated: boolean,
++): number | null {
++  if (olderCursor === null) return null;
++  if (!truncated) return olderCursor;
++  let oldest: number | null = null;
++  for (const message of messages) {
++    if (typeof message.seq !== "number") continue;
++    oldest = oldest === null ? message.seq : Math.min(oldest, message.seq);
++  }
++  return oldest !== null && oldest > 0 ? oldest : olderCursor;
++}
++
+ export function readSavedThread(
+   scope: SavedChatsScope,
+   target: string,
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 9f0298ca4..8e093ed04 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.15");
+-    expect(app.ios.buildNumber).toBe("89");
++    expect(app.version).toBe("1.1.16");
++    expect(app.ios.buildNumber).toBe("90");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(
+diff --git a/packages/core/src/messages/message-pages.test.ts b/packages/core/src/messages/message-pages.test.ts
+index d93308482..97213c93d 100644
+--- a/packages/core/src/messages/message-pages.test.ts
++++ b/packages/core/src/messages/message-pages.test.ts
+@@ -181,6 +181,38 @@ describe("thread windows", () => {
+     expect(merged.olderCursor).toBe(11);
+   });
+ 
++  it("heals a saved snapshot whose olderCursor was dropped to null on a connected refresh", () => {
++    // Build 88/89 saved snapshots wrote olderCursor:null while keeping older messages; the latest
++    // homepage (olderCursor 360) connects to them, so the merged transcript's oldest seq is the
++    // real cursor to page older history from.
++    const previous = { threadId: "thread", messages: range(300, 399), olderCursor: null };
++    const recent = page(360, 399);
++
++    const merged = mergeThreadHistory(previous, recent, true);
++
++    expect(merged.olderCursor).toBe(300);
++    expect(ids(merged.messages).slice(0, 3)).toEqual(["m300", "m301", "m302"]);
++  });
++
++  it("keeps olderCursor null on a connected refresh when the server page has no older history", () => {
++    const previous = { threadId: "thread", messages: range(300, 399), olderCursor: null };
++    const recent = { ...page(360, 399), olderCursor: null };
++
++    const merged = mergeThreadHistory(previous, recent, true);
++
++    expect(merged.olderCursor).toBeNull();
++  });
++
++  it("keeps olderCursor null when the merged thread already starts at seq 0", () => {
++    const previous = { threadId: "thread", messages: range(0, 39), olderCursor: null };
++    const recent = page(20, 59);
++
++    const merged = mergeThreadHistory(previous, recent, true);
++
++    expect(ids(merged.messages)[0]).toBe("m0");
++    expect(merged.olderCursor).toBeNull();
++  });
++
+   it("keeps a pinned older window when a refresh moves the latest tail past a gap", () => {
+     const opened = openThreadWindow(latest(), page(25, 124));
+     const recent = page(400, 499);
+diff --git a/packages/core/src/messages/message-pages.ts b/packages/core/src/messages/message-pages.ts
+index ede219c7d..a1073fc21 100644
+--- a/packages/core/src/messages/message-pages.ts
++++ b/packages/core/src/messages/message-pages.ts
+@@ -47,13 +47,32 @@ export function mergeThreadHistory<
+     }
+     return { ...merged, messages: applyImageSkips(merged, recent.messages) };
+   }
++  const messages = applyImageSkips(merged, mergeMessagePages(previous.messages, recent.messages));
+   return {
+     ...merged,
+-    messages: applyImageSkips(merged, mergeMessagePages(previous.messages, recent.messages)),
+-    olderCursor: previous.olderCursor,
++    messages,
++    olderCursor: mergedOlderCursor(previous, recent, messages),
+   };
+ }
+ 
++/**
++ * A saved snapshot written before Build 90 stored its transcript with `olderCursor: null`, so a
++ * connected refresh kept that null and dropped the server's cursor (the load-earlier control then
++ * never appeared and paging never started). When the server page still has older history and the
++ * merged transcript starts past seq 0, heal the cursor from the oldest durable seq in hand.
++ * Threads that really start at seq 0, or whose server page has no older history, stay null.
++ */
++function mergedOlderCursor(
++  previous: { olderCursor: number | null },
++  recent: { olderCursor: number | null },
++  messages: readonly MessageIdentity[],
++): number | null {
++  if (previous.olderCursor !== null) return previous.olderCursor;
++  if (recent.olderCursor === null) return null;
++  const oldest = oldestSeq(messages);
++  return oldest !== null && oldest > 0 ? oldest : null;
++}
++
+ /** Keep a confirmed skip visible even if a refresh or an older page was already in flight. */
+ export function recordThreadImageSkips<
+   TMessage extends MessageIdentity,

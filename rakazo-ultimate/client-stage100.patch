@@ -1,0 +1,1450 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 00baec91..c8ac6da7 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.21",
++    "version": "1.1.22",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "95",
++      "buildNumber": "96",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/app/(settings)/appearance.tsx b/apps/mobile/app/(settings)/appearance.tsx
+index bed385a2..ea404673 100644
+--- a/apps/mobile/app/(settings)/appearance.tsx
++++ b/apps/mobile/app/(settings)/appearance.tsx
+@@ -126,8 +126,8 @@ export default function ChatAppearanceSettings() {
+         style={[styles.preview, { backgroundColor: tokens.background }]}
+         testID="chat-appearance-preview"
+       >
+-        {/* Build 98: a bot's words sit in a light refined frame (card paper with a hairline border), as in the chat. */}
+-        <View style={[styles.botBubble, { backgroundColor: tokens.card, maxWidth: bubbleShare }]}>
++        {/* A bot's words sit on the page's quiet fill with no frame, as in the chat. */}
++        <View style={[styles.botBubble, { backgroundColor: tokens.muted, maxWidth: bubbleShare }]}>
+           <Text
+             style={[
+               styles.previewText,
+@@ -591,8 +591,6 @@ function createStyles() {
+       alignSelf: "flex-start",
+       borderRadius: 16,
+       borderCurve: "continuous",
+-      borderWidth: StyleSheet.hairlineWidth,
+-      borderColor: tokens.border,
+       paddingHorizontal: 14,
+       paddingVertical: 10,
+     },
+diff --git a/apps/mobile/components/messages/message-caption.tsx b/apps/mobile/components/messages/message-caption.tsx
+index b83b4eb4..97b4ccd1 100644
+--- a/apps/mobile/components/messages/message-caption.tsx
++++ b/apps/mobile/components/messages/message-caption.tsx
+@@ -110,7 +110,7 @@ export function MessageCaption({
+     </ChatUINative.ChatMarkdown>
+   );
+   return DrawingProvider ? (
+-    <DrawingSurfaceContext.Provider value={tokens.card}>
++    <DrawingSurfaceContext.Provider value={tokens.muted}>
+       <DrawingProvider value={renderInlineDrawing}>{markdown}</DrawingProvider>
+     </DrawingSurfaceContext.Provider>
+   ) : (
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.test.tsx b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
+index 81074212..1bfb0b38 100644
+--- a/apps/mobile/components/thread/header/chat-header-hero.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-hero.test.tsx
+@@ -37,7 +37,16 @@ vi.mock("react-native", () => ({
+     children?: ReactNode;
+     style?: { top?: number; height?: number } & Record<string, unknown>;
+     testID?: string;
+-  }) => createElement("div", { "data-testid": testID, "data-top": style?.top }, children),
++  }) =>
++    createElement(
++      "div",
++      {
++        "data-testid": testID,
++        "data-top": style?.top,
++        "data-fill": Object.assign({}, ...[style].flat(3)).backgroundColor,
++      },
++      children,
++    ),
+   Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
+   Pressable: ({
+     children,
+@@ -105,7 +114,8 @@ vi.mock("./chat-header-title", () => ({
+   useChatTitle: () => mockTitleState.current,
+ }));
+ vi.mock("../../native/glass-surface", () => ({
+-  GlassSurface: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
++  GlassSurface: ({ children }: { children?: ReactNode }) =>
++    createElement("span", { "data-testid": "glass-surface" }, children),
+ }));
+ vi.mock("./chat-title-label", () => ({
+   ChatTitleLabel: ({ label }: { label: string }) => createElement("span", null, label),
+@@ -333,6 +343,30 @@ describe("the chat header's working status line", () => {
+     expect(onAvatarLongPress).toHaveBeenCalledTimes(1);
+   });
+ 
++  it("draws the avatar on opaque page paper so scrolled words never show through its face", () => {
++    mockTitleState.current = {
++      title: {
++        name: "小猪包",
++        opens: null,
++        bot: { id: "bot-main", color: "#C66A4B::shape_100", isMain: true },
++      },
++      members: [],
++      inGroup: false,
++    };
++    container = document.createElement("div");
++    document.body.append(container);
++    root = createRoot(container);
++    act(() => {
++      root?.render(
++        <ChatHeaderHero routeKey="chat-1" params={{ botId: "bot-main" }} layout={LAYOUT} />,
++      );
++    });
++    const stage = container.querySelector('[data-testid="avatar-stage"]');
++    const plate = stage?.querySelector('[data-testid="avatar-stage-plate"]');
++    expect(plate?.getAttribute("data-fill")).toBe("#0A0A0A");
++    expect(stage?.querySelector('[data-testid="glass-surface"]')).toBeNull();
++  });
++
+   it("shows the progress ring, opens the tasks sheet on tap, and restores the profile tap when idle", () => {
+     mockTitleState.current = {
+       title: {
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.tsx b/apps/mobile/components/thread/header/chat-header-hero.tsx
+index bf43b51d..e5d37294 100644
+--- a/apps/mobile/components/thread/header/chat-header-hero.tsx
++++ b/apps/mobile/components/thread/header/chat-header-hero.tsx
+@@ -315,15 +315,20 @@ export function ChatHeaderHero({
+               <GroupSeats members={members ?? []} size={GROUP_HEADER_SEAT_SIZE} />
+             ) : bot ? (
+               <>
+-                <GlassSurface
+-                  variant="clear"
+-                  shape="circle"
+-                  style={[StyleSheet.absoluteFill, heroStyles.placeholder]}
+-                  fallbackStyle={{
+-                    backgroundColor: translucentColor(tokens.glassFill, 0.48),
+-                    borderWidth: 0.5,
+-                    borderColor: tokens.glassStroke,
+-                  }}
++                {/* Build 96: opaque paper, not glass. Clear glass bent the words scrolling behind
++                    the avatar into a grey smudge on its face. */}
++                <View
++                  testID="avatar-stage-plate"
++                  pointerEvents="none"
++                  style={[
++                    StyleSheet.absoluteFill,
++                    heroStyles.placeholder,
++                    {
++                      backgroundColor: tokens.background,
++                      borderWidth: StyleSheet.hairlineWidth,
++                      borderColor: tokens.glassStroke,
++                    },
++                  ]}
+                 />
+                 {isChief ? (
+                   <AnimatedBotAvatar
+diff --git a/apps/mobile/components/thread/message-bubble.tsx b/apps/mobile/components/thread/message-bubble.tsx
+index 0f2ed894..cf831941 100644
+--- a/apps/mobile/components/thread/message-bubble.tsx
++++ b/apps/mobile/components/thread/message-bubble.tsx
+@@ -31,7 +31,7 @@ import {
+   useState,
+ } from "react";
+ import type { PressableProps, TextProps, ViewStyle } from "react-native";
+-import { Alert, Animated, Pressable, StyleSheet, Text, View } from "react-native";
++import { Alert, Animated, Pressable, Text, View } from "react-native";
+ import { useReducedMotion } from "react-native-reanimated";
+ import { useChatAccent } from "../../lib/channels/chat-accent-context";
+ import type { MobileBot, MobileMessage, MobileSnapshot } from "../../lib/api/mobile-types";
+@@ -60,6 +60,7 @@ import { useMobileTokens, useResolvedAppearance } from "../../lib/native/native"
+ import { NativeLiveTextFade } from "../../lib/native/native-transcript";
+ import { NativeTranscriptContext } from "../../lib/native/transcript-context";
+ import { PageCard } from "../../lib/pages/page-card";
++import { firstBeatStartedAt } from "../../lib/thread/first-beat";
+ import { botDisplayName, speakerColorFor } from "../../lib/thread/thread-message-text";
+ import { AppConnectCard } from "../cards/AppConnectCard";
+ import { AppConnectCarousel } from "../cards/AppConnectCarousel";
+@@ -946,12 +947,10 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+     const bubbleStyle = {
+       maxWidth: "100%",
+       borderRadius: 20,
+-      // Build 98: a bot's words sit in a light refined frame (white paper in light mode, warm
+-      // charcoal card in dark mode) with a hairline border; the person's own bubble keeps its fill.
+-      backgroundColor: outgoing ? tokens.chatUser : tokens.card,
+-      ...(outgoing
+-        ? tokens.chatUserOutline
+-        : { borderWidth: StyleSheet.hairlineWidth, borderColor: tokens.border }),
++      // Build 96: a bot's words sit on the page's own quiet fill, a step darker than the paper and
++      // in the same hue, with no frame. Pure white read as a patch stuck on the warm page.
++      backgroundColor: outgoing ? tokens.chatUser : tokens.muted,
++      ...(outgoing && tokens.chatUserOutline),
+       paddingHorizontal: 14,
+       paddingVertical: 10,
+       gap: 8,
+@@ -1351,20 +1350,36 @@ const MessageTextCard = memo(function MessageTextCard({
+   const userMentions = useContext(UserMentionsContext);
+   const streaming = message.id.startsWith("progress:");
+   const streamKey = message.runId ? `${message.botId ?? ""}:${message.runId}` : message.id;
++  const directReply = direct && !outgoing && message.role === "bot";
++  const liveText = directReply && streaming && lastSegment && liveMessageComposing(message.blocks);
++  // TextKit keeps the full layout stable while fresh character clusters fade in.
++  const paced = useParagraphReveal(contentText, liveText, firstBeatStartedAt(message.id));
++  // Only words that reached the screen count as played. A short reply can be saved while its live
++  // row still shows dots or a tool step; its words then arrive with the usual growth and fade.
++  const wordsShown =
++    streaming &&
++    (!directReply ||
++      (liveText
++        ? Boolean(paced.shown)
++        : message.blocks.some(
++            (block) =>
++              (block.kind === "text" || (block.kind === "progress" && !block.activity)) &&
++              Boolean(block.text.trim()),
++          )));
+   const streamedRunRef = useRef<string | null>(null);
+   const alreadyStreamed = useMemo(() => {
+     if (streaming) {
+-      streamedRunRef.current = streamKey;
+-      if (message.runId) rememberBounded(seenStreamedRuns, streamKey);
++      if (wordsShown) {
++        streamedRunRef.current = streamKey;
++        if (message.runId) rememberBounded(seenStreamedRuns, streamKey);
++      }
+       return true;
+     }
+     return Boolean(
+       (message.runId && seenStreamedRuns.has(streamKey)) ||
+         (streamedRunRef.current !== null && streamedRunRef.current === streamKey),
+     );
+-  }, [message.runId, streamKey, streaming]);
+-  const directReply = direct && !outgoing && message.role === "bot";
+-  const liveText = directReply && streaming && lastSegment && liveMessageComposing(message.blocks);
++  }, [message.runId, streamKey, streaming, wordsShown]);
+   const arrival = useMemo(() => {
+     if (
+       !directReply ||
+@@ -1380,8 +1395,6 @@ const MessageTextCard = memo(function MessageTextCard({
+     return true;
+   }, [directReply, alreadyStreamed, message.createdAt, message.id]);
+   const reveal = useReplyMotion(liveText, arrival);
+-  // TextKit keeps the full layout stable while fresh character clusters fade in.
+-  const paced = useParagraphReveal(contentText, liveText);
+   const native = useContext(NativeTranscriptContext);
+   const shownChunks = useRef(0);
+   // Keep the same native text storage when a progress row becomes the saved reply.
+@@ -1390,9 +1403,9 @@ const MessageTextCard = memo(function MessageTextCard({
+   if (liveText && paced.shown) inkRun.current = streamKey;
+   const keepInkView = directReply && inkRun.current === streamKey;
+   if (!contentText) return null;
+-  // Build 99: the dots wear the reply bubble's own paper, so handing off to the growing bubble
+-  // does not change colour.
+-  if (liveText && !paced.shown) return <ReplyDots color={tokens.card} borderColor={tokens.border} />;
++  // The dots wear the reply bubble's own fill, so handing off to the growing bubble does not
++  // change colour.
++  if (liveText && !paced.shown) return <ReplyDots color={tokens.muted} />;
+   const visibleText = liveText ? paced.shown : contentText;
+   const bots =
+     message.role === "user" && userMentions
+@@ -1457,11 +1470,9 @@ const MessageTextCard = memo(function MessageTextCard({
+                   flexShrink: 1,
+                   minWidth: 0,
+                   maxWidth: "100%",
+-                  // Build 99: while the bubble grows, the outer view is clear and ReplyFill paints
+-                  // its paper and hairline frame at the growing size.
+-                  backgroundColor: chunkReveal ? "transparent" : tokens.card,
+-                  borderWidth: StyleSheet.hairlineWidth,
+-                  borderColor: chunkReveal ? "transparent" : tokens.border,
++                  // While the bubble grows, the outer view is clear and ReplyFill paints its fill
++                  // at the growing size.
++                  backgroundColor: chunkReveal ? "transparent" : tokens.muted,
+                   paddingHorizontal: 14,
+                   paddingVertical: 8,
+                   borderRadius: 20,
+@@ -1471,11 +1482,7 @@ const MessageTextCard = memo(function MessageTextCard({
+                 }}
+               >
+                 {chunkReveal ? (
+-                  <ReplyFill
+-                    color={tokens.card}
+-                    borderColor={tokens.border}
+-                    showDots={isFirst && keepInkView}
+-                  />
++                  <ReplyFill color={tokens.muted} showDots={isFirst} />
+                 ) : null}
+                 {bubbleChunks.length > 1 || !direct ? (
+                   <StreamingGlowBorder
+@@ -1549,17 +1556,11 @@ const MessageTextCard = memo(function MessageTextCard({
+         flexShrink: 1,
+         minWidth: 0,
+         maxWidth: "100%",
+-        // Build 98: received words wear a light refined frame — card paper with a hairline border
+-        // — so the faint bubble reads cleanly without Build 92's heavy grey fill. Build 99: while
+-        // the reply grows, the outer view stays clear so ReplyFill draws the growing paper and
+-        // frame instead of a full-size background hiding it.
+-        backgroundColor: outgoing ? tokens.chatUser : reveal ? "transparent" : tokens.card,
+-        ...(outgoing
+-          ? tokens.chatUserOutline
+-          : {
+-              borderWidth: StyleSheet.hairlineWidth,
+-              borderColor: reveal ? "transparent" : tokens.border,
+-            }),
++        // Received words sit on the page's quiet fill with no frame. While the reply grows, the
++        // outer view stays clear so ReplyFill draws the growing fill instead of a full-size
++        // background hiding it.
++        backgroundColor: outgoing ? tokens.chatUser : reveal ? "transparent" : tokens.muted,
++        ...(outgoing && tokens.chatUserOutline),
+         paddingHorizontal: 14,
+         paddingVertical: direct ? 8 : 10,
+         borderRadius: 20,
+@@ -1567,10 +1568,7 @@ const MessageTextCard = memo(function MessageTextCard({
+       }}
+     >
+       {reveal ? (
+-        <ReplyFill
+-          color={outgoing ? tokens.chatUser : tokens.card}
+-          borderColor={outgoing ? undefined : tokens.border}
+-        />
++        <ReplyFill color={outgoing ? tokens.chatUser : tokens.muted} showDots={arrival} />
+       ) : null}
+       {speaker ? (
+         <Text
+diff --git a/apps/mobile/components/thread/message-row.tsx b/apps/mobile/components/thread/message-row.tsx
+index 14f11a88..e102dfab 100644
+--- a/apps/mobile/components/thread/message-row.tsx
++++ b/apps/mobile/components/thread/message-row.tsx
+@@ -95,6 +95,7 @@ import { useMessageSwipe } from "./message-swipe-context";
+ import { OutgoingReadReceipt, OutgoingReceiptSlot } from "./peer-receipt-line";
+ import { ReactionPill } from "./reaction-pill";
+ import { ReplyLine } from "./reply-line";
++import { useReplyRise } from "./send-flight";
+ import { TimeSeparator } from "./time-separator";
+ import { UnreadDivider } from "./unread-divider";
+ 
+@@ -284,6 +285,14 @@ function messageClock(createdAt: string | undefined, locale: string): string {
+   return date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+ }
+ 
++/** A reply that is only now arriving, as opposed to one scrolled back into view. */
++const FRESH_REPLY_MS = 6_000;
++function isFreshReply(message: MobileMessage): boolean {
++  if (message.id.startsWith("progress:")) return true;
++  const age = message.createdAt ? Date.now() - Date.parse(message.createdAt) : Number.NaN;
++  return age >= -1000 && age <= FRESH_REPLY_MS;
++}
++
+ export const MessageRow = memo(function MessageRow({
+   message,
+   actions,
+@@ -924,6 +933,11 @@ export const MessageRow = memo(function MessageRow({
+   }
+   const streamedInPlace =
+     message.role === "bot" && !groupId && streamedRunRef.current === streamRunKey;
++  const rise = useReplyRise(
++    message.role === "bot" && !groupId && !reducedMotion && isFreshReply(message)
++      ? streamRunKey
++      : null,
++  );
+   const hasMultiChunkBotText = useMemo(() => {
+     if (message.role !== "bot" || messageHasInlineImages(message.blocks)) return false;
+     if (streamedInPlace) return true;
+@@ -1372,6 +1386,7 @@ export const MessageRow = memo(function MessageRow({
+   );
+   return (
+     <Animated.View
++      entering={rise}
+       onLayout={onLayout}
+       style={[
+         {
+diff --git a/apps/mobile/components/thread/reply-motion.tsx b/apps/mobile/components/thread/reply-motion.tsx
+index fd065280..53966b10 100644
+--- a/apps/mobile/components/thread/reply-motion.tsx
++++ b/apps/mobile/components/thread/reply-motion.tsx
+@@ -19,6 +19,7 @@ import {
+   NativeItemIndexContext,
+   NativeTranscriptContext,
+ } from "../../lib/native/transcript-context";
++import { SendFlightContext } from "./send-flight";
+ import { TypingBeat } from "./typing-beat";
+ 
+ // Match the fresh glyphs in the TextKit renderer (kFadeDuration, Build 99: 0.200).
+@@ -34,15 +35,13 @@ const REPLY_FILL_SPRING = { mass: 1, stiffness: 504, damping: 42.6 };
+ 
+ /** Never put a timer between a reply and the reader. Only the fill grows.
+  * TextKit receives the target width immediately, even during the first line. The fill paints the
+- * bubble's own card and hairline frame while the outer view is transparent, so the bubble visibly
+- * grows out of the typing dots. */
++ * bubble's own colour while the outer view is transparent, so the bubble visibly grows out of the
++ * typing dots. */
+ export function ReplyFill({
+   color,
+-  borderColor,
+   showDots = false,
+ }: {
+   color: string;
+-  borderColor?: string;
+   /** Draw the three typing dots inside and fade them out as the bubble grows (first beat only). */
+   showDots?: boolean;
+ }) {
+@@ -72,24 +71,21 @@ export function ReplyFill({
+         }
+       }}
+     >
+-      <Animated.View
+-        style={[
+-          {
+-            backgroundColor: color,
+-            borderRadius: 20,
+-            ...(borderColor
+-              ? { borderWidth: StyleSheet.hairlineWidth, borderColor }
+-              : null),
+-          },
+-          style,
+-        ]}
+-      >
++      <Animated.View style={[{ backgroundColor: color, borderRadius: 20 }, style]}>
+         {showDots ? (
+           <Animated.View
+             testID="reply-fill-dots"
+             style={[
+-              StyleSheet.absoluteFill,
+-              { alignItems: "center", justifyContent: "center" },
++              // Pinned to the size and corner of the dots bubble this fill grows out of.
++              {
++                position: "absolute",
++                left: 0,
++                top: 0,
++                width: 56,
++                height: 36,
++                alignItems: "center",
++                justifyContent: "center",
++              },
+               dotsStyle,
+             ]}
+           >
+@@ -101,7 +97,7 @@ export function ReplyFill({
+   );
+ }
+ 
+-export function ReplyDots({ color, borderColor }: { color: string; borderColor?: string }) {
++export function ReplyDots({ color }: { color: string }) {
+   const tokens = useMobileTokens();
+   return (
+     <View
+@@ -114,9 +110,6 @@ export function ReplyDots({ color, borderColor }: { color: string; borderColor?:
+         height: 36,
+         alignItems: "center",
+         justifyContent: "center",
+-        ...(borderColor
+-          ? { borderWidth: StyleSheet.hairlineWidth, borderColor }
+-          : null),
+       }}
+     >
+       <TypingBeat color={tokens.foreground} />
+@@ -140,8 +133,14 @@ export function useReplyMotion(live: boolean, arriving: boolean) {
+  * Briefly coalesce the first bytes. Native text storage fades only the appended ink.
+  * A settled message bypasses this gate, including any incomplete Markdown.
+  */
+-export function useParagraphReveal(text: string, live: boolean) {
++export function useParagraphReveal(
++  text: string,
++  live: boolean,
++  /** When the first words arrived, if the row was held back until its first beat. */
++  waitingSince?: number,
++) {
+   const native = useContext(NativeTranscriptContext);
++  const flight = useContext(SendFlightContext);
+   const [, rerender] = useState(0);
+   const startedAt = useRef<number | null>(null);
+   const releasedEnd = useRef(0);
+@@ -154,7 +153,7 @@ export function useParagraphReveal(text: string, live: boolean) {
+     releasedAt.current = null;
+     unlocked.current = false;
+   } else {
+-    startedAt.current ??= Date.now();
++    startedAt.current ??= waitingSince ?? Date.now();
+     if (releasedEnd.current > text.length) {
+       releasedEnd.current = 0;
+       releasedAt.current = null;
+@@ -187,7 +186,11 @@ export function useParagraphReveal(text: string, live: boolean) {
+   // A paragraph waiting for its beat or a long one waiting for its sentence end needs a wake-up
+   // even when no new text arrives.
+   useTimeout(
+-    () => rerender((n) => n + 1),
++    () => {
++      // This beat has no commit of its own, so it starts the clock its rows shift on.
++      flight?.arrive?.current();
++      rerender((n) => n + 1);
++    },
+     live && !native && result.holding && result.waitMs !== null ? result.waitMs + 16 : null,
+   );
+   return result;
+diff --git a/apps/mobile/components/thread/send-flight.tsx b/apps/mobile/components/thread/send-flight.tsx
+index e0dd6a89..2890a9ae 100644
+--- a/apps/mobile/components/thread/send-flight.tsx
++++ b/apps/mobile/components/thread/send-flight.tsx
+@@ -2,7 +2,12 @@ import type { RefObject } from "react";
+ import { createContext, useContext, useLayoutEffect, useMemo, useState } from "react";
+ import type { ViewProps } from "react-native";
+ import { View } from "react-native";
+-import type { LayoutAnimationFunction, SharedValue } from "react-native-reanimated";
++import type {
++  EntryAnimationsValues,
++  LayoutAnimation,
++  LayoutAnimationFunction,
++  SharedValue,
++} from "react-native-reanimated";
+ import Animated, {
+   Easing,
+   useAnimatedStyle,
+@@ -14,6 +19,7 @@ import type { SendFlight } from "../../lib/thread/send/own-send-motion";
+ import {
+   flightGeometry,
+   matchSendFlight,
++  replyRiseDuration,
+   SEND_FLIGHT_MS,
+   sendEase,
+   sendShiftDuration,
+@@ -24,8 +30,50 @@ export const SendFlightContext = createContext<{
+   recent?: RefObject<SendFlight[]>;
+   column: RefObject<number>;
+   started: SharedValue<number>;
++  /** Restarts the shift clock for a paragraph that shows without a new commit. */
++  arrive?: RefObject<() => void>;
+ } | null>(null);
+ 
++type ReplyRise = (values: EntryAnimationsValues) => LayoutAnimation;
++
++/** The gap above a message row; the row starts lower by its own height and this. */
++const REPLY_ROW_GAP = 12;
++const MAX_RISEN_REPLIES = 200;
++const risenReplies = new Set<string>();
++
++/**
++ * Build 96: a reply's row starts where the typing dots were and rises with the rows above it, on
++ * their clock. A new cell has no layout transition, so it used to appear at its final place while
++ * the message above was still sliding out of the way. Each reply rises once: the saved copy of a
++ * streamed reply must not travel again.
++ */
++export function useReplyRise(replyKey: string | null): ReplyRise | undefined {
++  const started = useContext(SendFlightContext)?.started;
++  const native = useContext(NativeTranscriptContext);
++  const [rise] = useState<ReplyRise | undefined>(() => {
++    if (!replyKey || !started || native || risenReplies.has(replyKey)) return undefined;
++    risenReplies.add(replyKey);
++    if (risenReplies.size > MAX_RISEN_REPLIES) {
++      const oldest = risenReplies.values().next().value;
++      if (oldest !== undefined) risenReplies.delete(oldest);
++    }
++    return (values: EntryAnimationsValues) => {
++      "worklet";
++      const duration = replyRiseDuration(started.value, Date.now());
++      if (!duration) return { initialValues: {}, animations: {} };
++      return {
++        initialValues: {
++          transform: [{ translateY: values.targetHeight + REPLY_ROW_GAP }],
++        },
++        animations: {
++          transform: [{ translateY: withTiming(0, { duration, easing: sendEase }) }],
++        },
++      };
++    };
++  });
++  return rise;
++}
++
+ /** This is the actual FlatList cell. Its inverted transform, focus and native measurement
+  * stay intact. Only the origin changes, never the scroll position or the composer's frame. */
+ export function TranscriptCell({ children, style, onLayout, onFocusCapture }: ViewProps) {
+diff --git a/apps/mobile/components/thread/thread-card-width.test.tsx b/apps/mobile/components/thread/thread-card-width.test.tsx
+index 112e7a74..6cb9a9b7 100644
+--- a/apps/mobile/components/thread/thread-card-width.test.tsx
++++ b/apps/mobile/components/thread/thread-card-width.test.tsx
+@@ -269,12 +269,17 @@ vi.mock("../../lib/models/model-settings", () => ({ openModelSettings: vi.fn() }
+ vi.mock("../../lib/native/ios-action-sheet", () => ({ showIOSActionSheet: vi.fn() }));
+ vi.mock("../send-progress-bar", () => ({ SendProgressBar: () => null }));
+ vi.mock("../calls/VoiceChatCard", () => ({ VoiceChatCard: () => null }));
+-vi.mock("./message-row", () => ({
+-  MessageRow: (props: Record<string, unknown>) => {
+-    rnTestState.capturedMessageRows.push(props);
+-    return null;
+-  },
+-}));
++vi.mock("./message-row", async () => {
++  const { createElement, useState } = await import("react");
++  let mounts = 0;
++  return {
++    MessageRow: (props: Record<string, unknown>) => {
++      const [mount] = useState(() => ++mounts);
++      rnTestState.capturedMessageRows.push(props);
++      return createElement("i", { "data-mount": mount });
++    },
++  };
++});
+ 
+ vi.mock("react-native-reanimated", async () => {
+   const { Text, View } = await import("react-native");
+@@ -478,6 +483,7 @@ import {
+ } from "./thread-rows";
+ import { ThreadScreenCard } from "./thread-screen-card";
+ import { PARAGRAPH_REVEAL_MAX_HOLD_MS } from "../../lib/messages/paragraph-reveal";
++import { createThreadStreamingStore } from "../../lib/thread/thread-streaming";
+ import { TimeSeparator } from "./time-separator";
+ 
+ type BubbleProps = ComponentProps<typeof MessageBubble>;
+@@ -701,16 +707,17 @@ describe("thread cards", () => {
+         }
+       }
+       // The caption keeps its own bubble; the file wears its card, with no bubble around it.
+-      // Build 98: a bot's caption wears a light refined frame (card paper + hairline border),
+-      // padded symmetrically like the person's own bubble.
++      // A bot's caption sits on the page's quiet fill with no frame, padded symmetrically like
++      // the person's own bubble.
+       expect(styleOf(outer.firstElementChild)).toMatchObject({
+         borderRadius: 20,
+         paddingHorizontal: 14,
+         paddingVertical: 10,
+-        ...(role === "bot"
+-          ? { backgroundColor: lightTokens.card, borderColor: lightTokens.border }
+-          : {}),
++        ...(role === "bot" ? { backgroundColor: lightTokens.muted } : {}),
+       });
++      if (role === "bot") {
++        expect(styleOf(outer.firstElementChild)).not.toHaveProperty("borderColor");
++      }
+       const fileFrame = styleOf(outer.lastElementChild);
+       expect(fileFrame).not.toHaveProperty("borderRadius");
+       expect(fileFrame).not.toHaveProperty("backgroundColor");
+@@ -854,6 +861,38 @@ describe("thread cards", () => {
+     }
+   });
+ 
++  it("still grows a short reply that was saved before any of its words showed", () => {
++    rnTestState.reducedMotion = false;
++    vi.useFakeTimers();
++    try {
++      const createdAt = new Date().toISOString();
++      const runId = "short-reply";
++      renderBlocks([], {
++        message: {
++          id: `progress:${runId}`,
++          runId,
++          role: "bot",
++          createdAt,
++          blocks: [{ kind: "progress", text: "去吧" }],
++        },
++      });
++      expect(container.querySelector('[data-testid="reply-typing"]')).not.toBeNull();
++      // The list may give the saved copy a new row.
++      act(() => root.unmount());
++      root = createRoot(container);
++      const saved = { id: "short-saved", runId, role: "bot", createdAt, blocks: [text("去吧。")] };
++      renderBlocks([], { message: saved });
++      expect(container.querySelector('[data-testid="reply-fill"]')).not.toBeNull();
++      // Coming back to the chat later does not play it again.
++      act(() => root.unmount());
++      root = createRoot(container);
++      renderBlocks([], { message: saved });
++      expect(container.querySelector('[data-testid="reply-fill"]')).toBeNull();
++    } finally {
++      vi.useRealTimers();
++    }
++  });
++
+   it("does not grow a bubble on saved messages, tools or reduced motion", () => {
+     const draft = {
+       id: "progress:quiet",
+@@ -943,9 +982,7 @@ describe("thread cards", () => {
+       expect(caption).toMatchObject({
+         borderRadius: 20,
+         paddingHorizontal: 14,
+-        ...(role === "bot"
+-          ? { backgroundColor: lightTokens.card, borderColor: lightTokens.border }
+-          : {}),
++        ...(role === "bot" ? { backgroundColor: lightTokens.muted } : {}),
+       });
+       expect(caption).not.toHaveProperty("width");
+       const card = styleOf(outer.lastElementChild);
+@@ -2521,6 +2558,46 @@ describe("thread cards", () => {
+     act(() => presentMessageMenu(null as never));
+   });
+ 
++  it("keeps a direct reply's row mounted when its live copy is saved", () => {
++    const store = createThreadStreamingStore();
++    const base = { role: "bot", runId: "r1", botId: "b1" } as const;
++    const live: MobileMessage = {
++      ...base,
++      id: "progress:r1",
++      blocks: [{ kind: "progress", text: "One." }],
++    };
++    const saved: MobileMessage = { ...base, id: "m1", blocks: [{ kind: "text", text: "One." }] };
++    function Probe({ message }: { message: MobileMessage }) {
++      const { renderItem } = useThreadRows({
++        snap: { botId: "b1", messages: [message], tasks: [] } as unknown as MobileSnapshot,
++        streaming: store,
++        userId: "u1",
++        transcript: {
++          visibleMessages: [message],
++          showBotSenderName: false,
++          reactionView: { reactions: new Map(), mentions: new Map() },
++          exchanges: { lines: new Map() },
++        } as unknown as ReturnType<typeof useThreadTranscript>,
++        rowActions: {} as never,
++        botId: "b1",
++        inGroup: false,
++        readOnly: false,
++        onCall: false,
++        mentionBots: [],
++        columnWidth: 393,
++        readSeq: null,
++        highlightedMessageId: null,
++      });
++      return <div>{renderItem({ item: { kind: "message", message }, index: 0 } as never)}</div>;
++    }
++    act(() => root.render(<Probe message={live} />));
++    const mount = () => container.querySelector("[data-mount]")?.getAttribute("data-mount");
++    const first = mount();
++    expect(first).toBeTruthy();
++    act(() => root.render(<Probe message={saved} />));
++    expect(mount()).toBe(first);
++  });
++
+   it("suppresses spurious group Lead avatar on pure subagent status rows", () => {
+     const pureMsg: MobileMessage = {
+       id: "sub-group-1",
+diff --git a/apps/mobile/components/thread/thread-list-controls.test.tsx b/apps/mobile/components/thread/thread-list-controls.test.tsx
+index 840adad9..52f98287 100644
+--- a/apps/mobile/components/thread/thread-list-controls.test.tsx
++++ b/apps/mobile/components/thread/thread-list-controls.test.tsx
+@@ -59,7 +59,10 @@ vi.mock("../../lib/appearance/appearance", () => ({
+   getCachedAppearancePreference: () => "system",
+ }));
+ vi.mock("../bots/activity-mark", () => ({ ActivityMark: () => null }));
+-vi.mock("./reply-motion", () => ({ ReplyDots: () => <span data-testid="reply-typing" /> }));
++vi.mock("./reply-motion", () => ({
++  ReplyDots: () => <span data-testid="reply-typing" />,
++  REPLY_DOTS_FADE_MS: 50,
++}));
+ vi.mock("react-native-reanimated", () => {
+   const chainable = () => {
+     const builder: Record<string, (...args: unknown[]) => unknown> = {};
+@@ -395,6 +398,9 @@ it("draws real run activity without captions and releases brief calls as soon as
+     act(() => render(true));
+     const slot = host.querySelector('[data-testid="direct-reply-slot"]');
+     act(() => send("thread.meta", { activity: { thinking: true } }));
++    // A flicker of thinking keeps the dots; only lasting thought opens the capsule.
++    expect(icon("orbit")).toBeNull();
++    act(() => vi.advanceTimersByTime(300));
+     expect(icon("orbit")).not.toBeNull();
+     expect(host.textContent).toBe("Thinking it through");
+     act(() => {
+@@ -435,6 +441,41 @@ it("draws real run activity without captions and releases brief calls as soon as
+   }
+ });
+ 
++it("does not flash the dots under a reply that just landed, and brings them back if work goes on", () => {
++  vi.useFakeTimers();
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  const host = document.createElement("div");
++  const root = createRoot(host);
++  const dots = () => host.querySelector('[data-testid="reply-typing"]');
++  const render = (replyKey: string | null) =>
++    act(() =>
++      root.render(
++        <ThreadWorkingFooter
++          direct
++          replyKey={replyKey}
++          bots={[{ id: "bot", color: "blue", composing: true }]}
++          label="Working…"
++          atBottom
++        />,
++      ),
++    );
++  try {
++    render(null);
++    expect(dots()).not.toBeNull();
++    render("run-1");
++    expect(dots()).toBeNull();
++    act(() => vi.advanceTimersByTime(460));
++    expect(dots()).not.toBeNull();
++    // The saved copy of the same reply is not a new one.
++    render("run-1");
++    expect(dots()).not.toBeNull();
++  } finally {
++    act(() => root.unmount());
++    vi.unstubAllGlobals();
++    vi.useRealTimers();
++  }
++});
++
+ it("keeps short calls in the details with their real outcomes and closes across turns", () => {
+   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+   const host = document.createElement("div");
+diff --git a/apps/mobile/components/thread/thread-list-controls.tsx b/apps/mobile/components/thread/thread-list-controls.tsx
+index fae886e9..274d6f08 100644
+--- a/apps/mobile/components/thread/thread-list-controls.tsx
++++ b/apps/mobile/components/thread/thread-list-controls.tsx
+@@ -1,8 +1,9 @@
+ import { ph, plural } from "@lingui/core/macro";
+ import { useLingui } from "@lingui/react/macro";
++import { useTimeout } from "@rakazo/chat-ui/hooks";
+ import type { ThreadReasoningSummary } from "@rakazo/contracts";
+ import { duetWorkspaceTokens, MAX_FONT_SCALE } from "@rakazo/ui-tokens";
+-import { useContext, useEffect, useState, useSyncExternalStore } from "react";
++import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+ import {
+   ActivityIndicator,
+   Modal,
+@@ -36,6 +37,7 @@ import type { ActivityMarkBot } from "../bots/activity-mark";
+ import { ActivityMark } from "../bots/activity-mark";
+ import { DuetReplyCell } from "./duet-status-line";
+ import { ReasoningSummary, WorkStatus } from "./reasoning-summary";
++import { REPLY_DOTS_FADE_MS } from "./reply-motion";
+ import type { ReplyWaitTarget } from "./reply-wait";
+ import { ReplyWait } from "./reply-wait";
+ import { ScrollToBottomButton } from "./scroll-to-bottom-button";
+@@ -43,9 +45,44 @@ import { ResultMark } from "./work-mark";
+ 
+ type HelperCaption = { key: Parameters<typeof statusForKey>[0]; open: () => void };
+ 
++/** The dots just became the reply. They come back only if the bot is still writing after this. */
++const REPLY_QUIET_MS = 450;
++/** Thinking has to last this long before its capsule replaces the dots. */
++const THINKING_SETTLE_MS = 300;
++
++/** True for a moment after a new reply lands, so its dots do not flash again underneath it. */
++function useReplyJustLanded(replyKey: string | null | undefined): boolean {
++  const [settledKey, setSettledKey] = useState(replyKey);
++  const landed = replyKey != null && replyKey !== settledKey;
++  useTimeout(() => setSettledKey(replyKey), landed ? REPLY_QUIET_MS : null, replyKey);
++  if (replyKey == null && settledKey != null) setSettledKey(replyKey);
++  return landed;
++}
++
++type StatusView = ReturnType<typeof duetStatusView>;
++
++/**
++ * Keeps the dots through a flicker of thinking. The capsule sends its warm point travelling as it
++ * opens; when writing began a moment later, only that stray point was left on screen.
++ */
++function useSteadyStatus(view: StatusView): StatusView {
++  const thinking = view.kind === "status" && view.key === "thinking";
++  const [settled, setSettled] = useState(thinking);
++  if (settled !== thinking && !thinking) setSettled(false);
++  const waiting = thinking && !settled;
++  useTimeout(() => setSettled(true), waiting ? THINKING_SETTLE_MS : null);
++  const lastKind = useRef(view.kind);
++  const hold = waiting && lastKind.current === "typing";
++  useEffect(() => {
++    if (!hold) lastKind.current = view.kind;
++  });
++  return hold ? { kind: "typing" } : view;
++}
++
+ /** The bots still working on a reply, under the newest message. */
+ export function ThreadWorkingFooter({
+   bots,
++  replyKey,
+   label,
+   atBottom,
+   summary,
+@@ -58,6 +95,8 @@ export function ThreadWorkingFooter({
+   helper,
+ }: {
+   direct?: boolean;
++  /** The newest message's run when it is the bot's; null while the person's own is newest. */
++  replyKey?: string | null;
+   /** A message was just sent here: the reply's place shows before the bot's work does. */
+   awaitingReply?: boolean;
+   wait?: ReplyWaitTarget;
+@@ -72,6 +111,7 @@ export function ThreadWorkingFooter({
+   atBottom: boolean;
+ }) {
+   const { t } = useLingui();
++  const replyJustLanded = useReplyJustLanded(direct ? replyKey : null);
+   const mark =
+     bots.length === 1 ? (
+       <Animated.View entering={FadeIn.delay(150).duration(160)}>
+@@ -86,6 +126,8 @@ export function ThreadWorkingFooter({
+     return (
+       <DirectReplyIndicator
+         showWithoutMark={Boolean(bots.length || awaitingReply || summary)}
++        replyJustLanded={replyJustLanded}
++        afterReply={replyKey != null}
+         label={label}
+         summary={summary}
+         wait={wait}
+@@ -185,7 +227,7 @@ function NativeStatusCapsule({
+       expanded={expanded}
+       tone={duet.statusWorkingInk}
+       foreground={tokens.foreground}
+-      background={glyph === "typing" ? tokens.card : tokens.background}
++      background={glyph === "typing" ? tokens.muted : tokens.background}
+       border={tokens.border}
+       fontSize={15 * Math.min(fontScale, MAX_FONT_SCALE)}
+       reducedMotion={reducedMotion}
+@@ -197,6 +239,8 @@ function NativeStatusCapsule({
+ 
+ function DirectReplyIndicator({
+   showWithoutMark,
++  replyJustLanded,
++  afterReply,
+   label,
+   summary,
+   wait,
+@@ -208,6 +252,8 @@ function DirectReplyIndicator({
+   helper,
+ }: {
+   showWithoutMark: boolean;
++  replyJustLanded: boolean;
++  afterReply: boolean;
+   label: string;
+   summary?: ThreadReasoningSummary;
+   wait?: ReplyWaitTarget;
+@@ -233,7 +279,7 @@ function DirectReplyIndicator({
+   const pulse = useReplyMark(wait);
+   const mark =
+     pulse?.tool === null ? "thinking" : pulse ? (replyToolKey(pulse.tool) ?? "working") : undefined;
+-  const view = duetStatusView({
++  const liveView = duetStatusView({
+     mark: mark ?? helper?.key,
+     status,
+     activityLine,
+@@ -243,7 +289,9 @@ function DirectReplyIndicator({
+     awaitingReply,
+     runStatus,
+   });
+-  const visible = showWithoutMark || Boolean(mark || helper);
++  const view = useSteadyStatus(liveView);
++  const visible =
++    (showWithoutMark || Boolean(mark || helper)) && !(replyJustLanded && view.kind === "typing");
+   const active =
+     view.kind === "typing" || pulse?.active === false ? t`Waiting for reply` : view.text;
+   const scope = JSON.stringify([wait?.threadId, wait?.runId ?? summary?.runId]);
+@@ -276,8 +324,15 @@ function DirectReplyIndicator({
+         <NativeStatusCapsule view={view} label={label} expanded={sheetOpen} onTap={openDetails} />
+       ) : (
+         <Animated.View
+-          entering={awaitingReply ? FadeIn.delay(170).duration(165) : undefined}
+-          exiting={FadeOut.duration(130)}
++          entering={
++            awaitingReply
++              ? FadeIn.delay(170).duration(165)
++              : afterReply
++                ? FadeIn.duration(165)
++                : undefined
++          }
++          // Writing dots hand over to the same dots inside the growing reply.
++          exiting={FadeOut.duration(composing ? REPLY_DOTS_FADE_MS : 130)}
+           style={{ alignSelf: "flex-start" }}
+         >
+           <Pressable
+diff --git a/apps/mobile/components/thread/thread-rows.tsx b/apps/mobile/components/thread/thread-rows.tsx
+index f1c03bbe..21acb8de 100644
+--- a/apps/mobile/components/thread/thread-rows.tsx
++++ b/apps/mobile/components/thread/thread-rows.tsx
+@@ -1068,10 +1068,13 @@ export function useThreadRows({
+         </AvatarRow>
+       );
+       };
+-      if (streaming && isStreamingProgressMessage(sourceMessage)) {
++      // A direct reply keeps this wrapper after it is saved. Dropping it swapped the row's root,
++      // which remounted the bubble and cut its growth and fade short.
++      const live = isStreamingProgressMessage(sourceMessage);
++      if (streaming && (live || (!inGroup && sourceMessage.role === "bot"))) {
+         return (
+           <StreamingMessageRow
+-            key={sourceMessage.id}
++            key={inGroup ? sourceMessage.id : undefined}
+             store={streaming}
+             message={sourceMessage}
+             renderRow={buildRow}
+diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
+index e64ea612..4f7cdeae 100644
+--- a/apps/mobile/components/thread/thread-screen.tsx
++++ b/apps/mobile/components/thread/thread-screen.tsx
+@@ -441,9 +441,9 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     useQuery({ ...rpcQuery("agentSkills/list") }, queryClient).data ?? NO_AGENT_SKILLS;
+   const uploadConfig = meData;
+   const needsModel = meData?.needsModel;
+-  const streamingShiftRef = useRef<(() => void) | null>(null);
+-  const history = useThreadSnapshot(uploadConfig?.chatPreferences?.streamReplies, () =>
+-    streamingShiftRef.current?.(),
++  const streamingShiftRef = useRef<((first: boolean) => void) | null>(null);
++  const history = useThreadSnapshot(uploadConfig?.chatPreferences?.streamReplies, (arrives) =>
++    streamingShiftRef.current?.(arrives),
+   );
+   const { snap, composingBots, showingSaved } = history;
+   // Highest sequence actually rendered. The read ack is capped here so a cached snapshot cannot
+@@ -2280,6 +2280,9 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+           listening for browser actions and their results. */}
+       <ThreadWorkingFooter
+         direct={!inGroup}
++        replyKey={
++          latestMessage?.role === "bot" ? (latestMessage.runId ?? latestMessage.id) : null
++        }
+         awaitingReply={awaitingReply}
+         activityLine={foregroundLiveLine}
+         runStatus={currentBotStatus}
+diff --git a/apps/mobile/components/thread/thread-sender-colors.test.tsx b/apps/mobile/components/thread/thread-sender-colors.test.tsx
+index 22f87f16..3b9dbd9f 100644
+--- a/apps/mobile/components/thread/thread-sender-colors.test.tsx
++++ b/apps/mobile/components/thread/thread-sender-colors.test.tsx
+@@ -313,13 +313,11 @@ it.each(["text", "image"] as const)(
+       );
+     const theirs = render("Ana");
+     expect(theirs).toContain(">Ana</span>");
+-    // Build 98: received words wear a light refined frame (card paper + hairline border) instead
+-    // of Build 93's borderless canvas. In the warm charcoal dark palette card and muted share
+-    // #30302E, so the frame is checked on card and border rather than against muted.
+-    expect(theirs).toContain(`background-color:${chatPalette(darkTokens).card}`);
++    // Received words sit on the page's quiet fill with no frame around it.
++    expect(theirs).toContain(`background-color:${chatPalette(darkTokens).muted}`);
+     expect(theirs).not.toContain("background-color:transparent");
+     expect(theirs).not.toContain(`background-color:${darkTokens.chatUser}`);
+-    expect(theirs).toContain(`border-color:${chatPalette(darkTokens).border}`);
++    expect(theirs).not.toContain(`border-color:${chatPalette(darkTokens).border}`);
+ 
+     const mine = render();
+     expect(mine).not.toContain("Ana");
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 8b18870e..f897ed25 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.21");
+-    expect(app.ios.buildNumber).toBe("95");
++    expect(app.version).toBe("1.1.22");
++    expect(app.ios.buildNumber).toBe("96");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(
+diff --git a/apps/mobile/lib/thread/first-beat.ts b/apps/mobile/lib/thread/first-beat.ts
+new file mode 100644
+index 00000000..2e1f515d
+--- /dev/null
++++ b/apps/mobile/lib/thread/first-beat.ts
+@@ -0,0 +1,86 @@
++import type { MessageBlock } from "@rakazo/contracts";
++import { liveMessageComposing, stripLiveStreamingProgress } from "@rakazo/core";
++import { revealedParagraphs } from "../messages/paragraph-reveal";
++import { isStreamingProgressMessage } from "./thread-streaming";
++
++type LiveMessage = { id: string; blocks: readonly MessageBlock[] };
++
++const MAX_TRACKED = 64;
++/** When each live reply's first words arrived, so its bubble keeps the time already waited. */
++const firstWordsAt = new Map<string, number>();
++
++export function firstBeatStartedAt(messageId: string): number | undefined {
++  return firstWordsAt.get(messageId);
++}
++
++type Arrival = { id: string; role: string; runId?: string | null };
++
++/** Whether `newest` is a reply entering the chat, not the saved copy of the one already there. */
++export function replyArrives(newest: Arrival | undefined, previous: Arrival | undefined): boolean {
++  if (newest?.role !== "bot" || newest.id === previous?.id) return false;
++  return !newest.runId || newest.runId !== previous?.runId || previous.role !== "bot";
++}
++
++function proseOf(blocks: readonly MessageBlock[]): string {
++  return blocks
++    .flatMap((block) =>
++      block.kind === "text" || (block.kind === "progress" && !block.activity) ? [block.text] : [],
++    )
++    .join("\n");
++}
++
++/**
++ * Build 96: keeps a direct reply out of the transcript until its first paragraph can show.
++ *
++ * An empty reply row used to enter the list with the first token. That moved the typing dots up a
++ * row, took the read receipt away early, and marked a short reply as already played, so it landed
++ * whole with no growth or fade. While a reply is held the dots stay where they are; then the row,
++ * the receipt and the dots change in one commit.
++ */
++export class FirstBeatGate {
++  private readonly released = new Set<string>();
++
++  /** The messages to show now, and when to ask again if a reply is only waiting for time. */
++  apply<T extends LiveMessage>(
++    messages: readonly T[],
++    now: number,
++  ): { messages: readonly T[]; waitMs: number | null } {
++    let waitMs: number | null = null;
++    let changed = false;
++    const shown = messages.flatMap((message) => {
++      if (!isStreamingProgressMessage(message) || this.released.has(message.id)) return [message];
++      if (!liveMessageComposing(message.blocks)) {
++        // Words already followed by a tool are on screen from here on.
++        if (proseOf(message.blocks).trim()) this.release(message.id);
++        return [message];
++      }
++      const startedAt = firstWordsAt.get(message.id) ?? now;
++      if (!firstWordsAt.has(message.id)) remember(message.id, now);
++      const beat = revealedParagraphs(proseOf(message.blocks), now - startedAt);
++      if (beat.shown.trim()) {
++        this.release(message.id);
++        return [message];
++      }
++      if (beat.waitMs !== null) waitMs = Math.min(waitMs ?? beat.waitMs, beat.waitMs);
++      changed = true;
++      return stripLiveStreamingProgress([message]);
++    });
++    return { messages: changed ? shown : messages, waitMs };
++  }
++
++  private release(id: string) {
++    this.released.add(id);
++    if (this.released.size > MAX_TRACKED) {
++      const oldest = this.released.values().next().value;
++      if (oldest !== undefined) this.released.delete(oldest);
++    }
++  }
++}
++
++function remember(id: string, at: number) {
++  firstWordsAt.set(id, at);
++  if (firstWordsAt.size > MAX_TRACKED) {
++    const oldest = firstWordsAt.keys().next().value;
++    if (oldest !== undefined) firstWordsAt.delete(oldest);
++  }
++}
+diff --git a/apps/mobile/lib/thread/scroll/thread-list-scroll.ts b/apps/mobile/lib/thread/scroll/thread-list-scroll.ts
+index 4e21fcc5..4af3b2f9 100644
+--- a/apps/mobile/lib/thread/scroll/thread-list-scroll.ts
++++ b/apps/mobile/lib/thread/scroll/thread-list-scroll.ts
+@@ -93,7 +93,9 @@ export function useThreadListScroll({
+   const recent = useRef<SendFlight[]>([]);
+   const started = useSharedValue(0);
+   const column = useRef(0);
+-  const flight = useMemo(() => ({ latest, recent, started, column, origin }), [started]);
++  /** Lets a paragraph released by its own timer start the shift clock, like a commit does. */
++  const arrive = useRef<() => void>(() => undefined);
++  const flight = useMemo(() => ({ latest, recent, started, column, origin, arrive }), [started]);
+   useLayoutEffect(() => {
+     latest.current = null;
+     recent.current = [];
+@@ -199,16 +201,18 @@ export function useThreadListScroll({
+   /**
+    * Build 99: a new paragraph of a streaming reply shifts the rows above it. When the list rests
+    * at the bottom (not detached), restart the shift clock at most once every 450 ms so a shift
+-   * larger than 48 pt eases on the same curve instead of snapping.
++   * larger than 48 pt eases on the same curve instead of snapping. A reply's first beat always
++   * restarts it: its row rises on this clock together with the rows above.
+    */
+-  function markStreamingArrival() {
++  function markStreamingArrival(first = false) {
+     if (reducedMotion || showPinnedPage) return;
+     if (behavior.current.state().detached) return;
+     const now = Date.now();
+     const last = started.value;
+-    if (last > 0 && now - last < 450) return;
++    if (!first && last > 0 && now - last < 450) return;
+     started.value = now;
+   }
++  arrive.current = markStreamingArrival;
+ 
+   /** Writing in the chat follows the message just sent; its row lands without a second glide. */
+   function followOwnSend(attempt?: SendAttempt) {
+diff --git a/apps/mobile/lib/thread/send/own-send-motion.test.ts b/apps/mobile/lib/thread/send/own-send-motion.test.ts
+index ffd7e37c..c389a878 100644
+--- a/apps/mobile/lib/thread/send/own-send-motion.test.ts
++++ b/apps/mobile/lib/thread/send/own-send-motion.test.ts
+@@ -7,6 +7,8 @@ import {
+   SEND_SETTLE_MAX_SHIFT,
+   SEND_SETTLE_MS,
+   sendEase,
++  replyRiseDuration,
++  REPLY_RISE_WINDOW_MS,
+   sendShiftDuration,
+   startSendFlight,
+ } from "./own-send-motion";
+@@ -78,6 +80,14 @@ describe("one local flight per admission", () => {
+     expect(flightGeometry(392, 112, 38, 1).y).toBe(0);
+   });
+ 
++  it("raises a new reply for the rest of the clock its neighbours ride, and only then", () => {
++    expect(replyRiseDuration(1000, 1000)).toBe(SEND_FLIGHT_MS);
++    expect(replyRiseDuration(1000, 1100)).toBe(SEND_FLIGHT_MS - 100);
++    // A row scrolled back into view later, or mounted before any clock started, stays put.
++    expect(replyRiseDuration(1000, 1001 + REPLY_RISE_WINDOW_MS)).toBe(0);
++    expect(replyRiseDuration(0, 100)).toBe(0);
++  });
++
+   it("eases the old rows together only inside the send window", () => {
+     expect(sendShiftDuration(100, 100, 123, 870)).toBe(500);
+     expect(sendShiftDuration(100, 200, -120, 870)).toBe(400);
+diff --git a/apps/mobile/lib/thread/send/own-send-motion.ts b/apps/mobile/lib/thread/send/own-send-motion.ts
+index e54d3546..16a39626 100644
+--- a/apps/mobile/lib/thread/send/own-send-motion.ts
++++ b/apps/mobile/lib/thread/send/own-send-motion.ts
+@@ -112,6 +112,16 @@ export function flightGeometry(column: number, width: number, height: number, fr
+ // shifts ride the same clock as the row itself instead of snapping under a fixed threshold, so the
+ // transcript never hard-jumps between the send's first frame, its echo and the reply state.
+ 
++/** A reply row mounts within this long of the commit that armed the clock. */
++export const REPLY_RISE_WINDOW_MS = 250;
++
++/** How long a new reply row rises for: the rest of the clock the rows above it are riding. */
++export function replyRiseDuration(start: number, now: number) {
++  "worklet";
++  const age = now - start;
++  return start && age >= 0 && age <= REPLY_RISE_WINDOW_MS ? SEND_FLIGHT_MS - age : 0;
++}
++
+ /** Small landings after the send window glide over this short settle instead of snapping. */
+ export const SEND_SETTLE_MS = 180;
+ /**
+diff --git a/apps/mobile/lib/thread/thread-history.ts b/apps/mobile/lib/thread/thread-history.ts
+index 763b2487..e6f0e1b1 100644
+--- a/apps/mobile/lib/thread/thread-history.ts
++++ b/apps/mobile/lib/thread/thread-history.ts
+@@ -2,11 +2,13 @@ import { liveMessageComposing, withLiveStreamingProgress } from "@rakazo/core";
+ import type { RefObject } from "react";
+ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+ import type { MobileSnapshot } from "../api/mobile-types";
++import { getNativeTranscriptSetting } from "../appearance/native-transcript-setting";
+ import type { SavedChatsScope } from "../inbox/saved-chats";
+ import {
+   getCachedResponseStreamingEnabled,
+   subscribeResponseStreaming,
+ } from "../preferences/response-streaming";
++import { FirstBeatGate, replyArrives } from "./first-beat";
+ import { ThreadJumpAnchor } from "./thread-jump";
+ import { reconcileVisibleThreadSnapshot } from "./thread-snapshot";
+ import type { ThreadStreamingStore } from "./thread-streaming";
+@@ -53,8 +55,11 @@ export type ThreadHistory = {
+ /** Owns the chat's snapshot: what is committed, what is shown, and the history window refs. */
+ export function useThreadSnapshot(
+   accountStreamReplies?: boolean | null,
+-  /** Called just before new streamed progress is published, so the list can ease its rows. */
+-  onStreamingProgress?: () => void,
++  /**
++   * Called just before new streamed progress is published, so the list can ease its rows.
++   * `arrives` is true for the commit that first puts a reply in the transcript.
++   */
++  onStreamingProgress?: (arrives: boolean) => void,
+ ): ThreadHistory {
+   const [snap, setSnap] = useState<MobileSnapshot | null>(null);
+   const [composingBots, setComposingBots] = useState("");
+@@ -90,16 +95,46 @@ export function useThreadSnapshot(
+   const streamResponsesRef = useRef(streamResponses);
+   streamResponsesRef.current = streamResponses;
+ 
++  const firstBeats = useRef<FirstBeatGate | null>(null);
++  if (!firstBeats.current) firstBeats.current = new FirstBeatGate();
++  const firstBeatTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
++  useEffect(() => () => clearTimeout(firstBeatTimer.current), []);
++
+   const commitSnap = useCallback((next: MobileSnapshot | null) => {
+     snapRef.current = next;
+-    const visible = withLiveStreamingProgress(next, streamResponsesRef.current);
++    clearTimeout(firstBeatTimer.current);
++    let visible = withLiveStreamingProgress(next, streamResponsesRef.current);
++    // The native transcript fades fresh ink itself and a group shows words as they come.
++    if (
++      visible &&
++      !visible.groupId &&
++      streamResponsesRef.current &&
++      !getNativeTranscriptSetting()
++    ) {
++      const beat = firstBeats.current!.apply(visible.messages, Date.now());
++      if (beat.messages !== visible.messages) {
++        visible = { ...visible, messages: beat.messages as MobileSnapshot["messages"] };
++      }
++      if (beat.waitMs !== null) {
++        firstBeatTimer.current = setTimeout(() => commitSnap(snapRef.current), beat.waitMs + 16);
++      }
++    }
+     const streaming = streamingRef.current!;
+     const progress = (visible?.messages ?? []).filter(isStreamingProgressMessage);
+     // Build 99: a streamed paragraph landing while the list rests at the bottom eases the rows
+     // above it on the send clock instead of hard-jumping whatever moved by more than 48 pt.
+-    if (progress.length > 0) onStreamingProgressRef.current?.();
+-    streaming.publish(progress);
+     const previousPublished = lastPublishedRef.current;
++    const newest = visible?.messages.at(-1);
++    // `lastComposingRef` still holds the previous commit: a reply saved before its first beat
++    // showed arrives here with no live row left, and needs the same clock.
++    const arrives = Boolean(
++      previousPublished &&
++        newest &&
++        replyArrives(newest, previousPublished.messages.at(-1)) &&
++        (lastComposingRef.current || isStreamingProgressMessage(newest)),
++    );
++    if (progress.length > 0 || arrives) onStreamingProgressRef.current?.(arrives);
++    streaming.publish(progress);
+     lastPublishedRef.current = visible;
+     // Read before streamed text is hidden, so a writing bot shows it even with streaming off.
+     const composing = (next?.messages ?? [])
+diff --git a/apps/mobile/lib/thread/thread-streaming.test.tsx b/apps/mobile/lib/thread/thread-streaming.test.tsx
+index 1055538d..f965e800 100644
+--- a/apps/mobile/lib/thread/thread-streaming.test.tsx
++++ b/apps/mobile/lib/thread/thread-streaming.test.tsx
+@@ -127,6 +127,95 @@ describe("progress row structure", () => {
+   });
+ });
+ 
++describe("useThreadSnapshot first beat", () => {
++  const user: MobileMessage = { id: "ask", role: "user", seq: 1, blocks: [{ kind: "text", text: "Hi" }] };
++  let root: ReturnType<typeof createRoot>;
++  let history: ReturnType<typeof useThreadSnapshot>;
++  const onProgress = vi.fn();
++  const ids = () => history.snap?.messages.map((message) => message.id);
++  const commit = (next: MobileSnapshot) => act(() => history.commitSnap(next));
++  const live = (text: string, runId: string, extra: Partial<MobileMessage> = {}) =>
++    progressMessage(text, { id: `progress:${runId}`, runId, ...extra });
++  beforeEach(() => {
++    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++    vi.useFakeTimers();
++    onProgress.mockClear();
++    root = createRoot(document.createElement("div"));
++    function Probe() {
++      history = useThreadSnapshot(true, onProgress);
++      return null;
++    }
++    act(() => root.render(createElement(Probe)));
++    commit(snapshot([user], { botId: "bot-1" }));
++  });
++  afterEach(() => {
++    act(() => root.unmount());
++    vi.useRealTimers();
++    vi.unstubAllGlobals();
++  });
++
++  it("keeps a short reply out of the chat until it is saved, then lands it on the shift clock", () => {
++    commit(snapshot([user, live("Go", "short")], { botId: "bot-1" }));
++    expect(ids()).toEqual(["ask"]);
++    // The dots still know the bot is writing.
++    expect(history.composingBots).toBe("bot-1");
++    expect(onProgress).not.toHaveBeenCalled();
++    const saved: MobileMessage = {
++      id: "saved",
++      role: "bot",
++      runId: "short",
++      seq: 2,
++      blocks: [{ kind: "text", text: "Go to bed." }],
++    };
++    commit(snapshot([user, saved], { botId: "bot-1", run: null }));
++    expect(ids()).toEqual(["ask", "saved"]);
++    expect(onProgress).toHaveBeenLastCalledWith(true);
++  });
++
++  it("lets a reply out with its first whole paragraph, or once it has waited long enough", () => {
++    commit(snapshot([user, live("One.\n\nTwo", "whole")], { botId: "bot-1" }));
++    expect(ids()).toEqual(["ask", "progress:whole"]);
++    expect(onProgress).toHaveBeenLastCalledWith(true);
++    // Its saved copy is the same reply, so nothing arrives a second time.
++    onProgress.mockClear();
++    const saved: MobileMessage = {
++      id: "whole-saved",
++      role: "bot",
++      runId: "whole",
++      blocks: [{ kind: "text", text: "One.\n\nTwo." }],
++    };
++    commit(snapshot([user, saved], { botId: "bot-1", run: null }));
++    expect(ids()).toEqual(["ask", "whole-saved"]);
++    expect(onProgress).not.toHaveBeenCalledWith(true);
++
++    commit(snapshot([user], { botId: "bot-1" }));
++    commit(snapshot([user, live("Still going", "slow")], { botId: "bot-1" }));
++    expect(ids()).toEqual(["ask"]);
++    act(() => vi.advanceTimersByTime(1_300));
++    expect(ids()).toEqual(["ask", "progress:slow"]);
++  });
++
++  it("never hides a group reply or words a tool already followed", () => {
++    commit(snapshot([user, live("Hey", "group")], { groupId: "group-1" }));
++    expect(ids()).toEqual(["ask", "progress:group"]);
++    commit(
++      snapshot(
++        [
++          user,
++          live("", "tool", {
++            blocks: [
++              { kind: "progress", text: "Looking" },
++              { kind: "progress", text: "Reading", activity: true },
++            ],
++          }),
++        ],
++        { botId: "bot-1" },
++      ),
++    );
++    expect(ids()).toEqual(["ask", "progress:tool"]);
++  });
++});
++
+ describe("useThreadSnapshot streaming commits", () => {
+   let container: HTMLDivElement;
+   beforeEach(() => {
+@@ -160,12 +249,15 @@ describe("useThreadSnapshot streaming commits", () => {
+     let current = base;
+     act(() => {
+       for (let index = 1; index <= 100; index += 1) {
+-        current = snapshot([progressMessage("x".repeat(index))], { cursor: 2 + index });
++        // The first paragraph is whole, so the reply is already let out while the rest grows.
++        current = snapshot([progressMessage(`Hi.\n\n${"x".repeat(index)}`)], {
++          cursor: 2 + index,
++        });
+         history!.commitSnap(current);
+       }
+     });
+     expect(history!.streaming.getMessage("progress:run-1")?.blocks[0]).toMatchObject({
+-      text: "x".repeat(100),
++      text: `Hi.\n\n${"x".repeat(100)}`,
+     });
+     expect(renders - rendersAfterOpen).toBeLessThanOrEqual(3);
+ 
+diff --git a/packages/ui-tokens/src/appearance.test.ts b/packages/ui-tokens/src/appearance.test.ts
+index 4ed19b06..2ab56976 100644
+--- a/packages/ui-tokens/src/appearance.test.ts
++++ b/packages/ui-tokens/src/appearance.test.ts
+@@ -133,6 +133,17 @@ describe("appearance preference", () => {
+     expect(light.sidebar).not.toBe(light.background);
+   });
+ 
++  it("keeps a bot bubble's quiet fill apart from the page on every page background", () => {
++    for (const preset of PAGE_BACKGROUND_PRESETS) {
++      for (const mode of ["light", "dark"] as const) {
++        const palette = chatPalette(tokensForAppearance(mode, preset));
++        expect(palette.muted, `${preset} ${mode}`).not.toBe(palette.background);
++      }
++    }
++    // On the default page it stays the warm fill, not the pure white that read as a patch.
++    expect(chatPalette(lightTokens).muted).toBe("#F0EEE6");
++  });
++
+   it("tolerates a throwing localStorage getter", () => {
+     const desc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+     Object.defineProperty(globalThis, "localStorage", {
+diff --git a/packages/ui-tokens/src/index.ts b/packages/ui-tokens/src/index.ts
+index 764be30b..13598292 100644
+--- a/packages/ui-tokens/src/index.ts
++++ b/packages/ui-tokens/src/index.ts
+@@ -1091,9 +1091,9 @@ export function duetPrismTheme(appearance: ResolvedAppearance): DuetPrismTheme {
+ type PageSurfaceSet = {
+   /** The canvas a screen paints behind everything. */
+   background: string;
+-  /** Cards, bot bubbles, raised rows and sheets. */
++  /** Cards, raised rows and sheets. */
+   card: string;
+-  /** The quieter fill beside a card: chips, tiles, inline cards and the composer's quote. */
++  /** The quieter fill beside a card: bot bubbles, chips, tiles, inline cards and the composer's quote. */
+   muted: string;
+   /** The hairline between a card and the page. */
+   border: string;

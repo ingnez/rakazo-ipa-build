@@ -2045,7 +2045,7 @@ grep -Fq 'static const CFTimeInterval kBubbleLead = 0.185;' patches/react-native
 grep -Fq 'static const CFTimeInterval kFadeDuration = 0.200;' patches/react-native-enriched-markdown@1.2.0.patch
 grep -Fq 'static const CFTimeInterval kLineStep = 0.033;' patches/react-native-enriched-markdown@1.2.0.patch
 grep -Fq 'enum { kMaxLineDelaySteps = 8 };' patches/react-native-enriched-markdown@1.2.0.patch
-if grep -Fq 'kLineStep = 0.033' patches/react-native-enriched-markdown@1.2.0.patch; then
+if grep -Fq 'kLineStep = 0.030' patches/react-native-enriched-markdown@1.2.0.patch; then
   echo "::error::the ink line step is still Build 77's 0.030"
   exit 1
 fi

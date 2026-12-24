@@ -1,0 +1,472 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index ff1f6e331..0ba54af68 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.16",
++    "version": "1.1.17",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "90",
++      "buildNumber": "91",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.test.tsx b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+index c6e64735a..399f36f4a 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+@@ -279,22 +279,22 @@ describe("ChatHeaderBar Duet shell", () => {
+   }
+ 
+   it.each([0, 20, 48, 62])(
+-    "keeps the translucent frost past the controls and clear of the resting content at safe top %i",
++    "leaves the chat header free of paper wash and clear of the resting content at safe top %i",
+     (safeTop) => {
+       for (const status of [false, true]) {
+         const layout = chatHeaderLayout({ safeTop, windowWidth: 440, floating: true, status });
+         const { top, max, end } = frostBounds(renderBar({ safeTop, layout }));
+-        // Build 88: the chat paper is solid through the controls (wash 1) so scrolled tables
+-        // and text never show through the header buttons, then fades clear before the content.
+-        expect(top).toBe(1);
+-        expect(max).toBe(1);
++        // Build 91: the chat header paints no white paper wash (wash 0) so the channel title's
++        // side gaps and the messages behind stay visible; the native blur carries the frost.
++        expect(top).toBe(0);
++        expect(max).toBe(0);
+         expect(end).toBe(layout.frostBottom);
+         expect(end).toBeGreaterThan(layout.avatarBottom);
+         expect(end).toBeLessThan(layout.clearance);
+       }
+       const workspace = frostBounds(renderBar({ safeTop, workspaceTitle: "Tasks" }));
+-      expect(workspace.top).toBe(1);
+-      expect(workspace.max).toBe(1);
++      expect(workspace.top).toBe(0);
++      expect(workspace.max).toBe(0);
+       expect(workspace.end).toBeLessThan(safeTop + 54);
+     },
+   );
+@@ -401,7 +401,9 @@ describe("ChatHeaderBar Duet shell", () => {
+     reanimated.repeats.length = 0;
+     renderBar({ onOpenDrawer: vi.fn() });
+     expect(reanimated.repeats).toHaveLength(0);
+-    const stillBadge = view.querySelector('[data-testid="chat-header-drawer-badge"]') as HTMLElement;
++    const stillBadge = view.querySelector(
++      '[data-testid="chat-header-drawer-badge"]',
++    ) as HTMLElement;
+     expect(stillBadge.getAttribute("data-style")).toContain('"opacity":1');
+     expect(stillBadge.getAttribute("data-style")).toContain('"scale":1');
+ 
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.test.tsx b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+index 3cc638b4d..52980ae02 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+@@ -65,8 +65,7 @@ function checkPixels(
+   expect(height).toBeLessThan(firstRow);
+   const top = sample(stops, height, 0);
+   if (solidThroughCenter) {
+-    // Build 88: the chat paper is solid through the controls' midline so scrolled tables and text
+-    // never show through the header buttons, then fades smoothly to clear.
++    // Settings keep the solid paper through the controls' midline, then fade smoothly to clear.
+     expect(top).toBe(1);
+     expect(sample(stops, height, center)).toBe(1);
+     // Still strongly covering the lower half of the round buttons.
+@@ -103,20 +102,11 @@ function checkPixels(
+ describe.each([
+   ["light", lightTokens],
+   ["dark", darkTokens],
+-] as const)("chat header paper in %s mode without visible native blur", (_, palette) => {
+-  function renderWash(center: number, height: number, firstRow: number) {
+-    vi.mocked(useMobileTokens).mockReturnValueOnce(palette);
+-    blur.mockClear();
+-    const container = document.createElement("div");
+-    container.innerHTML = renderToStaticMarkup(
+-      <ChatHeaderFrost buttonCenter={center} height={height} />,
+-    );
++] as const)("chat header frost in %s mode without visible native blur", (_, palette) => {
++  function readStops(container: HTMLElement) {
+     const svg = container.querySelector("svg")!;
+     const gradient = svg.querySelector("linearGradient")!;
+     expect(svg.previousElementSibling?.getAttribute("data-testid")).toBe("native-blur");
+-    expect(svg.parentElement?.dataset.height).toBe(String(height));
+-    expect(svg.parentElement?.dataset.pointer).toBe("none");
+-    expect(svg.getAttribute("height")).toBe(String(height));
+     expect(gradient.getAttribute("y1")).toBe("0");
+     expect(gradient.getAttribute("y2")).toBe("100%");
+     expect(svg.querySelector("rect")?.getAttribute("fill")).toBe(`url(#${gradient.id})`);
+@@ -134,29 +124,48 @@ describe.each([
+       offset,
+       opacity,
+     }));
++    return { wash, mask };
++  }
++
++  function renderWash(center: number, height: number, firstRow: number) {
++    vi.mocked(useMobileTokens).mockReturnValueOnce(palette);
++    blur.mockClear();
++    const container = document.createElement("div");
++    container.innerHTML = renderToStaticMarkup(
++      <ChatHeaderFrost buttonCenter={center} height={height} />,
++    );
++    const svg = container.querySelector("svg")!;
++    const host = svg.parentElement!;
++    expect(host.dataset.height).toBe(String(height));
++    expect(host.dataset.pointer).toBe("none");
++    expect(svg.getAttribute("height")).toBe(String(height));
++
++    const { wash, mask } = readStops(container);
+     expect(mask.map((s) => s.offset)).toEqual(wash.map((s) => s.offset));
+-    // Paper veil: solid (1.0) through buttonCenter, then fading. Native blur: top under 1.0.
+-    checkPixels(wash, center, height, firstRow, 1, true);
++    // Build 91: the chat header paints no white paper wash at all; the native blur carries the
++    // frost, strongest at the top and thinning to clear before the first message.
++    expect(wash.every((s) => s.opacity === 0)).toBe(true);
+     checkPixels(mask, center, height, firstRow, 0.95);
+-    expect(Math.max(...wash.map((s) => s.opacity))).toBe(1);
+     expect(Math.max(...mask.map((s) => s.opacity))).toBeLessThanOrEqual(0.95);
+-    expect(wash.every((s, i) => i === 0 || s.opacity <= wash[i - 1]!.opacity + 1e-9)).toBe(true);
+     expect(mask.every((s, i) => i === 0 || s.opacity <= mask[i - 1]!.opacity + 1e-9)).toBe(true);
+-    return wash;
++    return { wash, mask };
+   }
+ 
+   it.each([0, 20, 24, 43, 44, 59, 62, 70, 84])(
+-    "keeps the chat paper solid behind the controls and clears the first message at safe top %i",
++    "keeps the chat header free of paper wash and clears the first message at safe top %i",
+     (safeTop) => {
+       const layout = chatHeaderLayout({ safeTop, windowWidth: 390, floating: true });
+       const center = layout.buttonTop + CHAT_HEADER_BUTTON_SIZE / 2;
+       const height = layout.frostBottom;
+-      const wash = renderWash(center, height, layout.clearance);
++      const { wash, mask } = renderWash(center, height, layout.clearance);
+       const bottom = layout.buttonTop + CHAT_HEADER_BUTTON_SIZE;
+-      // Build 88: the round buttons sit over solid paper so text behind them never shows through.
+-      expect(sample(wash, height, center)).toBe(1);
+-      expect(sample(wash, height, bottom)).toBeGreaterThan(0.5);
+-      expect(sample(wash, height, bottom)).toBeLessThanOrEqual(1);
++      // Build 91: no white pad behind the messages, and no wash under the round capsules either.
++      expect(Math.max(...wash.map((s) => s.opacity))).toBe(0);
++      expect(sample(wash, height, center)).toBe(0);
++      expect(sample(wash, height, bottom)).toBe(0);
++      // The native blur still covers the controls and thins below them.
++      expect(sample(mask, height, center)).toBeLessThan(sample(mask, height, 0));
++      expect(sample(mask, height, center)).toBeGreaterThan(0);
+     },
+   );
+ 
+@@ -173,4 +182,21 @@ describe.each([
+     const safeTop = 62;
+     renderWash(safeTop + 2 + CHAT_HEADER_BUTTON_SIZE / 2, safeTop + 52, safeTop + 54);
+   });
++
++  it("keeps the solid settings header's paper wash through the controls", () => {
++    const layout = chatHeaderLayout({ safeTop: 44, windowWidth: 390, floating: true });
++    const center = layout.buttonTop + CHAT_HEADER_BUTTON_SIZE / 2;
++    const height = layout.frostBottom;
++    vi.mocked(useMobileTokens).mockReturnValueOnce(palette);
++    blur.mockClear();
++    const container = document.createElement("div");
++    container.innerHTML = renderToStaticMarkup(
++      <ChatHeaderFrost buttonCenter={center} height={height} solid />,
++    );
++    const { wash } = readStops(container);
++    // Settings keep Build 74/88's solid paper through the controls' midline, then fade clear.
++    expect(wash[0]!.offset).toBe(0);
++    expect(wash[0]!.opacity).toBe(1);
++    checkPixels(wash, center, height, layout.clearance, 1, true);
++  });
+ });
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.tsx b/apps/mobile/components/thread/header/chat-header-frost.tsx
+index e1d8a9a3c..ac6fcb47c 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.tsx
+@@ -6,7 +6,7 @@ import { useMobileTokens } from "../../../lib/native/native";
+ import { NativeHeaderBlur } from "../../../lib/native/native-transcript";
+ 
+ /** Native blur strength at the top, thinning smoothly to nothing at the header's foot. */
+-const TOP_BLUR = 0.9;
++const TOP_BLUR = 0.65;
+ 
+ function smooth(t: number) {
+   return t * t * (3 - 2 * t);
+@@ -29,31 +29,30 @@ function solidHeaderFrostStops(buttonCenter: number, height: number) {
+   return stops;
+ }
+ 
+-// Build 88: the chat header's paper is solid through the controls (IMG_3973) so a long table or
+-// text pushed under ☰ / 🔍 验模员 / 土 never shows through the buttons; from the controls' midline
+-// down it fades smoothly to clear before the first message. Native blur keeps its softer
+-// progressive falloff through the controls.
+-function chatHeaderFrostStops(buttonCenter: number, height: number) {
++// Build 91: the chat header is light frosted glass again (IMG_4021, chosen option 1). Build 88's
++// opaque paper wash painted out the channel title's side gaps, so the chat has no white wash at
++// all (wash 0): only the native progressive blur, strongest at the top and thinning to clear at
++// the header's foot. The messages behind stay readable while the floating glass capsules remain
++// distinct.
++function chatHeaderFrostStops() {
+   const steps = 24;
+-  const shoulder = Math.min(0.96, Math.max(0.05, buttonCenter / height));
+-  const stops = [{ offset: 0, blur: TOP_BLUR, wash: 1 }];
++  const stops = [];
+   for (let i = 0; i <= steps; i++) {
+     const t = i / steps;
+-    const offset = shoulder + (1 - shoulder) * t;
+     stops.push({
+-      offset,
+-      blur: TOP_BLUR * (1 - (0.25 + 0.75 * t) ** 1.2),
+-      wash: fade(t ** 2.5),
++      offset: t,
++      blur: TOP_BLUR * (1 - t ** 1.5),
++      wash: 0,
+     });
+   }
+   return stops;
+ }
+ 
+-// Settings pages keep a solid paper header (Build 74); chat now does too through the controls
+-// (Build 88) and fades out smoothly below them. `solid` keeps settings' full-height wash.
++// Settings pages keep a solid paper header (Build 74); the chat header is light progressive frost
++// (Build 91) with no paper wash. `solid` keeps settings' full-height wash.
+ function headerFrostStops(buttonCenter: number, height: number, solid = false) {
+   if (solid) return solidHeaderFrostStops(buttonCenter, height);
+-  return chatHeaderFrostStops(buttonCenter, height);
++  return chatHeaderFrostStops();
+ }
+ 
+ export const ChatHeaderFrost = memo(function ChatHeaderFrost({
+diff --git a/apps/mobile/components/thread/pending-task-decision.test.ts b/apps/mobile/components/thread/pending-task-decision.test.ts
+new file mode 100644
+index 000000000..88966c488
+--- /dev/null
++++ b/apps/mobile/components/thread/pending-task-decision.test.ts
+@@ -0,0 +1,105 @@
++import type { MessageBlock } from "@rakazo/contracts";
++import { describe, expect, it } from "vitest";
++import type { MobileMessage } from "../../lib/api/mobile-types";
++import { pendingTaskDecision, threadTasksBadgeCount } from "./pending-task-decision";
++
++function botMessage(id: string, blocks: MessageBlock[]): MobileMessage {
++  return { id, role: "bot", blocks } as MobileMessage;
++}
++
++const quizSheet: MessageBlock = {
++  kind: "choice",
++  question:
++    "模拟题：拔管后 20 分钟，出现吸气性喘鸣、三凹征，SpO₂ 从 97% 降到 90%。最合适的处理是？",
++  options: [],
++  questions: [
++    {
++      id: "q1",
++      question: "最合适的处理是？",
++      options: [
++        { id: "q1o1", letter: "A", label: "继续观察" },
++        { id: "q1o2", letter: "B", label: "立即重新插管" },
++      ],
++    },
++  ],
++};
++
++const fixedChoice: MessageBlock = {
++  kind: "choice",
++  question: "主人这个「好」是同意哪几件？",
++  options: [
++    { id: "o1", letter: "A", label: "第一件" },
++    { id: "o2", letter: "B", label: "第二件" },
++  ],
++};
++
++const pendingAsk = { kind: "ask", text: "要现在发布吗？" } as MessageBlock;
++
++describe("pendingTaskDecision (Build 91 quiz guard)", () => {
++  it("does not count an answered quiz sheet whose questions[] hold the quiz and options[] is empty", () => {
++    const messages = [botMessage("m-quiz", [quizSheet])];
++    const decision = pendingTaskDecision(messages, new Set());
++    expect(decision).toBeNull();
++    // The Tasks tab badge adds nothing for the quiz sheet.
++    expect(threadTasksBadgeCount(decision, 0, false)).toBe(0);
++  });
++
++  it("still counts a fixed single-choice card with options[] and no questions[]", () => {
++    const messages = [botMessage("m-choice", [fixedChoice])];
++    const decision = pendingTaskDecision(messages, new Set());
++    expect(decision).toEqual({
++      messageId: "m-choice",
++      question: "主人这个「好」是同意哪几件？",
++    });
++    expect(threadTasksBadgeCount(decision, 0, false)).toBe(1);
++  });
++
++  it("excludes a choice card that carries questions[] even when it also lists options[]", () => {
++    const mixed: MessageBlock = {
++      kind: "choice",
++      question: "模拟题",
++      options: [{ id: "o1", letter: "A", label: "A" }],
++      questions: [
++        {
++          id: "q1",
++          question: "哪项正确？",
++          options: [{ id: "q1o1", letter: "A", label: "A" }],
++        },
++      ],
++    };
++    expect(pendingTaskDecision([botMessage("m-mixed", [mixed])], new Set())).toBeNull();
++  });
++
++  it("skips an answered or submitted choice card", () => {
++    const answered: MessageBlock = { ...fixedChoice, answerId: "o2" };
++    const submitted: MessageBlock = { ...fixedChoice, submitted: true };
++    expect(pendingTaskDecision([botMessage("m-a", [answered])], new Set())).toBeNull();
++    expect(pendingTaskDecision([botMessage("m-s", [submitted])], new Set())).toBeNull();
++  });
++
++  it("keeps the newest answerable ask ahead of an older quiz sheet", () => {
++    const messages = [botMessage("m-ask", [pendingAsk]), botMessage("m-quiz", [quizSheet])];
++    expect(pendingTaskDecision(messages, new Set(["m-ask"]))).toEqual({
++      messageId: "m-ask",
++      question: "要现在发布吗？",
++    });
++    expect(pendingTaskDecision(messages, new Set())).toBeNull();
++  });
++
++  it("returns null in read-only threads", () => {
++    expect(
++      pendingTaskDecision([botMessage("m-choice", [fixedChoice])], new Set(), true),
++    ).toBeNull();
++  });
++});
++
++describe("threadTasksBadgeCount (Build 91)", () => {
++  it("adds open tasks, one waiting decision and a lone working bot", () => {
++    const decision = { messageId: "m-choice", question: "选哪个？" };
++    expect(threadTasksBadgeCount(null, 0, false)).toBe(0);
++    expect(threadTasksBadgeCount(decision, 0, false)).toBe(1);
++    expect(threadTasksBadgeCount(decision, 2, false)).toBe(3);
++    expect(threadTasksBadgeCount(null, 0, true)).toBe(1);
++    expect(threadTasksBadgeCount(null, 1, true)).toBe(1);
++  });
++});
+diff --git a/apps/mobile/components/thread/pending-task-decision.ts b/apps/mobile/components/thread/pending-task-decision.ts
+new file mode 100644
+index 000000000..c5f415b34
+--- /dev/null
++++ b/apps/mobile/components/thread/pending-task-decision.ts
+@@ -0,0 +1,48 @@
++import { isPendingAskBlock } from "@rakazo/core";
++import type { MobileMessage } from "../../lib/api/mobile-types";
++import type { PendingTaskDecision } from "./thread-tasks-pane";
++
++/**
++ * The newest decision the thread's Tasks tab (and its badge) waits on: a pending ask whose run
++ * can take an answer, or a fixed single-choice card the user has not answered yet.
++ *
++ * Build 91: quizzes reuse `choice` blocks with their questions in `questions[]` and an empty
++ * `options[]`, and the server never writes `submitted: true` back after the answer is sent. They
++ * are not a pending decision: only a card with fixed `options` and no `questions[]` counts,
++ * matching `pendingAskItemKeys` in thread-screen.
++ */
++export function pendingTaskDecision(
++  messages: readonly MobileMessage[],
++  answerableIds: ReadonlySet<string>,
++  readOnly = false,
++): PendingTaskDecision | null {
++  if (readOnly) return null;
++  for (let idx = messages.length - 1; idx >= 0; idx -= 1) {
++    const msg = messages[idx];
++    if (msg?.role !== "bot") continue;
++    for (const block of msg.blocks) {
++      if (block.kind === "ask" && answerableIds.has(msg.id) && isPendingAskBlock(block)) {
++        return { messageId: msg.id, question: block.text };
++      }
++      if (
++        block.kind === "choice" &&
++        !block.questions?.length &&
++        block.options?.length &&
++        !block.answerId &&
++        !block.submitted
++      ) {
++        return { messageId: msg.id, question: block.question };
++      }
++    }
++  }
++  return null;
++}
++
++/** The Tasks tab's badge: open ledger tasks, one waiting decision, or a working bot alone. */
++export function threadTasksBadgeCount(
++  pendingDecision: PendingTaskDecision | null,
++  openTasks: number,
++  botWorking: boolean,
++): number {
++  return openTasks + (pendingDecision ? 1 : 0) + (botWorking && openTasks === 0 ? 1 : 0);
++}
+diff --git a/apps/mobile/components/thread/thread-screen.tsx b/apps/mobile/components/thread/thread-screen.tsx
+index 7dc669f98..009b0f49c 100644
+--- a/apps/mobile/components/thread/thread-screen.tsx
++++ b/apps/mobile/components/thread/thread-screen.tsx
+@@ -205,6 +205,7 @@ import { FailedSendBubble } from "./failed-send-bubble";
+ import { ChatHeaderBar } from "./header/chat-header-bar";
+ import { createThreadHeaderStyles } from "./header/thread-header-styles";
+ import { HistoryWorkspace } from "./history-bar-controls";
++import { pendingTaskDecision, threadTasksBadgeCount } from "./pending-task-decision";
+ import { QuickReplyPills } from "./quick-reply-pills";
+ import { QuoteSheet } from "./quote-sheet";
+ import { replyWaitTarget } from "./reply-wait";
+@@ -1662,26 +1663,15 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
+     locale,
+     threadKey,
+   ]);
+-  const pendingDecision = useMemo<PendingTaskDecision | null>(() => {
+-    if (readOnly) return null;
+-    for (let idx = visibleMessages.length - 1; idx >= 0; idx -= 1) {
+-      const msg = visibleMessages[idx];
+-      if (msg?.role !== "bot") continue;
+-      for (const block of msg.blocks) {
+-        if (block.kind === "ask" && answerableIds.has(msg.id) && isPendingAskBlock(block)) {
+-          return { messageId: msg.id, question: block.text };
+-        }
+-        if (block.kind === "choice" && !block.answerId && !block.submitted) {
+-          return { messageId: msg.id, question: block.question };
+-        }
+-      }
+-    }
+-    return null;
+-  }, [answerableIds, readOnly, visibleMessages]);
+-  const tasksBadgeCount =
+-    ledgerOpenCount(runningTasks) +
+-    (pendingDecision ? 1 : 0) +
+-    (!inGroup && botWorking && ledgerOpenCount(runningTasks) === 0 ? 1 : 0);
++  const pendingDecision = useMemo<PendingTaskDecision | null>(
++    () => pendingTaskDecision(visibleMessages, answerableIds, readOnly),
++    [answerableIds, readOnly, visibleMessages],
++  );
++  const tasksBadgeCount = threadTasksBadgeCount(
++    pendingDecision,
++    ledgerOpenCount(runningTasks),
++    !inGroup && botWorking,
++  );
+   useEffect(() => {
+     if (activePinnedPageId && !pinnedPages.some((p) => p.id === activePinnedPageId)) {
+       setWorkspaceTab("make");
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 8e093ed04..94024f100 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.16");
+-    expect(app.ios.buildNumber).toBe("90");
++    expect(app.version).toBe("1.1.17");
++    expect(app.ios.buildNumber).toBe("91");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(

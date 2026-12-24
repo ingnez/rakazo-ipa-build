@@ -2829,7 +2829,7 @@ grep -q 'bot-look-tint-' apps/mobile/components/bots/bot-look-picker.tsx
 
 # Stage 41 static checks (Build 28): IMG_3547 Settings pixel alignment, Light/Dark dual-theme tokens, DuetSwitch, CJK reset duration, 20x20 curved stems, bubble-following default voice disc, and 260 original monoline creatures (340 total drawings).
 ! grep -q 'storeUpdateAvailable' 'apps/mobile/app/(settings)/account.tsx'
-grep -q 'settingsPageBackground: "#F6F5F1"' packages/ui-tokens/src/index.ts
+grep -q 'settingsPageBackground: "#F5F4ED"' packages/ui-tokens/src/index.ts
 grep -q 'settingsSwitchOnTrack: "#1A1A1A"' packages/ui-tokens/src/index.ts
 grep -q 'userPeachBubble: "#F3CCBC"' packages/ui-tokens/src/index.ts
 grep -q 'stemChannelStroke: "#2E9B4E"' packages/ui-tokens/src/index.ts

@@ -1,0 +1,520 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index db4458ccb..5b167b94f 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.19",
++    "version": "1.1.20",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "93",
++      "buildNumber": "94",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/app/(settings)/appearance.tsx b/apps/mobile/app/(settings)/appearance.tsx
+index 875608a70..bed385a29 100644
+--- a/apps/mobile/app/(settings)/appearance.tsx
++++ b/apps/mobile/app/(settings)/appearance.tsx
+@@ -126,8 +126,8 @@ export default function ChatAppearanceSettings() {
+         style={[styles.preview, { backgroundColor: tokens.background }]}
+         testID="chat-appearance-preview"
+       >
+-        {/* Build 93: a bot's words drop their grey bubble and sit straight on the paper, as in the chat. */}
+-        <View style={[styles.botBubble, { backgroundColor: "transparent", maxWidth: bubbleShare }]}>
++        {/* Build 98: a bot's words sit in a light refined frame (card paper with a hairline border), as in the chat. */}
++        <View style={[styles.botBubble, { backgroundColor: tokens.card, maxWidth: bubbleShare }]}>
+           <Text
+             style={[
+               styles.previewText,
+@@ -591,7 +591,10 @@ function createStyles() {
+       alignSelf: "flex-start",
+       borderRadius: 16,
+       borderCurve: "continuous",
+-      paddingVertical: 8,
++      borderWidth: StyleSheet.hairlineWidth,
++      borderColor: tokens.border,
++      paddingHorizontal: 14,
++      paddingVertical: 10,
+     },
+     userBubble: {
+       alignSelf: "flex-end",
+diff --git a/apps/mobile/components/messages/message-caption.tsx b/apps/mobile/components/messages/message-caption.tsx
+index eb2b7a624..b83b4eb41 100644
+--- a/apps/mobile/components/messages/message-caption.tsx
++++ b/apps/mobile/components/messages/message-caption.tsx
+@@ -56,9 +56,9 @@ export function MessageCaption({
+         playKey={messageId ? `${messageId}:${id}` : id}
+         appearance={colorScheme}
+         accessibilityLabel={alt ?? id}
+-        // Build 93: the drawing sits straight on the canvas (no bubble behind it), so its paper
+-        // reads the page colour, and its 84 pt frame's empty top and bottom are folded in so the
+-        // sketch sits close to the words around it.
++        // Build 98: the drawing sits on the assistant's light frame, so its paper reads the card
++        // colour, and its 84 pt frame's empty top and bottom stay folded in so the sketch sits
++        // close to the words around it.
+         style={{ alignSelf: "flex-start", marginVertical: -10 }}
+       />
+     ),
+@@ -110,7 +110,7 @@ export function MessageCaption({
+     </ChatUINative.ChatMarkdown>
+   );
+   return DrawingProvider ? (
+-    <DrawingSurfaceContext.Provider value={tokens.background}>
++    <DrawingSurfaceContext.Provider value={tokens.card}>
+       <DrawingProvider value={renderInlineDrawing}>{markdown}</DrawingProvider>
+     </DrawingSurfaceContext.Provider>
+   ) : (
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.test.tsx b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+index 4b50751a1..de7e97737 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.test.tsx
+@@ -214,7 +214,23 @@ vi.mock("../../../lib/native/native", () => ({
+   useResolvedAppearance: () => "light",
+ }));
+ vi.mock("../../native/glass-surface", () => ({
+-  GlassSurface: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
++  GlassSurface: ({
++    children,
++    variant,
++    fallbackStyle,
++  }: {
++    children?: ReactNode;
++    variant?: string;
++    fallbackStyle?: unknown;
++  }) =>
++    createElement(
++      "div",
++      {
++        "data-glass-variant": variant ?? "regular",
++        "data-glass-fallback": JSON.stringify(fallbackStyle ?? null),
++      },
++      children,
++    ),
+ }));
+ vi.mock("../../native/native-symbol", () => ({
+   NativeSymbol: ({ ios }: { ios: string }) => createElement("span", { "data-symbol": ios }),
+@@ -284,18 +300,18 @@ describe("ChatHeaderBar Duet shell", () => {
+       for (const status of [false, true]) {
+         const layout = chatHeaderLayout({ safeTop, windowWidth: 440, floating: true, status });
+         const { top, max, end } = frostBounds(renderBar({ safeTop, layout }));
+-        // Build 93: a soft page-colour wash at the top (0.72) that thins monotonically to nothing
++        // Build 98: a dense page-colour wash at the top (0.95) that thins monotonically to nothing
+         // at the foot, so scrolled text stays out of the round capsules.
+-        expect(top).toBeGreaterThanOrEqual(0.65);
+-        expect(top).toBeLessThanOrEqual(0.8);
++        expect(top).toBeGreaterThanOrEqual(0.94);
++        expect(top).toBeLessThanOrEqual(0.95);
+         expect(max).toBeCloseTo(top, 5);
+         expect(end).toBe(layout.frostBottom);
+         expect(end).toBeGreaterThan(layout.avatarBottom);
+         expect(end).toBeLessThan(layout.clearance);
+       }
+       const workspace = frostBounds(renderBar({ safeTop, workspaceTitle: "Tasks" }));
+-      expect(workspace.top).toBeGreaterThanOrEqual(0.65);
+-      expect(workspace.top).toBeLessThanOrEqual(0.8);
++      expect(workspace.top).toBeGreaterThanOrEqual(0.94);
++      expect(workspace.top).toBeLessThanOrEqual(0.95);
+       expect(workspace.max).toBeCloseTo(workspace.top, 5);
+       expect(workspace.end).toBeLessThan(safeTop + 54);
+     },
+@@ -334,6 +350,28 @@ describe("ChatHeaderBar Duet shell", () => {
+     expect(mocks.push).toHaveBeenCalledWith("/account");
+   });
+ 
++  it("draws every chat header control on regular glass with a dense fallback", () => {
++    queryClient.setQueryData(rpcQuery("me").queryKey, {
++      userId: "u1",
++      name: "Iris",
++      email: "iris@example.test",
++    } as never);
++    const chatView = renderBar({ onOpenDrawer: vi.fn() });
++    const chatGlass = [...chatView.querySelectorAll("[data-glass-variant]")];
++    expect(chatGlass.length).toBeGreaterThanOrEqual(2);
++    for (const glass of chatGlass) {
++      expect(glass.getAttribute("data-glass-variant")).toBe("regular");
++      expect(glass.getAttribute("data-glass-fallback")).toContain("rgba(255, 255, 255, 0.9)");
++    }
++    const workspaceView = renderBar({ workspaceTitle: "Tasks", onShowWorkspace: vi.fn() });
++    const workspaceGlass = [...workspaceView.querySelectorAll("[data-glass-variant]")];
++    expect(workspaceGlass.length).toBeGreaterThanOrEqual(2);
++    for (const glass of workspaceGlass) {
++      expect(glass.getAttribute("data-glass-variant")).toBe("regular");
++      expect(glass.getAttribute("data-glass-fallback")).toContain("rgba(255, 255, 255, 0.9)");
++    }
++  });
++
+   it("shows the other-channel active task count badge on the drawer button without ring-ifying this chat", () => {
+     mocks.titleBot = { id: "bot-main", name: "小猪包", color: "#C66A4B", isMain: true };
+     mocks.route.params = { botId: "bot-main", name: "小猪包" };
+diff --git a/apps/mobile/components/thread/header/chat-header-bar.tsx b/apps/mobile/components/thread/header/chat-header-bar.tsx
+index 197da127c..fe676e914 100644
+--- a/apps/mobile/components/thread/header/chat-header-bar.tsx
++++ b/apps/mobile/components/thread/header/chat-header-bar.tsx
+@@ -459,11 +459,11 @@ export function ChatHeaderBar({
+       style={({ pressed }) => [barStyles.drawerButtonWrap, { opacity: pressed ? 0.68 : 1 }]}
+     >
+       <GlassSurface
+-        variant="clear"
++        variant="regular"
+         shape="circle"
+         style={barStyles.drawerCircle}
+         fallbackStyle={{
+-          backgroundColor: translucentColor(tokens.glassFill, 0.48),
++          backgroundColor: translucentColor(tokens.glassFill, 0.9),
+           borderWidth: StyleSheet.hairlineWidth,
+           borderColor: tokens.glassStroke,
+         }}
+@@ -505,11 +505,11 @@ export function ChatHeaderBar({
+       ]}
+     >
+       <GlassSurface
+-        variant="clear"
++        variant="regular"
+         shape="circle"
+         style={barStyles.userInitialBadge}
+         fallbackStyle={{
+-          backgroundColor: translucentColor(tokens.glassFill, 0.48),
++          backgroundColor: translucentColor(tokens.glassFill, 0.9),
+           borderColor: tokens.glassStroke,
+           borderWidth: 0.5,
+         }}
+@@ -593,11 +593,11 @@ export function ChatHeaderBar({
+               style={({ pressed }) => [barStyles.drawerButtonWrap, { opacity: pressed ? 0.68 : 1 }]}
+             >
+               <GlassSurface
+-                variant="clear"
++                variant="regular"
+                 shape="circle"
+                 style={barStyles.drawerCircle}
+                 fallbackStyle={{
+-                  backgroundColor: translucentColor(tokens.glassFill, 0.48),
++                  backgroundColor: translucentColor(tokens.glassFill, 0.9),
+                   borderWidth: StyleSheet.hairlineWidth,
+                   borderColor: tokens.glassStroke,
+                 }}
+@@ -686,11 +686,11 @@ export function ChatHeaderBar({
+             </Pressable>
+           ) : compactWorkspace && onShowWorkspace ? (
+             <GlassSurface
+-              variant="clear"
++              variant="regular"
+               shape="capsule"
+               style={[barStyles.rightCapsule, barStyles.rightCapsuleFluid]}
+               fallbackStyle={{
+-                backgroundColor: translucentColor(tokens.glassFill, 0.48),
++                backgroundColor: translucentColor(tokens.glassFill, 0.9),
+                 borderWidth: StyleSheet.hairlineWidth,
+                 borderColor: tokens.glassStroke,
+               }}
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.test.tsx b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+index 0eedba303..a81ff162a 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.test.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.test.tsx
+@@ -71,11 +71,11 @@ function checkPixels(
+     // Still strongly covering the lower half of the round buttons.
+     expect(sample(stops, height, center + (height - center) * 0.25)).toBeGreaterThan(0.5);
+   } else {
+-    // Native blur stays a true progressive frost: never an opaque cover.
++    // The veil is strongest at the top and still a progressive frost: it thins monotonically and
++    // clears before the first message.
+     expect(top).toBeGreaterThanOrEqual(0.55);
+     expect(top).toBeLessThanOrEqual(maxTop);
+-    expect(top).toBeLessThan(1);
+-    // Below the controls' midline the veil is thinning and clears before the first message.
++    // The wash never becomes an opaque cover; the native blur may start at full strength.
+     expect(sample(stops, height, center)).toBeLessThan(top);
+     expect(sample(stops, height, center)).toBeGreaterThanOrEqual(0.15);
+   }
+@@ -142,15 +142,15 @@ describe.each([
+ 
+     const { wash, mask } = readStops(container);
+     expect(mask.map((s) => s.offset)).toEqual(wash.map((s) => s.offset));
+-    // Build 93: a soft page-colour wash starts at 0.72 at the top, thins monotonically and clears
+-    // at the header's foot; the native blur still carries the progressive frost behind it.
++    // Build 98: a dense page-colour wash starts at 0.95 at the top, thins monotonically and clears
++    // at the header's foot; the native blur starts at full strength behind it.
+     expect(wash[0]!.offset).toBe(0);
+-    expect(wash[0]!.opacity).toBeGreaterThanOrEqual(0.65);
+-    expect(wash[0]!.opacity).toBeLessThanOrEqual(0.8);
++    expect(wash[0]!.opacity).toBeGreaterThanOrEqual(0.9);
++    expect(wash[0]!.opacity).toBeLessThanOrEqual(0.95);
+     expect(wash.at(-1)).toEqual({ offset: 1, opacity: 0 });
+     expect(wash.every((s, i) => i === 0 || s.opacity <= wash[i - 1]!.opacity + 1e-9)).toBe(true);
+-    checkPixels(mask, center, height, firstRow, 0.95);
+-    expect(Math.max(...mask.map((s) => s.opacity))).toBeLessThanOrEqual(0.95);
++    checkPixels(mask, center, height, firstRow, 1);
++    expect(Math.max(...mask.map((s) => s.opacity))).toBeLessThanOrEqual(1);
+     expect(mask.every((s, i) => i === 0 || s.opacity <= mask[i - 1]!.opacity + 1e-9)).toBe(true);
+     return { wash, mask };
+   }
+@@ -164,10 +164,10 @@ describe.each([
+       const { wash, mask } = renderWash(center, height, layout.clearance);
+       const bottom = layout.buttonTop + CHAT_HEADER_BUTTON_SIZE;
+       const top = sample(wash, height, 0);
+-      // Build 93: the soft wash keeps the round capsules readable over scrolled text (0.65-0.80 at
++      // Build 98: the dense soft wash keeps the round capsules readable over scrolled text (0.95 at
+       // the top), thins below their midline and reaches zero by the header's foot.
+-      expect(Math.max(...wash.map((s) => s.opacity))).toBeGreaterThanOrEqual(0.65);
+-      expect(Math.max(...wash.map((s) => s.opacity))).toBeLessThanOrEqual(0.8);
++      expect(Math.max(...wash.map((s) => s.opacity))).toBeGreaterThanOrEqual(0.9);
++      expect(Math.max(...wash.map((s) => s.opacity))).toBeLessThanOrEqual(0.95);
+       expect(sample(wash, height, center)).toBeGreaterThan(0.15);
+       expect(sample(wash, height, center)).toBeLessThan(top);
+       expect(sample(wash, height, bottom)).toBeLessThan(sample(wash, height, center));
+diff --git a/apps/mobile/components/thread/header/chat-header-frost.tsx b/apps/mobile/components/thread/header/chat-header-frost.tsx
+index 6e21e61fa..a2197ba64 100644
+--- a/apps/mobile/components/thread/header/chat-header-frost.tsx
++++ b/apps/mobile/components/thread/header/chat-header-frost.tsx
+@@ -6,9 +6,9 @@ import { useMobileTokens } from "../../../lib/native/native";
+ import { NativeHeaderBlur } from "../../../lib/native/native-transcript";
+ 
+ /** Native blur strength at the top, thinning smoothly to nothing at the header's foot. */
+-const TOP_BLUR = 0.85;
+-/** Build 93: the soft page-colour wash at the header's top (Build 88 was 1, Build 91 was 0). */
+-const TOP_WASH = 0.72;
++const TOP_BLUR = 1.0;
++/** Build 98: the soft page-colour wash at the header's top (Build 93 was 0.72, Build 88 was 1). */
++const TOP_WASH = 0.95;
+ 
+ function smooth(t: number) {
+   return t * t * (3 - 2 * t);
+@@ -31,11 +31,9 @@ function solidHeaderFrostStops(buttonCenter: number, height: number) {
+   return stops;
+ }
+ 
+-// Build 93: the middle ground between Build 88's opaque paper wall (wash 1, IMG_3973) and Build
+-// 91's clear glass (wash 0, IMG_4025): a soft wash in the page colour starts at 0.72 at the top,
+-// passes 0.50 around offset 0.55 (the round capsules' midline) and thins to nothing at the header's
+-// foot, so scrolled text no longer breaks through the three round buttons while the header still
+-// melts into the canvas.
++// Build 98: the chat header carries a high-concentration wash in the page colour at the top (0.95)
++// with full native blur (1.0), fading smoothly along t**1.8 to nothing at the header's foot, so
++// scrolled text never shows through the round buttons while the header still melts into the canvas.
+ function chatHeaderFrostStops() {
+   const steps = 24;
+   const stops = [];
+@@ -44,14 +42,14 @@ function chatHeaderFrostStops() {
+     stops.push({
+       offset: t,
+       blur: TOP_BLUR * (1 - t ** 1.5),
+-      wash: TOP_WASH * (1 - t * t),
++      wash: TOP_WASH * (1 - t ** 1.8),
+     });
+   }
+   return stops;
+ }
+ 
+-// Settings pages keep a solid paper header (Build 74); the chat header is the soft frosted wash
+-// (Build 93) that clears at its foot. `solid` keeps settings' full-height wash.
++// Settings pages keep a solid paper header (Build 74); the chat header is the high soft frosted
++// wash (Build 98) that clears at its foot. `solid` keeps settings' full-height wash.
+ function headerFrostStops(buttonCenter: number, height: number, solid = false) {
+   if (solid) return solidHeaderFrostStops(buttonCenter, height);
+   return chatHeaderFrostStops();
+diff --git a/apps/mobile/components/thread/header/chat-header-hero.tsx b/apps/mobile/components/thread/header/chat-header-hero.tsx
+index 4ba7bc1f7..c76cf3715 100644
+--- a/apps/mobile/components/thread/header/chat-header-hero.tsx
++++ b/apps/mobile/components/thread/header/chat-header-hero.tsx
+@@ -253,11 +253,11 @@ export function ChatHeaderHero({
+             style={{ maxWidth: layout.pillMaxWidth }}
+           >
+             <GlassSurface
+-              variant="clear"
++              variant="regular"
+               style={styles.channelCapsule}
+               fallbackStyle={[
+                 styles.titleCapsuleFill,
+-                { backgroundColor: translucentColor(tokens.glassFill, 0.48) },
++                { backgroundColor: translucentColor(tokens.glassFill, 0.9) },
+               ]}
+             >
+               <View style={heroStyles.topicBadgeWrap}>
+diff --git a/apps/mobile/components/thread/message-bubble.tsx b/apps/mobile/components/thread/message-bubble.tsx
+index d38e35193..3c60fff24 100644
+--- a/apps/mobile/components/thread/message-bubble.tsx
++++ b/apps/mobile/components/thread/message-bubble.tsx
+@@ -31,7 +31,7 @@ import {
+   useState,
+ } from "react";
+ import type { PressableProps, TextProps, ViewStyle } from "react-native";
+-import { Alert, Animated, Pressable, Text, View } from "react-native";
++import { Alert, Animated, Pressable, StyleSheet, Text, View } from "react-native";
+ import { useReducedMotion } from "react-native-reanimated";
+ import { useChatAccent } from "../../lib/channels/chat-accent-context";
+ import type { MobileBot, MobileMessage, MobileSnapshot } from "../../lib/api/mobile-types";
+@@ -946,12 +946,14 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
+     const bubbleStyle = {
+       maxWidth: "100%",
+       borderRadius: 20,
+-      // Build 93: a bot's words sit straight on the canvas, like Claude's own app; only the
+-      // person's own bubble (and their caption over an image) keeps a fill.
+-      backgroundColor: outgoing ? tokens.chatUser : "transparent",
+-      ...(outgoing && tokens.chatUserOutline),
+-      paddingHorizontal: outgoing ? 14 : 0,
+-      paddingVertical: 12,
++      // Build 98: a bot's words sit in a light refined frame (white paper in light mode, warm
++      // charcoal card in dark mode) with a hairline border; the person's own bubble keeps its fill.
++      backgroundColor: outgoing ? tokens.chatUser : tokens.card,
++      ...(outgoing
++        ? tokens.chatUserOutline
++        : { borderWidth: StyleSheet.hairlineWidth, borderColor: tokens.border }),
++      paddingHorizontal: 14,
++      paddingVertical: 10,
+       gap: 8,
+     } as const;
+     // A message that carries nothing but files wears no bubble: the reference app draws those
+@@ -1448,9 +1450,11 @@ const MessageTextCard = memo(function MessageTextCard({
+                   flexShrink: 1,
+                   minWidth: 0,
+                   maxWidth: "100%",
+-                  backgroundColor: "transparent",
+-                  paddingHorizontal: 0,
+-                  paddingVertical: 4,
++                  backgroundColor: tokens.card,
++                  borderWidth: StyleSheet.hairlineWidth,
++                  borderColor: tokens.border,
++                  paddingHorizontal: 14,
++                  paddingVertical: 8,
+                   borderRadius: 20,
+                   borderCurve: "continuous",
+                   borderTopLeftRadius: isFirst ? 20 : 8,
+@@ -1527,17 +1531,19 @@ const MessageTextCard = memo(function MessageTextCard({
+         flexShrink: 1,
+         minWidth: 0,
+         maxWidth: "100%",
+-        // Build 93: received words drop their grey bubble and sit on the page itself, flush with
+-        // the cards under them; only the person's own send keeps the filled bubble.
+-        backgroundColor: outgoing ? tokens.chatUser : "transparent",
+-        ...(outgoing && tokens.chatUserOutline),
+-        paddingHorizontal: outgoing ? 14 : 0,
+-        paddingVertical: direct ? 8 : 12,
++        // Build 98: received words wear a light refined frame — card paper with a hairline border
++        // — so the faint bubble reads cleanly without Build 92's heavy grey fill.
++        backgroundColor: outgoing ? tokens.chatUser : tokens.card,
++        ...(outgoing
++          ? tokens.chatUserOutline
++          : { borderWidth: StyleSheet.hairlineWidth, borderColor: tokens.border }),
++        paddingHorizontal: 14,
++        paddingVertical: direct ? 8 : 10,
+         borderRadius: 20,
+         borderCurve: "continuous",
+       }}
+     >
+-      {reveal ? <ReplyFill color={outgoing ? tokens.chatUser : tokens.background} /> : null}
++      {reveal ? <ReplyFill color={outgoing ? tokens.chatUser : tokens.card} /> : null}
+       {speaker ? (
+         <Text
+           style={{
+diff --git a/apps/mobile/components/thread/thread-card-width.test.tsx b/apps/mobile/components/thread/thread-card-width.test.tsx
+index d72a92051..849fa4581 100644
+--- a/apps/mobile/components/thread/thread-card-width.test.tsx
++++ b/apps/mobile/components/thread/thread-card-width.test.tsx
+@@ -3,6 +3,7 @@
+ import { i18n } from "@lingui/core";
+ import type { FrontDeskTask, MessageBlock } from "@rakazo/contracts";
+ import { separateAskAnswers } from "@rakazo/core";
++import { lightTokens } from "@rakazo/ui-tokens";
+ import type { ComponentProps, ReactNode, Ref } from "react";
+ import { act, createContext } from "react";
+ import type { Root } from "react-dom/client";
+@@ -699,13 +700,15 @@ describe("thread cards", () => {
+         }
+       }
+       // The caption keeps its own bubble; the file wears its card, with no bubble around it.
+-      // Build 93: a bot's caption sits straight on the canvas, flush with the cards under it;
+-      // only the person's own caption keeps the filled bubble.
++      // Build 98: a bot's caption wears a light refined frame (card paper + hairline border),
++      // padded symmetrically like the person's own bubble.
+       expect(styleOf(outer.firstElementChild)).toMatchObject({
+         borderRadius: 20,
+-        paddingHorizontal: role === "user" ? 14 : 0,
+-        paddingVertical: 12,
+-        ...(role === "bot" ? { backgroundColor: "transparent" } : {}),
++        paddingHorizontal: 14,
++        paddingVertical: 10,
++        ...(role === "bot"
++          ? { backgroundColor: lightTokens.card, borderColor: lightTokens.border }
++          : {}),
+       });
+       const fileFrame = styleOf(outer.lastElementChild);
+       expect(fileFrame).not.toHaveProperty("borderRadius");
+@@ -932,8 +935,10 @@ describe("thread cards", () => {
+       const caption = styleOf(outer.firstElementChild);
+       expect(caption).toMatchObject({
+         borderRadius: 20,
+-        paddingHorizontal: role === "user" ? 14 : 0,
+-        ...(role === "bot" ? { backgroundColor: "transparent" } : {}),
++        paddingHorizontal: 14,
++        ...(role === "bot"
++          ? { backgroundColor: lightTokens.card, borderColor: lightTokens.border }
++          : {}),
+       });
+       expect(caption).not.toHaveProperty("width");
+       const card = styleOf(outer.lastElementChild);
+diff --git a/apps/mobile/components/thread/thread-sender-colors.test.tsx b/apps/mobile/components/thread/thread-sender-colors.test.tsx
+index 34edbb53f..22f87f160 100644
+--- a/apps/mobile/components/thread/thread-sender-colors.test.tsx
++++ b/apps/mobile/components/thread/thread-sender-colors.test.tsx
+@@ -27,7 +27,7 @@ vi.mock("react-native", () => ({
+   Linking: { openURL: vi.fn() },
+   Platform: { OS: "ios", select: (options: { ios?: unknown }) => options.ios },
+   Pressable: "button",
+-  StyleSheet: { create: <T,>(styles: T) => styles },
++  StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
+   Text: "span",
+   TextInput: "input",
+   View: "div",
+@@ -203,7 +203,7 @@ it.each(["text", "image"] as const)("keeps per-bot sender colours on %s messages
+     );
+     const senderColor = resolvePersonaColorDef(id, color).hex;
+     expect(html).toContain(`color:${senderColor}`);
+-    for (const surface of [chatPalette(darkTokens).muted, chatPalette(darkTokens).background]) {
++    for (const surface of [chatPalette(darkTokens).card, chatPalette(darkTokens).background]) {
+       expect(contrastRatio(senderColor, surface)).toBeGreaterThanOrEqual(3);
+     }
+     expect(html).toContain(">Sender</span>");
+@@ -313,14 +313,16 @@ it.each(["text", "image"] as const)(
+       );
+     const theirs = render("Ana");
+     expect(theirs).toContain(">Ana</span>");
+-    // Build 93: received words sit straight on the canvas (no grey bubble behind them).
+-    expect(theirs).toContain("background-color:transparent");
+-    expect(theirs).not.toContain(`background-color:${chatPalette(darkTokens).muted}`);
++    // Build 98: received words wear a light refined frame (card paper + hairline border) instead
++    // of Build 93's borderless canvas. In the warm charcoal dark palette card and muted share
++    // #30302E, so the frame is checked on card and border rather than against muted.
++    expect(theirs).toContain(`background-color:${chatPalette(darkTokens).card}`);
++    expect(theirs).not.toContain("background-color:transparent");
+     expect(theirs).not.toContain(`background-color:${darkTokens.chatUser}`);
++    expect(theirs).toContain(`border-color:${chatPalette(darkTokens).border}`);
+ 
+     const mine = render();
+     expect(mine).not.toContain("Ana");
+-    expect(mine).not.toContain(`background-color:${chatPalette(darkTokens).muted}`);
+     // An inline image of one's own carries no bubble at all.
+     if (kind === "text") expect(mine).toContain(`background-color:${darkTokens.chatUser}`);
+   },
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 8093747fa..96f11a03e 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.19");
+-    expect(app.ios.buildNumber).toBe("93");
++    expect(app.version).toBe("1.1.20");
++    expect(app.ios.buildNumber).toBe("94");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(

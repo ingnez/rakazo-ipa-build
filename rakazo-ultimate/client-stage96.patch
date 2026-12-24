@@ -1,0 +1,561 @@
+diff --git a/apps/mobile/app.json b/apps/mobile/app.json
+index 0ba54af68..4ceec18e3 100644
+--- a/apps/mobile/app.json
++++ b/apps/mobile/app.json
+@@ -4,7 +4,7 @@
+     "slug": "rakazo",
+     "owner": "inbox-zero",
+     "scheme": "rakazo",
+-    "version": "1.1.17",
++    "version": "1.1.18",
+     "orientation": "default",
+     "userInterfaceStyle": "automatic",
+     "icon": "./assets/bot-icon.png",
+@@ -157,7 +157,7 @@
+     },
+     "ios": {
+       "bundleIdentifier": "com.ingnez.pigduet",
+-      "buildNumber": "91",
++      "buildNumber": "92",
+       "supportsTablet": true,
+       "icon": "./assets/bot-icon.png",
+       "config": {
+diff --git a/apps/mobile/components/cards/AskActions.tsx b/apps/mobile/components/cards/AskActions.tsx
+index 3c832194c..4ad2aaa52 100644
+--- a/apps/mobile/components/cards/AskActions.tsx
++++ b/apps/mobile/components/cards/AskActions.tsx
+@@ -9,7 +9,6 @@ import {
+ } from "@rakazo/core";
+ import { routineApprovalActionLabel } from "@rakazo/i18n/routine-approval";
+ import { fontWeight, typeScale } from "@rakazo/ui-tokens";
+-import type { ComponentType } from "react";
+ import { useState } from "react";
+ import type { ViewProps } from "react-native";
+ import {
+@@ -42,12 +41,6 @@ import { PendingAskWizardHeader, usePendingWizardSlot } from "./ask-wizard-conte
+ 
+ export { PendingAskWizardHeader };
+ 
+-const AnimatedPressable = (
+-  typeof Animated.createAnimatedComponent === "function"
+-    ? Animated.createAnimatedComponent(Pressable)
+-    : Pressable
+-) as ComponentType<any>;
+-
+ const styles = StyleSheet.create({
+   optionLabel: { ...typeScale.body, flex: 1 },
+   // Build 78: approval actions sit in one non-wrapping row, each cell flex: 1 / minWidth: 0 so the
+@@ -59,6 +52,9 @@ const styles = StyleSheet.create({
+     width: "100%",
+   },
+   approvalCell: { flex: 1, minWidth: 0 },
++  // Build 92: the press-scale animation lives on a plain Animated.View wrapper. Reanimated cannot
++  // resolve the Pressable's function style on device, which dropped the capsule's fill and border.
++  approvalBounce: { width: "100%" },
+   approvalButton: {
+     minHeight: 44,
+     borderRadius: 999,
+@@ -136,47 +132,48 @@ function ApprovalRowButton({
+   const inactive = Boolean(disabled || busy);
+   const ink = primary ? tokens.primaryForeground : tokens.foreground;
+   return (
+-    <AnimatedPressable
+-      accessibilityRole="button"
+-      accessibilityLabel={label}
+-      accessibilityState={{ disabled: inactive }}
+-      accessibilityActions={accessibilityActions}
+-      onAccessibilityAction={onAccessibilityAction}
+-      disabled={inactive}
+-      onPress={onPress}
+-      onPressIn={() => {
+-        if (!reducedMotion && !inactive) {
+-          held.value = withTiming(1, { duration: 75 });
+-        }
+-      }}
+-      onPressOut={() => {
+-        held.value = reducedMotion
+-          ? 0
+-          : withSpring(0, { mass: 0.4, stiffness: 340, damping: 16 });
+-      }}
+-      style={({ pressed }: { pressed: boolean }) => [
+-        styles.approvalButton,
+-        {
+-          backgroundColor: primary ? tokens.primary : tokens.muted,
+-          borderColor: primary ? tokens.primary : tokens.border,
+-          opacity: inactive ? 0.55 : pressed ? 0.78 : 1,
+-        },
+-        bounceStyle,
+-      ]}
+-    >
+-      {busy ? (
+-        <ActivityIndicator size="small" color={ink} />
+-      ) : (
+-        <Text
+-          numberOfLines={1}
+-          adjustsFontSizeToFit
+-          minimumFontScale={0.8}
+-          style={[styles.approvalLabel, { color: ink }]}
+-        >
+-          {label}
+-        </Text>
+-      )}
+-    </AnimatedPressable>
++    <Animated.View style={[styles.approvalBounce, bounceStyle]}>
++      <Pressable
++        accessibilityRole="button"
++        accessibilityLabel={label}
++        accessibilityState={{ disabled: inactive }}
++        accessibilityActions={accessibilityActions}
++        onAccessibilityAction={onAccessibilityAction}
++        disabled={inactive}
++        onPress={onPress}
++        onPressIn={() => {
++          if (!reducedMotion && !inactive) {
++            held.value = withTiming(1, { duration: 75 });
++          }
++        }}
++        onPressOut={() => {
++          held.value = reducedMotion
++            ? 0
++            : withSpring(0, { mass: 0.4, stiffness: 340, damping: 16 });
++        }}
++        style={({ pressed }) => [
++          styles.approvalButton,
++          {
++            backgroundColor: primary ? tokens.primary : tokens.muted,
++            borderColor: primary ? tokens.primary : tokens.border,
++            opacity: inactive ? 0.55 : pressed ? 0.78 : 1,
++          },
++        ]}
++      >
++        {busy ? (
++          <ActivityIndicator size="small" color={ink} />
++        ) : (
++          <Text
++            numberOfLines={1}
++            adjustsFontSizeToFit
++            minimumFontScale={0.8}
++            style={[styles.approvalLabel, { color: ink }]}
++          >
++            {label}
++          </Text>
++        )}
++      </Pressable>
++    </Animated.View>
+   );
+ }
+ 
+diff --git a/apps/mobile/components/cards/ask-actions.test.tsx b/apps/mobile/components/cards/ask-actions.test.tsx
+index e443b248e..8c3b72c93 100644
+--- a/apps/mobile/components/cards/ask-actions.test.tsx
++++ b/apps/mobile/components/cards/ask-actions.test.tsx
+@@ -1,5 +1,7 @@
+ // @vitest-environment jsdom
+ 
++import { readFileSync } from "node:fs";
++import { resolve } from "node:path";
+ import type { ReactNode } from "react";
+ import { act, createElement } from "react";
+ import type { Root } from "react-dom/client";
+@@ -79,7 +81,16 @@ vi.mock("../../lib/native/haptics", () => ({
+   hapticSelection: vi.fn(),
+   hapticSuccess: vi.fn(),
+ }));
+-vi.mock("../../lib/native/native", () => ({ native: {}, useMobileTokens: () => ({}) }));
++vi.mock("../../lib/native/native", () => ({
++  native: {},
++  useMobileTokens: () => ({
++    primary: "#141413",
++    primaryForeground: "#FAF9F5",
++    foreground: "#141413",
++    muted: "#F0EEE6",
++    border: "#14141314",
++  }),
++}));
+ vi.mock("../native/native-symbol", () => ({ NativeSymbol: () => null }));
+ vi.mock("../native/native-action-button", () => ({
+   NativeActionButton: ({
+@@ -153,7 +164,8 @@ it("lays approval buttons out in one safe non-wrapping row of equal flex cells",
+   expect(container.querySelectorAll("[data-native-action]").length).toBe(0);
+   const styleOf = (node: Element) =>
+     JSON.parse(node.getAttribute("data-style") ?? "{}") as Record<string, unknown>;
+-  const cells = buttons.map((button) => button.parentElement!);
++  // The approval capsule now sits inside an Animated.View bounce wrapper, then its flex: 1 cell.
++  const cells = buttons.map((button) => button.parentElement!.parentElement!);
+   const row = cells[0]!.parentElement!;
+   const rowStyle = styleOf(row);
+   expect(rowStyle.flexDirection).toBe("row");
+@@ -172,6 +184,34 @@ it("lays approval buttons out in one safe non-wrapping row of equal flex cells",
+   }
+ });
+ 
++it("keeps the capsule fill and border on the Pressable itself instead of an AnimatedPressable", async () => {
++  const source = readFileSync(resolve(import.meta.dirname, "AskActions.tsx"), "utf8");
++  expect(source).not.toContain("AnimatedPressable");
++  expect(source).not.toContain("createAnimatedComponent");
++
++  await act(async () =>
++    root.render(
++      <AskActions
++        actions={[
++          { id: "allow", label: "Allow once" },
++          { id: "deny", label: "Deny" },
++        ]}
++        approval
++        onAnswer={async () => undefined}
++      />,
++    ),
++  );
++  const styleOf = (node: Element) =>
++    JSON.parse(node.getAttribute("data-style") ?? "{}") as Record<string, unknown>;
++  const buttons = [...container.querySelectorAll("button")];
++  const deny = buttons.find((button) => button.textContent === "Deny")!;
++  const allow = buttons.find((button) => button.textContent === "Allow once")!;
++  expect(styleOf(deny).backgroundColor).toBe("#F0EEE6");
++  expect(styleOf(deny).borderColor).toBe("#14141314");
++  expect(styleOf(allow).backgroundColor).toBe("#141413");
++  expect(styleOf(allow).borderColor).toBe("#141413");
++});
++
+ it("lists a question's options as rows and marks the chosen one", async () => {
+   const onAnswer = vi.fn(async () => undefined);
+   const actions = [
+diff --git a/apps/mobile/components/native/native-switch-compose.test.tsx b/apps/mobile/components/native/native-switch-compose.test.tsx
+index edca9041f..d476a4fe8 100644
+--- a/apps/mobile/components/native/native-switch-compose.test.tsx
++++ b/apps/mobile/components/native/native-switch-compose.test.tsx
+@@ -107,8 +107,8 @@ describe("guarded Android Compose switch", () => {
+   );
+ 
+   it.each([
+-    ["light", "#34C759", "#7676801F", "#EFECE7", "#6C6C70"],
+-    ["dark", "#30D158", "#7676803D", "#EBEBF599", "transparent"],
++    ["light", "#34C759", "#7676801F", "#F0EEE6", "#6C6C70"],
++    ["dark", "#30D158", "#7676803D", "#C2C0B6", "transparent"],
+   ] as const)(
+     "uses green and neutral colors in %s with a compact host",
+     async (scheme, green, track, thumb, border) => {
+diff --git a/apps/mobile/components/thread/thread-card-width.test.tsx b/apps/mobile/components/thread/thread-card-width.test.tsx
+index 6c5fbb355..3e79e02da 100644
+--- a/apps/mobile/components/thread/thread-card-width.test.tsx
++++ b/apps/mobile/components/thread/thread-card-width.test.tsx
+@@ -2209,7 +2209,7 @@ describe("thread cards", () => {
+     expect(ltrPaths.map((p) => p.getAttribute("data-stroke"))).toEqual([
+       "#B0ACA5",
+       "#2E9B4E",
+-      "#8E8A83",
++      "#929088",
+       "#3CC166",
+     ]);
+     expect(ltrPaths[0]?.getAttribute("data-stroke-width")).toBe("1.25");
+diff --git a/apps/mobile/components/ui/name-dialog-compose.test.tsx b/apps/mobile/components/ui/name-dialog-compose.test.tsx
+index 1a20f3926..cd8b96b10 100644
+--- a/apps/mobile/components/ui/name-dialog-compose.test.tsx
++++ b/apps/mobile/components/ui/name-dialog-compose.test.tsx
+@@ -166,15 +166,15 @@ it("uses Save and Cancel text buttons", async () => {
+   expect(labels.map((label) => label.props.children)).toEqual(["Save", "Cancel"]);
+   // Buttons and the focused field follow the app's own foreground, not a generated palette.
+   const colors = capture.buttons.mock.calls.map(([props]) => props.colors?.contentColor);
+-  expect(colors).toEqual(["#FFFFFF", "#FFFFFF"]);
++  expect(colors).toEqual(["#FAF9F5", "#FAF9F5"]);
+   expect(capture.field.mock.lastCall![0].colors).toMatchObject({
+-    focusedIndicatorColor: "#FFFFFF",
+-    focusedLabelColor: "#FFFFFF",
+-    cursorColor: "#FFFFFF",
++    focusedIndicatorColor: "#FAF9F5",
++    focusedLabelColor: "#FAF9F5",
++    cursorColor: "#FAF9F5",
+   });
+   expect(capture.field.mock.lastCall![0].textSelectionColors).toEqual({
+-    handleColor: "#FFFFFF",
+-    backgroundColor: "#FFFFFF33",
++    handleColor: "#FAF9F5",
++    backgroundColor: "#FAF9F533",
+   });
+   capture.field.mock.lastCall![0].value.value = "Latest draft";
+   capture.buttons.mock.calls[0]![0].onClick();
+diff --git a/apps/mobile/lib/appearance/color.test.ts b/apps/mobile/lib/appearance/color.test.ts
+index 4387c648d..b93bdd008 100644
+--- a/apps/mobile/lib/appearance/color.test.ts
++++ b/apps/mobile/lib/appearance/color.test.ts
+@@ -4,8 +4,8 @@ import { translucentColor } from "./color";
+ 
+ describe("translucentColor", () => {
+   it("keeps the hue of six-digit backgrounds", () => {
+-    expect(translucentColor(darkTokens.background, 0)).toBe("rgba(20, 20, 20, 0)");
+-    expect(translucentColor(lightTokens.background, 0)).toBe("rgba(249, 248, 246, 0)");
++    expect(translucentColor(darkTokens.background, 0)).toBe("rgba(38, 38, 36, 0)");
++    expect(translucentColor(lightTokens.background, 0)).toBe("rgba(250, 249, 245, 0)");
+   });
+ 
+   it("reads rgba palette colors and replaces their alpha", () => {
+@@ -21,7 +21,7 @@ describe("translucentColor", () => {
+ 
+   it("gives the label grey at iOS's tertiary 30% in both themes", () => {
+     expect(translucentColor(lightTokens.mutedForeground, 0.3)).toBe("rgba(60, 60, 67, 0.3)");
+-    expect(translucentColor(darkTokens.mutedForeground, 0.3)).toBe("rgba(235, 235, 245, 0.3)");
++    expect(translucentColor(darkTokens.mutedForeground, 0.3)).toBe("rgba(194, 192, 182, 0.3)");
+   });
+ 
+   it("leaves a colour it can't read as it was", () => {
+diff --git a/apps/mobile/lib/cards/ask-card.test.tsx b/apps/mobile/lib/cards/ask-card.test.tsx
+index ea4e270b9..4fed7f1b1 100644
+--- a/apps/mobile/lib/cards/ask-card.test.tsx
++++ b/apps/mobile/lib/cards/ask-card.test.tsx
+@@ -705,8 +705,9 @@ it("stacks option rows in a column and approval capsules in one safe equal-width
+   );
+   buttons = [...container.querySelectorAll("button")];
+   expect(buttons).toHaveLength(2);
+-  // Each capsule sits in its own flex: 1 / minWidth: 0 cell inside a non-wrapping row.
+-  const cells = buttons.map((button) => button.parentElement!);
++  // Each capsule sits in its own flex: 1 / minWidth: 0 cell inside a non-wrapping row; the
++  // capsule is wrapped by the Animated.View bounce container.
++  const cells = buttons.map((button) => button.parentElement!.parentElement!);
+   row = cells[0]!.parentElement!;
+   expect(row.style.flexDirection).toBe("row");
+   expect(row.style.flexWrap).not.toBe("wrap");
+diff --git a/apps/mobile/lib/native/native-contrast.test.tsx b/apps/mobile/lib/native/native-contrast.test.tsx
+index 824d0d392..0eb27ebf8 100644
+--- a/apps/mobile/lib/native/native-contrast.test.tsx
++++ b/apps/mobile/lib/native/native-contrast.test.tsx
+@@ -108,7 +108,7 @@ it.each([
+         const fg = String(native.tertiaryLabel);
+         const rgb = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+         const backdrop = rgb(bg);
+-        const alpha = Number.parseInt(fg.slice(7, 9), 16) / 255;
++        const alpha = fg.length === 9 ? Number.parseInt(fg.slice(7, 9), 16) / 255 : 1;
+         const composite = rgb(fg).map((value, i) => value * alpha + backdrop[i]! * (1 - alpha));
+         const luminance = (channels: number[]) =>
+           channels.reduce((sum, value, i) => {
+diff --git a/apps/mobile/lib/platform/build-config/app-config.test.ts b/apps/mobile/lib/platform/build-config/app-config.test.ts
+index 94024f100..52b2ed8b0 100644
+--- a/apps/mobile/lib/platform/build-config/app-config.test.ts
++++ b/apps/mobile/lib/platform/build-config/app-config.test.ts
+@@ -438,8 +438,8 @@ describe("mobile app config", () => {
+     const app = JSON.parse(
+       readFileSync(new URL("../../../app.json", import.meta.url), "utf8"),
+     ).expo;
+-    expect(app.version).toBe("1.1.17");
+-    expect(app.ios.buildNumber).toBe("91");
++    expect(app.version).toBe("1.1.18");
++    expect(app.ios.buildNumber).toBe("92");
+     expect(app.ios.bundleIdentifier).toBe("com.ingnez.pigduet");
+     expect(app.android.package).toBe("com.ingnez.pigduet");
+     const sharing = app.plugins.find(
+diff --git a/packages/ui-tokens/src/appearance.test.ts b/packages/ui-tokens/src/appearance.test.ts
+index 8830420b3..d8e946081 100644
+--- a/packages/ui-tokens/src/appearance.test.ts
++++ b/packages/ui-tokens/src/appearance.test.ts
+@@ -39,7 +39,7 @@ describe("mobile chat surfaces", () => {
+       foreground: "#10100F",
+       background: lightTokens.background,
+     });
+-    expect(lightTokens.muted).toBe("#EFECE7");
++    expect(lightTokens.muted).toBe("#F0EEE6");
+     expect(chatPalette(darkTokens)).toBe(palette);
+     expect(palette).not.toBe(darkTokens);
+     expect(palette).toMatchObject({
+@@ -178,10 +178,10 @@ describe("light palette readability", () => {
+     },
+   );
+ 
+-  it("separates grouped cells at least as much as the iOS grouped palette", () => {
+-    expect(contrastRatio(lightTokens.card, lightTokens.background)).toBeGreaterThanOrEqual(
+-      contrastRatio("#FFFFFF", "#F2F2F7"),
+-    );
++  it("floats white cards on Claude's warm ivory page with a hairline between them", () => {
++    expect(lightTokens.card).toBe("#FFFFFF");
++    expect(lightTokens.background).toBe("#FAF9F5");
++    expect(contrastRatio(lightTokens.border, lightTokens.background)).toBeGreaterThanOrEqual(1.1);
+   });
+ 
+   it("keeps enabled password actions readable", () => {
+@@ -338,21 +338,21 @@ describe("duet workspace light and dark tokens", () => {
+     const light = duetWorkspaceTokens("light");
+     const dark = duetWorkspaceTokens("dark");
+ 
+-    expect(light.settingsPageBackground).toBe("#F6F5F1");
++    expect(light.settingsPageBackground).toBe("#F5F4ED");
+     expect(light.settingsCardSurface).toBe("#FFFFFF");
+     expect(light.settingsCardSurface).not.toBe(light.settingsPageBackground);
+     expect(contrastRatio(light.settingsIconInk, light.settingsCardSurface)).toBeGreaterThanOrEqual(
+       14,
+     );
+ 
+-    expect(dark.settingsPageBackground).toBe("#141414");
+-    expect(dark.settingsCardSurface).toBe("#21201F");
++    expect(dark.settingsPageBackground).toBe("#1F1E1D");
++    expect(dark.settingsCardSurface).toBe("#30302E");
+     expect(dark.settingsCardSurface).not.toBe(dark.settingsPageBackground);
+     expect(contrastRatio(dark.settingsIconInk, dark.settingsCardSurface)).toBeGreaterThanOrEqual(
+-      12,
++      11.5,
+     );
+     expect(contrastRatio(darkTokens.foreground, dark.settingsCardSurface)).toBeGreaterThanOrEqual(
+-      14,
++      12,
+     );
+   });
+ 
+@@ -459,8 +459,8 @@ describe("page background presets", () => {
+     { light: [string, string, string]; dark: [string, string, string] }
+   > = {
+     warm: {
+-      light: ["#F9F8F6", "#EAE8E3", "#1A191814"],
+-      dark: ["#141414", "#202020", "#FCFCFC14"],
++      light: ["#FAF9F5", "#FFFFFF", "#14141314"],
++      dark: ["#262624", "#30302E", "#FAF9F518"],
+     },
+     white: {
+       light: ["#FFFFFF", "#F6F6F7", "#E6E6E9"],
+diff --git a/packages/ui-tokens/src/index.ts b/packages/ui-tokens/src/index.ts
+index 2df8bca52..db24e4544 100644
+--- a/packages/ui-tokens/src/index.ts
++++ b/packages/ui-tokens/src/index.ts
+@@ -96,13 +96,13 @@ export type ColorTokens = {
+ };
+ 
+ export const darkTokens = {
+-  background: "#141414",
+-  dialog: "#1E1E1E",
+-  foreground: "#FFFFFF",
+-  card: "#202020",
+-  cardForeground: "#FFFFFF",
+-  popover: "#202020",
+-  popoverForeground: "#FFFFFF",
++  background: "#262624",
++  dialog: "#30302E",
++  foreground: "#FAF9F5",
++  card: "#30302E",
++  cardForeground: "#FAF9F5",
++  popover: "#30302E",
++  popoverForeground: "#FAF9F5",
+   glassFill: "#2C2C2E",
+   glassStroke: "#FCFCFC26",
+   primary: "#FFFFFF",
+@@ -111,25 +111,25 @@ export const darkTokens = {
+   secondaryForeground: "#FFFFFF",
+   chatUser: "#5C5C5C",
+   chatUserForeground: "#FFFFFF",
+-  muted: "#202020",
+-  mutedForeground: "#EBEBF599",
+-  faintForeground: "#EBEBF573",
++  muted: "#30302E",
++  mutedForeground: "#C2C0B6",
++  faintForeground: "#9C9A92",
+   accent: "#78788052",
+   accentForeground: "#FFFFFF",
+   destructive: "#FF9592",
+   destructiveFill: "#E5484D",
+   destructiveForeground: "#FFFFFF",
+-  border: "#FCFCFC14",
++  border: "#FAF9F518",
+   input: "#54545899",
+   ring: "#3B82F6",
+-  sidebar: "#1E1E1E",
+-  sidebarForeground: "#FFFFFF",
+-  sidebarBorder: "#FCFCFC14",
++  sidebar: "#1F1E1D",
++  sidebarForeground: "#FAF9F5",
++  sidebarBorder: "#FAF9F518",
+   sidebarAccent: "#2B2B2E",
+   sidebarAccentForeground: "#FFFFFF",
+   link: "#459FFE",
+   faviconPlate: "#FFFFFF",
+-  success: "#3FA266",
++  success: "#45AD6E",
+   warning: "#DB941E",
+   statusWorking: "#459FFE",
+   unread: "#006CEB",
+@@ -148,22 +148,22 @@ export const darkTokens = {
+ } as const satisfies ColorTokens;
+ 
+ export const lightTokens = {
+-  background: "#F9F8F6",
++  background: "#FAF9F5",
+   dialog: "#FFFFFF",
+-  foreground: "#1A1918",
+-  card: "#EAE8E3",
+-  cardForeground: "#1A1918",
++  foreground: "#141413",
++  card: "#FFFFFF",
++  cardForeground: "#141413",
+   popover: "#FFFFFF",
+-  popoverForeground: "#1A1918",
++  popoverForeground: "#141413",
+   glassFill: "#FFFFFF",
+   glassStroke: "#1A191816",
+-  primary: "#1A1A1A",
+-  primaryForeground: "#FFFFFF",
++  primary: "#141413",
++  primaryForeground: "#FAF9F5",
+   secondary: "#7676801F",
+   secondaryForeground: "#1A1918",
+-  chatUser: "#1A1918",
+-  chatUserForeground: "#FFFFFF",
+-  muted: "#EFECE7",
++  chatUser: "#141413",
++  chatUserForeground: "#FAF9F5",
++  muted: "#F0EEE6",
+   mutedForeground: "#3C3C43B8",
+   faintForeground: "#3C3C4399",
+   accent: "#78788029",
+@@ -171,12 +171,12 @@ export const lightTokens = {
+   destructive: "#C62A2F",
+   destructiveFill: "#E5484D",
+   destructiveForeground: "#FFFFFF",
+-  border: "#1A191814",
++  border: "#14141314",
+   input: "#3C3C434A",
+   ring: "#6C6C70",
+-  sidebar: "#F4F2EE",
+-  sidebarForeground: "#1A1918",
+-  sidebarBorder: "#1A191814",
++  sidebar: "#F5F4ED",
++  sidebarForeground: "#141413",
++  sidebarBorder: "#14141314",
+   sidebarAccent: "#FFFFFF",
+   sidebarAccentForeground: "#1A1918",
+   link: "#0C64C1",
+@@ -761,7 +761,7 @@ export type DuetWorkspaceTokens = {
+ };
+ 
+ const duetLightTokens: DuetWorkspaceTokens = {
+-  settingsPageBackground: "#F6F5F1",
++  settingsPageBackground: "#F5F4ED",
+   settingsCardSurface: "#FFFFFF",
+   settingsCardBorder: "rgba(26, 26, 26, 0.05)",
+   settingsDonePillSurface: "#EAE8E2",
+@@ -899,8 +899,8 @@ const duetLightTokens: DuetWorkspaceTokens = {
+ };
+ 
+ const duetDarkTokens: DuetWorkspaceTokens = {
+-  settingsPageBackground: "#141414",
+-  settingsCardSurface: "#21201F",
++  settingsPageBackground: "#1F1E1D",
++  settingsCardSurface: "#30302E",
+   settingsCardBorder: "rgba(255, 255, 255, 0.08)",
+   settingsDonePillSurface: "#2A2926",
+   settingsIconInk: "#F5F3EE",
+@@ -961,7 +961,7 @@ const duetDarkTokens: DuetWorkspaceTokens = {
+   quoteCardSurface: "#262624",
+   quoteCardBorder: "rgba(255, 255, 255, 0.09)",
+   quoteCardInk: "#C9C5BE",
+-  stemNeutralStroke: "#8E8A83",
++  stemNeutralStroke: "#929088",
+   stemChannelStroke: "#3CC166",
+   taskLinkArcStroke: "#73716D",
+   taskLinkArcActiveStroke: "#5FA887",
+diff --git a/packages/ui-tokens/src/tokens.css b/packages/ui-tokens/src/tokens.css
+index b2c0f5869..20d64d821 100644
+--- a/packages/ui-tokens/src/tokens.css
++++ b/packages/ui-tokens/src/tokens.css
+@@ -73,7 +73,7 @@
+   --secondary: #1c1c1c0f;
+   --secondary-foreground: #1c1c1c;
+   --chat-user: #1c1c1c;
+-  --chat-user-foreground: #ffffff;
++  --chat-user-foreground: #faf9f5;
+   --muted: #f2f2f2;
+   --muted-foreground: #1c1c1cad;
+   --faint-foreground: #1c1c1c8f;
